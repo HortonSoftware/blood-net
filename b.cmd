@@ -6,5 +6,5 @@ if defined BLOOD_NET_TOOLS set "tools=%BLOOD_NET_TOOLS%"
 if not exist "%tools%\env.cmd" powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\setup.ps1" "%tools%" || exit /b 1
 call "%tools%\env.cmd"
 rem Without this Blood 0.0.26 computes some whole-number loops wrongly in WebAssembly (Blood issue 4424).
-echo " %* " | findstr /c:" wasm32" >nul && set "BLOOD_CPU=-mno-simd128"
+echo " %* " | findstr /r /c:"[ =]wasm32" >nul && set "BLOOD_CPU=-mno-simd128"
 blood %*
