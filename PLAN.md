@@ -32,4 +32,9 @@ Opening a real Steam session, creating accounts, accepting terms, spending money
 
 ## State
 
-- 29 December 2026: repository made, specification begun.
+29 December 2026, 5 PM.
+
+- **Tried out, so it can work:** the same match in every build and browser; a match that goes on when the host leaves; WebRTC and WebSocket for eleven minutes in Chrome and Edge; page to page; Steam's flat interface from Blood on a stand-in; a window with its own picture and sound; 4,000 visitors without a byte lost. These were trials, not the library.
+- **Finished in this repository:** the setup with one command; the acceptance run, which gives a line PASS only if a check stands behind every part of its sentence; the package that drives real browsers; Valve's functions, numbers and records for Blood, compared with Valve's own headers.
+- **Going on:** the specification of the room, the ways in and the game is being written and will then be attacked from three sides; somebody tries to break the change of host; WebTransport.
+- **Next:** the parts, each by one builder, one fresh reviewer and one fixer.
