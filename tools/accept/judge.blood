@@ -1,0 +1,103 @@
+/// Which lines of the plan hold. Everything here is plain computing, so that the judge itself is tested.
+namespace accept
+
+/// One thing that has to hold, and the line of the plan that it serves.
+pub struct Check { pub line: u64, pub turn: Turn, pub name: str, pub run: std.sys.Command, pub holds: Holds }
+
+/// What is built first, then what needs the whole processor, then matches that last as long as they last.
+@derive(Copy, Eq, Show)
+pub enum Turn { Build, Think, Play }
+
+/// When a check holds.
+@derive(Copy)
+pub enum Holds {
+    /// The program ends with 0. The last line it writes is its proof.
+    Ends
+    /// `blood test` ran `least` tests or more, and every one of them passed.
+    Passes { least: u64 }
+    /// A bug was planted: the test that should find it ran and failed.
+    Finds
+}
+
+pub struct Verdict { pub good: bool, pub says: str }
+
+pub fn judge(holds: Holds, out: std.sys.Output) -> Verdict {
+    if out.timed_out { return Verdict { good: false, says: "stopped after ${out.elapsed_ms / 1000} s: it did not end" } }
+    let ended = out.status is .Code(0)
+    let last = last_line(out.stdout) ?? last_line(out.stderr) ?? "it wrote nothing"
+    match holds {
+        .Ends => Verdict { good: ended, says: last }
+        .Passes { least } => {
+            let .Some(n) = Tally.read("${out.stdout}\n${out.stderr}") else { return Verdict { good: false, says: "no test ran: $last" } }
+            let good = ended && n.passed >= least && n.failed == 0 && n.skipped == 0 && n.refused == 0
+            Verdict { good, says: if good { "${n.passed} tests passed" } else { "$n, and $least had to pass" } }
+        }
+        .Finds => {
+            let .Some(n) = Tally.read("${out.stdout}\n${out.stderr}") else { return Verdict { good: false, says: "no test ran: $last" } }
+            let good = n.failed > 0 && n.refused == 0
+            Verdict { good, says: if good { "found" } else { "not found: $n" } }
+        }
+    }
+}
+
+/// The numbers `blood test` ends with: passed=3 failed=0 skipped=0 refused=0.
+@derive(Copy)
+priv struct Tally { passed: u64, failed: u64, skipped: u64, refused: u64 }
+
+impl std.Show for Tally {
+    fn show(t: Self, mut out: str) { out.push("${t.passed} passed, ${t.failed} failed, ${t.skipped} skipped, ${t.refused} refused") }
+}
+
+priv fn Tally.read(text: str) -> Option<Tally> {
+    let found: Option<Tally> = .None
+    for line in text.lines() {
+        if line.contains("passed=") && line.contains("refused=") {
+            found = .Some(Tally { passed: after(line, "passed=")?, failed: after(line, "failed=")?, skipped: after(line, "skipped=")?, refused: after(line, "refused=")? })
+        }
+    }
+    found
+}
+
+/// The whole number behind `name` in `line`.
+priv fn after(line: str, name: str) -> Option<u64> {
+    let at = (try line.find(name)).ok()? + name.len()
+    let end = at
+    while end < line.len() && line.byte(end) >= '0' && line.byte(end) <= '9' { end += 1 }
+    try std.num.parse_u64(line[at..end])
+}
+
+priv fn last_line(text: str) -> Option<str> {
+    let last: Option<str> = .None
+    for line in text.lines() { if !line.trim().is_empty() { last = .Some(line.trim().clone()) } }
+    last
+}
+
+/// The lines under "Done means": what stands behind "1. ", "2. " and so on.
+pub fn plan_lines(plan: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let inside = false
+    for line in plan.lines() {
+        if line.starts_with("## ") { inside = line.trim() == "## Done means"; continue }
+        if inside && line.starts_with("${lines.len() + 1}. ") { lines.push(line.trim().clone()) }
+    }
+    lines
+}
+
+/// The result as it is printed, and whether everything holds. A line of the plan without a check does not hold.
+pub fn report(plan: Vec<str>, checks: Vec<Check>, verdicts: Vec<Verdict>) -> (str, bool) {
+    let text = ""
+    let all = plan.len() > 0
+    for i in 0..plan.len() {
+        let good = false
+        let proof = ""
+        for k in 0..checks.len() {
+            if checks[k].line != i + 1 { continue }
+            good = (good || proof.is_empty()) && verdicts[k].good
+            proof.push("      ${if verdicts[k].good { "ok " } else { "NOT" }} ${checks[k].name}: ${verdicts[k].says}\n")
+        }
+        text.push("${if good { "PASS" } else { "FAIL" }}  ${plan[i]}\n")
+        text.push(if proof.is_empty() { "      NOT checked by anything\n" } else { proof })
+        all = all && good
+    }
+    (text, all)
+}

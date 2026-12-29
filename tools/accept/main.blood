@@ -1,0 +1,61 @@
+/// The acceptance run. `b run accept.main` carries out everything; `b run accept.main -- 3 5` only the lines named, which never counts as passed.
+namespace accept
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let plan = plan_lines(std.sys.Fs.read_text("PLAN.md")?)
+        let only = [std.num.parse_u64(a) ?? 0 for a in std.os.args()]
+        say("blood-net, commit ${git(["rev-parse", "HEAD"])}, ${git(["log", "-1", "--format=%cd: %s"])}")
+        let changed = git(["status", "--porcelain"])
+        say(if changed.is_empty() { "Nothing in this clone differs from that commit." } else { "NOT that commit alone, changed here:\n$changed" })
+        say("Blood ${told("blood", ["--version"])}")
+
+        let checks: Vec<Check> = []
+        for c in move all_checks() { if only.is_empty() || only.contains(c.line) { checks.push(c) } }
+        let verdicts: Vec<Verdict> = [Verdict { good: false, says: "not run" } for _ in 0..checks.len()]
+        for turn in [Turn.Build, .Think, .Play] {
+            let mine = [i for i in 0..checks.len() if checks[i].turn == turn]
+            say("$turn: ${mine.len()} checks")
+            take_turn(checks, mine, turn, mut verdicts)
+            if turn is .Build && !mine.all({ i => verdicts[i].good }) { break }
+        }
+        let (text, all) = report(plan, checks, verdicts)
+        say("\n$text")
+        if !only.is_empty() { say("Only some lines were asked for, so this is not the acceptance run."); return 1 }
+        say(if all && changed.is_empty() { "ALL ${plan.len()} LINES PASS" } else { "NOT ACCEPTED" })
+        if all && changed.is_empty() { 0 } else { 1 }
+    }
+}
+
+/// Runs the checks numbered in `mine`, some at a time, and tells about each as it ends.
+priv fn take_turn(checks: Vec<Check>, mine: Vec<u64>, turn: Turn, mut verdicts: Vec<Verdict>) needs { std.sys.Process, std.sys.Stdio } {
+    let runs = [checks[i].run.clone() for i in mine]
+    let outs: Vec<std.sys.Output> = []
+    let progress = std.sys.batch_progress()
+    let side_by_side: u64 = match turn { .Build => 3, .Think => 3, .Play => 16 }
+    let _ = std.sys.run_batch_each(runs, side_by_side, mut outs, mut progress) { p, out =>
+        let c = checks[mine[p.last_index]]
+        let v = judge(c.holds, out)
+        say("  ${p.completed} of ${p.total}  ${if v.good { "ok " } else { "NOT" }} ${c.name}: ${v.says} (${out.elapsed_ms / 1000} s)")
+        if !v.good { say(tail(out)) }
+        true
+    }
+    for k in 0..outs.len() { verdicts[mine[k]] = judge(checks[mine[k]].holds, outs[k]) }
+}
+
+/// The end of what a check wrote that did not hold.
+priv fn tail(out: std.sys.Output) -> str {
+    let lines = "${out.stdout}\n${out.stderr}".lines()
+    let from = if lines.len() > 40 { lines.len() - 40 } else { 0 }
+    std.text.join([("      | ${lines[i]}") for i in from..lines.len()], "\n")
+}
+
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
+
+/// What a program answers, or why it does not.
+priv fn told(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let run = std.sys.command(program)
+    for a in args { std.sys.arg(mut run, a) }
+    try { std.sys.Process.run(run)?.stdout.trim().clone() } catch { _ => "($program did not answer)" }
+}
+priv fn git(args: Vec<str>) -> str needs { std.sys.Process } { told("git", args) }
