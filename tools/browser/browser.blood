@@ -1,0 +1,116 @@
+/// A test provides `Browser.Live(.Chrome)`, opens a page with `open` and drives it with the functions of `Page`.
+namespace browser
+
+@derive(Copy, Eq, Show)
+pub enum Which { Chrome, Edge }
+
+/// What went wrong, in words.
+pub struct Trouble { pub what: str }
+
+impl std.Show for Trouble {
+    fn show(t: Self, mut out: str) { out.push(t.what) }
+}
+
+/// The running browser.
+pub service Browser {
+    /// One command of the DevTools protocol, and its answer. `page` is empty for the browser itself.
+    fn ask(page: str, method: str, params: str) -> std.json.Value fails { Trouble };
+    /// What went wrong in the pages since the last call: errors that nobody caught, and what they wrote to `console.error`.
+    fn complaints() -> Vec<str>;
+}
+
+/// Starts a browser. It ends with this layer, and with the program if that is stopped.
+pub layer Browser.Live(which: Which): Browser needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.TlsRoots, http.HostLookup
+} fails { Trouble } {
+    let home: str = new_home()?
+    defer sweep(home)
+    let program: std.sys.IoChild = start(which, home)?
+    defer std.sys.IoChild.abort(move program)
+    let line: std.sync.Mutex<Line> = dial(home)?
+    defer hang_up(move line)
+
+    fn ask(page: str, method: str, params: str) -> std.json.Value fails { Trouble } { line.with { mut l => try talk(mut l, page, method, params) }? }
+    fn complaints() -> Vec<str> { line.with { mut l => std.mem.take(mut l.wrong) } }
+}
+
+/// One open page.
+pub struct Page { priv line: str, priv target: str }
+
+/// Opens `address`. `first` is a script that runs before any of the page's own.
+pub fn open(address: str, first: str) -> Page needs { Browser } fails { Trouble } {
+    let target = Browser.ask("", "Target.createTarget", "{\"url\":\"about:blank\",\"newWindow\":true}")?.word("targetId")?
+    let line = Browser.ask("", "Target.attachToTarget", "{\"flatten\":true,\"targetId\":${quoted(target)}}")?.word("sessionId")?
+    let page = Page { line, target }
+    for method in ["Runtime.enable", "Page.enable", "Inspector.enable"] { let _ = page.ask(method, "{}")? }
+    if !first.is_empty() { let _ = page.ask("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${quoted(first)}}")? }
+    let went = page.ask("Page.navigate", "{\"url\":${quoted(address)}}")?
+    if went.get_view("errorText") is .Some(why) { fail Trouble { what: "$address did not open: ${why.encode()}" } }
+    page
+}
+
+/// One command of the DevTools protocol to this page.
+pub fn Page.ask(p: Page, method: str, params: str) -> std.json.Value needs { Browser } fails { Trouble } {
+    Browser.ask(p.line, method, params)?
+}
+
+/// What `script` comes to in the page. A promise is waited for; anything but text comes back as JSON.
+pub fn Page.run(p: Page, script: str) -> str needs { Browser } fails { Trouble } {
+    let got = p.ask("Runtime.evaluate", "{\"awaitPromise\":true,\"returnByValue\":true,\"userGesture\":true,\"expression\":${quoted(script)}}")?
+    if got.get_view("exceptionDetails") is .Some(why) { fail Trouble { what: "in the page: ${told(why)}" } }
+    let .Some(result) = got.get_view("result") else { return "" }
+    let .Some(value) = result.get_view("value") else { return "" }
+    value.as_str() ?? value.encode()
+}
+
+/// Waits until `script` is true in the page.
+pub fn Page.until(p: Page, script: str, ms: u64) needs { Browser, std.sys.Clock } fails { Trouble } {
+    let late = std.sys.Clock.now() + ms * 1_000_000
+    while p.run("!!($script)")? != "true" {
+        if std.sys.Clock.now() > late { fail Trouble { what: "not within $ms ms: $script" } }
+        nap(20)
+    }
+}
+
+/// Makes the page as large as a screen of `wide` by `high`, and a touch screen if `touch`.
+pub fn Page.size(p: Page, wide: u64, high: u64, touch: bool) needs { Browser } fails { Trouble } {
+    let _ = p.ask("Emulation.setDeviceMetricsOverride", "{\"width\":$wide,\"height\":$high,\"deviceScaleFactor\":1,\"mobile\":$touch}")?
+    let _ = p.ask("Emulation.setTouchEmulationEnabled", "{\"enabled\":$touch,\"maxTouchPoints\":5}")?
+}
+
+/// Presses a key or lets it go. `code` is where it sits on the keyboard, `key` what it writes: "KeyW" and "w", or "Space" and " ".
+pub fn Page.key(p: Page, code: str, key: str, down: bool) needs { Browser } fails { Trouble } {
+    let kind = if down { "rawKeyDown" } else { "keyUp" }
+    let _ = p.ask("Input.dispatchKeyEvent", "{\"type\":\"$kind\",\"code\":${quoted(code)},\"key\":${quoted(key)}}")?
+}
+
+/// Where the fingers are now. One that is no longer among them was lifted.
+pub fn Page.fingers(p: Page, kind: Touch, at: [(f64, f64)]) needs { Browser } fails { Trouble } {
+    let points = std.text.join([("{\"id\":$i,\"x\":${at[i].0},\"y\":${at[i].1}}") for i in 0..at.len()], ",")
+    let _ = p.ask("Input.dispatchTouchEvent", "{\"type\":\"${kind.name()}\",\"touchPoints\":[$points]}")?
+}
+
+@derive(Copy, Eq)
+pub enum Touch { Start, Move, End }
+
+priv fn Touch.name(t: Touch) -> str {
+    match t { .Start => "touchStart", .Move => "touchMove", .End => "touchEnd" }
+}
+
+/// The page as a PNG picture.
+pub fn Page.picture(p: Page) -> Vec<u8> needs { Browser } fails { Trouble } {
+    let text = p.ask("Page.captureScreenshot", "{\"format\":\"png\"}")?.word("data")?
+    std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) catch { _ => fail Trouble { what: "the browser sent a picture that cannot be read" } }
+}
+
+pub fn Page.close(move p: Page) needs { Browser } fails { Trouble } {
+    let _ = Browser.ask("", "Target.closeTarget", "{\"targetId\":${quoted(p.target)}}")?
+}
+
+/// `s` as JSON writes it, quotes included.
+pub fn quoted(s: str) -> str { std.json.encode(s) }
+
+priv fn std.json.Value.word(v: std.json.Value, name: str) -> str fails { Trouble } {
+    let .Some(found) = v.get_view(name) else { fail Trouble { what: "the browser's answer has no $name: ${v.encode()}" } }
+    found.as_str() ?? fail Trouble { what: "$name is not text in the browser's answer" }
+}

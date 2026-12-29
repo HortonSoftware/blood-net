@@ -1,0 +1,116 @@
+// How the browser is found, started, reached and spoken to.
+namespace browser
+
+priv fn find(which: Which) -> str needs { std.sys.Env, std.sys.Fs } fails { Trouble } {
+    let below = match which { .Chrome => "Google\\Chrome\\Application\\chrome.exe", .Edge => "Microsoft\\Edge\\Application\\msedge.exe" }
+    for name in ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"] {
+        let Option.Some(folder) = std.sys.Env.var(name) else { continue }
+        let path = "$folder\\$below"
+        if std.sys.Fs.exists(path) ?? false { return path }
+    }
+    fail Trouble { what: "$which is not installed here" }
+}
+
+priv fn new_home() -> str needs { std.sys.Env, std.sys.Fs } fails { Trouble } {
+    let made = try std.r#test.TempDir.with_prefix("blood-net-browser")
+    match move made {
+        .Ok(folder) => std.r#test.TempDir.keep(move folder)
+        .Err(e) => fail Trouble { what: "no folder for the browser: $e" }
+    }
+}
+
+/// Removes the profile. A browser that has just ended still holds some of its files for a moment.
+priv fn sweep(home: str) needs { std.sys.Clock, std.sys.Fs } {
+    for _ in 0..50 {
+        if (try std.sys.Fs.remove_tree(home)).is_ok() { return }
+        nap(100)
+    }
+}
+
+priv fn start(which: Which, home: str) -> std.sys.IoChild needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Trouble } {
+    let run = std.sys.command(find(which)?)
+    // Without these a browser asks who you are, fetches updates, and slows down what nobody looks at.
+    for flag in [
+        "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", "--user-data-dir=$home", "--mute-audio",
+        "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking",
+        "--disable-component-update", "--allow-loopback-in-peer-connection", "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding", "about:blank"
+    ] { std.sys.arg(mut run, flag) }
+    // A group of its own: Windows ends all of it when this program ends, however that comes about.
+    let quiet = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true }
+    try { std.sys.spawn_io(run, quiet)? } catch { std.sys.IoError { path, kind } => fail Trouble { what: "$which did not start: ${kind.message()} ($path)" } }
+}
+
+/// The browser writes into its profile where it listens.
+priv fn dial(home: str) -> std.sync.Mutex<Line> needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup
+} fails { Trouble } {
+    let bounds = http.WsClientConfig { max_frame_bytes: 100_000_000, max_message_bytes: 100_000_000 }
+    let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true, client: bounds }
+    for _ in 0..600 {
+        let lines = (std.sys.Fs.read_text("$home\\DevToolsActivePort") ?? "").lines()
+        if lines.len() >= 2 {
+            let wire = try { http.WsConn.connect("ws://127.0.0.1:${lines[0]}${lines[1]}", [], .None, config)? } catch { e => fail Trouble { what: "no line to the browser: $e" } }
+            return std.sync.Mutex.new(Line { wire: move wire, asked: 0, wrong: [] })
+        }
+        nap(50)
+    }
+    fail Trouble { what: "the browser did not start within 30 seconds" }
+}
+
+/// The line to the browser: how many commands went out, and what the pages told that nobody has fetched yet.
+priv struct Line { wire: http.WsConn, asked: u64, wrong: Vec<str> }
+
+priv fn hang_up(move line: std.sync.Mutex<Line>) needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    let Line { wire, .. } = std.sync.Mutex.into_inner(move line)
+    wire.abort()
+}
+
+/// Sends one command and reads until its answer comes.
+priv fn talk(mut l: Line, page: str, method: str, params: str) -> std.json.Value needs {
+    std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
+} fails { Trouble } {
+    l.asked += 1
+    let to = if page.is_empty() { "" } else { ",\"sessionId\":${quoted(page)}" }
+    let late = std.sys.Clock.now() + 60_000_000_000
+    try {
+        l.wire.send_text("{\"id\":${l.asked},\"method\":\"$method\",\"params\":$params$to}", late)?
+        while l.wire.next_event(late)? is .Some(event) {
+            let .Message(.Text(text)) = event else { continue }
+            let said = std.json.Value.parse(text)?
+            let mine = if said.get_view("id") is .Some(id) { id.as_u64() == Option.Some(l.asked) } else { false }
+            if !mine { hear(said, mut l.wrong); continue }
+            if said.get_view("error") is .Some(why) { fail Trouble { what: "$method: ${why.encode()}" } }
+            return said.get("result") ?? std.json.Value.Null
+        }
+        fail Trouble { what: "the browser went away during $method" }
+    } catch {
+        Trouble { what } => fail Trouble { what }
+        std.json.Bad { .. } => fail Trouble { what: "the browser's answer to $method is not JSON" }
+        http.WsConnError.Protocol(e) => fail Trouble { what: "$method: $e" }
+        http.WsConnError.Transport(e) => fail Trouble { what: "$method: $e" }
+    }
+}
+
+priv fn hear(said: std.json.Value, mut wrong: Vec<str>) {
+    let .Some(method) = said.get_view("method") else { return }
+    let .Some(params) = said.get_view("params") else { return }
+    match method.as_str() ?? "" {
+        "Runtime.exceptionThrown" => if params.get_view("exceptionDetails") is .Some(why) { wrong.push(told(why)) }
+        "Runtime.consoleAPICalled" => if (params.get("type") ?? std.json.Value.Null).as_str() == Option.Some("error") { wrong.push("console: ${params.encode()}") }
+        "Inspector.targetCrashed" => wrong.push("the page crashed")
+        _ => {}
+    }
+}
+
+/// An error of a page as its author would see it.
+priv fn told(why: std.json.Value) -> str {
+    if why.get_view("exception") is .Some(thrown) {
+        for name in ["description", "value"] {
+            if thrown.get_view(name) is .Some(text) { return text.as_str() ?? text.encode() }
+        }
+    }
+    why.encode()
+}
+
+priv fn nap(ms: u64) needs { std.sys.Clock } { std.time.sleep(std.time.millis(ms.to_i64())) }
