@@ -53,7 +53,7 @@ if (-not (Test-Path (Join-Path $shim 'wasm-ld.exe'))) {
     foreach ($name in 'lld-link.exe', 'wasm-ld.exe') { Copy-Item (Join-Path $shim 'clang.exe') (Join-Path $shim $name) }
 }
 
-# What the two starters, b and b.cmd, read before they start Blood.
+# What the two starters, b and b.cmd, read before they start Blood. Blood's cache stays where Blood puts it: it takes none inside a checkout.
 $cmd = @"
 set "PATH=%~dp0blood-0.0.26\bin;%~dp0shim;%PATH%"
 set "BLOOD_CC=%~dp0shim\clang.exe"
@@ -61,13 +61,12 @@ set "BLOOD_WASM_LD=%~dp0shim\wasm-ld.exe"
 set "VCToolsInstallDir=$msvc"
 set "ZIG_GLOBAL_CACHE_DIR=%~dp0zig-cache"
 set "ZIG_LOCAL_CACHE_DIR=%~dp0zig-cache"
-set "BLOOD_CACHE_DIR=%~dp0cache"
 set "BLOOD_TOOLCHAIN=local"
 "@
 $sh = @"
 here='$($Into.Replace('\', '/'))'
 export PATH="`$(cygpath "`$here")/blood-0.0.26/bin:`$(cygpath "`$here")/shim:`$PATH"
-export BLOOD_CC="`$here/shim/clang.exe" BLOOD_WASM_LD="`$here/shim/wasm-ld.exe" BLOOD_CACHE_DIR="`$here/cache" BLOOD_TOOLCHAIN=local
+export BLOOD_CC="`$here/shim/clang.exe" BLOOD_WASM_LD="`$here/shim/wasm-ld.exe" BLOOD_TOOLCHAIN=local
 export ZIG_GLOBAL_CACHE_DIR="`$here/zig-cache" ZIG_LOCAL_CACHE_DIR="`$here/zig-cache" VCToolsInstallDir='$msvc'
 "@
 $plain = New-Object Text.UTF8Encoding $false
