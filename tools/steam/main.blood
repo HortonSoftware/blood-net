@@ -1,0 +1,218 @@
+/// Compares every declaration under `steam/valve` with Valve's own headers, and ends with 0 if all of them agree.
+///
+/// Valve lets nobody else give its headers away, so they are not in this repository: the first run fetches them, each with the
+/// checksum it had when the declarations were written. The C++ compiler then says for every system whether a function takes and
+/// returns what we think, whether a number is the one we wrote down, and where each field lies. Last, a C++ program fills every
+/// record by Valve's own names, once as on Windows and once as elsewhere, and Blood reads what it wrote.
+namespace records
+
+/// Valve's SDK 1.61, in a public copy.
+const FROM: str = "https://raw.githubusercontent.com/rlabrecque/SteamworksSDK/1b9765621fddbaea0ab68cd4bbdaf9a99c207b72/public/steam"
+const SYSTEMS: [str; 5] = ["x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-macos", "aarch64-macos"]
+/// The line in Valve's headers that decides how tightly records are packed.
+const PACKING: str = "#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)"
+const OUT: str = "out/records"
+
+/// What went wrong, in words.
+pub struct Trouble { pub what: str }
+
+impl std.Show for Trouble {
+    fn show(t: Self, mut out: str) { out.push(t.what) }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let said = try { compare()? } catch {
+            Trouble { what } => { std.sys.Stdio.eprintln(what); return 1 }
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: ${kind.message()}"); return 1 }
+            std.Malformed => { std.sys.Stdio.eprintln("a file of this check is not text"); return 1 }
+        }
+        std.sys.Stdio.write_out("$said\n")?
+        0
+    }
+}
+
+fn compare() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Trouble } {
+    let .Some(compiler) = std.sys.Env.var("BLOOD_CC") else { fail Trouble { what: "start this through b, which says where the tools are" } }
+    let tools = std.path.parent(std.path.parent(compiler) ?? ".") ?? "."
+    let valve = headers(tools)?
+    std.sys.Fs.make_dir_all(OUT)?
+    let (functions, numbers) = declared(tools, valve)?
+    let records = read_back(tools, valve)?
+    "$functions functions, $numbers numbers and $records records agree with Valve's SDK 1.61, on Windows, Linux and macOS"
+}
+
+/// The folder with Valve's headers. They are fetched all together or not at all.
+fn headers(tools: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Trouble } {
+    let home = "$tools/valve-1.61"
+    if !std.sys.Fs.exists(home)? {
+        std.sys.Stdio.eprintln("fetching Valve's headers ...")
+        let fresh = "$home.${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all("$fresh/steam")?
+        let run = std.sys.command("curl")
+        for a in ["--parallel", "--fail", "--silent", "--show-error", "--retry", "3"] { std.sys.arg(mut run, a) }
+        for (_, name) in wanted()? { for a in ["--output", "$fresh/steam/$name", "$FROM/$name"] { std.sys.arg(mut run, a) } }
+        ended(run, "Valve's headers could not be fetched")?
+        same_files(fresh)?
+        // If somebody else was faster, theirs is as good.
+        if !std.sys.Fs.exists(home)? { std.sys.Fs.rename(fresh, home)? } else { std.sys.Fs.remove_tree(fresh)? }
+    }
+    same_files(home)?
+    home
+}
+fn wanted() -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    [(line[..64].clone(), line[65..].trim().clone()) for line in std.sys.Fs.read_text("tools/steam/headers.txt")?.lines() if line.len() > 65]
+}
+fn same_files(folder: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Trouble } {
+    for (sum, name) in wanted()? {
+        if std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read("$folder/steam/$name")?)) != sum {
+            fail Trouble { what: "$folder/steam/$name is not the file our declarations were written from. Delete $folder and start again" }
+        }
+    }
+}
+
+/// Writes what we declare as C++ that only compiles if Valve declares the same, and compiles it for every system.
+fn declared(tools: str, valve: str) -> (u64, u64) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Trouble } {
+    let text: Vec<str> = ["#include \"../../tools/steam/signature.h\"", "#include \"../../tools/steam/positions.cpp\""]
+    let (functions, numbers, record) = (0u64, 0u64, "")
+    for line in std.sys.Fs.read_text("steam/valve/functions.blood")?.lines() {
+        if line.starts_with("    fn ") { text.push(function(line)?); functions += 1 }
+    }
+    for file in ["consts", "structs"] {
+        for line in std.sys.Fs.read_text("steam/valve/$file.blood")?.lines() {
+            // The comment above a record has Valve's name for it.
+            if line.starts_with("/// ") { record = part(line, 4, ",") }
+            if !line.starts_with("pub const ") { continue }
+            let (name, value) = (part(line, 10, ":"), std.text.split(line, " = ")[1].clone())
+            let valves = if name.ends_with(".NUMBER") { "$record::k_iCallback" } else { name }
+            text.push("NUMBER($valves, $value${if value.starts_with("-") { "ll" } else { "ull" }})")
+            numbers += 1
+        }
+    }
+    std.sys.write_text("$OUT/declared.cpp", std.text.join(text, "\n"))?
+    let runs: Vec<std.sys.Command> = [compiler(tools, valve, system, ["-c", "$OUT/declared.cpp", "-o", "$OUT/$system.o"]) for system in SYSTEMS]
+    let wrong = 0u64
+    let done = std.sys.run_batch(runs, 5)?
+    for i in 0..SYSTEMS.len() {
+        if done[i].status == (.Code { code: 0 }) { continue }
+        wrong += 1
+        std.sys.Stdio.eprintln("${SYSTEMS[i]}:")
+        for line in done[i].stderr.lines() { if line.contains("error:") { std.sys.Stdio.eprintln("  $line") } }
+    }
+    if wrong > 0 { fail Trouble { what: "our declarations are not Valve's on $wrong of ${SYSTEMS.len()} systems" } }
+    (functions, numbers)
+}
+
+/// `    fn ping(me: ISteamUser, how: i32) -> bool = "SteamAPI_Ping"` becomes `FUNCTION(SteamAPI_Ping, "b1 p i4")`.
+fn function(line: str) -> str fails { Trouble } {
+    let halves = line.split(" = \"")
+    let (open, close) = (std.text.find(halves[0], "(") ?? 0, closing(halves[0]))
+    let result = halves[0][close + 1..].trim().clone()
+    let kinds: Vec<str> = [if result.is_empty() { "v" } else { kind("", result[3..])? }]
+    for one in apart(halves[0][open + 1..close]) {
+        let at = std.text.find(one, ": ") ?? 0
+        kinds.push(kind(one[..at], one[at + 2..])?)
+    }
+    "FUNCTION(${halves[1][..halves[1].len() - 1]}, \"${std.text.join(kinds, " ")}\")"
+}
+/// What stands in a line from `at` up to `mark`.
+fn part(line: str, at: u64, mark: str) -> str {
+    let rest = line[at..].clone()
+    std.text.split(rest, mark)[0].clone()
+}
+/// Where the bracket closes that a declaration opens first.
+fn closing(s: str) -> u64 {
+    let (letters, deep) = (std.bytes.of_str(s), 0u64)
+    for i in 0..letters.len() {
+        if letters[i] == '(' { deep += 1 }
+        if letters[i] == ')' { deep -= 1; if deep == 0 { return i } }
+    }
+    s.len()
+}
+/// The parameters, cut at the commas that are not inside of a type.
+fn apart(s: str) -> Vec<str> {
+    let (out, deep, from): (Vec<str>, u64, u64) = ([], 0, 0)
+    let letters = std.bytes.of_str(s)
+    for i in 0..letters.len() {
+        let c = letters[i]
+        if c == '(' || c == '<' || c == '[' { deep += 1 }
+        if c == ')' || c == '>' || c == ']' { deep -= 1 }
+        if c == ',' && deep == 0 { out.push(s[from..i].trim().clone()); from = i + 1 }
+    }
+    if from < s.len() { out.push(s[from..].trim().clone()) }
+    out
+}
+/// What a parameter or a result is to C, in the short words of `signature.h`.
+fn kind(how: str, what: str) -> str fails { Trouble } {
+    if how.contains("@ptr") || how.starts_with("mut ") { return "p" }
+    if what.starts_with("Option<") { return kind("", what[7..what.len() - 1])? }
+    if what == "std.ffi.CStr" || what.starts_with("std.ffi.Ptr<") || what.starts_with("fn(") || what.starts_with("ISteam") { return "p" }
+    match what {
+        "bool" => "b1"
+        "u8" => "u1"
+        "i8" => "i1"
+        "u16" => "u2"
+        "i16" => "i2"
+        "u32" => "u4"
+        "i32" => "i4"
+        "u64" => "u8"
+        "i64" => "i8"
+        "f32" => "f4"
+        "f64" => "f8"
+        _ => fail Trouble { what: "steam/valve/functions.blood has a type this check does not know: $what" }
+    }
+}
+
+/// Lets a C++ program fill all records, packed as on Windows and as elsewhere, and reads them. Says how many there are.
+fn read_back(tools: str, valve: str) -> u64 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Trouble } {
+    // Elsewhere: the same headers, in which the line that decides says yes.
+    std.sys.Fs.make_dir_all("$OUT/small/steam")?
+    for (_, name) in wanted()? {
+        if !name.ends_with(".h") { continue }
+        let text = std.text.from_utf8_lossy(std.sys.Fs.read("$valve/steam/$name")?)
+        std.sys.write_text("$OUT/small/steam/$name", text.replace(PACKING, "#if 1"))?
+    }
+    let runs: Vec<std.sys.Command> = [
+        compiler(tools, valve, SYSTEMS[0], ["tools/steam/fill.cpp", "-o", "$OUT/large.exe"])
+        compiler(tools, "$OUT/small", SYSTEMS[0], ["tools/steam/fill.cpp", "-o", "$OUT/small.exe"])
+    ]
+    for run in runs { ended(run, "the program that fills the records could not be built")? }
+    let count = 0u64
+    for (name, pack) in [("large", steam.valve.Pack.Large), ("small", steam.valve.Pack.Small)] {
+        let run = std.sys.command("$OUT/$name.exe")
+        std.sys.arg(mut run, "$OUT/$name.bin")
+        ended(run, "the program that fills the records did not run")?
+        let r = Reader { bytes: std.sys.Fs.read("$OUT/$name.bin")?, pack }
+        all(mut r, false)
+        all(mut r, true)
+        if r.at != r.bytes.len() { r.wrong.push("${r.bytes.len() - r.at} bytes were left over") }
+        for w in r.wrong { std.sys.Stdio.eprintln("  $w") }
+        if !r.wrong.is_empty() { fail Trouble { what: "Blood does not read what C++ wrote, packed as on ${if pack is .Large { "Windows" } else { "Linux and macOS" }}" } }
+        count = r.right / 2
+    }
+    count
+}
+
+/// Walks through what the C++ program wrote: for each record its size, then its bytes.
+struct Reader { bytes: Vec<u8>, at: u64 = 0, pack: steam.valve.Pack, right: u64 = 0, wrong: Vec<str> = [] }
+fn Reader.one(mut r: Reader, name: str, size: u64, same: ([u8], steam.valve.Pack) -> bool) {
+    let written = std.bytes.load_u32_le(r.bytes, r.at).to_u64()
+    let from = r.at + 4
+    r.at = from + written
+    if written != size { r.wrong.push("$name has $written bytes, not $size") }
+    else if same(r.bytes[from..from + written], r.pack) { r.right += 1 }
+    else { r.wrong.push("$name: a field has another value than C++ put there") }
+}
+
+fn compiler(tools: str, headers: str, system: str, more: Vec<str>) -> std.sys.Command {
+    let run = std.sys.command("$tools/zig-0.17.0/zig")
+    // Valve puts numbers of 8 bytes at places that divide by 4 only. Zig would end the program for that.
+    for a in ["c++", "-target", system.clone(), "-std=c++17", "-w", "-fno-sanitize=all", "-ferror-limit=20", "-I", headers.clone()] { std.sys.arg(mut run, a) }
+    for a in more { std.sys.arg(mut run, a) }
+    std.sys.timeout(mut run, 300_000_000_000)
+    run
+}
+fn ended(run: std.sys.Command, else_: str) needs { std.sys.Process } fails { std.sys.IoError, Trouble } {
+    let done = std.sys.Process.run_status(run)?
+    if done.status != (.Code { code: 0 }) { fail Trouble { what: "$else_: ${done.stderr.trim()}" } }
+}

@@ -12,6 +12,10 @@ blood-net that holds one of them passes on its notice: this file is all it takes
 | Blood's standard library, runtime and packages | fetched by `tools/setup.ps1`, linked into every program that is built here | Copyright (c) 2026 Anomaly | MIT, below; the parts others made are named in `.tools/blood-0.0.26/THIRD-PARTY-NOTICES.md`, which belongs beside every game you give away |
 | Zig 0.17.0, for the compiler and linkers inside it | fetched by `tools/setup.ps1`, used to build, not in this repository and not in a game | Zig contributors, LLVM project | MIT; Apache License 2.0 with LLVM exceptions |
 
+Nothing of Valve's is in this repository. `steam/valve` says in Blood which functions, numbers and records Valve's library has, and
+`b run records.main` compares that with Valve's own headers, which it fetches into `.tools` and which stay there. A game that uses
+Steam needs Valve's `steam_api64.dll`, under the terms that Valve agrees on with whoever makes the game.
+
 ## MIT License
 
 For each part named above as MIT, with its copyright line.
