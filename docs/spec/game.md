@@ -194,7 +194,7 @@ Without bots (`bots` 3) one person alone gets easy ones, because a round needs t
 
 ## 2 How it feels
 
-A press is seen in the next picture, always, for every player, whichever machine holds the room. `room.world()` gives the world of now with what this player holds down already in it (`room.md`), so the way from finger to glass is at most one picture, 17 ms, and what the screen itself needs *(computed)*. Nothing in Floe waits for an answer from another machine before it shows something.
+A press is seen in the next picture, always, for every player, whichever machine holds the room. `room.world()` gives the world of now with what this player holds down already in it (`room.md`, part 1.4), so the way from finger to glass is at most one picture, 17 ms, and what the screen itself needs *(computed)*. Nothing in Floe waits for an answer from another machine before it shows something.
 
 ### 2.1 What answers a press
 
@@ -203,12 +203,14 @@ A press is seen in the next picture, always, for every player, whichever machine
 | Stick | The animal looks there | It begins to slide. Feet and hops follow the speed, so one sees how fast it is | |
 | Button down | | It swells from 9 to 11 px in 45 ticks and sways by a pixel when it is full | breathing in, 260 ms |
 | Button up | It is stretched by up to 40/256 in its direction | for 8 ticks; seven balls of snow fly up behind it for 18 | a whoosh |
-| Two meet | Both are squeezed along the line between them, the harder the more | for 8 ticks; a star of six short lines for 6; squeezed eyes for 14 if it was hard | a soft thump, lower the harder |
-| The own animal is hit hard (`hit` 40 or more) | The whole picture jumps by 2 px along that line. Not for whoever has asked their device for less motion | then 1 px, for 10 ticks together | |
+| Two meet | Both are squeezed along the line between them, the harder the more | for 8 ticks; a star of light and dark lines for 6; squeezed eyes for 14 if `hit` is above 30 | a soft thump, lower the harder |
+| The own animal is hit hard (`hit` 40 or more) | The whole scene jumps by 2 px along that line. Not for whoever has asked their device for less motion | for 4 ticks, then 1 px, for 10 ticks together | |
 | No ice under it | Wide eyes, feet that run four times as fast, 2 px in the air | for 6 ticks: just long enough to dash back | |
 | A snowball hits | It bursts: eight crumbs fly on | for 14 ticks | a soft pat |
 | It falls | Foam, two rings and twelve drops | for 32 ticks. Its head comes up after 5 | a slap, a wash, three bubbles |
 | A step in a menu | The mark moves | | a click |
+
+During Ready nothing is shown that happened before it: no spray of the last round lies on the new ice.
 
 6 ticks above the water are short, but a held button let go in them saves the animal. That is the best moment of the game, so it stays exactly as long.
 
@@ -220,14 +222,24 @@ Squash, shake, hops, blinking, the bobble on the hat, snow, stars, drops, rings,
 
 Every machine but the one that holds the room plays ahead of it and guesses what the others hold down. When the room knows better, the ticks are run again. What the player sees of it:
 
-1. **Places slide.** `x`, `y`, `ball_x` and `ball_y` are `smooth`: the difference between the old and the new place fades, a third is left after 6 ticks, a tenth after 15 *(read: room.md)*. Only up to 48 px. More is a new place, as at the start of a round, and is shown at once.
+1. **Places slide.** `x`, `y`, `ball_x` and `ball_y` are `smooth`: the difference between the old and the new place fades, a third is left after 6 ticks, a tenth after 15 (`room.md`, part 8.3). Only up to 96 px for an animal and 48 for a ball (1.2). More is a new place, as at the start of a round, and is shown at once.
 2. **Everything else is right at once**: who looks where, who is in the water, the ice.
 3. **The ice is never corrected.** It follows from one number and the tick, and 120 ticks lie between the draw of a new floe and the first step on it.
 4. **Sounds come once.** `room.cues()` gives each cue once, also when its tick is run again. A thump that a correction takes back has been heard; that is less wrong than one that comes twice.
 5. **What must not be wrong waits for `room.sure()`**, about 0.1 s old: that a match has begun, that everybody is back in the lobby, that somebody has won, and the achievement.
 6. **The own dash is the one thing that must not feel late**, and it does not: the own animal is never moved by a guess about itself, only by what the others did to it.
 
-What is left: at 120 ms there and back such a player knows what the others held down 9 to 12 ticks ago *(read: room.md)*. So they may see somebody fall who has turned round in the last moment and then stands again. The 6 ticks above the water take away some of it. How much is left is counted by a test (7.2, "of the falls that a guess shows, few are taken back").
+What is left: at 120 ms there and back such a player knows what the others held down 9 to 12 ticks ago. So they may see somebody fall who has turned round in the last moment and then stands again. The 6 ticks above the water take away most of it. Counted *(measured: four players who press at random, 300 s of play for each line, the falls that three guests saw)*:
+
+| There and back, packets lost | Falls taken back |
+|---|---|
+| 20 ms, 2 of 100 | 0 of 566 |
+| 60 ms, 2 of 100 | 3 of 563 |
+| 120 ms, 2 of 100 | 11 of 568 |
+| 120 ms, 14 of 100 | 1 of 572 |
+| 200 ms, 14 of 100 | 29 of 633 |
+
+The others are off their own speed by more than a pixel in 7 to 12 of 100 pictures and by more than 4 in at most 2.3; the own animal by more than a pixel in 1 of 200, and never by more than 4 *(measured)*. That is little enough, so a fall is shown at once. A game that cannot bear it lets the fall wait for `room.sure()`: then it comes a tenth of a second late for everybody but the holder. The test "of the falls that a guess shows, few are taken back" keeps the number small.
 
 ### 2.4 What was left out
 
@@ -256,7 +268,18 @@ One dot of the picture fills a square of `times` by `times` dots of the glass. `
 
 *(computed)* The picture is painted new for every frame. It is at most 640 by 400 dots, and the game never asks how large the glass is, only `Screen.view()`. On less glass than 320 by 180 it is as large as the glass, down to 1 by 1: a window that is pulled small, or a page in a frame that is opened later. Then what has no room lies outside, and the match goes on.
 
-**What it may cost.** 1.7 ms for a whole frame at 640 by 360 in Chrome on this PC *(measured: trial)*. A phone is about five times slower *(assumed)* and has a picture of a third of the size: about 3 ms. The limit is 4 ms for painting on a phone.
+**What it may cost.** The limit is 4 ms for painting on a phone. A phone is about five times slower than the PC *(assumed)*, so that is 0.8 ms here.
+
+| In Chrome on the PC | *(measured)* |
+|---|---|
+| painting 320 by 180, 180 by 320, 640 by 400 | 0.52, 0.56, 0.57 ms |
+| one tick of the rules | 1.4 to 1.8 µs |
+| the longest call of `frame` in ten rounds: the one that works out a new floe (3.7) | 3.1 to 4.7 ms |
+| the same with a friend in another page; the middle one | 4.0 to 4.9 ms; 1.7 ms |
+| the first picture of a fresh page | 8.4 to 9.5 ms |
+| with the processor made six times slower | 12 to 14 ms, and still 60 pictures a second |
+
+So on a phone a new floe takes 15 to 24 ms *(computed)*, and one picture comes late, before a round. If that is ever felt: work it out a few rows per picture in the 120 ticks of Ready, or keep the painted floe.
 
 ### 3.2 Painting
 
@@ -272,7 +295,7 @@ Cold and bright, with four warm spots: the hats. The ice is almost white, the se
 
 ### 3.4 Where things are
 
-`middle(p)`: the middle of the floe is the middle of the picture. Upright it is 14 px higher, halfway between the panel and the thumbs. Swimmers need 89 px on each side of it, so 180 is enough.
+`middle(p)`: the middle of the floe is the middle of the picture. Upright it is 14 px higher, halfway between the panel and the thumbs. Lying it is never less than 94 px below the upper edge, so in a picture of 180 rows 4 px below the middle: a swimmer needs 94 px above the middle, because of the hat, 86 below it and 178 across.
 
 ```
 320 by 180, playing                               180 by 320, playing
@@ -295,14 +318,13 @@ Cold and bright, with four warm spots: the hats. The ice is almost white, the se
 
 1. The sea in `DEEP`, two round shoals, waves.
 2. The ice, then the foam of what has just gone.
-3. For each animal, those farther down in the picture later: shadow, and the ring under the own one. Then the names: they lie on the ice, so that where animals crowd no name hides a face.
-4. The animals, in the same order. Then snow, stars and drops, then snowballs.
-5. In the lobby the name of the game; else the panel.
+3. The shadows of all who stand, and the ring under the own animal. Then the sign that shows how to play (3.13), then the names. All of this lies on the ice, so that where animals crowd nothing hides a face.
+4. The snow of dashes that is farther back than its animal. The animals, those farther down in the picture later. Then the other snow, spray, stars and drops, then snowballs.
+5. In the lobby the name of the game, where no page of the menu lies over it; else the panel.
 6. The big words.
-7. The signs that show how to play.
-8. The one line at the foot.
-9. On a touch screen, while no page of the menu is open: the stick, the button and, during a match, the three bars of the menu. In the lobby all rows of the menu stand in the picture anyhow, so the corner belongs to the animal.
-10. The menu.
+7. The one line at the foot.
+8. On a touch screen, while no page of the menu is open: the thumbs. In a match the stick and the button rest there as signs, with the three bars of the menu in the corner. In the lobby only the stick is painted, under a thumb that holds it: all rows of the menu stand in the picture anyhow.
+9. The menu.
 
 If the own animal has just been hit hard, 1 to 4 are moved by the shake, but not with `View.calm`.
 
@@ -318,7 +340,7 @@ For each new `ground` the floe is worked out once, for 160 by 160 dots: which pi
 |---|---|
 | `SEAM_SEEN` | On the border to the piece right of it or below, each third one. Always faintly to be seen, in `SEAM` |
 | `SEAM_HIDDEN` | The other border dots. Seen only when the piece splits |
-| `VEIN` and more | On one of three crooked cracks that run out from the middle of the piece, with how far along it is |
+| `VEIN` and more | On one of three crooked cracks that run out from the middle of the piece, 18 px long, with how far along it is |
 | `SPECK` | One in 40 others: a grain of snow, `SNOW` |
 
 Each picture then paints the ice from the top row down:
@@ -326,29 +348,31 @@ Each picture then paints the ice from the top row down:
 - Pieces have three slightly different whites, `ICE[piece % 3]`.
 - The first dot below water or a lower piece is `RIM`, the last one above it `SHADE`.
 - **The side**, where the dot below is gone: 2 dots `SIDE[0]`, 2 dots `SIDE[1]`, then 2 dots of dark water with a broken line of foam that moves. So the floe is a slab 4 px thick, seen from the south.
-- **A piece that will go.** 120 ticks before: three cracks in `CLEFT` grow from its middle, a dot in 6 ticks. 60 before: its whole border splits, and it trembles by 1 px to the left and right, 3 ticks each. 20 before: it sinks by 1, 2, then 3 px, and mixes with `SIDE[1]`, more with each step.
-- **Gone**: a disc of foam that shrinks from 9 to 1 px and three crumbs of ice that drift outwards, for 40 ticks.
+- **A piece that will go.** 120 ticks before: three cracks in `CLEFT` grow from its middle, a dot in 6 ticks. 60 before: its whole border splits, it trembles by 1 px to the left and right, 3 ticks each, and it begins to darken towards `SIDE[0]`. 20 before: it sinks by 1, 2, then 3 px, and darkens quickly towards `SIDE[1]`.
+- **Gone**: a patch of foam of 9 px that dissolves grain by grain in 40 ticks, and crumbs of ice that drift outwards for 34. The patch goes on dissolving in the pause after a round, when `age` stands still.
 
 ### 3.8 Animals
 
-An animal is a ball, seen from the south and from 45 degrees above, with patches of colour on it and small drawings that sit on it. Everything is given for an animal that looks forwards, in 256ths of its radius: how far forwards, how far to its right, how far up. The code turns it into one of 32 directions. So four animals in 32 directions need no more than 14 small drawings. The numbers and drawings are in [part B](#b-animals).
+An animal is a ball, seen from the south and from 45 degrees above, with patches of colour on it and small drawings that sit on it. Everything is given for an animal that looks forwards, in 256ths of its radius: how far forwards, how far to its right, how far up. The code turns it into one of 32 directions. So four animals in 32 directions need no more than 18 small drawings. The numbers and drawings are in [part B](#b-animals).
 
 For each dot of the ball, `nx`, `ny` from -256 to 256 across its picture:
 
 1. `nz = sqrt(65536 - nx*nx - ny*ny)`: how near it is to the viewer.
 2. `south = (ny + nz) * 181 / 256`, `up = (nz - ny) * 181 / 256`: the view from 45 degrees taken back.
 3. Turned by the direction it looks: `f` forwards, `s` to its right.
-4. The colour: the hat above `up` 217, its white rim above 198, else the last patch whose middle is near enough, else the body.
+4. The colour: the hat above 212, its white rim above 190, both along an axis that is tilted back (`f` -74, `u` 245), else the last patch whose middle is near enough, else the body.
 5. The light: `nx * -108 + ny * -141 + nz * 184`, over 256. Above 226 the light tone, below 90 the dark one, else the plain one. Three tones, no more.
 
-First the same ball one dot larger in one dark tone, the body's colour mixed with 190/256 of `NIGHT`: the outline. Parts whose middle is behind the ball are painted before it, the others after it. Eyes sit at `f` 182, `s` 87 to each side, `u` 159, and are painted if they look towards the viewer. The pupil sits 1 dot towards where the animal looks. On top of the hat a white bobble that lags behind by up to 2 dots.
+First everything once more, ball, ears, tail, feet and bobble, one dot larger and in one dark tone, the body's colour mixed with 190/256 of `NIGHT`: one outline around all of it. Parts whose middle is behind the ball are painted before it, the others after it; parts of the face are hidden from behind. A head smaller than radius 9, as in the panel, has no feet. Eyes sit at `f` 178, `s` 90 to each side, `u` 170, farther apart on a small head, and are painted if they look towards the viewer: in profile one eye. The pupil sits 1 dot towards where the animal looks. On top of the hat a white bobble that lags behind by up to 2 dots.
 
 | Animal | Body | What makes it |
 |---|---|---|
 | Penguin, seat 0, vermilion hat | dark blue 2B3A4E | white belly and cheeks, orange beak and feet, flippers that lift with each step |
-| Fox, seat 1, blue hat | orange D9783A | white muzzle and belly, pointed ears, a bushy tail with a white tip that wags |
-| Walrus, seat 2, yellow hat | brown 9A6B52 | a light muzzle, two tusks, whiskers |
-| Seal, seat 3, pink hat | grey 8DA2B8 | a light belly, three dark spots, a tail fin |
+| Fox, seat 1, blue hat | orange E07B39 | white muzzle and belly, pointed ears, a bushy tail with a white tip that wags |
+| Walrus, seat 2, yellow hat | brown 8E5F47 | a light muzzle, two tusks, whiskers |
+| Seal, seat 3, pink hat | grey A3B6C8 | a light belly, three dark spots, a tail fin |
+
+Without any colour the four still differ: in grey any two of them have at least 130 of 576 dots unlike *(measured)*, and a test asks for 100.
 
 ### 3.9 Motion
 
@@ -362,11 +386,11 @@ First the same ball one dot larger in one dark tone, the body's colour mixed wit
 | Hit | 8 ticks squeezed, by `hit / 12 + 2`, at most 7, times 8 down to 1 |
 | Blinking | 6 of 190 ticks, each at another time |
 | Dropping in | in Ready, one after the other: `(14 + 6 * seat - clock)` squared, over 2, px above the ice; then squashed for 8 ticks |
-| Winner | happy eyes, hops of 6 px |
+| Winner | happy eyes, hops of 6 px, and it turns to the viewer as soon as it is slow (64 units a tick) |
 | Swimming | radius 7, cut off at the water line, a line of foam, bobs by 1 px in 32 ticks; under water for 5 ticks after the fall |
 | Away with bots off | closed eyes |
-| Shadow | a flat disc 8 px wide to each side, 150/256 of `SHADOW`; smaller while it is in the air |
-| The own animal | a ring of 12 to 13 px under it, in the shade of its hat |
+| Shadow | a flat disc of `DEEP` at 46/256, 9 px to each side and half as high, 3 px to the right. Wider when it is puffed up, smaller while it is in the air, none over water |
+| The own animal | a ring of 12 to 13 px under it, in the shade of its hat, while it stands |
 
 ### 3.10 Letters
 
@@ -377,12 +401,12 @@ An own set, 7 dots high, 2 more below the line for g, j, p, q, y. Each letter as
 | What | When | Where and how |
 |---|---|---|
 | "Floe" | lobby | cut out of ice, light above and blue at the foot, bobbing. Four times as large at 8, 8; upright five times and in the middle |
-| names | lobby, Ready, and the first 40 ticks of Play | dark with a light edge, 34 px above the animal; from Ready on 17 px below it for those in the lower half. At most 54 px wide, cut to that, and never beyond the edge of the picture |
+| names | lobby, Ready, and the first 40 ticks of Play | dark with a light edge, 34 px above the animal; from Ready on 17 px below it for those in the lower half. A swimmer's 25 px above or 9 below. On the other side where the picture ends. At most 54 px wide, cut to that; the " ..." of somebody whose line is down stays |
 | "3", "2", "1" | Ready, 40 ticks each | on the ice between the four animals, `NIGHT` with 2 px of `SNOW` around it, four times as large. Each falls into its place |
 | "Go!" | the first 40 ticks of Play | the same, three times as large. It flies off |
 | "Draw" | Over without a winner, from tick 21 on | on a plate above the floe, twice as large |
-| "You win!", "Kim wins!" | Won | the same |
-| the foot | see 6.6 | on a plate 4 px above the lower edge; upright 104 px below the middle of the floe. A text that needs two lines breaks where a sentence ends |
+| "You win!", "Kim wins!" | Won | the same. The name at most 56 px wide |
+| the foot | see 6.6 | on a plate 4 px above the lower edge; upright 104 px below the middle of the floe. It lies on nothing else: not on rows of the menu, blocks of the panel or thumbs. A text that needs two lines, at most 220 px each, breaks where a sentence ends, else so that both are about as long |
 
 A plate is `NIGHT` with 240/256 over what is there, without its four corner dots.
 
@@ -390,24 +414,24 @@ A plate is `NIGHT` with 240/256 over what is there, without its four corner dots
 
 Who plays, how many fish they have, who is out. For each seat a block of 64 px: a head of radius 7 with its hat, beside it the fish in rows of four and the shadow of a fish for each one that is still missing, under it the name of a person. A bot has no name. Whoever is in the water has their head under water and their eyes closed. The winner of the round laughs, hops, and their new fish blinks for 40 ticks.
 
-In the four corners at 6 px from the edge. With thumbs on the glass and the picture lying: two above each other on both sides, from 24 px down, because the lower corners belong to the thumbs. Upright: four beside each other from 4 px down, 38 px each at 180, one fish and "2/3" instead of a row.
+In the four corners at 6 px from the edge. With thumbs on the glass and the picture lying: two above each other on both sides, from 24 px down, because the lower corners belong to the thumbs. Upright: four beside each other from 4 px down, a quarter of the width less 26 px for the menu, one fish and "2/3" instead of a row. The own name is lighter than the others. A seat with nobody in it has no block.
 
 ### 3.13 How to play, shown by what happens
 
-No text explains the game. Beside the ring of the own animal stands a sign, until the player has done it once on this machine:
+No text explains the game. On the ice beside the own animal, on the outer side if there is room, else on the other, lies a sign until the player has done it once on this machine:
 
-1. **The stick**: four small arrow keys, one after the other pressed down for half a second. With a gamepad or thumbs a stick that leans that way. Gone after 40 pictures of walking.
-2. **The button**: a space bar, a round button with an A, or a round button, up and down. Gone after the first dash.
+1. **The stick**: four small arrow keys, one after the other pressed down for half a second. With a gamepad or thumbs a stick that leans that way. Gone after 41 ticks of walking.
+2. **The button**: a space bar, a round button with an A, or a round button, up and down. Gone with the first dash after that.
 
-All else shows itself: bots push, puff up and dash in the lobby before the player has pressed anything; the ice cracks before it goes; whoever falls swims at once and has the sign of the same button, if they never used it.
+All else shows itself: bots push, puff up and dash in the lobby before the player has pressed anything; the ice cracks before it goes; whoever falls swims at once. A swimmer who has never dashed sees the sign of the button from the tick in which they can throw, until they have thrown.
 
 ### 3.14 Known pictures
 
-`floe/moments.blood`: `moment_names()`; `paint_moment(n)`; `known_match(ticks)`, one match that every machine has to compute and paint alike; `KNOWN`, what `known_match(36_000)`, ten minutes, comes to; and `paint_icon()`. The presses of the known match come out of dice, people come, go and lose their line, and the answer is one number, made of every sixtieth world and of a picture every ten seconds, wide and tall in turn.
+`floe/moments.blood`: `moment_names()`; `paint_moment(n)`; `known_match(ticks)`, one match that every machine has to compute and paint alike; `KNOWN`, what `known_match(36_000)`, ten minutes, comes to; and `paint_icon()`. The presses of the known match come out of dice, people come, go and lose their line, somebody ends the match now and then, wants other settings or says `host`, and the answer is one number, made of every sixtieth world and of a picture every ten seconds, wide and tall in turn.
 
-Fifteen moments: `lobby`, `lobby-phone`, `count`, `early`, `cracks`, `cracks-phone`, `splash`, `fish`, `won`, `invite`, `invite-phone`, `join`, `settings`, `line-down` and `animals`. Each but the last is a picture of a match that begins with the number 7 and in which one person goes in circles, played until the first tick of its kind. `animals` shows all four in eight directions and eight states, 480 by 544.
+Fifteen moments: `lobby`, `lobby-phone`, `count`, `early`, `cracks`, `cracks-phone`, `splash`, `fish`, `won`, `invite`, `invite-phone`, `join`, `settings`, `line-down` and `animals`. Each but the last is a picture of a match that begins with the number 7 and in which one person goes in circles, played until the first picture that shows what it is about. That person runs halfway between round the floe and inwards, and dashes. The late ones, `splash`, `fish` and `won`, have no signs that show how to play. `animals` shows all four in eight directions and eight states, 480 by 544.
 
-`.\b run floe.tools.main -- pictures` writes them to `out/pictures/NAME.png`, three times as large, and prints "NAME SUM" for each. The test "the known pictures" compares these sums with a list. When a picture is changed on purpose, whoever changes it looks at the files, then writes the new sums into the test. After a change of the rules or of the picture `-- match` prints the new `KNOWN`.
+`.\b run floe.tools.main -- pictures` writes them to `out/pictures/NAME.png`, three times as large, and prints "NAME SUM" for each. The test "the known pictures" compares these sums with a list. When a picture is changed on purpose, whoever changes it looks at the files, then writes the new sums into the test. After a change of the rules or of the picture `-- match` prints the new `KNOWN`. Ten minutes of it take a quarter of a second in Chrome and 9 to 14 s in a dev build *(measured)*.
 
 The icon is the penguin's head alone, 16 by 16, painted by the same code. `-- icon` writes `floe/pc/floe.ico` with 16, 32 and 48 dots as plain pictures and 256 as a PNG, and prints the line `<link rel="icon" href="data:image/png;base64,...">` for `index.html`. Both are kept in the repository, and a test compares them with the code.
 
@@ -417,18 +441,18 @@ Ten short sounds and one quiet piece of music, all made by code when the game st
 
 ### 4.1 The ten sounds
 
-Each is one to eight tones and some noise. A tone glides from one pitch to another and fades to a hundredth. Noise is cut off above a pitch that may move.
+Each is one to eight tones and some noise. A tone glides from one pitch to another and fades to a hundredth; it is there within 2 ms and ends in 2 ms, so nothing clicks. Noise is there within 1 ms and is cut off above a pitch that may move.
 
 | | Length | What it is | Heard at (of 256) | |
 |---|---|---|---|---|
 | puff | 260 ms | breathing in: noise that gets brighter, over a tone that climbs | 90 | |
 | dash | 200 ms | a whoosh | 130 | |
-| bump | 130 ms | two soft bodies: a low tone and a tap | 70 and half of `hit` | lower the harder: pace 320 less half of `hit` |
+| bump | 130 ms | two soft bodies: a low tone and a tap | 70 and half of `hit` | lower the harder: pace 320 less half of `hit`. A middle tone lies in it for the speaker of a phone, which has no low ones |
 | splash | 520 ms | a slap, a wash, three bubbles | 220 | |
 | snowball | 110 ms | a soft pat | thrown 60, hit 170 | pace 380 and 230 |
 | creak | 340 ms | five ticks of ice under strain | 90 | pace 220 to 300, by the piece |
 | crack | 260 ms | a snap and a low thud | 130 | the same |
-| count | 260 ms | a small wooden bar | 150 | the start an octave higher, a draw at pace 160 |
+| count | 260 ms | a small wooden bar | 150 | the start an octave higher, a draw at 170 and pace 160 |
 | bell | 700 ms | a fish. Three at once, 256, 322 and 383, for the match | 190; three at 130 | |
 | click | 35 ms | a step in a menu | 160 | |
 
@@ -447,7 +471,7 @@ A waltz of 16 bars for a music box and a soft bass, 72 beats a minute, so it beg
 
 `screen/mixer.blood`: `Mixer.new(sounds)`; `Mixer.play(sound, loud, side, pace)`; `Mixer.mix(under)` gives the next pairs, as many as `under` has, the music or silence; `Mixer.send()` gives the machine as much sound as it wants, for a game without music. Ask in every picture, also when the machine wants nothing: after 30 times without any, nobody listens, and what was to sound since then is forgotten, not made up for.
 
-At most 12 sounds at once; a thirteenth takes the place of the one nearest to its end. The sum is cut at 32,767. The test "ten sounds never clip" plays all ten at once at 256, with the music, and wants a largest number below 32,767; if it fails, all are made quieter in `Draft.done`, by one factor.
+At most 12 sounds at once; a thirteenth takes the place of the one nearest to its end. The sum is cut at 32,767. The test "ten sounds never clip" plays all ten at once at 256, with the music, and wants a largest number below 32,767. For that all are made quieter in `Draft.done`, by one factor, 0.66, and some of them upside down, so that the loud places of two do not add up. All ten at once reach 0.86 of the full height, the music at its loudest 0.13 *(measured)*. A pace is 64 to 1024, 256 as made; between two pairs the mixer takes what lies on the line.
 
 **Settings.** Sound 0 to 4, 3 to begin with; Music 0 to 4, 2 to begin with. Four small squares show it. 0 is silence. Both are kept on this machine (6.8).
 
@@ -457,13 +481,13 @@ The game asks once a picture how much the machine wants, `Screen.hungry()`, and 
 
 | | In stock | How |
 |---|---|---|
-| A window | 75 ms, 25 more each time it ran dry, at most 200 | `waveOut`, 16 blocks that go round. Not fewer than 800 pairs at once, because a call takes 1 to 2 ms *(measured: trial)*. What was just given counts as in stock (`Supply.waiting`), else at 30 pictures a second a healthy device would be given up *(measured: review-window)* |
-| A page | 60 ms | one `AudioBufferSourceNode` after the other |
+| A window | 75 ms, 25 more each time it ran dry, at most 200 | `waveOut`, 16 blocks that go round. Not fewer than 800 pairs at once, and not more than 1,600, because a call takes 1 to 2 ms *(measured)*. What was just given counts as in stock (`Supply.waiting`), else at 30 pictures a second a healthy device would be given up. It is given up only when something waits and nothing has played for a second, and tried again 2 s later |
+| A page | 60 ms | one `AudioBufferSourceNode` after the other, at most 4,800 pairs a call |
 | A test | takes 800 pairs each time and throws them away | `screen.Acted` |
 
-75 ms never ran dry on this PC with silence, 50 ms did in every fourth look; in Chrome and Edge 60 ms had no gap in 9 seconds *(measured: trial)*.
+75 ms never ran dry on this PC with silence, 50 ms did in every fourth look; in Chrome and Edge 60 ms had no gap in 9 seconds *(measured)*.
 
-**A page may only sound after the player has done something there** *(read: MDN, autoplay)*. So `page.js` makes the `AudioContext` in the first key press, lifted finger or button of a gamepad, and until then `hungry` is 0. The game asks nobody and explains nothing: the first press is needed anyhow. The lobby is silent until then. With the ring switch of an iPhone on silent the page is silent *(read: WebKit bug 237322)*. That stays so: the player wanted silence.
+**A page may only sound after the player has done something there** *(read: MDN, autoplay)*. So `page.js` makes the `AudioContext` in the first key press, lifted finger or button of a gamepad, and until then `hungry` is 0. That press takes 64 to 115 ms, because the browser makes its sound then *(measured)*. The game asks nobody and explains nothing: the first press is needed anyhow. The lobby is silent until then. With the ring switch of an iPhone on silent the page is silent *(read: WebKit bug 237322)*. That is right: the player wanted silence.
 
 **A phone that is put away is silent**: some browsers play on in the pocket *(read: the bug lists of the browsers)*. While the page is hidden `page.js` stops the `AudioContext`, if the main pointer of the machine is a finger, and as soon as the page is seen again it goes on, without a press. Behind another tab of a PC and in a minimised window the music plays on.
 
