@@ -1,0 +1,60 @@
+/// Walks through every state that the rules can reach, with the model checker that comes with Blood.
+namespace agree
+
+/// A story that ends as it never may: what is wrong, and everything that happened before.
+pub struct Wrong { pub what: str }
+fn wrong(why: str, acts: Vec<Act>) -> Wrong {
+    let what = "$why after ${acts.len()} steps:"
+    for a in acts { what.push("\n    ${std.text.show(a)}") }
+    Wrong { what }
+}
+
+/// Player 0 has the room. The others may have a say from the start or not.
+fn Agree.starts(m: Agree) -> Vec<State> {
+    let out: Vec<State> = []
+    for others: u8 in 0..1 << (m.players - 1) {
+        let rule = others << 1 | 1
+        let none = Term { phase: 0, owner: 0, base: 0, start: 0, rule: 0, chief: 0, before: 0, old_chief: 0, yes: 0, via: 0, top: 0, has: [0, 0, 0, 0] }
+        let first = Term { phase: 2, rule, before: rule, ..none }
+        let p = Player { agreed: 0, from: 0, term: 0, tick: 0, knows: false, heir: 0, held: 0 }
+        out.push(State { who: [p, p, p, p], terms: [first, none, none, none] })
+    }
+    out
+}
+
+impl verify.Model<State, Act> for Agree {
+    fn init(m: Self, mut out: Vec<State>) { out.append_move(m.starts()) }
+    fn actions(m: Self, s: State, mut out: Vec<Act>) {
+        for term: u8 in 0..m.numbers + 1 {
+            for who: u8 in 0..m.players {
+                for owner: u8 in 0..m.players { out.push(.Name { who, owner, term }) }
+                out.push(.Yes { who, term, heard: true })
+                out.push(.Yes { who, term, heard: false })
+                out.push(.Hear { who, term })
+            }
+            for rule: u8 in 0..1 << m.players { out.push(.Begin { term, rule }) }
+            out.push(.Close { term })
+        }
+        for who: u8 in 0..m.players {
+            out.push(.Learn { who })
+            out.push(.Say { who })
+            for to: u8 in 0..m.players { out.push(.Give { who, to }); out.push(.Take { who, of: to }) }
+        }
+        out.retain { a => m.next(s, a).is_some() }
+    }
+    fn step(m: Self, s: State, a: Act) -> Option<State> { m.next(s, a) }
+    fn check(m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        if s.broken() is .Some(why) { broken.push(verify.FailureId.invariant("agree", .Custom(why))) }
+    }
+}
+
+/// How many states there are, once each of them was looked at and none is wrong. One takes about 350 bytes, so `most` is the limit.
+pub fn Agree.every_case(m: Agree, most: u64) -> u64 fails { Wrong } {
+    let found = verify.spec<Agree, State, Act>(m).try_explore(.{ name: "agree", max_states: .Some(most) })
+    match found.verdict {
+        .Proved { stats: .Graph { states, .. } } => states
+        .Bounded { states, .. } => fail Wrong { what: "there are more than $states states" }
+        .Violated { id, witness: .Trace { steps, .. }, .. } => fail wrong(id.text(), steps)
+        _ => fail Wrong { what: "the walk did not end" }
+    }
+}

@@ -1,0 +1,66 @@
+/// Random stories through the same rules, for matches with too many states to walk through all of them.
+namespace agree
+
+/// How many stories were told. In `moved` the match went on in another room, in `by_heir` such a room began only because somebody
+/// who left had given their word away: a story in which nothing happens would be right as well.
+@derive(Copy)
+pub struct Told { pub stories: u64 = 0, pub moved: u64 = 0, pub by_heir: u64 = 0 }
+
+priv fn any_act(m: Agree, s: State, mut r: std.rand.Rng) -> Act {
+    let n = m.players.to_u64()
+    let (who, other, term) = (r.below(n).to_u8(), r.below(n).to_u8(), r.below(m.numbers.to_u64() + 1).to_u8())
+    let dice = r.below(40)
+    if dice < 3 { return .Name { who, owner: if r.below(2) == 0 { who } else { other }, term } }
+    if dice < 9 { return .Yes { who, term, heard: r.below(4) > 0 } }
+    if dice < 13 { return .Say { who } }
+    if dice < 19 {
+        let t = s.terms[term.to_u64()]
+        let knows = s.who[t.owner.to_u64()].knows
+        return .Begin { term, rule: if !knows { 0 } else if r.below(2) == 0 { t.yes | t.via } else { r.below(1 << n).to_u8() | (1 << t.owner) } }
+    }
+    if dice < 23 { return .Close { term } }
+    if dice < 33 { return .Hear { who, term } }
+    if dice < 36 { return .Learn { who } }
+    if dice < 37 { return .Give { who, to: other } }
+    .Take { who, of: other }
+}
+
+/// Whether the room `term` can only begin because its owner knows of a yes from an heir.
+priv fn State.needs_heir(s: State, term: u8) -> bool {
+    let t = s.terms[term.to_u64()]
+    let old = s.terms[s.who[t.owner.to_u64()].term.to_u64()]
+    !enough(old.rule, old.chief, t.yes)
+}
+
+/// One story of at most 400 steps.
+priv fn Agree.story(m: Agree, seed: u64, mut told: Told) fails { Wrong } {
+    let r = std.rand.seeded(seed)
+    let starts = m.starts()
+    // Mostly everybody has a say from the start.
+    let s = if r.below(4) > 0 { starts[starts.len() - 1] } else { starts[r.below(starts.len())] }
+    let acts: Vec<Act> = []
+    let by_heir = false
+    for _ in 0..400 {
+        let a = any_act(m, s, mut r)
+        let .Some(after) = m.next(s, a) else { continue }
+        if a is .Begin { term, .. } { by_heir = by_heir || s.needs_heir(term) }
+        s = after
+        acts.push(a)
+        if s.broken() is .Some(why) { fail wrong(why, acts) }
+    }
+    told.stories += 1
+    if s.terms[1].in_force() || s.terms[2].in_force() || s.terms[3].in_force() { told.moved += 1 }
+    if by_heir { told.by_heir += 1 }
+}
+
+/// The stories with the numbers `from` to `from + count - 1`. If any goes wrong, the shortest of them is told.
+pub fn Agree.stories(m: Agree, from: u64, count: u64) -> Told fails { Wrong } {
+    let told = Told {}
+    let shortest = ""
+    for seed in from..from + count {
+        let once = try m.story(seed, mut told)
+        if once is .Err(w) && (shortest == "" || w.what.len() < shortest.len()) { shortest = "story $seed: ${w.what}" }
+    }
+    if shortest != "" { fail Wrong { what: shortest } }
+    told
+}

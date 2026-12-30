@@ -1,0 +1,62 @@
+/// Makes states equal that have the same future, so that the walk ends: facts that nobody can use any more are wiped, and players
+/// who only differ by their number are put in one order.
+namespace agree
+
+pub fn State.tidy(move s: State) -> State {
+    for i: u64 in 0..4 {
+        // Whoever has left hears and learns nothing more. Only their last packet counts.
+        if s.who[i].heir != 0 { s.who[i].from = 0; s.who[i].knows = false }
+    }
+    for r: u64 in 0..4 {
+        let t = s.terms[r]
+        if t.phase == 0 { continue }
+        for i: u8 in 0..4 {
+            let say = (t.rule | t.before) & bit(i) != 0
+            if t.phase == 2 && (!say || t.has[i.to_u64()] <= t.start) { t.has[i.to_u64()] = 0 }
+            // Whoever is in this term or a later one cannot be taken back by it any more.
+            if t.phase == 2 && (s.who[i.to_u64()].term.to_u64() >= r || s.who[i.to_u64()].heir != 0) { t.yes &= 255 - bit(i) }
+        }
+        if t.phase == 2 { t.via = 0 }
+        // Its owner has said yes to something newer, or has left: it will never begin.
+        if t.phase == 1 && (s.who[t.owner.to_u64()].agreed.to_u64() > r || s.who[t.owner.to_u64()].heir != 0) { t.yes = 0; t.via = 0 }
+        s.terms[r] = t
+    }
+    s
+}
+
+priv fn moved(mask: u8, to: [u8; 4]) -> u8 {
+    let out: u8 = 0
+    for i: u8 in 0..4 { if mask & bit(i) != 0 { out |= bit(to[i.to_u64()]) } }
+    out
+}
+
+/// The same state with player i called `to[i]`.
+priv fn State.renamed(s: State, to: [u8; 4]) -> State {
+    let n = s
+    for i: u64 in 0..4 {
+        let p = s.who[i]
+        n.who[to[i].to_u64()] = Player { heir: if p.heir == 0 { 0 } else { to[(p.heir - 1).to_u64()] + 1 }, held: moved(p.held, to), ..p }
+    }
+    for r: u64 in 0..4 {
+        let t = s.terms[r]
+        if t.phase == 0 { continue }
+        let u = Term { owner: to[t.owner.to_u64()], chief: to[t.chief.to_u64()], old_chief: to[t.old_chief.to_u64()],
+            rule: moved(t.rule, to), before: moved(t.before, to), yes: moved(t.yes, to), via: moved(t.via, to), ..t }
+        for i: u64 in 0..4 { u.has[to[i].to_u64()] = t.has[i] }
+        n.terms[r] = u
+    }
+    n
+}
+
+/// Of all ways to number the players, the one that comes first.
+pub fn State.sorted(s: State, players: u8) -> State {
+    let best = s
+    for a: u8 in 0..players { for b: u8 in 0..players { for c: u8 in 0..players {
+        if a == b || a == c || b == c { continue }
+        let d: u8 = 6 - a - b - c
+        if players == 3 && d != 3 { continue }
+        let n = s.renamed([a, b, c, d])
+        if n < best { best = n }
+    } } }
+    best
+}
