@@ -10,10 +10,10 @@ pub struct Roads {
     way: u8, kind: str
     /// Who they are on this way.
     people: Vec<net.Proof>
-    /// What a test turns while the programs run. `cut`: from the first to the second nothing gets through. `down`: for whom this way does not work at all. `flood`: to
-    /// whom it brings a packet whenever they ask. `wishes`: who wants to go where. `lose`: so many packets from now on get lost, and `loss` of every 100. `delay` and
-    /// `jitter`: how many ms each one takes, and up to how many more.
-    pub cut: Vec<(u64, u64)> = [], pub down: Vec<u64> = [], pub flood: Vec<u64> = [], pub wishes: Vec<(u64, str)> = []
+    /// What a test turns while the programs run. `cut`: from the first to the second nothing gets through. `down`: for whom this way does not work at all. `dumb`: from
+    /// whom everything gets lost, and this way does not notice. `flood`: to whom it brings a packet whenever they ask. `wishes`: who wants to go where. `shut`: places
+    /// that let nobody in. `lose`: so many packets from now on get lost, and `loss` of every 100. `delay` and `jitter`: how many ms each one takes, and up to how many more.
+    pub cut: Vec<(u64, u64)> = [], pub down: Vec<u64> = [], pub dumb: Vec<u64> = [], pub flood: Vec<u64> = [], pub wishes: Vec<(u64, str)> = [], pub shut: Vec<str> = []
     pub lose: u64 = 0, pub loss: u64 = 0, pub delay: u64 = 20, pub jitter: u64 = 0
     pub broken: Vec<str> = []
     /// Every packet that anybody sent, and when: one number over all of them, and how many there were.
@@ -42,11 +42,12 @@ struct Trip { place: str, since: u64, inside: bool = false, no: Option<net.Why> 
 struct Slip { due: u64, what: net.Tiding, bytes: Vec<u8> = [] }
 /// A place and who is in it.
 struct Inn { name: str, inside: Vec<u64> }
-/// A line. Its two ends have the numbers `2 * id` and `2 * id + 1`. `through`: the place that it goes through, or "". `ends`: when it goes because one of them has left that place.
-/// `doubt`: only one of them wanted it.
-struct Track { id: u64, ends: Vec<Edge>, through: str, born: u64, alive: u64, gone: u64 = 0, doubt: bool }
-/// One end. When its program heard something last, when it greeted, when it asked for another line, and when a packet of a room came out here.
-struct Edge { who: u64, run: u64, open: bool = true, told: bool = false, heard: u64, greeted: u64 = 0, renewed: u64 = 0, carried: u64 = 0 }
+/// A line. Its two ends have the numbers `2 * id` and `2 * id + 1`. `through`: the place that it goes through, or "". `gone`: when it ends because one of them has left that place.
+/// `mute`: everything on it gets lost, and this way does not notice.
+struct Track { id: u64, ends: Vec<Edge>, through: str, born: u64, alive: u64, gone: u64 = 0, mute: bool = false }
+/// One end. `told`: its program has heard of it, `over`: and will hear that it has ended. When the program heard something last, when it greeted, when it asked for another line, and
+/// when a packet of a room came out here.
+struct Edge { who: u64, run: u64, open: bool = true, told: bool = false, over: bool = false, heard: u64, greeted: u64 = 0, renewed: u64 = 0, carried: u64 = 0 }
 /// Two programs: when the next try is, how many there were in a row, and whether one of them wants another line beside the one that stands.
 struct Pair { at: u64 = 0, tries: u64 = 0, again: bool = false }
 
@@ -82,6 +83,10 @@ pub fn Roads.carries(r: Roads, a: u64, b: u64) -> bool {
     for t in r.tracks { for e in t.ends { if e.carried + Roads.SECOND > r.now { if t.joins(a, b) { if e.who == b { there = true } else { back = true } } } } }
     there && back
 }
+/// The lines that stand between them now carry nothing any more, and this way does not notice.
+pub fn Roads.mutes(mut r: Roads, a: u64, b: u64) { for t in mut r.tracks { if t.joins(a, b) { t.mute = true } } }
+/// This place is no more, and nobody was told.
+pub fn Roads.forgets(mut r: Roads, place: str) { r.inns.retain({ i => i.name != place }) }
 /// How many lines stand between them.
 pub fn Roads.lines(r: Roads, a: u64, b: u64) -> u64 { r.tracks.count({ t => t.joins(a, b) && t.ends[0].open && t.ends[1].open }) }
 /// Whether nobody has left anything behind.
@@ -164,13 +169,14 @@ fn Roads.travels(mut r: Roads, me: u64) {
             else if !r.riders[me].trips[i].inside {
                 let asked = there[0]
                 for x in there { if r.riders[x].sign.host is .None { asked = x } }
-                no = r.door(asked, me)
+                no = if r.shut.contains(place) { .Some(.Full) } else { r.door(asked, me) }
                 if no is .None { r.riders[me].trips[i].inside = true; for n in mut r.inns { if n.name == place { n.inside.push(me) } } }
             }
         }
         let limit: u64 = if r.kind == "steam:" { 35 } else if r.kind == "web:" { 15 } else { 5 }
         if no is .None && r.now - since >= limit * Roads.SECOND { no = .Some(r.riders[me].trips[i].no ?? .NoAnswer) }
-        if there.any({ x => r.tracks.any({ t => t.joins(me, x) && t.ends.all({ e => e.open && (e.told || e.who != me) }) }) }) { let _ = r.riders[me].trips.try_remove(i) }
+        let arrived = (r.kind == "10.0.0." || r.riders[me].trips[i].inside) && there.any({ x => r.tracks.any({ t => t.joins(me, x) && t.ends.all({ e => e.open && (e.told || e.who != me) }) }) })
+        if arrived { let _ = r.riders[me].trips.try_remove(i) }
         else if no is .Some(why) {
             r.goes_out(me, place)
             r.riders[me].slips.push(Slip { due: r.now, what: .Refused(r.way, why) })
@@ -181,7 +187,7 @@ fn Roads.goes_out(mut r: Roads, me: u64, place: str) {
     r.riders[me].trips.retain({ t => t.place != place })
     for n in mut r.inns { if n.name == place { n.inside.retain({ x => x != me }) } }
 }
-/// A line breaks after 10 s of silence, or 10 s after one of the two has left the place that it goes through. One that only its caller wanted goes after 5 s.
+/// A line breaks after 10 s of silence, or 10 s after one of the two has left the place that it goes through.
 fn Roads.wears(mut r: Roads, i: u64) {
     let (a, b) = (r.tracks[i].ends[0].who, r.tracks[i].ends[1].who)
     let current = r.tracks[i].ends.all({ e => e.open && r.riders[e.who].run == e.run })
@@ -190,18 +196,18 @@ fn Roads.wears(mut r: Roads, i: u64) {
     if through != "" && r.tracks[i].gone == 0 && !r.inns.any({ n => n.name == through && n.inside.contains(a) && n.inside.contains(b) }) { r.tracks[i].gone = r.now + 10 * Roads.SECOND }
     if r.now - r.tracks[i].alive >= 10 * Roads.SECOND { r.breaks(i, .Silent) }
     else if r.tracks[i].gone != 0 && r.now >= r.tracks[i].gone { r.breaks(i, .WayDown) }
-    else if r.tracks[i].doubt && r.now - r.tracks[i].born >= 5 * Roads.SECOND { if r.wants(a, b) && r.wants(b, a) { r.tracks[i].doubt = false } else { r.breaks(i, .NotInvited) } }
 }
 /// The way itself ends a line, and tells both.
 fn Roads.breaks(mut r: Roads, i: u64, why: net.Why) { for side: u64 in 0..2 { r.hangs_up(i, side, why, 0) } }
 /// One end hears that the line is over.
 fn Roads.hangs_up(mut r: Roads, i: u64, side: u64, why: net.Why, ms: u64) {
     let (who, run, id) = (r.tracks[i].ends[side].who, r.tracks[i].ends[side].run, r.tracks[i].id)
-    if !r.tracks[i].ends[side].open { return () }
+    if !r.tracks[i].ends[side].open || r.tracks[i].ends[side].over { return () }
     if r.riders[who].run != run || !r.riders[who].runs { r.tracks[i].ends[side].open = false; return () }
+    r.tracks[i].ends[side].over = true
     r.riders[who].slips.push(Slip { due: r.now + ms * Roads.MILLI, what: .Shut(net.Line { way: r.way, id: 2 * id + side }, why) })
 }
-/// Lays a line between two if one of them wants it: at once, and then again after 1, 2, 4 and 5 s.
+/// Lays a line between two if both want it: at once, and then again after 1, 2, 4 and 5 s. To an address one is enough, if the other one's door is open.
 fn Roads.meets(mut r: Roads, a: u64, b: u64) {
     let p = a * r.riders.len() + b
     let (ab, ba) = (r.wants(a, b), r.wants(b, a))
@@ -214,7 +220,7 @@ fn Roads.meets(mut r: Roads, a: u64, b: u64) {
     r.pairs[p].tries = std.num.min(r.pairs[p].tries + 1, 3)
     if !r.reaches(a, b) || !r.reaches(b, a) { return () }
     for (from, to) in [(a, b), (b, a)] {
-        let no: Option<net.Why> = if r.bans(to, from) { .Some(.Banned) } else if r.kind == "10.0.0." && !r.wants(to, from) { r.door(to, from) } else { .None }
+        let no: Option<net.Why> = if r.bans(to, from) { .Some(.Banned) } else if r.wants(to, from) { .None } else if r.kind == "10.0.0." { r.door(to, from) } else { .Some(.NotInvited) }
         if no is .Some(why) { for t in mut r.riders[from].trips { t.no = .Some(why) }; return () }
     }
     let through = ""
@@ -222,7 +228,7 @@ fn Roads.meets(mut r: Roads, a: u64, b: u64) {
     r.laid += 1
     let first = now + (100 + r.dice.below(100)) * Roads.MILLI
     let second = first + r.dice.below(40) * Roads.MILLI
-    r.tracks.push(Track { id: r.laid, ends: [Edge { who: a, run: x, heard: first }, Edge { who: b, run: y, heard: second }], through, born: now, alive: now, doubt: !(ab && ba) })
+    r.tracks.push(Track { id: r.laid, ends: [Edge { who: a, run: x, heard: first }, Edge { who: b, run: y, heard: second }], through, born: now, alive: now })
     r.riders[a].slips.push(Slip { due: first, what: .Open(net.Line { way: r.way, id: 2 * r.laid }) })
     r.riders[b].slips.push(Slip { due: second, what: .Open(net.Line { way: r.way, id: 2 * r.laid + 1 }) })
     r.pairs[p] = Pair { at: now + Roads.SECOND }
@@ -281,7 +287,7 @@ fn Roads.sends(mut r: Roads, me: u64, id: u64, bytes: [u8]) -> bool {
     if r.down.contains(me) { return false }
     let due = now + (r.delay + r.dice.below(r.jitter + 1)) * Roads.MILLI
     if r.lose > 0 { r.lose -= 1; return true }
-    if r.dice.below(100) < r.loss || !r.reaches(me, to) || r.riders[to].run != run || r.riders[to].slips.len() > 5_000 { return true }
+    if r.dice.below(100) < r.loss || r.tracks[i].mute || r.dumb.contains(me) || !r.reaches(me, to) || r.riders[to].run != run || r.riders[to].slips.len() > 5_000 { return true }
     r.riders[to].slips.push(Slip { due, what: .Packet(net.Line { way: r.way, id: id ^ 1 }), bytes: bytes.to_vec() })
     true
 }
@@ -293,7 +299,8 @@ fn Roads.renews(mut r: Roads, me: u64, id: u64) {
     r.tracks[i].ends[side].renewed = now
     let other = r.tracks[i].ends[1 - side].who
     let p = std.num.min(me, other) * r.riders.len() + std.num.max(me, other)
-    if !r.pairs[p].again { r.pairs[p] = Pair { at: now, again: true } }
+    let making = r.tracks.any({ t => t.id > id / 2 && t.joins(me, other) && t.ends.all({ x => x.open }) && now - t.born < 3 * Roads.SECOND })
+    if !making && !r.pairs[p].again { r.pairs[p] = Pair { at: now, again: true } }
 }
 /// The oldest thing that is due. A packet waits until its line was told of, and nothing comes after the end of a line.
 fn Roads.tells(mut r: Roads, me: u64, mut into: Vec<u8>) -> Option<net.Tiding> {
