@@ -18,8 +18,9 @@ blood-net that holds one of them passes on its notice: this file is all it takes
 The README files in `vendor` are their authors' own. The programs under `tools` that they name, except `tools/accept`, are in the authors' repository.
 
 Nothing of Valve's is in this repository. `steam/valve` says in Blood which functions, numbers and records Valve's library has, and
-`b run records.main` compares that with Valve's own headers, which it fetches into `.tools` and which stay there. A game that uses
-Steam needs Valve's `steam_api64.dll`, under the terms that Valve agrees on with whoever makes the game.
+`b run records.main` compares that with the headers of Valve's SDK 1.61. It fetches them into `.tools`, where they stay, from a public
+copy that somebody else keeps, https://github.com/rlabrecque/SteamworksSDK, because Valve's own download takes an account. A game that
+uses Steam needs Valve's `steam_api64.dll`, under the terms that Valve agrees on with whoever makes the game.
 
 ## MIT License
 

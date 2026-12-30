@@ -108,10 +108,14 @@ Then:
 
 ```
 .\b build mine.house.main -o out\mine-server.exe
-out\mine-server.exe --rooms 4 --port 4433 --address 203.0.113.7 --meeting https://play.example.org
+out\mine-server.exe --rooms 4 --port 4433 --address 203.0.113.7 --meeting https://play.example.org --folder out\server
 ```
 
-It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints new links. Ctrl+C says goodbye to everybody, and their matches go on among them. With `--steam --folder out\server`, and Valve's file beside the program, people come in over Steam as well. It asks once before it opens a session, and keeps your yes in that folder, in the file `steam-yes`: whoever starts a server there from then on is not asked. So never pass that file on.
+It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints new links. Ctrl+C says goodbye to everybody, and their matches go on among them.
+
+Each room keeps its key in the folder behind `--folder`. By it players know your server again, so give it to nobody, and keep it out of Git.
+
+With `--steam` as well, and Valve's file beside the program, people come in over Steam too. It asks once before it opens a session, and keeps your yes in the same folder, in the file `steam-yes`: whoever starts a server there from then on is not asked.
 
 ## Every machine has to compute the same
 
@@ -128,9 +132,9 @@ All machines run your rules, and nothing but the presses goes over the line. So 
 | What happens | What the others see | What your game does |
 |---|---|---|
 | Somebody leaves, or closes the game | they are gone from `players()`, and their seat is `.Empty` for at least one tick, also if somebody new takes it at once | clears away what was theirs |
-| Somebody's line is down | `here` is `false`, their seat is `.Away` after a second. They come back to the same seat | what your rules say: leave them standing, or let a bot play |
+| Somebody's line is down, or their game does not call `step` for a while, because a level loads | `here` is `false`, their seat is `.Away` after a second. They come back to the same seat | what your rules say: leave them standing, or let a bot play |
 | The one who held the room leaves | nothing | nothing |
-| The game that held the room crashes, and more than half of the players are left | hardly anything: the picture stands still for a few hundredths of a second. With somebody a third of a second away, there and back, it can be some seconds | nothing |
+| The game that held the room crashes, and more than half of the players are left | hardly anything: up to a fifth of a second there and back the picture stands still for a few hundredths of a second, at a third for about a third. With somebody farther away it can be seconds | nothing |
 | The same, and only half of them or fewer are left: one of two, or two of four when two vanished within a second | the match stands still, and after a second `room.status()` is `.Retrying`: from here nobody can tell whether the others play on without them. If the line comes back, so does the match | offer "Play on without them", and call `room.play_on()`. The small game does it with Enter |
 
 ## Giving it away

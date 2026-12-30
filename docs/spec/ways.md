@@ -364,7 +364,7 @@ When the new line is greeted, the old one is closed after 10 more seconds of sil
 
 **Limits.** At most 16 lines that have not greeted yet, 5 s for each. The oldest goes for a new one, with `Busy`. Lines whose proven id stands in `Sign.seated` or `Sign.house` do not count among the 16 and are never the one that goes, so a flood of new lines does not keep out a player who is just coming back. At most 128 lines in all. Of one line 1,000 packets a second are taken, twice as many at once; the rest is dropped. A room sends 240 at most: three pieces of a world and a packet in each step.
 
-**Strangers share one small allowance.** Of all peers together that do not sit in this match (below) and were not met at the place of the last `dial`, 120 packets a second are taken; the rest is dropped. A knock every 20 steps and a greeting every 100 ms are 13 a second, so eight newcomers at once fit. Without this a crowd of strangers fills the 256 packets that a room fetches in a step, and the presses of the players come too late.
+**Strangers share one small allowance.** Of all peers together that do not sit in this match (below) and were not met at the place of the last `dial`, 120 packets a second are taken, and from each of them ten; the rest is dropped. Greetings do not count. A room keeps to it: it says no more than nine things a second to somebody who is in another match (room.md, 4.2), or its own words would push out its knock. Without this a crowd of strangers fills the 256 packets that a room fetches in a step, and the presses of the players come too late.
 
 ### Where a match can be found
 
@@ -755,7 +755,7 @@ Somebody can be back with another number of Steam's: a player whose Steam was si
 
 So the match goes on for them once Steam is back and the lobby has let them in again. Where another way carries it too, it never stops. Both numbers stand in their ids from then on, and a ban holds for both. All this ends with the program: whoever starts it again under yet another account is somebody new to us, unless the key of another way says who they are.
 
-**One case is left open.** The room gives a chair to whoever proves any id of it (`room.md`, 5.3). So whoever comes into the same match with the account that somebody had before gets the chair of that person, who is put out *(tried on the stand-in: mend-steam)*. For a chair only the present number would have to count, for a ban both.
+For a chair only the present number counts (`room.md`, 5.3). So whoever comes into the same match with the account that somebody had before is somebody else, gets a seat of their own, and puts nobody out.
 
 ### Kick and ban
 
@@ -899,7 +899,7 @@ What it prints replaces the assumed values in `pretend.Habits`. **What the real 
 
 ### Building without Valve's files
 
-The programs link against `steam/session/vendor/steam_api64.lib`. It is no file of Valve's: `tools/setup.ps1` makes it from `tools/steam/steam_api64.def`, a list of the names that we declare, with `zig dlltool -m i386:x86-64 -d steam_api64.def -l steam_api64.lib`. `tools/steam/gen.ts` writes the list: `LIBRARY "steam_api64.dll"`, `EXPORTS`, then one name in a line. The .lib is made anew when the list says something else. With `/DELAYLOAD:steam_api64.dll` the program starts without Valve's file *(measured: all 480 names link; without the file `LoadLibraryExA` says so, and with a file of our own beside the program both calls arrived)*. That switch exists for Windows only; elsewhere a build with Steam has to bring Valve's file along *(read)*.
+The programs link against `steam/session/vendor/steam_api64.lib`. It is no file of Valve's: `tools/setup.ps1` makes it from `tools/steam/steam_api64.def`, a list of the names that we declare, with `zig dlltool -m i386:x86-64 -d steam_api64.def -l steam_api64.lib`. `tools/steam/gen` writes the list: `LIBRARY "steam_api64.dll"`, `EXPORTS`, then one name in a line. The .lib is made anew when the list says something else. With `/DELAYLOAD:steam_api64.dll` the program starts without Valve's file *(measured: all 480 names link; without the file `LoadLibraryExA` says so, and with a file of our own beside the program both calls arrived)*. That switch exists for Windows only; elsewhere a build with Steam has to bring Valve's file along *(read)*.
 
 ## 3 The stand-in for Steam
 

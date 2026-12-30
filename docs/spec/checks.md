@@ -2,7 +2,7 @@
 
 How to run, test and accept this library. What each test of a package shows stands in that package's text: [room.md](room.md#11-tests), [ways.md](ways.md#9-tests), [game.md](game.md#7-tests). What Blood itself refuses: [blood.md](../blood.md). What was decided, and why: [DECISIONS.md](../DECISIONS.md).
 
-*(measured)*: on a PC with 16 threads and Windows 11.
+*(measured)*: on a PC with 28 threads and Windows 11.
 
 ## 1 Every day
 
@@ -79,7 +79,7 @@ When a check fails, its last 40 lines stand below its name.
 | 1 | at least 12 planted bugs | `accept.bugs.main` | " planted bugs found, " |
 | 2 | the known match in four builds | `accept.known.main` | "release build 14074086621384593480, dev build 14074086621384593480, Chrome 14074086621384593480, Edge 14074086621384593480" |
 | 2 | the same with Floe | `whole --prove known` | "ten minutes of the known match are the same in the release build, the dev build, Chrome and Edge: " |
-| 3 | on after a crash and a goodbye | `rooms still 1000` | "2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on" |
+| 3 | on after a crash and a goodbye | `rooms still 1000` | "400 crashes and 400 goodbyes with 5 to 8 players, and every time the match went on; 200 crashes and 200 goodbyes with 3 and 4 players at 217 ms, and every time the match went on; 2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on" |
 | 3 | never two matches | `rooms cut 0 20000`, and beside it `agree` | "20000 matches cut in two", "and in 10000000 random stories" |
 | 4 | all that Steam does | `whole --tour` | "rounds 20: lobby 20, invite 20, join game 20, join game closed 20, achievements 20, steam closed 20, identity 20, kick 20, ban 20, quick match 20, public lobbies 20, tickets 20, worlds compared " |
 | 4 | Valve's records | `records.main` | "agree with Valve's SDK 1.61, on Windows, Linux and macOS; 185 calls of 65 kinds went in and came back as its headers want them" |
@@ -91,7 +91,7 @@ When a check fails, its last 40 lines stand below its name.
 | 9 | window, browser, keys, gamepad, touch, bots, friends | `whole --prove play` | "played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ: " |
 | 9 | with and without Steam | `whole --prove steamless` | "one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ: " |
 | 10 | from the README to a game | `accept.stranger.main` | "made with this README and this guide; the game builds; two players meet in it: " |
-| 11 | all tests | `blood test` without a filter | at least 100 passed, none failed, skipped or refused |
+| 11 | all tests | `blood test` without a filter | at least 1,350 passed, none failed, skipped or refused |
 | 11 | the linter | `blood lint` | a warning is allowed only in `vendor/` |
 | 11 | licences and notices; the last review | `accept.clean.main` | "licences, notices and the last review are in order" |
 
@@ -109,8 +109,8 @@ Some need more words:
 
 - **`accept.known.main`** holds the number itself, 14074086621384593480. It depends on nothing but the rules of that match and on how Blood computes. So another number means that a build computes differently, and nobody writes the new one into the check. See [room.md, 11.6](room.md#116-the-known-match).
 - **`accept.thousand.main`** measures two things side by side: a `floe-server` with eight rooms, to which 1,000 players come one after the other, half by address and half through the meeting server, and one process that plays 1,000 whole matches. It looks at their private memory ten times, after every hundred. The last look may be at most 256 KB above the second. Every five minutes Windows gives each program threads of its own for a minute or two, with their memory. So a last look that finds too much is repeated once a second, 150 times at most. Both run with `BLOOD_RT_NOCACHE=1`: else Blood takes memory in pieces of 1 MB, and a small leak stays unseen.
-- **`accept.stranger.main`** does not make the game. Somebody who has nothing but the README and the guide makes it, in `games/stranger` and `games/stranger_pc`, and `NOTES.md` there names the SHA-256 of both texts. So after a change of one of them another stranger has to do it again. How that goes: [game.md, 8.6](game.md#86-the-stranger).
-- **`accept.clean.main`** compares the licence, the notices in `THIRD_PARTY.md`, the copies in `vendor` by their Git hash and the homes of all packages in `package.lock`. It refuses files that must not be here (DLLs, programs, Valve's headers, `steam_appid.txt`, a server's `steam-yes`) and Blood files that belong to no member of the workspace. The last review is `docs/REVIEW.md`: two reviews or more, each under a heading `## ` of its own, with a line `Commit: ` and the whole hash, the same in all, and a line `Serious findings open: 0`. After that commit only `docs/REVIEW.md`, `PLAN.md` and `NEEDS-STEPHEN.md` may change.
+- **`accept.stranger.main`** does not make the game. Somebody who has nothing but the README and the guide makes it, in `games/stranger` and `games/stranger_pc`, and `NOTES.md` there names the SHA-256 of both texts. So after a change of one of them another stranger has to do it again. At least 30 lines of the game have to be its own: they stand neither in `games/stars`, `games/stars_more` and their programs nor in the guide, whatever the game is called, and comments, blanks and brackets do not count. Whether its test would fail if the two did not meet, a program cannot judge: whoever reviews reads it. How that goes: [game.md, 8.6](game.md#86-the-stranger).
+- **`accept.clean.main`** compares the licence, the notices in `THIRD_PARTY.md`, the copies in `vendor` by their Git hash and the homes of all packages in `package.lock`. It refuses files that must not be here (DLLs, programs, Valve's headers, `steam_appid.txt`, a server's `steam-yes`) and Blood files that belong to no member of the workspace. And it refuses every file outside of `vendor` that says whose it is, in one of the five ways that stand in `MARKS` there: whoever brings in work by others puts it into `vendor`, with a row in `THIRD_PARTY.md` and one in `PARTS`. Six files have such words by right and stand in `BY_RIGHT`. `vendor` itself holds no licence of its own, because its folders stay as their authors have them: the texts stand in `THIRD_PARTY.md`, and every folder needs its row there. The last review is `docs/REVIEW.md`: two reviews or more, each under a heading `## ` of its own, with a line `Commit: ` and the whole hash, the same in all, and a line `Serious findings open: 0`. After that commit only `docs/REVIEW.md`, `PLAN.md` and `NEEDS-STEPHEN.md` may change.
 - **`agree`** walks through every case of five small matches, 7,340,000 at most, and through 10,000,000 random stories of larger ones. What it assumes: [room.md, 11.5](room.md#115-the-model-of-the-agreement).
 - **`trial/wrong.wasm`** is built past `b` on purpose, without `BLOOD_CPU`: a page has to notice that it was built wrongly.
 
@@ -172,7 +172,7 @@ A test that never fails proves nothing. So `tools/accept/*.blood` holds bugs: a 
 | `browser` | drives a real Chrome or Edge from a test, below |
 | `rooms` | `rooms.exe`, the room without a game: `match FROM COUNT`, `cut FROM COUNT`, `still COUNT`, `known`, `time`, and `tale SEED`, `tale cut SEED`, `tale whole SEED`, which tell one match step by step; two more numbers choose the steps. What it runs lies in `net/lab` |
 | `refused` | the mistakes that `accept.refused.main` has refused, and the messages |
-| `steam` | `records.main`: fetches Valve's headers into `valve-1.61` beside the tools, compares them with `headers.txt`, and lets a C++ compiler say for five systems where each field lies. Then it builds a small library of our own with Valve's declarations and looks whether each call arrives there as it should. It opens nothing. `first.cmd` starts the first real session, and only a person starts it. `gen.ts` (`bun tools/steam/gen.ts SDK_FOLDER`) writes `steam/valve/` anew, for a new SDK or a new function |
+| `steam` | `records.main`: fetches Valve's headers into `valve-1.61` beside the tools, compares them with `headers.txt`, and lets a C++ compiler say for five systems where each field lies. Then it builds a small library of our own with Valve's declarations and looks whether each call arrives there as it should. It opens nothing. `first.cmd` starts the first real session, and only a person starts it. `steam.gen` (`.\b run steam.gen.main -- SDK_FOLDER`) writes `steam/valve/` anew, for a new SDK or a new function, and `records.main` says so when a file is not as `steam.gen` writes it |
 
 Programs of the game itself are tools too: `whole.exe` (each proof of part 4; `--seconds N` makes one shorter to try it out, and then its last line says so) and `floe-tools.exe` (pictures, a match, rounds between bots, the page). Their commands stand at the top of `floe/whole/main.blood` and `floe/tools/main.blood`.
 
@@ -202,7 +202,8 @@ The package `browser` starts the Chrome or Edge of this PC without a window, mut
 |---|---|
 | `accept/bugs_tests` | every planted bug can be planted; one whose line or test has gone is named; only a test that ran and failed has found one |
 | `accept/judge_tests` | the pieces are the lines of the plan, whole and word for word; when a check holds |
-| `accept/clean_tests` | a notice, a licence or the home of a package that gets lost is missed; a file that no member covers is found; when a review counts |
+| `accept/clean_tests` | a notice, a licence or the home of a package that gets lost is missed; work by others is found by what it says; a file that no member covers is found; when a review counts |
+| `accept/stranger_tests` | the game of the guide under another name is no game of a stranger's own |
 | `accept/guide_tests` | the code in the guide is the game that is built here, word for word, and every link leads to a file |
 | `accept/memory_tests`, `accept/thousand_tests` | the memory of a program is read rightly; memory that grows and matches that did not happen are found |
 | `accept/bare.blood` | a program that asks for a DLL that Windows does not bring along is found |

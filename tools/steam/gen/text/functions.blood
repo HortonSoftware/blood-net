@@ -1,0 +1,135 @@
+/// `steam/valve/functions.blood`: Valve's functions, as Blood calls them.
+namespace steam.gen.text
+
+const INTERFACES: [str; 11] = [
+    "ISteamNetworkingSockets", "ISteamNetworkingUtils", "ISteamNetworkingMessages", "ISteamMatchmaking", "ISteamFriends", "ISteamUser", "ISteamUtils"
+    "ISteamGameServer", "ISteamParties", "ISteamApps", "ISteamUserStats"
+]
+/// The records whose own functions are taken along.
+const HELPERS: [str; 4] = ["SteamNetworkingIPAddr", "SteamNetworkingIdentity", "SteamNetworkingMessage_t", "SteamNetworkingConfigValue_t"]
+/// One value or many? The JSON does not say it for these, and no compiler can tell: read Valve's comment on every pointer that a count follows.
+const MANY: str = " SendMessages.pOutMessageNumberOrResult GetPOPList.list GetInstalledDepots.pvecDepots GetDownloadedLeaderboardEntry.pDetails "
+/// Not in the JSON at all: written down here from steam_api.h and steam_api_internal.h.
+const DISPATCH: str = """
+        fn get_h_steam_pipe() -> i32 = "SteamAPI_GetHSteamPipe"
+        fn steam_game_server_get_h_steam_pipe() -> i32 = "SteamGameServer_GetHSteamPipe"
+        fn init() = "SteamAPI_ManualDispatch_Init"
+        fn run_frame(steam_pipe: i32) = "SteamAPI_ManualDispatch_RunFrame"
+        fn get_next_callback(steam_pipe: i32, @ptr mut callback_msg: [u8]) -> bool = "SteamAPI_ManualDispatch_GetNextCallback"
+        fn free_last_callback(steam_pipe: i32) = "SteamAPI_ManualDispatch_FreeLastCallback"
+        fn get_api_call_result(steam_pipe: i32, steam_api_call: u64, @ptr mut p_callback: [u8], cub_callback: i32, callback_expected: i32, mut failed: bool) -> bool = "SteamAPI_ManualDispatch_GetAPICallResult"
+    """
+
+fn chosen(api: Api) -> Vec<Interface> fails { Trouble } {
+    let out: Vec<Interface> = []
+    for name in INTERFACES {
+        let .Some(at) = api.interfaces.find_index({ i => i.classname == name }) else { fail Trouble { what: "Valve has no $name any more" } }
+        out.push(api.interfaces[at].clone())
+    }
+    out
+}
+
+fn functions(mut v: Valve, api: Api) -> str fails { Trouble } {
+    let (services, accessors): (Vec<str>, Vec<str>) = ([], [])
+    for i in chosen(api)? {
+        services.push(service(i.classname[6..], "${i.classname}, version ${i.version_string ?? ""}.", v.methods(i.classname, i.methods)))
+        for a in i.accessors ?? [] {
+            // SteamUser_SteamAPI and SteamGameServer, but the function for C carries the version, too.
+            let name = std.text.strip_suffix(a.name, "_SteamAPI") ?? a.name.clone()
+            accessors.push("    fn ${snake(std.text.strip_prefix(name, "Steam") ?? name)}() -> Option<${i.classname}> = \"${a.name_flat}\"")
+        }
+    }
+    services.push(service("Accessors", "Where the interfaces come from. The names carry the version, so a binding fits one SDK.", accessors))
+    for name in HELPERS {
+        let .Some(r) = v.records.lookup(name) else { fail Trouble { what: "Valve has no $name any more" } }
+        services.push(service("${record_name(name)}Fns", "Helper functions of $name. ToString and ParseString need a session, the others do not.", v.methods(name, r.methods ?? [])))
+    }
+    services.push(service("Dispatch", "Fetching callbacks by hand. The JSON leaves these out, so they are listed in tools/steam/gen.", [DISPATCH]))
+    let all = std.text.join(services, "\n")
+    let pointers: Set<str> = Set.new()
+    for line in all.lines() { if line.starts_with("    fn ") { for word in words(line) { if word.starts_with("ISteam") { let _ = pointers.insert(word.clone()) } } } }
+    let kinds: Vec<str> = ["@derive(Copy) @repr(transparent)\npub struct $name { priv raw: u64 }" for name in sorted(pointers)]
+    "// Pointers to Valve's interfaces.\n${std.text.join(kinds, "\n")}\n\n$all"
+}
+fn service(name: str, about: str, lines: Vec<str>) -> str { "/// $about\npub shareable extern service $name {\n${std.text.join(lines, "\n")}\n}\n" }
+
+/// The functions of an interface or of a record. One that Blood cannot call is left out, with the reason.
+fn Valve.methods(mut v: Valve, owner: str, list: Vec<Method>) -> Vec<str> {
+    let (out, seen): (Vec<str>, Set<str>) = ([], Set.new())
+    for m in list {
+        // SteamAPI_ISteamFriends_GetFriendCount. Two of the same name differ in what they take, and C++ allows that.
+        let name = allowed(snake(m.methodname_flat.replace("SteamAPI_${owner}_", "")))
+        if !seen.insert(name.clone()) { name.push("_") }
+        match try v.declared(m, name, owner) {
+            .Ok(line) => out.push(line)
+            .Err(t) => v.left_out.push("${m.methodname_flat}: ${t.what}")
+        }
+    }
+    out
+}
+fn Valve.declared(mut v: Valve, m: Method, name: str, owner: str) -> str fails { Trouble } {
+    let me = if owner.starts_with("ISteam") { "me: $owner" } else if owner == "SteamNetworkingMessage_t" { "me: u64" } else { "@ptr mut me: [u8]" }
+    let (takes, called): (Vec<str>, Vec<str>) = ([me], names([p.paramname.clone() for p in m.params]))
+    for i in 0..m.params.len() { takes.push(v.param(m.params[i], called[i], m.methodname)?) }
+    "    fn $name(${std.text.join(takes, ", ")})${v.result(m.returntype_flat ?? m.returntype)?} = \"${m.methodname_flat}\""
+}
+
+/// How Blood takes one parameter.
+fn Valve.param(mut v: Valve, p: Param, name: str, method: str) -> str fails { Trouble } {
+    let type_ = p.paramtype_flat ?? p.paramtype
+    if v.plain(type_) is .Some(plain) { return "$name: $plain" }
+    if v.function(type_)? is .Some(takes) { return "$name: Option<$takes>" }
+    if type_ == "const char *" { return "$name: std.ffi.CStr" }
+    if type_ == "void *" || type_ == "char *" || type_ == "uint8 *" || type_ == "SteamNetworkingErrMsg &" { return "@ptr mut $name: [u8]" }
+    if type_ == "const void *" || type_ == "const uint8 *" { return "@ptr $name: [u8]" }
+    // A list of pointers.
+    if type_.ends_with("*const *") { return "@ptr $name: [u64]" }
+    if type_.ends_with("**") { return "@ptr mut $name: [u64]" }
+    let .Some(to) = behind(type_) else { fail v.no_type(type_) }
+    if to.name.starts_with("ISteam") { return "$name: ${to.name}" }
+    if v.plain(to.name) is .Some(plain) {
+        if to.read_only { return "@ptr $name: [$plain]" }
+        let many = p.out_array_call.is_some() || p.array_count.is_some() || MANY.contains(" $method.${p.paramname} ")
+        return if many { "@ptr mut $name: [$plain]" } else { "mut $name: $plain" }
+    }
+    if !v.is_record(to.name) { fail v.no_type(type_) }
+    // Records go through as bytes. Only behind a "*" may there be nothing.
+    if !to.read_only { "@ptr mut $name: [u8]" } else if to.may_be_nothing { "@ptr $name: Option<[u8]>" } else { "@ptr $name: [u8]" }
+}
+/// What stands behind the closing bracket.
+fn Valve.result(mut v: Valve, type_: str) -> str fails { Trouble } {
+    if type_ == "void" { return "" }
+    if v.plain(type_) is .Some(plain) { return " -> $plain" }
+    if type_ == "const char *" { return " -> Option<std.ffi.CStr>" }
+    let .Some(to) = behind(type_) else { fail v.no_type(type_) }
+    // A message is freed by its number, so it stays one.
+    if to.name == "SteamNetworkingMessage_t" { return " -> u64" }
+    if to.name.starts_with("ISteam") { " -> Option<${to.name}>" } else { " -> Option<std.ffi.Ptr<u8>>" }
+}
+fn Valve.no_type(v: Valve, type_: str) -> Trouble {
+    Trouble { what: if v.is_record(type_) { "$type_ by value: on Linux and macOS it is packed in a way that Blood cannot say" } else { "no Blood type for $type_" } }
+}
+
+/// `const SteamNetworkingIdentity &` in its parts.
+struct Behind { name: str, read_only: bool, may_be_nothing: bool }
+fn behind(type_: str) -> Option<Behind> {
+    let name = std.text.strip_prefix(type_, "const ") ?? type_.clone()
+    if !name.ends_with(" *") && !name.ends_with(" &") { return .None }
+    let to = name[..name.len() - 2].clone()
+    if words(to) != [to.clone()] { return .None }
+    .Some(Behind { name: to, read_only: type_.starts_with("const "), may_be_nothing: type_.ends_with("*") })
+}
+
+/// A function that Steam calls: `void (*)(int, const char *)` becomes `fn(i32, std.ffi.CStr)`. Valve's JSON has one of these types only by its name.
+fn Valve.function(mut v: Valve, type_: str) -> Option<str> fails { Trouble } {
+    let means = if type_ == "SteamAPIWarningMessageHook_t" { "void (*)(int, const char *)" } else { v.typedefs.lookup(type_) ?? "" }
+    let .Ok(inside) = try std.text.strip_prefix(means, "void (*)(") else { return .None }
+    let takes: Vec<str> = []
+    for one in inside.replace(")", "").split(", ") {
+        if one == "const char *" { takes.push("std.ffi.CStr") }
+        else if one.ends_with("*") { takes.push("std.ffi.Ptr<u8>") }
+        else if v.plain(one) is .Some(plain) { takes.push(plain) }
+        else { fail v.no_type(one) }
+    }
+    .Some("fn(${std.text.join(takes, ", ")})")
+}

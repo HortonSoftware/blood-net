@@ -68,13 +68,17 @@ struct Core<W, P, C> {
     /// before t, once somebody took it.
     rows: Vec<Seat<P>>
     sums: Vec<u64>
-    /// What this player held down in tick t, at `t % RING`.
-    own: Vec<P>
+    /// What this player held down in tick t: at `t % RING` the tick after t, and the press. Another number is another tick, and in t they pressed nothing.
+    own: Vec<(u64, P)>
     /// The room's word is in for every tick before this one, and nobody can take back any tick before that one.
     confirmed: u64
     settled: u64
     sure: W
+    /// What the game said last that is held down. `fresh`: no tick was run with it yet. `spent`: one was, in this step. `busy`: this step is the stand-in's.
     pad: P
+    fresh: bool
+    spent: bool
+    busy: bool
     /// When the next tick of this player is due, and by how many sixteenths of a tick each one comes later than the one before.
     due: u64
     lean: i64
@@ -200,7 +204,7 @@ fn Core.new<W: World + std.Storable, P: Pad + Copy + Default, C: Copy>(move worl
     let nothing: P = std.Default.default<P>()
     let first: Vec<W> = if set.player { [] } else { [World.fresh(world)] }
     Core {
-        setup: set, me, mine, life: 1, tick: 0, world, ring, heard: [[] for _ in 0..RING], floor: 0, rows, sums: Vec.filled(KEPT, NO_SUM), own: Vec.filled(RING, nothing.clone()),
+        setup: set, me, mine, life: 1, tick: 0, world, ring, heard: [[] for _ in 0..RING], floor: 0, rows, sums: Vec.filled(KEPT, NO_SUM), own: Vec.filled(RING, (0, nothing.clone())), fresh: false, spent: false, busy: false,
         confirmed: 0, settled: 0, sure, pad: nothing, due: now, lean: 0, clock: DAWN, beat: now, called: now, asked: now, peers: [], over: [], game: match_number(start, 1), opened: 1, stays: [],
         list, listed, spoken: listed, root: num, strange: false, term: Term.first(num, 0), agreed: num, least: num, top: num, said: 0, tries: 0, room: true, began: 0, lately: LATELY, held: 0,
         mark: rank(num, 0), since: DAWN, adrift: false, lost: 0, height: (0, 0), moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], former: [], given: [], lent: [], margin: .None, paced: 0, newest: (0, 0),
@@ -229,7 +233,8 @@ fn Core.chair<W, P, C>(c: Core<W, P, C>, place: u64) -> Option<u64> { if place =
 
 /// Everything between two pictures. `pad` is missing when the stand-in calls.
 fn Core.step<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + std.Storable, C: Copy>(mut c: Core<W, P, C>, now: u64, mail: [Mail], pad: Option<P>) {
-    if pad is .Some(x) { c.pad = x.clone(); c.called = now }
+    if pad is .Some(x) { c.pad = x.clone(); c.called = now; c.fresh = true }
+    c.busy = pad is .None
     let passed = if now < c.beat { 0 } else { (now - c.beat) / TICK + 1 }
     // Whoever slept knows nothing of the time between. What waited meanwhile is old and no sign that all is well, neither a word nor a piece of a
     // world (part 5.4). In a page the clock may have stood still, but the ways tell that it is shown again.
@@ -240,11 +245,27 @@ fn Core.step<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
     if slept { c.mark = c.forward(); c.adrift = !c.alone() }
     // A long stall is not made up for. Whoever slept right after leaving has said nothing yet: the half second for that begins now (part 6.6).
     if passed * TICK > STALL && c.parted == c.clock { c.parted += passed - 1 }
-    if passed * TICK > STALL { c.clock += passed - 1; c.beat += (passed - 1) * TICK; c.due = c.beat }
+    if passed * TICK > STALL {
+        c.clock += passed - 1
+        c.beat += (passed - 1) * TICK
+        c.due = c.beat
+        if c.room && !c.alone() { c.misses(passed - 1) }
+    }
     // It has as long as anybody to find the others.
     if slept { c.moved = c.clock; if c.tries != tries { c.said = c.clock } }
     while c.beat <= now { c.turn(); c.beat += TICK }
     c.ahead(now)
+    if c.spent { c.fresh = false; c.spent = false }
+}
+/// The room's whole program stood still for so many steps, and the others ran on. So its own player does it too, without a press, and the room catches up
+/// with everybody as after a hold (part 4.7). Otherwise all of them stay ahead of it for as long as it stood still.
+fn Core.misses<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>, steps: u64) {
+    // What the game presses now is for the ticks after them. When the stand-in is back first, a press that waits is from before.
+    let waits = c.fresh && !c.busy
+    if waits { c.fresh = false }
+    for _ in 0..std.num.min(steps, AHEAD) { c.play() }
+    if waits { c.fresh = true }
+    c.held = c.clock
 }
 /// The news, in the order in which they came. Only of the room's words the newest is read first: it has everything that the others have. All of
 /// them are read before a line ends, or whoever slept while the room left would have its goodbye and none of its last ticks.
@@ -373,10 +394,29 @@ fn Core.stands<W, P, C>(c: Core<W, P, C>) -> bool { c.tick >= c.confirmed + AHEA
 fn Core.play<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>) {
     let t = c.tick
     if c.stands() { return () }
-    c.own[t % RING] = c.pad.clone()
+    c.press(t)
     let row = c.guess(t)
     c.put_row(t, row)
     c.run(t)
+}
+/// This player's press for tick `t`, which is the next one that is run here. It is there for every tick that is due when the game calls, or for the next one
+/// if none is, whoever runs that. In every other tick that the stand-in runs this player presses nothing (part 7.2).
+fn Core.press<W, P: Copy, C>(mut c: Core<W, P, C>, t: u64) {
+    // It may have been here before, ahead of a world that has set it back.
+    if !c.fresh { c.own[t % RING].0 = 0; return () }
+    c.own[t % RING] = (t + 1, c.pad.clone())
+    c.spent = true
+    if c.busy { c.fresh = false }
+}
+/// What this player's own seat does in tick `t`: `row` is the one before it. A tick without a press is for them what it is for everybody (part 4.3).
+fn Core.press_at<W, P: Copy, C>(c: Core<W, P, C>, t: u64, mut row: Vec<Seat<P>>) {
+    let last = c.last_press(t)
+    if last is .Some((0, x)) { row[c.me] = .Here(x) } else if row[c.me] is .Here(_) && last is .None { row[c.me] = .Away }
+}
+/// The newest press of this player for tick `t` or one of the 60 before it, and how many ticks before it that is.
+fn Core.last_press<W, P: Copy, C>(c: Core<W, P, C>, t: u64) -> Option<(u64, P)> {
+    for back in 0..std.num.min(REPEAT, t) + 1 { if c.own[(t - back) % RING].0 == t - back + 1 { return .Some((back, c.own[(t - back) % RING].1.clone())) } }
+    .None
 }
 /// How a guest stays so far ahead that its presses are in time (part 4.4). A machine that took the room over is ahead of it, and lets
 /// the room catch up.
@@ -390,10 +430,11 @@ fn Core.pace<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: 
     if early > EARLY_MOST { c.lean = 1 } else if early >= 0 { c.lean = early - EARLY_LEAST } else { for _ in 0..std.num.min(EARLY_LEAST - early, 6) { c.play() } }
 }
 
-/// What a tick is run with before the room has spoken of it: this player's own press, and the others go on with what they did.
+/// What a tick is run with before the room has spoken of it: this player's own press, and the others go on with what they did. The tick before it has its row.
 fn Core.guess<W, P: Copy, C>(c: Core<W, P, C>, t: u64) -> Vec<Seat<P>> {
-    let last = (c.confirmed + KEPT - 1) % KEPT * c.setup.seats
-    [if p == c.me { Seat<P>.Here(c.own[t % RING].clone()) } else { c.rows[last + p].clone() } for p: u64 in 0..c.setup.seats]
+    let (row, before) = (c.row(c.confirmed + KEPT - 1), (t + KEPT - 1) % KEPT * c.setup.seats)
+    if c.me < c.setup.seats { row[c.me] = c.rows[before + c.me].clone(); c.press_at(t, mut row) }
+    row
 }
 fn Core.put_row<W, P: Copy, C>(mut c: Core<W, P, C>, t: u64, row: [Seat<P>]) { for p in 0..row.len() { c.rows[t % KEPT * c.setup.seats + p] = row[p].clone() } }
 fn Core.row<W, P: Copy, C>(c: Core<W, P, C>, t: u64) -> Vec<Seat<P>> { c.rows.view_of()[t % KEPT * c.setup.seats..(t % KEPT + 1) * c.setup.seats].to_vec() }
@@ -465,7 +506,7 @@ fn Core.close<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C:
         if t >= std.num.max(c.settled, c.term.start) + LEASE || (t >= c.settled + DEPTH && t != c.term.start) { c.held = c.clock; break }
         if new && t >= low { break }
         if rows.len() > 0 && (c.clock >= std.num.max(c.began, c.held) + CATCH_UP || t + 3 > std.num.min(low, c.tick)) { break }
-        if t >= c.tick { c.own[t % RING] = c.pad.clone() }
+        if t >= c.tick { c.press(t) }
         let old = if rows.len() > 0 { rows[rows.len() - 1].clone() } else { c.row(t + KEPT - 1) }
         rows.push(c.decide_row(t, old))
     }
@@ -482,22 +523,22 @@ fn Core.close<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C:
 /// What each seat does in tick `t`, from now on for everybody. `row` is the one before it. Whoever has left may still have their chair.
 fn Core.decide_row<W, P: Copy, C>(mut c: Core<W, P, C>, t: u64, move row: Vec<Seat<P>>) -> Vec<Seat<P>> {
     for i in 0..c.setup.seats {
-        if i == c.me { row[i] = .Here(c.own[t % RING].clone()); continue }
+        if i == c.me { c.press_at(t, mut row); continue }
         let first = c.others[i].anew && !(row[i] is .Empty)
         c.others[i].anew = false
         if !c.list.chairs[i].taken || first || c.others[i].parted >= 2 { row[i] = .Empty; continue }
         let here = c.others[i].inbox.len() > 0 && c.others[i].inbox[t % RING].0 == t + 1
         if here { row[i] = .Here(c.others[i].inbox[t % RING].1.clone()); c.others[i].pressed = t }
-        else if row[i] is .Here(_) && t > c.others[i].pressed + REPEAT { row[i] = .Away }
+        else if row[i] is .Here(_) && (c.others[i].pressed == 0 || t > c.others[i].pressed + REPEAT) { row[i] = .Away }
     }
     row
 }
 /// The first tick for which a press is missing, of those who play and were heard lately. Whoever has left presses nothing any more.
 fn Core.low<W, P: Copy, C>(c: Core<W, P, C>) -> u64 {
-    let (low, last): (u64, Vec<Seat<P>>) = (1 << 40, c.row(c.confirmed + KEPT - 1))
+    let (low, last, lately): (u64, Vec<Seat<P>>, u64) = (1 << 40, c.row(c.confirmed + KEPT - 1), if c.clock < c.began + CATCH_UP { c.lately } else { LATELY })
     for i in 0..c.setup.seats {
         let o = c.others[i]
-        if i != c.me && last[i] is .Here(_) && c.list.chairs[i].taken && o.parted == 0 && o.heard + c.lately >= c.clock { low = std.num.min(low, o.upto) }
+        if i != c.me && last[i] is .Here(_) && c.list.chairs[i].taken && o.parted == 0 && o.heard + lately >= c.clock { low = std.num.min(low, o.upto) }
     }
     low
 }
@@ -564,17 +605,21 @@ fn Core.has<W, P, C>(c: Core<W, P, C>, p: u64) -> u64 {
 /// Whether they cannot go on from what they have, and need a whole world.
 fn Core.far<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
     let (state, has) = (c.others[p].said.state, c.has(p))
-    c.others[p].want is .Some(_) || state == 0 || has < c.floor || has + KEPT <= c.tick + 1 || (state != c.term.num && has + 127 < c.term.start) || (has + RING < c.confirmed && !c.packs.any({ x => x.tick <= has }))
+    c.others[p].want is .Some(_) || state == 0 || has < c.floor || has + KEPT <= c.tick + 1 || (has + RING < c.confirmed && !c.packs.any({ x => x.tick <= has }))
+}
+/// Whether one packet brings somebody who has every tick before `first` into the present number. Whoever stands in an older one takes all rows up to
+/// its first tick at once, or none (rule 7).
+fn Core.reaches<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, first: u64) -> bool {
+    first >= c.term.start || c.rows_from(first) is .Some(x) && first + x.0.len() >= c.term.start
 }
 /// The most bytes of rows, or of presses, that go into one packet beside everything else.
 const ROWS: u64 = 960
 /// Tells somebody what each seat did in the ticks that they lack, the oldest first and as many as fit. `bare`: only who the room is
 /// and how far it has come.
 fn Core.tell<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, to: Peer, bare: bool) { if c.word_from(p, if bare { c.confirmed } else { c.has(p) }) is .Some(x) { c.send(to, x.0) } }
-/// The word for them from tick `first` on, and the tick after its last row.
-fn Core.word_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, first: u64) -> Option<(Bits, u64)> {
-    let (before, rows, size): (Vec<Seat<P>>, Vec<Vec<Seat<P>>>, Bits) = (c.row(first + KEPT - 1), [], Bits.new())
-    let old = before.clone()
+/// The rows from tick `first` on, as many as one packet holds, and the sum after the last of them.
+fn Core.rows_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, first: u64) -> Option<(Vec<Vec<Seat<P>>>, u64)> {
+    let (old, rows, size): (Vec<Seat<P>>, Vec<Vec<Seat<P>>>, Bits) = (c.row(first + KEPT - 1), [], Bits.new())
     while rows.len() < 127 && first + rows.len() < c.confirmed {
         let row = c.row(first + rows.len())
         put_row(row, old, mut size)
@@ -586,7 +631,12 @@ fn Core.word_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     let sum = c.sum_at(first + rows.len())
     while sum is .None && rows.len() > 0 { rows.truncate(rows.len() - 1); sum = c.sum_at(first + rows.len()) }
     let .Some(right) = sum else { return .None }
-    let end = first + rows.len()
+    .Some((rows, right))
+}
+/// The word for them from tick `first` on, and the tick after its last row.
+fn Core.word_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, first: u64) -> Option<(Bits, u64)> {
+    let .Some((rows, right)) = c.rows_from(first) else { return .None }
+    let (before, end) = (c.row(first + KEPT - 1), first + rows.len())
     let margin = if c.others[p].upto == 0 { 255 } else { std.num.min((c.others[p].upto + 127).saturating_sub(c.confirmed), 254) }
     let term: Option<Term> = if c.others[p].said.state == c.term.num { .None } else { .Some(c.term) }
     let w = c.head(ROOM)
@@ -608,11 +658,17 @@ fn Core.speak<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
         // Whoever is to be the room and has fewer ticks than this machine gets them from here.
         else if waits && c.agreed & WHO == (c.others[p].life << 4 | p) && c.lags(p) && !c.far(p) { c.tell(p, to, false) }
         if !c.room && c.misses_list(p) { c.send_list(p, to) }
-        if c.adrift || waits || (!c.room && (owner(c.term.num) == p || (c.clock + p * 4) % GREET == 0)) { c.errands.push(.Send { to, bytes: mine.clone() }) }
+        if c.adrift || waits || (!c.room && (owner(c.term.num) == p || (c.clock + p * 4) % GREET == 0)) { c.says_to(to, mine) }
     }
     // Whoever holds the room by now, or has the list that this machine misses, may be somebody whom the list here does not know. They answer only
     // whoever speaks to them.
-    if c.astray() || c.stuck() || (c.adrift && c.outdated()) { for x in c.peers { if !c.list.chairs.any({ s => s.taken && s.start == x.who.start }) { c.errands.push(.Send { to: x.peer, bytes: mine.clone() }) } } }
+    if c.astray() || c.stuck() || (c.adrift && c.outdated()) { for to in [x.peer for x in c.peers if !c.list.seats(x.who.start)] { c.says_to(to, mine) } }
+}
+/// Whoever was last heard in another match hears it only now and then. Everybody who can help this machine has it on their list, so they say something about this
+/// match first. While its player is on the way somewhere else that holds for whoever has said nothing yet as well: they may be the one at whose door it knocks.
+fn Core.says_to<W, P, C>(mut c: Core<W, P, C>, to: Peer, mine: Vec<u8>) {
+    if c.clock % SELDOM != 0 && c.peers.any({ x => x.peer == to && x.game != c.game && (x.game != 0 || c.travels()) }) { return () }
+    c.errands.push(.Send { to, bytes: mine.clone() })
 }
 /// Whether somebody who has said yes to the same number knows less than this machine.
 fn Core.lags<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { c.others[p].said.num == c.agreed && rank(c.others[p].said.state, c.others[p].said.first) < c.knows() }
@@ -623,7 +679,7 @@ fn Core.serve<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
         if (c.clock + p * 4) % 16 == 0 { if c.others[p].heard == 0 && c.list.out_of.len() > 0 { c.send_list(p, to) }; c.tell(p, to, true) }
     } else if !c.others[p].said.listed && c.others[p].told + PIECE_AGAIN <= c.clock {
         c.send_list(p, to)
-    } else if !c.far(p) {
+    } else if !c.far(p) && c.reaches(c.has(p)) {
         c.tell(p, to, false)
     } else if !c.send_world(p, to) {
         // Somebody who has no world of this match yet, and cannot get one.
@@ -633,20 +689,23 @@ fn Core.serve<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
 }
 /// What this machine says as a player: what it said yes to, what it has, and what it holds down from there on.
 fn Core.words<W, P: Pad + Copy + Default, C>(c: Core<W, P, C>) -> Said<P> {
-    let (pads, size, old): (Vec<P>, Bits, P) = ([], Bits.new(), std.Default.default<P>())
-    while pads.len() < 63 && c.confirmed + pads.len() < c.tick {
-        let x = c.own[(c.confirmed + pads.len()) % RING].clone()
+    let (pads, size, old, end): (Vec<P>, Bits, P, u64) = ([], Bits.new(), std.Default.default<P>(), c.tick)
+    // Up to the last tick with a press. A hole before that is filled with the press before it, as the room has filled it by then. The ticks after it are only counted.
+    while end > c.confirmed && c.own[(end - 1) % RING].0 != end { end -= 1 }
+    while pads.len() < 63 && c.confirmed + pads.len() < end {
+        let x = if c.last_press(c.confirmed + pads.len()) is .Some(p) { p.1 } else { std.Default.default<P>() }
         put_pad(x, old, mut size)
         if size.bytes.len() > ROWS { break }
         pads.push(x.clone())
         old = x
     }
+    let idle = if c.confirmed + pads.len() == end { std.num.min(c.tick - end, 63) } else { 0 }
     let speaks: u64 = 0
     // Two lives of the same place would make a third one, so each goes in alone.
     for g in c.given { for p in 0..PLACES { if life_of(g, p) > 0 && life_of(speaks, p) == 0 { speaks |= one(p, life_of(g, p)) } } }
     let (less, need) = c.lends(speaks)
     let want: Option<Want> = if c.wrong is .Some(t) { .Some(c.parts.want(t)) } else if c.lacks || c.parts.bytes.len() > 0 { .Some(c.parts.want(0)) } else { .None }
-    Said { life: c.life, num: c.agreed, state: c.term.num, hears: c.hears(), adrift: c.adrift, heir: .None, speaks, less, need, fit: c.fit(), listed: !c.outdated(), order: c.order(), want, first: c.confirmed, pads }
+    Said { life: c.life, num: c.agreed, state: c.term.num, hears: c.hears(), adrift: c.adrift, heir: .None, speaks, less, need, fit: c.fit(), listed: !c.outdated(), order: c.order(), want, first: c.confirmed, pads, idle }
 }
 /// From whom something came lately, a bit for each place. Once it has been adrift for a while only the last steps count.
 fn Core.hears<W, P, C>(c: Core<W, P, C>) -> u64 {
