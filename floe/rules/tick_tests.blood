@@ -93,6 +93,38 @@ test "the same number and the same presses give the same match" (seed: u64) {
     for i in 0..60u64 { if i < when / 60 { assert one[i] == other[i] } else if i < when / 60 + 3 { assert one[i] != other[i] } }
 }
 
+test "every number of a strange world is brought into its bounds, and no other is touched" {
+    for high in [false, true] {
+        let (w, byte, long) = (World.new(1), if high { 255u8 } else { 128 }, if high { std.i32.MAX } else { std.i32.MIN })
+        w.winner = byte - 1; w.goal = byte; w.bots = byte; w.tick = std.u32.MAX; w.clock = std.u32.MAX; w.age = std.u32.MAX
+        for a in mut w.animals {
+            a.x = long; a.y = long; a.vx = long; a.vy = long; a.ball_x = long; a.ball_y = long; a.ball_vx = long; a.ball_vy = long
+            a.face = byte; a.hit_from = byte; a.puff = byte; a.rest = byte; a.fish = byte; a.over = byte; a.ball = byte; a.wait = byte; a.plan = byte; a.press = byte
+        }
+        w.tidy()
+        let (edge, fast) = (if high { 200 * PIXEL } else { -200 * PIXEL }, if high { 2_048i32 } else { -2_048 })
+        assert w.winner == NOBODY && w.goal == 2 && w.bots == 3 && w.tick < 1_000_000_000 && w.clock == 1_000_000 && w.age == 1_000_000
+        for i in 0..SEATS {
+            assert w.animals[i].x == edge && w.animals[i].y == edge && w.animals[i].ball_x == edge && w.animals[i].ball_y == edge
+            assert w.animals[i].vx == fast && w.animals[i].vy == fast && w.animals[i].ball_vx == fast && w.animals[i].ball_vy == fast
+            assert w.animals[i].face == byte % 32 && w.animals[i].hit_from == byte % 32 && w.animals[i].puff == 45 && w.animals[i].rest == 24 && w.animals[i].fish == 99
+            assert w.animals[i].over == 7 && w.animals[i].ball == 70 && w.animals[i].wait == 90 && w.animals[i].plan == 0 && w.animals[i].press == 45
+        }
+    }
+    // Not four animals: a new world.
+    let w = World.new(1)
+    let _ = w.animals.pop()?
+    w.next(IDLE)
+    assert w.animals.len() == 4 && w.phase is .Lobby
+    // A world as it comes out of a match stays as it is.
+    for t in 0..3_000u32 {
+        w.four([Pad { stick: (t / 50 % 33).to_u8(), button: t % 90 < 40, start: true, ..IDLE }; 4])
+        let before = sum(w)
+        w.tidy()
+        assert sum(w) == before
+    }
+}
+
 // ---- one animal by itself
 
 test "the stick moves at 84 pixels a second, halfway at half of it" {
@@ -175,7 +207,7 @@ test "whoever is heavier is thrown less" {
 /// How fast seat 1 is after seat 0 has run into it with 600. Seat 0 dashed `ago` ticks before that, or never.
 priv fn thrown(ago: u32) -> i32 {
     let w = quiet()
-    w.tick = 100
+    w.tick = if ago > 0 { 100 } else { 5 }
     w.put(0, -10, 0)
     w.put(1, 9, 0)
     w.animals[0].vx = 600
@@ -193,15 +225,26 @@ test "whoever is hit by a dash is thrown a quarter farther, for twenty ticks" {
 }
 
 test "a hit is heard and felt from 100 units a tick on, and whoever parts does not bounce" {
+    // The ice takes 4 of the first two speeds before they meet.
     for (speed, heard) in [(103i32, 0u64), (104, 1), (-300, 0)] {
         let w = quiet()
-        w.put(0, -9, 0)
+        w.put(0, -5, 0)
         w.put(1, 8, 0)
         w.animals[0].vx = speed
         let cues = w.next(IDLE)
         assert count(cues, .Bump { who: 0, other: 1 }) == heard && w.animals[1].hit > 0 == (heard == 1)
         assert w.animals[1].vx == if speed > 0 { slower(speed) * 486 / 256 / 2 } else { 0 }
+        // They touched: they were moved apart all the same.
+        assert w.animals[1].x > 8 * PIXEL
     }
+    // The hardest hit there is.
+    let w = quiet()
+    w.put(0, -16, 0)
+    w.put(1, 16, 0)
+    w.animals[0].vx = 2_048
+    w.animals[1].vx = -2_048
+    w.next(IDLE)
+    assert w.animals[0].hit == 255 && w.animals[1].hit == 255
 }
 
 test "two that touch are moved apart by their weight, and in the same spot the lower seat goes left" {
@@ -257,7 +300,11 @@ test "an animal falls in the seventh tick without ice, not before" {
     let w = quiet()
     w.put(0, 100, 0)
     for _ in 0..6 { assert w.next(IDLE).is_empty() && w.animals[0].state is .Stands }
-    assert count(w.next(IDLE), .Splash { who: 0 }) == 1 && w.animals[0].state is .Swims && w.animals[0].fell == w.tick
+    // Its puff is gone then, and so is the wait for a snowball from the last time it swam.
+    w.animals[0].puff = 9
+    w.animals[0].wait = 50
+    assert count(w.next(PRESS), .Splash { who: 0 }) == 1 && w.animals[0].state is .Swims && w.animals[0].fell == w.tick
+    assert w.animals[0].puff == 0 && w.animals[0].wait == 0
     // One tick on ice, and the count begins anew.
     w.put(0, 100, 0)
     for _ in 0..6 { w.next(IDLE) }
@@ -290,6 +337,12 @@ test "whoever fell is at the ring after 30 ticks, and climbs back after 60 only 
             assert w.animals[0].state is .Swims && w.phase is .Play
         }
     }
+    // The last ice of all can go right in the middle. From there it swims to the right.
+    let w = quiet()
+    w.put(0, 0, 0)
+    w.age = 4_000
+    for _ in 0..40 { w.next(IDLE) }
+    assert w.animals[0].x == RING && w.animals[0].y == 0
 }
 
 test "whoever swims goes the shorter way round and throws once in a second and a half" {
@@ -302,7 +355,8 @@ test "whoever swims goes the shorter way round and throws once in a second and a
         assert w.animals[0].y <= 0 && ticks <= 90 && (far(w.animals[0].x, w.animals[0].y) - RING).abs() <= 2
         if way_of(w.animals[0].x, w.animals[0].y) == 28 { over_28 = true }
     }
-    assert over_28 && ticks > 60
+    // A quarter of the ring, 448 units a tick.
+    assert over_28 && ticks >= 72 && ticks <= 75
     // There it lies still.
     let x = w.animals[0].x
     for _ in 0..5 { w.four([Pad { stick: 25, ..IDLE }, IDLE, IDLE, IDLE]) }
@@ -334,12 +388,23 @@ test "a snowball hits whoever stands in its way and nobody who swims" {
     w.put(2, 0, 0)
     w.put(3, 0, -30)
     let cues = w.four([PRESS, IDLE, IDLE, IDLE])
-    assert count(cues, .Throw { who: 0 }) == 1 && w.animals[0].ball == 69 && w.animals[0].ball_vx == 563 && w.animals[0].ball_vy == 0
+    assert count(cues, .Throw { who: 0 }) == 1 && w.animals[0].ball == 69 && w.animals[0].ball_vx == 563 && w.animals[0].ball_vy == 0 && w.animals[0].threw == w.tick
     let ticks = 1u32
     while w.animals[0].ball > 0 { cues.append_move(w.four([IDLE; 4])); ticks += 1 }
     // 82 pixels less the 12 at which they touch, at 2.2 a tick.
     assert ticks == 32 && count(cues, .Snow { who: 2 }) == 1 && [c for c in cues if c is .Snow { .. }].len() == 1
-    assert w.animals[2].vx == 320 && w.animals[2].vy == 0 && w.animals[2].hit == 30 && w.animals[2].hit_from == 16
+    assert w.animals[2].vx == 320 && w.animals[2].vy == 0 && w.animals[2].hit == 30 && w.animals[2].hit_from == 16 && w.animals[2].bumped == w.tick
+    // Whoever has none in the air carries it along.
+    w.four([IDLE; 4])
+    assert w.animals[0].ball_x == w.animals[0].x && w.animals[0].ball_y == w.animals[0].y
+    // Two stand side by side: it hits one.
+    w.put(2, 0, 10)
+    w.put(3, 0, -10)
+    cues = []
+    for t in 0..90u32 { cues.append_move(w.four([Pad { button: t == 60, ..IDLE }, IDLE, IDLE, IDLE])) }
+    for _ in 0..30 { cues.append_move(w.four([IDLE; 4])) }
+    assert [c for c in cues if c is .Snow { .. }].len() == 1
+    w.put(3, 0, -30)
     // Nobody in its way: it flies for 70 ticks up to the other swimmer, who feels nothing.
     w.put(2, 0, 30)
     for _ in 0..80 { w.four([IDLE; 4]) }
@@ -363,7 +428,7 @@ test "the countdown says 3, 2, 1, and nobody moves before it is over" {
     let told: Vec<(u32, u8)> = []
     for t in 0..121u32 {
         for c in w.next(Pad { start: t == 0, button: true, stick: 1, ..IDLE }) { if c is .Count { left } { told.push((t, left)) } else { assert t == 120 && c is .Puff { .. } } }
-        if t < 120 { assert w.phase is .Ready && w.animals[0].vx == 0 && w.animals[0].puff == 0 }
+        if t < 120 { assert w.phase is .Ready && w.animals[0].vx == 0 && w.animals[0].puff == 0 && w.animals[0].held }
     }
     assert told == [(0u32, 3u8), (40, 2), (80, 1), (120, 0)]
     // Whoever has held the button through it begins at once.
@@ -575,9 +640,15 @@ test "whoever comes takes over the bot, and a button that they hold does nothing
     assert w.animals[2].by is .Bot
     let cues = come(mut w, .Here(pad))
     assert w.animals[2].by is .Person && w.animals[2].fish == 2 && w.animals[2].x == 20 * PIXEL && w.animals[2].puff == 0 && count(cues, .Dash { who: 2 }) == 0
-    // And back: the bot begins with nothing as well.
-    w.animals[2].puff = 30
-    assert count(come(mut w, .Empty), .Dash { who: 2 }) == 0 && w.animals[2].by is .Bot && w.animals[2].puff <= 1
+    // And back: the bot begins with nothing as well, neither the person's puff nor the plan of the bot before.
+    for _ in 0..30 {
+        w.put(2, 20, 0)
+        come(mut w, .Here(pad))
+        w.animals[2].puff = 30
+        w.animals[2].plan = 5
+        w.animals[2].press = 40
+        assert count(come(mut w, .Empty), .Dash { who: 2 }) == 0 && w.animals[2].by is .Bot && w.animals[2].puff <= 1 && w.animals[2].press != 39
+    }
 
     // In the water: a button that is down when they come throws nothing until it was let go.
     w.sink(2, 0)
@@ -594,6 +665,10 @@ test "whoever comes takes over the bot, and a button that they hold does nothing
     come(mut w, .Here(pad))
     come(mut w, .Here(down))
     assert w.animals[2].again
+    // Nor does the next one in that seat, if this one has.
+    come(mut w, .Empty)
+    come(mut w, .Here(pad))
+    assert !w.animals[2].again
 }
 
 test "whoever comes where nobody played begins in the water, and stands in the next round" {
@@ -604,7 +679,7 @@ test "whoever comes where nobody played begins in the water, and stands in the n
     w.turn([.Here(IDLE), .Here(IDLE), .Here(PRESS), .Empty], mut cues)
     // Before their own corner, on the ring, and the button they came with throws nothing.
     assert w.animals[2].state is .Swims && w.animals[2].by is .Person && way_of(w.animals[2].x, w.animals[2].y) == 20
-    assert (far(w.animals[2].x, w.animals[2].y) - RING).abs() < PIXEL && w.phase is .Play
+    assert (far(w.animals[2].x, w.animals[2].y) - RING).abs() < PIXEL && w.phase is .Play && w.animals[2].fell == w.tick - 1
     for _ in 0..60 { w.turn([.Here(IDLE), .Here(IDLE), .Here(PRESS), .Empty], mut cues) }
     assert w.animals[2].state is .Swims && cues.is_empty()
     w.new_round(mut cues)
@@ -703,4 +778,33 @@ test "no match goes on for ever" (seed: u64) {
         assert match phase { .Lobby => true, .Ready => since < READY, .Play => since < 3_696, .Over => since < OVER, .Won => w.clock <= WON || (asked && w.clock <= 720) }
     }
     assert rounds > 5 && matches > 0
+}
+
+test "every table goes on: people, lines that are down and empty seats in any mixture, in each phase and with each setting" {
+    let (w, dice) = (World.new(11), World.new(12))
+    for table in 0..81u64 {
+        for setting in 0..20u64 {
+            w.enter([Phase.Lobby, .Ready, .Play, .Over, .Won][setting % 5])
+            w.bots = (setting / 5).to_u8()
+            w.age = dice.roll(4_000).to_u32()
+            for t in 0..40u32 {
+                // Anything that a pad can hold, and from the first at the table the settings as they are.
+                let seats: Vec<net.Seat<Pad>> = []
+                for kind in [table % 3, table / 3 % 3, table / 9 % 3, table / 27] {
+                    let n = dice.roll(65_536)
+                    seats.push(match kind { 0 => .Empty, 1 => .Away, _ => .Here(Pad { stick: (n % 256).to_u8(), button: n / 256 % 2 == 1, goal: (n / 512 % 16).to_u8(), bots: w.bots, start: n % 97 == 0, stop: n % 211 == 0, pause: n % 5 == 0 }) })
+                }
+                w.turn(seats, mut [])
+                let bots = w.bots != 3 || people(seats) < 2
+                assert w.animals.len() == 4
+                for i in 0..SEATS {
+                    let by: By = match seats[i] { .Here(_) => .Person, .Away => .Away, .Empty => if bots { .Bot } else { .Nobody } }
+                    let right = by == w.animals[i].by
+                    assert right
+                    assert (w.animals[i].state is .Gone) == (w.animals[i].by is .Nobody)
+                    assert far(w.animals[i].x, w.animals[i].y) < 220 * PIXEL && w.animals[i].puff <= FULL && w.animals[i].fish < 100
+                }
+            }
+        }
+    }
 }
