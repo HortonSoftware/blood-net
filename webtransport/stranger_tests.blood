@@ -1,0 +1,289 @@
+// What somebody can do to a host who has no link, and what somebody can do who has one.
+namespace webtransport
+
+test "rubbish disturbs nobody and is answered with less than it brought" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    r.run(100)
+    // Real ones, to cut and to mix: the first packets of a page, and some of a game in both directions.
+    let caller = new_guest(r, 500, "/kiwi", WALL)?
+    let real = caller.turn(r.now())
+    (move caller).wipe()
+    for n in 0..20 {
+        r.guests[0].send(letter(1, n))
+        r.host.send(1, letter(2, n))
+        r.step()
+        for f in r.air { real.push(f.data.clone()) }
+        r.run(20)
+    }
+    assert r.story().len() == 21 && real.len() >= 40
+    for n in 0..1500 {
+        // Three strangers, and one who writes in the name of the page.
+        let from = [home(500), home(501), home(502), home(0)][t.pick(4)]
+        r.throw(from, rubbish(mut t, real))
+        if n % 10 == 0 { r.step() }
+    }
+    assert r.guests[0].send("still here") && r.host.send(1, "you too")
+    r.run(50)
+    assert r.story() == ["1: still here"]
+    let heard = r.guests[0].heard()
+    assert heard[heard.len() - 1] == "you too"
+    assert r.answered < r.asked
+}
+
+fn rubbish(mut t: std.Tape, real: Vec<Vec<u8>>) -> Vec<u8> {
+    let one = real[t.pick(real.len())].clone()
+    let other = real[t.pick(real.len())].clone()
+    match t.pick(5) {
+        0 => t.bytes(1500)
+        1 => one.view_of()[..t.pick(one.len())].to_vec()
+        2 => {
+            for _ in 0..=t.pick(4) {
+                let at = t.pick(std.num.min(one.len(), 40))
+                one[at] = one[at] ^ (1 + t.pick(255)).to_u8()
+            }
+            one
+        }
+        3 => {
+            let cut = one.view_of()[..t.pick(one.len())].to_vec()
+            for b in other.view_of()[t.pick(other.len())..] { cut.push(b) }
+            cut
+        }
+        _ => {
+            // Looks like the first packet of a connection, in some version of QUIC, and long enough for an answer.
+            let data = [t.pick(256).to_u8() for _ in 0..1200]
+            data[0] = data[0] | 0xc0
+            let versions: [u32; 4] = [0, 1, 0x6b33_43cf, 0xface_b00c]
+            std.bytes.store_u32_be_slice(mut data, 1, versions[t.pick(4)])
+            data[5] = t.pick(22).to_u8()
+            data
+        }
+    }
+}
+
+test "a spoiled packet is as good as lost" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let r = new_road(8)?
+    defer (move r).wipe()
+    // One in ten, but never two in a row: else, once in a while, all that a page says for four seconds is spoiled.
+    r.fates = [Fate { spoiled: if n % 2 == 1 && t.pick(100) < 20 { .Some(t.pick(9600)) } else { .None } } for n in 0..500]
+    r.visit("/kiwi")?
+    r.run(4000)
+    assert r.guests[0].is_in && r.story() == ["1 came: "]
+    for n in 0..200 {
+        r.guests[0].send(letter(1, n))
+        r.host.send(1, letter(2, n))
+        r.run(16)
+    }
+    r.run(50)
+    for seen in [numbers(r.packets(1), 1), numbers(r.guests[0].came, 2)] { assert seen.len() > 50 && seen.len() < 200 }
+}
+
+test "a flood of first packets leaves room for a page, and nothing of it stays" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    for n in 0..300 {
+        let caller = new_guest(r, 1000 + n, "/kiwi", WALL)?
+        for data in caller.turn(r.now()) { r.throw(home(1000 + n), data) }
+        (move caller).wipe()
+        if n % 10 == 9 { r.step() }
+    }
+    assert r.answered <= 3 * r.asked && r.host.engine.connection_count() <= 64
+    r.visit("/kiwi")?
+    r.run(200)
+    assert r.guests[0].is_in && r.host.engine.retry_count() > 200
+    // A handshake has three seconds, and what is left of it goes a moment later.
+    r.pace = 10
+    r.run(4000)
+    assert r.host.engine.connection_count() == 1 && r.story() == ["1 came: "]
+}
+
+test "a player's packet goes out in the same step, however many strangers get an answer" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    r.run(100)
+    // First packets in a version of QUIC that nobody speaks. The host says which one it speaks.
+    let odd: Vec<u8> = Vec.filled(1200, 0)
+    std.bytes.store_u32_be_slice(mut odd, 1, 0xface_b00c)
+    odd[0] = 0xc0
+    for n in 0..200 { r.throw(home(500 + n), odd) }
+    assert r.host.send(1, "now")
+    let out: Vec<Packet> = []
+    r.host.flush(r.now(), mut out)
+    assert out.len() > 60 && out.any({ p => p.to == home(0) })
+}
+
+test "whoever opens many connections leaves room for others, and those that ask for nothing end" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    for n in 0..60 {
+        r.visit_from(behind(1, n), "")?
+        r.run(20)
+    }
+    assert r.host.engine.connection_count() == 8 + 8
+    r.visit("/kiwi")?
+    r.run(100)
+    assert r.guests[60].is_in
+    r.pace = 10
+    r.run(6000)
+    assert r.host.seats.len() == 1 && r.guests[60].is_in
+}
+
+test "however many addresses strangers have, there is an end to their connections" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    // Eight at once from one address after the other, all of which end their handshakes and then ask for nothing.
+    for n in 0..240 {
+        r.visit_from(behind(n / 8, n), "")?
+        if n % 8 == 7 { r.run(50) }
+    }
+    assert r.host.seats.len() == 200 && r.host.engine.connection_count() == 200
+}
+
+test "another path or a wrong word leads nowhere" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    let paths = ["/", "/kiw", "/kiwis", "/kiwi/", "/Kiwi", "/kiwi%20", "/other/kiwi", "/?kiwi", "//kiwi"]
+    for path in paths { r.visit(path)? }
+    r.run(200)
+    for i in 0..paths.len() { assert r.guests[i].refused == .Some(403) }
+    assert r.host.count() == 0 && r.story().is_empty()
+    // The connection of a page that was refused does not stay.
+    r.pace = 10
+    r.run(5000)
+    assert r.host.seats.is_empty()
+}
+
+test "a page that is refused and asks again and again is gone after five seconds" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/plum")?
+    let asked: u64 = 0
+    while r.guests[0].cause is .None && r.ms < 10_000 {
+        r.step()
+        if r.guests[0].refused is .None { continue }
+        let again: Option<bquic.wt.SessionId> = try r.guests[0].talk.connect(mut r.guests[0].line, "127.0.0.1:4433", "/plum", .None, [])
+        if again is .Some(_) {
+            r.guests[0].refused = .None
+            asked += 1
+        }
+    }
+    // The road's clock began at 1,000.
+    assert asked > 100 && r.ms < 6100 && r.host.count() == 0
+}
+
+test "a second connection is a second player, and a connection has room for one request" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    for _ in 0..2 { r.visit("/kiwi?me=7")? }
+    r.run(100)
+    assert r.story() == ["1 came: me=7", "2 came: me=7"]
+    let more: Option<bquic.Stream> = try r.guests[0].line.open(.Bidi)
+    assert more is .None
+}
+
+test "a page that sends too much fills only its own share" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    for _ in 0..2 { r.visit("/kiwi")? }
+    r.run(100)
+    r.story()
+    // The host has a step sixty times in a second.
+    r.pace = 16
+    for n in 0..100 {
+        for _ in 0..1000 { r.guests[0].send("me me me") }
+        r.guests[1].send(letter(2, n))
+        r.step()
+    }
+    r.run(100)
+    assert numbers(r.packets(2), 2).len() == 100
+    assert r.packets(1).len() <= 256 * 107
+}
+
+test "a page without the word sends packets before it hears no, and none reaches the game" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/plum")?
+    let sent: u64 = 0
+    for _ in 0..200 {
+        r.step()
+        // A browser waits for the answer. This one writes for its request, which is number 0, before there is one.
+        if r.guests[0].refused is .None && (r.guests[0].line.send_message_prefixed([0], "let me in") ?? false) { sent += 1 }
+    }
+    assert sent > 5 && r.guests[0].refused == .Some(403) && r.host.mail.is_empty()
+}
+
+test "a first packet brings its address at most three times its bytes" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.pace = 10
+    let caller = new_guest(r, 700, "/kiwi", WALL)?
+    for data in caller.turn(r.now()) { r.throw(home(700), data) }
+    (move caller).wipe()
+    r.run(20_000)
+    assert r.answered > 0 && r.answered <= 3 * r.asked
+}
+
+test "a player's packet from somebody else's address brings them at most three times its bytes" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    r.run(2500)
+    r.cut = .Some(home(0))
+    for _ in 0..5 {
+        r.guests[0].send("x")
+        for data in r.guests[0].turn(r.now()) { r.throw(home(900), data) }
+        // The game goes on for two seconds.
+        for _ in 0..120 {
+            r.host.send(1, [0; 1000])
+            r.run(16)
+        }
+        assert r.host.open(1) && r.answered > 0 && r.answered <= 3 * r.asked
+    }
+}
+
+/// Strangers at so many addresses begin `each` handshakes and end none. They take what comes, so they can show where they are.
+fn Road.crowd(mut r: Road, addresses: u64, each: u64, turn: u64) fails { bquic.BadClientConfig, bquic.h3.BadConfig, tls.BadServerName } {
+    for a in 0..addresses {
+        for k in 0..each {
+            let caller = new_guest(r, 10_000 + turn * 1000 + a * 100 + k, "/kiwi", WALL)?
+            let from = behind(100 + a, turn * 100 + k)
+            // The first packet, and the second one with the token from the answer.
+            for _ in 0..2 {
+                for data in caller.turn(r.now()) { r.host.take(r.now(), from, data) }
+                let out: Vec<Packet> = []
+                r.host.flush(r.now(), mut out)
+                let batch = bquic.Batch.new()
+                for p in out { if p.to == from && p.data.len() < 400 { batch.push(p.data, SERVER) } else if r.knows(p.to) { r.launch(false, p.to, p.data) } }
+                caller.line.receive(mut batch, r.now())
+            }
+            (move caller).wipe()
+        }
+    }
+}
+
+test "one address cannot hold all handshakes" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.crowd(1, 70, 0)?
+    assert r.host.engine.connection_count() == 8
+    r.visit("/kiwi")?
+    r.run(1000)
+    assert r.guests[0].is_in
+}
+
+test "strangers at three addresses who call all the time do not keep a page out for long" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.pace = 5
+    for turn in 0..45 {
+        // By then their first handshakes were given up, and others have the places.
+        if turn == 40 { r.visit("/kiwi")? }
+        r.crowd(3, 10, turn)?
+        r.run(100)
+    }
+    assert r.guests[0].is_in
+}

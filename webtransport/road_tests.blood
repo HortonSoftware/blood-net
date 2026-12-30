@@ -1,0 +1,233 @@
+// A made-up road between a host and pages, in made-up time, without sockets. For the other tests.
+namespace webtransport
+
+const WALL: std.time.Timestamp = std.time.Timestamp { ns: 1_800_000_000_000_000_000 }
+const SERVER: std.sys.SocketAddr = std.sys.SocketAddr.localhost(4433)
+
+/// A page without a browser: the engine's own client, which asks as Chrome 159 does.
+linear struct Guest {
+    line: bquic.Connection
+    talk: bquic.wt.Transport
+    from: std.sys.SocketAddr
+    path: str
+    session: Option<bquic.wt.SessionId> = .None
+    is_in: bool = false
+    came: Vec<Vec<u8>> = []
+    /// The status with which the server refused it.
+    refused: Option<u16> = .None
+    /// Why its connection ended.
+    cause: Option<bquic.CloseCause> = .None
+}
+
+/// What the road does to a packet.
+@derive(Copy)
+struct Fate { late: u64 = 5, lost: bool = false, twice: bool = false, spoiled: Option<u64> = .None }
+
+struct Flight { due: u64, to_host: bool, guest: std.sys.SocketAddr, data: Vec<u8> }
+
+linear struct Road {
+    host: Host
+    guests: Vec<Guest>
+    ms: u64 = 1000
+    /// Milliseconds in a step.
+    pace: u64 = 1
+    air: Vec<Flight> = []
+    /// One for each packet in turn, and then again from the first.
+    fates: Vec<Fate>
+    /// Whoever is cut off: nothing gets to them or away from them.
+    cut: Option<std.sys.SocketAddr> = .None
+    /// Whoever is heard, but gets nothing.
+    deaf: Option<std.sys.SocketAddr> = .None
+    launched: u64 = 0
+    /// Bytes that strangers sent, and that they got.
+    asked: u64 = 0
+    answered: u64 = 0
+}
+
+fn new_road(most: u64) -> Road fails { BadHost } { Road { host: Host.new([7; 32], WALL, "kiwi", most)?, guests: Vec.new_linear(), fates: [Fate {}] } }
+
+fn Road.wipe(move r: Road) {
+    let Road { host, guests, .. } = move r
+    host.wipe()
+    Vec.drain_with(move guests) { move g => (move g).wipe() }
+}
+
+fn Guest.wipe(move g: Guest) {
+    let Guest { line, .. } = move g
+    line.wipe()
+}
+
+fn Road.now(r: Road) -> std.time.Instant { std.time.Instant { ns: r.ms * 1_000_000 } }
+
+/// The address of the one with this number.
+fn home(n: u64) -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([10, 1, (n / 250).to_u8(), (n % 250 + 1).to_u8()]), 5000) }
+/// The same for many in one house, who share an address.
+fn behind(house: u64, n: u64) -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([10, 2, 0, house.to_u8()]), (6000 + n).to_u16()) }
+
+/// A page with this in its link, which is about to call.
+fn new_guest(r: Road, n: u64, path: str, wall: std.time.Timestamp) -> Guest fails { bquic.BadClientConfig, bquic.h3.BadConfig, tls.BadServerName } {
+    let seed: [u8; 32] = [3; 32]
+    std.bytes.store_u32_be_slice(mut seed, 0, n.to_u32())
+    let print = r.host.print
+    let line = bquic.Connection.client(bquic.ClientConfig {
+        server_name: tls.ServerName.parse("127.0.0.1")?, trust: .CertificateHashes([print]), alpn: [bquic.h3.ALPN], limits: bquic.Limits { message_buffer: 65_536 },
+    }, SERVER, seed, r.now(), wall, .None)?
+    errdefer line.wipe()
+    let talk = bquic.wt.Transport.client(bquic.wt.Config {}, [9; 16])?
+    Guest { line: move line, talk, from: home(n), path: path.clone() }
+}
+
+/// Another page calls.
+fn Road.visit(mut r: Road, path: str) fails { bquic.BadClientConfig, bquic.h3.BadConfig, tls.BadServerName } { r.visit_from(home(r.guests.len()), path)? }
+
+fn Road.visit_from(mut r: Road, from: std.sys.SocketAddr, path: str) fails { bquic.BadClientConfig, bquic.h3.BadConfig, tls.BadServerName } {
+    let g = new_guest(r, r.guests.len(), path, WALL)?
+    g.from = from
+    r.guests.push_linear(move g)
+}
+
+/// Lets time pass.
+fn Road.run(mut r: Road, ms: u64) {
+    let end = r.ms + ms
+    while r.ms < end { r.step() }
+}
+
+fn Road.step(mut r: Road) {
+    r.ms += r.pace
+    let now = r.now()
+    let still: Vec<Flight> = []
+    let here: Vec<Flight> = []
+    for f in move std.mem.take(mut r.air) { if f.due <= r.ms { here.push(f) } else { still.push(f) } }
+    r.air = still
+    for f in here {
+        if f.to_host {
+            r.host.take(now, f.guest, f.data)
+            continue
+        }
+        let batch = bquic.Batch.new()
+        batch.push(f.data, SERVER)
+        for i in 0..r.guests.len() { if r.guests[i].from == f.guest { r.guests[i].line.receive(mut batch, now) } }
+    }
+    let out: Vec<Packet> = []
+    r.host.flush(now, mut out)
+    for p in out { if r.knows(p.to) { r.launch(false, p.to, p.data) } else { r.answered += p.data.len() } }
+    for i in 0..r.guests.len() {
+        let from = r.guests[i].from
+        for data in r.guests[i].turn(now) { r.launch(true, from, data) }
+    }
+}
+
+fn Road.launch(mut r: Road, to_host: bool, guest: std.sys.SocketAddr, data: Vec<u8>) {
+    let fate = r.fates[r.launched % r.fates.len()]
+    r.launched += 1
+    if fate.lost || r.cut == .Some(guest) || (!to_host && r.deaf == .Some(guest)) { return }
+    let whole = data.clone()
+    if fate.spoiled is .Some(at) { spoil(mut whole, at) }
+    if fate.twice { r.air.push(Flight { due: r.ms + 2 * fate.late + 1, to_host, guest, data: whole.clone() }) }
+    r.air.push(Flight { due: r.ms + fate.late, to_host, guest, data: whole })
+}
+
+/// Turns one bit around.
+fn spoil(mut data: Vec<u8>, at: u64) {
+    let k = at % (data.len() * 8)
+    data[k / 8] = data[k / 8] ^ (1u8 << (k % 8).to_u8())
+}
+
+/// Something that no page of this road sent comes to the host.
+fn Road.throw(mut r: Road, from: std.sys.SocketAddr, data: [u8]) {
+    if !r.knows(from) { r.asked += data.len() }
+    r.host.take(r.now(), from, data)
+}
+
+fn Road.knows(r: Road, address: std.sys.SocketAddr) -> bool {
+    for i in 0..r.guests.len() { if r.guests[i].from == address { return true } }
+    false
+}
+
+/// What a page does in one step: it asks to come in as soon as it can, and keeps what comes. Gives what it sends.
+fn Guest.turn(mut g: Guest, now: std.time.Instant) -> Vec<Vec<u8>> {
+    g.line.expire(now)
+    while g.line.event() is .Some(e) {
+        if e is .Closed(cause) {
+            g.is_in = false
+            g.cause = .Some(cause.clone())
+        }
+        g.talk.handle(mut g.line, e)
+        while g.talk.event() is .Some(news) {
+            match news {
+                .PeerReady { .. } => if !g.path.is_empty() { g.session = try g.talk.connect(mut g.line, "127.0.0.1:4433", g.path, .Some("http://127.0.0.1"), []) }
+                .SessionReady { .. } => g.is_in = true
+                .SessionRejected { status, .. } => g.refused = .Some(status)
+                .SessionClosed { .. } => g.is_in = false
+                .DatagramsReadable => {
+                    let data = std.bytes.Bytes.new()
+                    while g.talk.read_datagram(mut g.line, mut data) is .Some(_) { g.came.push(std.mem.take(mut data).into_vec()) }
+                }
+                _ => {}
+            }
+        }
+    }
+    let out: Vec<Vec<u8>> = []
+    let batch = bquic.Batch.new()
+    while g.line.transmit(mut batch, now) {
+        let count = batch.items.len()
+        for d in batch.items { out.push(batch.bytes.view_of()[d.at..d.at + d.len].to_vec()) }
+        g.line.sent(mut batch, count, now)
+    }
+    out
+}
+
+fn Guest.send(mut g: Guest, data: [u8]) -> bool {
+    let .Some(session) = g.session else { return false }
+    g.talk.send_datagram(mut g.line, session, data) ?? false
+}
+
+/// As a page does with `close`. As in Chrome 159, nothing tells the host that the connection ends as well.
+fn Guest.leave(mut g: Guest) {
+    if g.session is .Some(session) { g.talk.close_session(mut g.line, session, 0, "") ?? () }
+}
+
+/// The mail so far, a line for each piece.
+fn Road.story(mut r: Road) -> Vec<str> {
+    [(match m {
+        .Came { who, pass } => "$who came: $pass"
+        .Packet { who, data } => "$who: ${std.text.from_utf8_lossy(data)}"
+        .Left { who } => "$who left"
+    }) for m in std.mem.take(mut r.host.mail)]
+}
+
+/// The packets from this player in the mail so far.
+fn Road.packets(r: Road, player: u64) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    for m in r.host.mail { if m is .Packet { who, data } && who == player { out.push(data.clone()) } }
+    out
+}
+
+/// The packet with this number from this sender: 20 to 1,100 bytes. The first two are the number, and the others follow from both.
+fn letter(from: u64, n: u64) -> Vec<u8> {
+    let data: Vec<u8> = []
+    data.push_u16_le(n.to_u16())
+    for i in 2..20 + (n * 7919 + from * 31) % 1081 { data.push((from * 101 + n * 13 + i * 7).to_u8()) }
+    data
+}
+
+/// The number of a packet from this sender, if it is whole.
+fn number(from: u64, data: [u8]) -> Option<u64> {
+    if data.len() < 20 { return .None }
+    let n = data[0].to_u64() + 256 * data[1].to_u64()
+    if letter(from, n).view_of() == data { .Some(n) } else { .None }
+}
+
+/// The numbers of packets from this sender, all of them whole and none there twice.
+fn numbers(came: Vec<Vec<u8>>, from: u64) -> Vec<u64> needs { std.test.Asserts } {
+    let seen: Vec<u64> = []
+    for data in came {
+        let n = number(from, data)
+        assert n is .Some(_) && !seen.contains(n ?? 0)
+        seen.push(n ?? 0)
+    }
+    seen
+}
+
+/// What came, as text.
+fn Guest.heard(g: Guest) -> Vec<str> { [std.text.from_utf8_lossy(data) for data in g.came] }
