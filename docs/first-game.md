@@ -103,8 +103,8 @@ pub fn play() needs { net.Net, screen.Screen, std.tasks.Tasks } {
 
 From the top:
 
-- **`SEATS`** is how many can play, at most eight. **`RULES`** is the number of your rules: raise it with every change of a rule. Every program of the game takes both from here, and only games in which both are the same can meet.
-- **`Pad`** is what one player holds down, at most 128 bits. It is all that travels, 60 times a second, so nothing gets lost by a lost packet.
+- **`SEATS`** and **`RULES`**: only games in which both are the same can meet.
+- **`Pad`** is what one player holds down: whole numbers and `bool`s, at most 128 bits. It goes out sixty times a second, so a lost packet loses nothing.
 - **`World`** is everything that the rules read and change. It holds numbers, `bool`s, texts, `Vec`s, `Option`s, and structs and enums of these. Each struct of yours gets the line `mark: net.Mark = net.Mark.new()`: with it Blood refuses code that changes a copy by mistake. `smooth: 40` makes a number move evenly on every screen; a jump of more than 40 stays a jump.
 - **`tick`** is the rules: one sixtieth of a second, for all players at once. `seats[i]` is `.Here(pad)` for somebody who plays, `.Away` for somebody whose line is down, `.Empty` for nobody. Between two people a seat is `.Empty` for at least one tick: that is the moment to clear away what the last one left.
 - **`Game.frame`** is one picture. Ask `hands` once in it and hand the answer on, because a press is told only once. `room.step(pad)` takes in what came and runs the ticks that are due. `room.world()` is what you paint. Painting never changes the world.
@@ -125,6 +125,8 @@ fn does(stage: view Shared<Mutex<screen.Stage>>, move h: screen.Hands) { stage.w
 fn link(stage: view Shared<Mutex<screen.Stage>>) -> str { stage.with_mutex { mut s => if s.copied.len() > 0 { s.copied[0].clone() } else { "" } } }
 /// The picture of this player, without the line at its foot, which says something else to each of them.
 fn field(stage: view Shared<Mutex<screen.Stage>>) -> Vec<u32> { stage.with_mutex { mut s => if s.dots.len() < 160 * 320 { [] } else { s.dots[0..160 * 320].to_vec() } } }
+/// The same as one number.
+fn sum(stage: view Shared<Mutex<screen.Stage>>) -> u64 { let all: u64 = 7; for dot in field(stage) { all = (all * 31 + dot.to_u64()) % 4_294_967_291 }; all }
 /// How much there is of the second player's disc.
 fn blue(stage: view Shared<Mutex<screen.Stage>>) -> u64 { [d for d in field(stage) if d == screen.ink(0x2B7FD4)].len() }
 /// Asks for ten seconds, again and again, whether it has come to that.
@@ -154,15 +156,19 @@ test "two players meet, and both see the same" {
             let invited = soon { => link(one) != "" }
             does(two, screen.Hands { text: link(one) }) // Ctrl+V: join
             let met = soon { => blue(one) > 50 && blue(two) > 50 }
+            let before = sum(one)
             does(two, screen.Hands { x: 127 }) // the arrow to the right, for half a second
             std.sys.Clock.sleep(std.time.millis(500))
             does(two, screen.Hands {})
-            let same = met && soon { => field(one) == field(two) }
+            // Where something always moves, two programs never show the same at one moment. So it counts what each of them has shown.
+            let (ones, twos): (Vec<u64>, Vec<u64>) = ([], [])
+            let same = met && soon { => ones.push(sum(one)); twos.push(sum(two)); twos.contains(ones[ones.len() - 1]) || ones.contains(twos[twos.len() - 1]) }
+            let moved = sum(one) != before
             one.with_mutex { mut s => s.open = false }
             two.with_mutex { mut s => s.open = false }
             (move first).join_ok()
             (move second).join_ok()
-            assert invited && met && same
+            assert invited && met && same && moved
         }
     }
 }
@@ -222,7 +228,7 @@ pub fn main() needs { std.sys.Env } {
 }
 ```
 
-What stands under `provide` is all that the game gets from outside. `udp.Live(4433, "127.0.0.1")` is the way for other programs on this PC. `net.game("mine", mine.RULES)` is the name of your game and the number of its rules.
+`udp.Live(4433, "127.0.0.1")` is the way for other programs on this PC. `net.game("mine", mine.RULES)` is the name of your game and the number of its rules.
 
 ## 4. Two players
 
@@ -232,7 +238,7 @@ start out\mine.exe
 start out\mine.exe
 ```
 
-The build ends with `ok: built`. A warning about `xinput.lib` above it means nothing.
+The first build takes some minutes and ends with `ok: built`. A warning about `xinput.lib` above it means nothing.
 
 1. Two windows open, and each plays alone. The black window beside each belongs to it: leave it open.
 2. Click the **first** window and press Enter. Its foot says "Others can come in.", and the link is in the clipboard. Only the first one can invite, because it has the port 4433. In the second one the foot would say "The port 4433 is not free. Try another one."
@@ -260,7 +266,7 @@ The last line counts: `passed=3 failed=0`. What it calls `refused` did not even 
 - **rules: a tick takes nothing but its world and the presses** plays ten seconds. Type `.\b test games/mine --engine vm --tag rules` as well: then Blood refuses rules that take the time, chance or anything else from outside, also where the first check cannot see it.
 - **rules: no world and no press ends a tick** throws worlds with wild numbers at the rules. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program.
 
-When your own game has another world, keep all three and change what they build. The first one looks for the blue of the second player: `blue(..) > 50` is "their disc is there".
+When your own game has another world, keep all three and change what they build. In the first one `blue(..) > 50` is "the disc of the second player is there", and `x: 127` is what that player then does: take something that your game knows. It compares the two pictures above the foot, so paint nothing there that only one of the two sees.
 
 ## 6. When Blood says no
 
@@ -288,7 +294,7 @@ Some mistakes show only when they happen, and then they end the program of every
 
 ## 7. Make it yours
 
-Change something, raise `RULES` in `mine.blood`, and build again. All of these changes together stand in `games\stars_more`, with a test for each rule.
+Change something, raise `RULES` in `mine.blood`, and build again. What stands in a frame of its own below is in `games\stars_more` as well, all of it at once, with a test for each rule.
 
 **A button.** Whoever holds the space bar runs twice as fast. In `Pad` another field `run: bool`; in `frame`, where the pad is made, `run: hands.button || thumb.2`, so that on a phone the right thumb does it; in the tests `run: false`; and in `tick`, in place of the two lines that move the runner:
 
@@ -309,6 +315,8 @@ if w.runners[i].points >= 10 { for r in mut w.runners { r.points = 0 } }
 To show first who has won, keep a number of ticks in the world that counts down, and let `tick` do nothing else until it is 0.
 
 **Eight players.** Write 8 for 4 at `SEATS`. Everything else goes by it.
+
+**Things that come and go**, such as balls, keep their places. Begin with a list of all of them, each with `alive: false`. A new one takes the first free place, `for b in mut w.balls { if !b.alive { b.x = 160; b.alive = true; break } }`, and whoever is gone gets `alive: false` again. If you take one out of the middle instead, all behind it get another number, and on the screen one glides to the place of the next.
 
 **A sound.** What is heard once is a cue. The rules push it, the picture plays it, and it comes once, also when a tick runs again:
 
@@ -363,16 +371,17 @@ pub fn play() needs { net.Net, net.Shelf, screen.Screen, std.tasks.Tasks } {
 
 A name such as "save" is made of lower-case letters and `-`; what begins with `net-` belongs to the library. More than 65,536 bytes are not taken. If the world has other fields since then, `load` gives a new one.
 
-**What else there is.** Each file says above every function what it does.
+**What else there is.** The files say more about each.
 
-| | | Where |
-|---|---|---|
-| **The hands** | `x`, `y` from -127 to 127, to the right and down; `button`; pressed since the last picture: `up`, `down`, `left`, `right`, `yes` (Enter, or the button), `back` and `menu` (Escape); `taps`, `mouse`, `fingers`; `text` that was pasted | `screen/screen.blood` |
-| **A stick for phones** | `Touch.read` makes `x`, `y` and a button out of `fingers`, `Touch.paint` shows both | `screen/touch.blood` |
-| **The picture** | 0, 0 is the top left corner. This game paints 320 by 180 dots for every screen. To fill each one, give `begin` what `Screen.view()` says, and paint by `g.picture.wide` and `high`: at least 320 by 180, on a phone held upright 180 by 320. `begin`, `dot`, `bar`, `frame`, `disc`, `ring`, `line`, `tint` for shadows, `write`, `write_middle`, `width` of a text, `cut` for as much of it as fits, `stamp` for small drawings made of digits | `screen/picture.blood`, `screen/letters.blood` |
-| **The sound** | `Mixer.play(sound, loud, side, pace)`: 256 is as it was made, `side` from -256 to 256. `Mixer.send` once in every picture | `screen/mixer.blood` |
-| **The room** | `world`, `cues`, `sure` for what must not be a guess; `me` for the own seat; `players`, whose `name` is empty for everybody who does not come over Steam; `status`, `trouble`; `invite`, `admit`, `seek`, `join`, `leave`, `play_on`, `kick`, `ban`; `doors`, `friends`, `matches` | `net/room.blood` |
-| **A larger example** | bots, menus, music, a shaking picture, corrections that nobody sees | [`floe`](../floe) |
+| | |
+|---|---|
+| **The hands**, `screen/screen.blood` | How things stand: `x`, `y` from -127 to 127, to the right and down; `button`; `fingers`. What came since the last picture: `up`, `down`, `left`, `right`, `yes` (Enter, or the button), `back` and `menu` (Escape); `taps`, the places `(x, y)` of clicks; `mouse`, `.Some((x, y))` if it moved; `text` that was pasted |
+| **The picture**, `screen/picture.blood`, `screen/letters.blood` | 0, 0 is the top left corner, and every number is an `i32`. `dot(x, y, ink)`, `bar(x, y, wide, high, ink)`, `frame` for the edge of a bar, `line(x, y, to_x, to_y, ink)`, `disc(x, y, radius, ink)`, `ring(x, y, radius, thick, ink)`, `tint(x, y, wide, high, ink, part)` for shadows: 256 covers. `write(text, x, y, ink, times)` and `write_middle`, with `times: 2` in letters twice as large; `width(text)`; `cut(text, wide)`, as much of it as fits. `stamp` for small drawings made of digits |
+| **Its size** | This game paints 320 by 180 dots for every screen. To fill each one, give `begin` what `Screen.view()` says, and paint by `g.picture.wide` and `high`: at least 320 by 180, on a phone held upright 180 by 320 |
+| **A stick for phones**, `screen/touch.blood` | `read` makes `x`, `y` and a button out of `fingers`, `paint` shows both |
+| **The sound**, `screen/mixer.blood` | `Mixer.new([one, two])`, `play(0, loud, side, pace)`: 256 is as it was made, `side` goes from -256 to 256. `send()` once in every picture |
+| **The room**, `net/room.blood` | `world()`, `cues()`, and `sure()` for what must not be a guess. `me()`, the own seat; `players()`, each with `seat`, `here`, `host` for the one who opened the match, and `name`, which only Steam knows. `status()`, `trouble()`. `invite()`, `join(link)`, `leave()`, `play_on()`. `admit(.Friends)`, `admit(.Everybody)` and `admit(.Nobody)` say who may come without an invitation; `seek()` goes to any open match; `kick(seat)`, `ban(seat)`. `doors()`, each with `way`, `open`, `state` and `link`; `friends()` and `matches()`, each with a `place` for `join` |
+| **A larger example**, [`floe`](../floe) | bots, menus, music, a shaking picture |
 
 ## Blood in short
 
