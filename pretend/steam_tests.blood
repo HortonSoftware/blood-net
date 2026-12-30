@@ -674,7 +674,16 @@ impl Scene for OwnSteam {
         s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY) }, Lobby { kind: 2, places: 3, joinable: false, owner: 1, members: [1, 2], data: [("taken", "1")] })
         s.town.wait(300)
         s.is(s.ask(2, .Read(LOBBY, "taken")), "1")
-        s.tell(2, .Leave(LOBBY)); s.tell(1, .Leave(LOBBY))
+        // After half a minute the lobby is Ben's, and what Ann wrote into her own Steam meanwhile is void.
+        s.cuts(1); s.tell(1, .Write(LOBBY, "taken", "9")); s.town.wait(31_000)
+        s.heals(); s.turn()
+        s.is(s.valve.with_mutex { mut v => (v.lobby(LOBBY).owner, v.lobby(LOBBY).data) }, (2, [("taken", "1")]))
+        s.tell(2, .Leave(LOBBY))
+        // What a new lobby says at first does not wipe out what was written into it since.
+        s.tell(1, .Create(1, 4)); s.town.wait(300); s.cuts(1); s.town.wait(300)
+        s.tell(1, .Write(LOBBY + 1, "taken", "1")); s.turn(); s.heals(); s.turn()
+        s.is(s.ask(1, .Read(LOBBY + 1, "taken")), "1")
+        s.tell(1, .Leave(LOBBY + 1))
     }
 }
 
@@ -694,16 +703,22 @@ impl Scene for Ghost {
         s.is(s.valve.with_mutex { mut v => (v.lobby(LOBBY).members, v.lobby(LOBBY).owner) }, ([2], 2))
         s.town.wait(2_500)
         s.is((s.heard(1), s.heard(2), s.ask(2, .OwnerOf(LOBBY))), ("", "members L0", "P2"))
-        // Back earlier than that, all of it goes up at once, in its order. Nobody hears that they were put out: they had left.
+        // Back earlier than that, it goes up at once, also when the program has ended.
         s.heals(); s.is(s.joins(1, LOBBY), "in 1 L0")
         s.tell(1, .Join(LOBBY)); s.town.wait(3_000); s.forget()
         s.cuts(1); s.tell(1, .Leave(LOBBY)); s.tell(1, .Stop); s.town.wait(3_000)
         s.is((s.clean(1), s.heard(2)), (true, ""))
-        s.tell(1, .Start(.Player)); s.heals(); s.tell(1, .Join(LOBBY)); s.town.wait(200)
-        s.is(s.heard(1), "relay 3; in 1 L0")
-        s.town.wait(2_500)
-        s.is((s.heard(2), s.ask(2, .Members(LOBBY))), ("members L0; members L0", "[P2, P1]"))
-        s.tell(1, .Leave(LOBBY)); s.tell(2, .Leave(LOBBY))
+        s.heals(); s.turn()
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [2])
+        // And before anything that a new program asks for.
+        s.tell(1, .Start(.Player)); s.tell(1, .Join(LOBBY)); s.town.wait(3_000); s.forget()
+        s.cuts(1); s.tell(1, .Leave(LOBBY)); s.tell(1, .Stop); s.town.wait(1_000)
+        s.tell(1, .Start(.Player)); s.tell(1, .Join(LOBBY)); s.town.wait(500); s.heals(); s.town.wait(2_800)
+        s.is((s.heard(1), s.heard(2), s.ask(2, .Members(LOBBY))), ("relay 3; in 1 L0; relay 100", "members L0; members L0", "[P2, P1]"))
+        // A new program does not renew the half minute.
+        s.cuts(1); s.tell(1, .Leave(LOBBY)); s.tell(1, .Stop); s.town.wait(20_000); s.tell(1, .Start(.Player)); s.town.wait(10_500)
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [2])
+        s.tell(2, .Leave(LOBBY))
     }
 }
 
@@ -1163,6 +1178,21 @@ impl Scene for Haste {
         s.tell(1, .Send(LINE + 2, word(2), true)); s.tell(1, .Close(LINE + 2, 1_000, true)); s.tell(1, .Nap(100)); s.tell(1, .Stop); s.town.wait(300)
         s.is((s.got(2), s.heard(2)), ([2], "#3 from P1: 4 (1000)"))
         s.tell(2, .Close(LINE + 3, 0, false))
+    }
+}
+
+test "standin: what was said without a network is lost when the program ends" { provide { Bare, Steam(nobody(), 0) } { assert play<LostWords>(calm()) == "" } }
+struct LostWords {}
+impl Scene for LostWords {
+    fn plays(s: Stage) {
+        s.ready(); s.line(0); s.cuts(1)
+        s.tell(1, .Send(LINE, word(1), true)); s.tell(1, .Close(LINE, 1_000, true)); s.tell(1, .Nap(100)); s.tell(1, .Stop); s.town.wait(500)
+        // The next program of the same player knows nothing of it.
+        s.tell(1, .Start(.Player)); s.heals(); s.town.wait(9_000)
+        s.is((s.got(2), s.heard(2)), ([], ""))
+        s.town.wait(1_000)
+        s.is((s.got(2), s.heard(2)), ([], "#1 from P1: 5 (4001)"))
+        s.tell(2, .Close(LINE + 1, 0, false))
     }
 }
 
