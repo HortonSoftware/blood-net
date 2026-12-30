@@ -77,7 +77,9 @@ pub struct Peer { pub id: u64 }
 
 /// Who somebody is, by the word of the ways and never of a packet.
 pub struct Who {
-    /// The number that their program drew when it started. Another start is another number, also on the same machine.
+    /// The number of this start of their program. Another start is another number, also on the same PC. The upper 32 bits come from the
+    /// player's key, which one running program has at a time: whoever comes back with the same ones has started the game again on the
+    /// same PC, and what ran there before is gone for good (new).
     pub start: u64 = 0
     /// All that is proven, the strongest first: "steam:7656..." or "key:" and 64 hex letters. Theirs tomorrow too. A seat
     /// belongs to whoever proves one of these. Empty: nobody vouches for them.
@@ -1251,12 +1253,12 @@ A match in which not enough are left can never go on. But whoever is cut off can
 **When a new match is opened:**
 
 1. **The player says so.** The game offers "Play on without them" while the status is `Retrying`, and calls `play_on`. It happens at once. If the line is back by then, nothing happens. `leave` is something else: whoever leaves goes alone, stuck or not.
-2. **It is certain that the old one is over.** Somebody who has a chair started their game again, so their old program is gone for good, and its word with it. Now they knock here with another `start`. `there` is, for each place, the life that the list knows last, also when the chair is free by now (the word of whoever left may be with somebody), but not that of somebody who knocks like this. If `term.over(settled, there)`, this machine opens a new match by itself. Five conditions:
+2. **It is certain that the old one is over.** Somebody who has a chair started their game again on the same PC, so their old program is gone for good, and its word with it. Now they knock here with another `start`, of which the upper half is the old one (new). With another upper half too, only the person is the same: they sit down at a second PC, and the first may be asleep with its word. That proves nothing, and a player has to press. `there` is, for each place, the life that the list knows last, also when the chair is free by now (the word of whoever left may be with somebody), but not that of somebody who knocks like this. If `term.over(settled, there)`, this machine opens a new match by itself. Five conditions:
    - It is stuck.
    - Its list is the right one.
    - The knocks have gone on for 60 steps.
    - It has waited 60 steps more for each stuck machine with a lower place that it hears, so that one of them goes first.
-   - Nobody is missing (new). Each life of the rule, and of the rule before, is mine, or one whose word I hold; or that of a machine that is stuck and that I heard in the last 8 steps, or one whose word it holds; or its owner knocks here with another `start`. Without this it is not certain: the match may have gone on to smaller rules meanwhile, with somebody whom this machine does not reach. The price: if three of four crash and two of them come back, the one who is left has to press once.
+   - Nobody is missing (new). Each life of the rule, and of the rule before, is mine, or one whose word I hold; or that of a machine that is stuck and that I heard in the last 8 steps, or one whose word it holds; or its owner started again and knocks here, as above. Without this it is not certain: the match may have gone on to smaller rules meanwhile, with somebody whom this machine does not reach. The price: if three of four crash and two of them come back, the one who is left has to press once.
 3. **A program without a player** has heard nobody with a seat for 600 steps. It begins again with the first world and an empty list. Its door stays as it was. A player who was away for longer hears `STRANGER` and comes in again (3.3).
 
 ```blood
@@ -1706,6 +1708,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | stuck: one press takes along whoever is left | 6.8: within a second, and whoever crashed keeps their chair |
 | stuck: two who press at once end in one match | 6.8 |
 | stuck: somebody who may come back is waited for | 6.8: the holder has started again, the fourth has only lost their line |
+| stuck: a second PC of the same person proves nothing | 6.8: the PC with the word sleeps, its player knocks from another one. Nobody opens a match until somebody presses |
 | stuck: a match that runs elsewhere after all is not opened again | 6.8: two old members knock at somebody who was cut off, and find the room elsewhere |
 | stuck: one of four plays on alone, and nobody opens a match | 6.8, the fifth condition |
 | cue: over a real line each of my own sounds is heard once | 8.4 |
@@ -1796,8 +1799,8 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | the holder says goodbye; a guest does | |
 | whoever has just begun crashes, sleeps or leaves | 1 to 30 steps after it began |
 | somebody comes late | also while the holder crashes |
-| somebody who crashed starts the game again and comes back | they have whole lines to everybody for 120 steps (part 0, point 13), in one of four cases to all but one |
-| the same person comes from a second machine | with an id that has a chair, and another `start` |
+| somebody who crashed starts the game again and comes back | another `start` with the same upper half; they have whole lines to everybody for 120 steps (part 0, point 13), in one of four cases to all but one |
+| the same person comes from a second machine | with an id that has a chair, and a `start` of which both halves are others |
 | a third one comes while a guest sleeps, and then the holder leaves | the guest has to find back to a holder that is not on its list (3.3) |
 | somebody leaves and is back at once | 1 to 60 steps |
 | a knock comes late or twice | up to 330 steps |
@@ -1910,6 +1913,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever has a chair here is not knocked at | 5.1 | - | door: two halves get together again by the old link |
 | Stuck machines open a match by themselves after 600 steps | 6.8 | - | stuck: two and two for 40 seconds, and nobody opens a match |
 | A knock with another start opens a match, and `Term.over` is not asked | 6.8 | - | stuck: somebody who may come back is waited for |
+| A knock from a second PC of the same person counts like a new start on the first | 6.8 | the first one sleeps and goes on alone when it wakes up: two matches (random matches, seeds 543, 779, 1902) | stuck: a second PC of the same person proves nothing |
 | The list of the new match is not followed | 6.8 | - | stuck: one press takes along whoever is left |
 | The fifth condition is left out | 6.8 | - | stuck: one of four plays on alone, and nobody opens a match |
 
