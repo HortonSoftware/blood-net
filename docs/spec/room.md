@@ -283,8 +283,8 @@ pub trait Rules<P, C> {
 Why: the rules are the only thing that the library cannot know. They get everything as arguments, so that Blood itself refuses a clock, a file or the network in them. `seats` is the same list on every machine, and a player who is not there is told apart from one who touches nothing. `cues` is a list and not a function to call, because a tick runs several times and only the room knows which cue is a new one.
 
 ```blood
-/// One place at the table, as the rules see it in one tick: `Empty`, nobody's; `Away`, its player's line has been down for a
-/// second and the seat stays theirs; or `Here`, with what they hold down: anything that the type can hold, also from somebody
+/// One place at the table, as the rules see it in one tick: `Empty`, nobody's; `Away`, its player's line has been down,
+/// or their game busy, for a second, and the seat stays theirs; or `Here`, with what they hold down: anything that the type can hold, also from somebody
 /// whose game was tampered with. Between two owners a seat is `Empty` for at least one tick.
 @derive(Copy, Eq, Show)
 pub enum Seat<P> { Empty, Away, Here(P) }
