@@ -665,7 +665,7 @@ In a window `floe.play` calls `Game.frame` until the player quits. In a page `fr
 
 **Wishes are held down.** "Play" and "End match" do not do anything by themselves. The game holds `start` or `stop` in the pad until `room.sure()` shows that it has happened. So nothing is lost on a bad line. Both are let go when this player gets into another match.
 
-**`stop` ends the match for everybody in it.** So where only one player is to go back to the lobby, it is held only in a match of their own with nobody else in it: they have `Player.host`, and no other seat is taken. That is the way back to the lobby after "Leave" and for whoever was sent out. Whoever leaves the room of another machine is still in it until the goodbye is through (`room.md`, part 6.6), and until then what they hold down counts there.
+**`stop` ends the match for everybody in it.** So where only one player is to go back to the lobby, it is held only in a match with nobody else in it: no other seat is taken. That is the way back to the lobby after "Leave" and for whoever was sent out. Whoever leaves the room of another machine is still in it until the goodbye is through (`room.md`, part 6.6), and until then what they hold down counts there.
 
 - `goal` and `bots`: what the world has. This player's own ones only while they are first at the table and have just changed them or started the game (1.1).
 - `host` is held by the player for whom `Player.host` is true. Who is first at the table the screen finds out in the same way as the rules: whoever is here and has `Player.host`, else the lowest seat that is here.
