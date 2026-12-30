@@ -259,3 +259,334 @@ priv const MODULE: str = "out/trial/trial.wasm"
 @timeout(ms: 120_000) @tag("browser") test "a new build is loaded at once in Chrome" {
     provide { Real, browser.Browser.Live(.Chrome) } { assert why(try new_build()) == "" }
 }
+
+// ---- A page and a program, or two pages, in one match ----
+
+/// The page comes by the program's link, and both talk for a minute.
+priv fn a_minute(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let m = trial.browsers.begin(name)?
+    let went = try {
+        let page = m.join(trial.browsers.COUNTS)?
+        // A packet comes twice as soon as a direct line stands beside the relayed one.
+        let from = m.until(page, "second line", { b => b.page.twice > 0 && b.game.twice > 0 })?
+        let to = m.minute(page, from)?
+        to.went_well(from, 250)?
+        let sent = trial.browsers.sent_by(page)?
+        let _ = dbg("$name: the page sent ${sent.socket} packets over its socket, ${sent.rtc} over WebRTC, ${sent.direct} over WebTransport. The program: ${m.told_ways()}")
+        trial.browsers.must(sent.socket >= 3_600 && sent.rtc >= 3_600, "one of the two lines carried too little")?
+        at_peace()?
+    }
+    (move m).end()
+    went?
+}
+/// No page has complained.
+priv fn at_peace() needs { browser.Browser } fails { browser.Trouble } { let wrong = browser.Browser.complaints(); trial.browsers.must(wrong.is_empty(), "the pages complained: ${std.text.join(wrong, "\n")}")? }
+
+@timeout(ms: 300_000) @tag("browser") test "a page and a game hear each other for a minute in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try a_minute("a minute in Chrome")) == "" }
+}
+@timeout(ms: 300_000) @tag("browser") test "a page and a game hear each other for a minute in Edge" {
+    provide { Real, browser.Browser.Live(.Edge) } { assert why(try a_minute("a minute in Edge")) == "" }
+}
+
+/// The page has no other way than its socket.
+priv fn relayed(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let m = trial.browsers.begin(name)?
+    let went = try {
+        let page = m.join("${trial.browsers.COUNTS}\ndelete globalThis.RTCPeerConnection\ndelete globalThis.WebTransport")?
+        let from = m.until(page, "first packets", { b => b.page.got > 60 && b.game.got > 60 })?
+        let to = m.minute(page, from)?
+        to.went_well(from, 250)?
+        only_relayed(m, page, to)?
+        at_peace()?
+    }
+    (move m).end()
+    went?
+}
+priv fn only_relayed(m: trial.browsers.Match, page: browser.Page, to: trial.browsers.Both) needs { browser.Browser, std.sys.Fs } fails { browser.Trouble } {
+    let sent = trial.browsers.sent_by(page)?
+    let _ = dbg("over the socket alone: the page sent ${sent.socket} of the ${to.page.said} packets that it said. The program: ${m.told_ways()}")
+    trial.browsers.must(sent.rtc + sent.direct == 0 && sent.socket >= to.page.said, "the page has sent over something else than its socket")?
+    trial.browsers.must(to.page.twice + to.game.twice == 0, "a packet came twice, and there is only one line")?
+    trial.browsers.must(to.game.ways.count({ w => w.1 > 0 }) == 1, "the program heard the page over another line")?
+}
+@timeout(ms: 300_000) @tag("browser") test "without WebRTC the relayed line does it alone in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try relayed("relayed in Chrome")) == "" }
+}
+@timeout(ms: 300_000) @tag("browser") test "without WebRTC the relayed line does it alone in Edge" {
+    provide { Real, browser.Browser.Live(.Edge) } { assert why(try relayed("relayed in Edge")) == "" }
+}
+
+/// One window opens a room, another browser joins it. Only one browser can be asked at a time, so the first one tells what it heard when the second has gone.
+priv fn in_chrome(address: str) needs {
+    browser.Browser, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.TlsRoots, http.HostLookup
+} fails { browser.Trouble } {
+    let page = browser.open("$address/", trial.browsers.COUNTS)?
+    page.until("document.querySelector('pre').textContent.includes('\\nLink http')", 30_000)?
+    let link = trial.browsers.stand_of(page)?.link
+    let there = try { provide { browser.Browser.Live(.Edge) } { in_edge(link)? } }?
+    page.until("document.querySelector('pre').textContent.includes('left: Goodbye')", 20_000)?
+    let here = trial.browsers.stand_of(page)?
+    let _ = dbg("Chrome got ${here.got} of ${here.of}, ${here.twice} twice, gap ${here.gap} ms; Edge got ${there.got} of ${there.of}, ${there.twice} twice, gap ${there.gap} ms")
+    for wrong in [trial.browsers.judge("Chrome", trial.browsers.Stand {}, here, there, 250), trial.browsers.judge("Edge", trial.browsers.Stand {}, there, here, 250)] { trial.browsers.must(wrong == "", wrong)? }
+    trial.browsers.must(here.twice > 3_000 && there.twice > 3_000, "the two did not have two lines")?
+    at_peace()?
+}
+priv fn in_edge(link: str) -> trial.browsers.Stand needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let page = browser.open(link, trial.browsers.COUNTS)?
+    page.until("+document.querySelector('pre').textContent.match(/ twice (\\d+)/)?.[1] > 3600", 150_000)?
+    let last = trial.browsers.stand_of(page)?
+    at_peace()?
+    // Its player closes it, and it says goodbye.
+    let _ = page.run("setTimeout(() => { location.href = 'about:blank' }, 0), 0")?
+    std.time.sleep(std.time.millis(1_000))
+    last
+}
+@timeout(ms: 300_000) @tag("browser") test "two pages hear each other for a minute, one in Chrome and one in Edge" {
+    provide { Real } {
+        assert why(try {
+            let home = trial.browsers.lay_out("two pages", trial.browsers.MODULE)?
+            let server = trial.browsers.serve(home, 0)?
+            let went = try { provide { browser.Browser.Live(.Chrome) } { in_chrome(server.address)? } }
+            (move server).end()
+            went?
+        }) == ""
+    }
+}
+
+/// The meeting server falls over in the middle of a match and stands again a few seconds later.
+priv fn server_starts_anew(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let m = trial.browsers.begin(name)?
+    let went = try {
+        let page = m.join(trial.browsers.COUNTS)?
+        let from = m.until(page, "second line", { b => b.page.twice > 60 && b.game.twice > 60 })?
+        m.stop_server()
+        // What was under way may still come. After that there is one line, and both go on over it.
+        let alone = m.until(page, "packets after the end of the meeting server", { b => b.page.got > from.page.got + 120 && b.game.got > from.game.got + 120 })?
+        let before = trial.browsers.sent_by(page)?
+        let still = m.until(page, "packets over WebRTC alone", { b => b.page.got > alone.page.got + 300 && b.game.got > alone.game.got + 300 })?
+        trial.browsers.must(trial.browsers.sent_by(page)?.socket == before.socket && still.page.twice == alone.page.twice, "something still went over a server that is gone")?
+        m.start_server()?
+        let to = m.until(page, "relayed line that stands again", { b => b.page.twice > still.page.twice + 300 && b.game.twice > still.game.twice + 300 })?
+        to.went_well(from, 250)?
+        let _ = dbg("the server started anew: the page sent ${before.socket} packets over its socket before, ${trial.browsers.sent_by(page)?.socket} in all. The program: ${m.told_ways()}")
+        trial.browsers.must(to.page.here && to.game.here && !to.page.news.contains("left") && !to.game.news.contains("left"), "somebody left: ${to.page.news}; ${to.game.news}")?
+    }
+    (move m).end()
+    went?
+}
+@timeout(ms: 400_000) @tag("browser") test "the meeting server stops and starts again in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try server_starts_anew("the meeting server starts anew")) == "" }
+}
+
+/// The page is behind another tab for twenty seconds, and nobody notices. `from`: how things stood before.
+priv fn behind_another_tab(m: trial.browsers.Match, page: browser.Page) needs { browser.Browser, std.sys.Clock, std.sys.Fs } fails { browser.Trouble } {
+    let from = m.until(page, "second line", { b => b.page.twice > 60 && b.game.twice > 60 })?
+    page.hide()?
+    page.until("document.hidden", 10_000)?
+    let to = m.until(page, "twenty seconds of packets from a hidden page", { b => b.page.got > from.page.got + 1_200 && b.game.got > from.game.got + 1_200 })?
+    trial.browsers.must(page.run("document.hidden")? == "true" && to.page.news.contains("hidden"), "the page was not behind another tab: ${to.page.news}")?
+    let _ = dbg("behind another tab: the page got ${to.page.got} of ${to.page.of}, gap ${to.page.gap} ms, pause ${to.page.pause} ms; the program ${to.game.got} of ${to.game.of}, gap ${to.game.gap} ms, pause ${to.game.pause} ms")
+    // What a hidden page stands still is what is looked at here, so no pause of its own is allowed on top.
+    trial.browsers.must(to.game.gap <= 1_000 + to.game.pause && to.page.gap <= 1_000 + to.game.pause, "a silence of ${std.num.max(to.game.gap, to.page.gap)} ms")?
+    to.went_well(from, 1_000)?
+    page.show()?
+    let _ = m.until(page, "page that is seen again", { b => b.page.news.ends_with("shown") })?
+    at_peace()?
+}
+priv fn guest_hides(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let m = trial.browsers.begin(name)?
+    let went = try { behind_another_tab(m, m.join(trial.browsers.COUNTS)?)? }
+    (move m).end()
+    went?
+}
+@timeout(ms: 300_000) @tag("browser") test "a page behind another tab keeps its place in the match in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try guest_hides("a page behind another tab")) == "" }
+}
+/// The page opens the room, and the program comes by its link.
+priv fn host_hides(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let home = trial.browsers.lay_out(name, trial.browsers.MODULE)?
+    let server = trial.browsers.serve(home, 0)?
+    let opened = try { let page = browser.open("${server.address}/", trial.browsers.COUNTS)?; page.until("document.querySelector('pre').textContent.includes('\\nLink http')", 30_000)?; page }
+    match move opened {
+        .Err(t) => { (move server).end(); fail browser.Trouble { what: t.what.clone() } }
+        .Ok(page) => {
+            let m = trial.browsers.new_match(home, move server, trial.browsers.stand_of(page)?.link)?
+            let went = try { behind_another_tab(m, page)? }
+            (move m).end()
+            went?
+        }
+    }
+}
+@timeout(ms: 300_000) @tag("browser") test "a page that holds the room behind another tab keeps the match going in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try host_hides("a page that holds the room")) == "" }
+}
+
+/// Over WebTransport alone, in a browser without WebRTC.
+priv fn over_webtransport(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let _ = dbg(trial.browsers.directly(name, "delete globalThis.RTCPeerConnection\n")?)
+    at_peace()?
+}
+@timeout(ms: 400_000) @tag("browser") test "a page joins a program directly over WebTransport in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try over_webtransport("directly in Chrome")) == "" }
+}
+@timeout(ms: 400_000) @tag("browser") test "a page joins a program directly over WebTransport in Edge" {
+    provide { Real, browser.Browser.Live(.Edge) } { assert why(try over_webtransport("directly in Edge")) == "" }
+}
+
+/// The port at the program's end of each kind of line, as the browser knows it: of the WebRTC line that stands, and of the WebTransport link.
+priv const PORTS: str = r#"(async () => {
+  const ports = {}
+  for (const { name, road, address } of roads) {
+    if (name === 'WebTransport') { ports.direct = +new URL(address).port; continue }
+    const all = [...(await road.getStats()).values()], pair = all.find(s => s.type === 'candidate-pair' && s.state === 'succeeded' && s.nominated)
+    if (pair) ports.rtc = all.find(s => s.id === pair.remoteCandidateId).port
+  }
+  return ports.rtc > 0 && ports.rtc === ports.direct
+})()"#
+priv fn one_socket(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let m = trial.browsers.begin(name)?
+    let went = try {
+        let page = m.join("${trial.browsers.COUNTS}${trial.browsers.ROADS}")?
+        page.until("sent.rtc > 300 && sent.direct > 300", 60_000)?
+        let from = m.until(page, "three lines that carry something", { b => b.game.ways.count({ w => w.1 > 120 && w.2 > 120 }) == 3 })?
+        trial.browsers.must(page.run(PORTS)? == "true", "the two lines do not end at one port")?
+        // Neither has thrown the other out.
+        let before = trial.browsers.sent_by(page)?
+        let to = m.until(page, "packets afterwards", { b => b.page.got > from.page.got + 600 && b.game.got > from.game.got + 600 })?
+        let after = trial.browsers.sent_by(page)?
+        trial.browsers.must(after.rtc > before.rtc + 500 && after.direct > before.direct + 500, "one of the two lines does not carry packets any more: ${before.rtc} and ${before.direct}, then ${after.rtc} and ${after.direct}")?
+        to.went_well(from, 250)?
+        at_peace()?
+    }
+    (move m).end()
+    went?
+}
+@timeout(ms: 300_000) @tag("browser") test "WebRTC and WebTransport share one socket in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try one_socket("one socket")) == "" }
+}
+
+/// What this page calls its own key.
+priv fn key_in(page: browser.Page) -> str needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    page.until("!globalThis.old && document.querySelector('pre')?.textContent.startsWith('Me key:')", 20_000)?
+    trial.browsers.stand_of(page)?.me
+}
+/// As when its player presses F5.
+priv fn load_again(page: browser.Page) needs { browser.Browser } fails { browser.Trouble } { let _ = page.run("globalThis.old = true, setTimeout(() => location.reload(), 0), 0")? }
+priv fn two_tabs(address: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let one = browser.open("$address/", "")?
+    let first = key_in(one)?
+    let two = browser.open("$address/", "")?
+    let second = key_in(two)?
+    trial.browsers.must(first.starts_with("key:") && second.starts_with("key:") && first != second, "two tabs are one player: $first and $second")?
+    load_again(one)?
+    load_again(two)?
+    let (first_now, second_now) = (key_in(one)?, key_in(two)?)
+    trial.browsers.must(first_now == first && second_now == second, "loaded again, the tabs of $first and $second are $first_now and $second_now")?
+    // The first tab is closed. The second one goes on as who it was, also when it is loaded again and nobody has the lock.
+    let _ = one.run("setTimeout(() => { location.href = 'about:blank' }, 0), 0")?
+    load_again(two)?
+    let now = key_in(two)?
+    trial.browsers.must(now == second, "after the end of the first tab the one of $second is $now")?
+    // Whoever comes back later is the first player again.
+    let three = browser.open("$address/", "")?
+    let third = key_in(three)?
+    trial.browsers.must(third == first, "the tab that comes next is $third and not $first")?
+    at_peace()?
+}
+/// A test that needs the page's server and nobody else.
+priv fn with_a_server(name: str, module: str, visit: (str) -> Result<(), browser.Trouble>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let server = trial.browsers.serve(trial.browsers.lay_out(name, module)?, 0)?
+    let address = server.address.clone()
+    let went = visit(address)
+    (move server).end()
+    went?
+}
+@timeout(ms: 120_000) @tag("browser") test "two tabs are two players in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try with_a_server("two tabs", trial.browsers.MODULE) { address => try two_tabs(address) }) == "" }
+}
+
+/// The page as Blood builds it by itself, without what `b` adds for browsers.
+priv const WRONG: str = "out/trial/wrong.wasm"
+priv const CALLS: str = r#"{
+  globalThis.calls = 0
+  const Real = WebSocket
+  globalThis.WebSocket = class extends Real { constructor(...all) { super(...all); calls += 1 } }
+}"#
+priv fn wrong_build(address: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    // By itself, and with a link to somebody.
+    for place in ["", "#ABCDEFGHJK"] {
+        let page = browser.open("$address/$place", CALLS)?
+        page.until("document.querySelector('pre')?.textContent.includes('\\nLink: This page was built wrongly and cannot play with others. Its maker has to build it with BLOOD_CPU=-mno-simd128.')", 20_000)?
+        // It goes on for a second, and still calls nobody.
+        page.until("(async () => { for (let i = 0; i < 60; i++) await new Promise(requestAnimationFrame); return true })()", 20_000)?
+        let s = trial.browsers.stand_of(page)?
+        trial.browsers.must(s.link == "" && s.door.starts_with("This page was built wrongly") && page.run("calls")? == "0", "its door is open: ${s.link} ${s.door}, ${page.run("calls")?} calls")?
+    }
+    at_peace()?
+}
+@timeout(ms: 120_000) @tag("browser") test "a wrong build keeps its door shut in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try with_a_server("a wrong build", WRONG) { address => try wrong_build(address) }) == "" }
+}
+
+/// A tab in the browser of a phone.
+priv fn tab_on_a_phone(address: str) -> browser.Page needs { browser.Browser } fails { browser.Trouble } {
+    let page = browser.open("about:blank", trial.browsers.COUNTS)?
+    page.size(390, 844, true)?
+    let _ = page.ask("Page.navigate", "{\"url\":${browser.quoted(address)}}")?
+    page
+}
+priv fn newest_tab(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let m = trial.browsers.begin(name)?
+    let went = try {
+        // A look for the link first, which `join` waits for.
+        let look = m.join("")?
+        let link = look.run("location.href")?
+        let _ = look.run("setTimeout(() => { location.href = 'about:blank' }, 0), 0")?
+        let one = tab_on_a_phone(link)?
+        let key = key_in(one)?
+        trial.browsers.must(one.run("matchMedia('(pointer: coarse)').matches")? == "true", "this browser has no fingers")?
+        let _ = m.until(one, "first packets", { b => b.page.got > 60 })?
+        // The same link is tapped once more, in a chat.
+        let two = tab_on_a_phone(link)?
+        one.until("document.querySelector('pre').textContent === 'This game goes on in another tab.'", 20_000)?
+        let from = m.until(two, "packets in the new tab", { b => b.page.got > 60 && b.game.here })?
+        trial.browsers.must(from.page.me == key, "the new tab is ${from.page.me} and not $key")?
+        // The old one does not come back, and what it said has an end.
+        let said = one.run("sent.socket + sent.rtc + sent.direct")?
+        let to = m.until(two, "packets afterwards", { b => b.page.got > from.page.got + 300 && b.game.got > from.game.got + 300 })?
+        trial.browsers.must(one.run("sent.socket + sent.rtc + sent.direct")? == said && one.run("document.querySelector('pre').textContent")? == "This game goes on in another tab.", "the old tab plays on")?
+        trial.browsers.must(to.game.news.ends_with(" came") && to.game.news.contains("left: "), "the program saw this: ${to.game.news}")?
+        // And when it is loaded again, it is the newest.
+        load_again(one)?
+        trial.browsers.must(key_in(one)? == key, "the old tab has another key now")?
+        two.until("document.querySelector('pre').textContent === 'This game goes on in another tab.'", 20_000)?
+        at_peace()?
+    }
+    (move m).end()
+    went?
+}
+@timeout(ms: 300_000) @tag("browser") test "with fingers the newest tab is the player in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try newest_tab("with fingers")) == "" }
+}
+
+/// Nobody answers the question. So it is the same as a no.
+priv fn asked_first(m: trial.browsers.Match) needs { browser.Browser, std.sys.Clock, std.sys.Fs } fails { browser.Trouble } {
+    let page = m.join("${trial.browsers.COUNTS}${trial.browsers.ROADS}")?
+    let from = m.until(page, "first packets", { b => b.page.got > 60 && b.game.got > 60 })?
+    let to = m.minute(page, from)?
+    to.went_well(from, 250)?
+    only_relayed(m, page, to)?
+    // It has tried, so it is the question that keeps it from the other ways.
+    trial.browsers.must(page.run("roads.some(r => r.name === 'RTCPeerConnection')")? == "true", "the page has not tried WebRTC")?
+}
+@timeout(ms: 300_000) @tag("browser") test "with Chrome's coming question the relayed line does it alone in Chrome" {
+    provide { Real } {
+        assert why(try {
+            let m = trial.browsers.begin("the coming question")?
+            let went = try { provide { browser.Browser.Live(.ChromeSoon(m.port())) } { asked_first(m)? } }
+            (move m).end()
+            went?
+        }) == ""
+    }
+}

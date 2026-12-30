@@ -119,6 +119,8 @@ pub fn Match.end(move m: Match) needs { std.sys.Process } {
     (move game).end()
     Vec.drain_with(move servers) { move s => (move s).end() }
 }
+/// The port of 127.0.0.1 from which the page comes.
+pub fn Match.port(m: Match) -> u16 { m.port }
 /// The meeting server is gone, as when its computer is started anew.
 pub fn Match.stop_server(mut m: Match) needs { std.sys.Process } { if move m.servers.try_pop() is .Some(s) { (move s).end() } }
 /// It is there again, with the same secret and at the same place.
@@ -165,4 +167,57 @@ pub fn must(so: bool, what: str) fails { browser.Trouble } { if !so { fail brows
 /// Both sides of a match, judged.
 pub fn Both.went_well(to: Both, from: Both, silence: u64) fails { browser.Trouble } {
     for wrong in [judge("the page", from.page, to.page, to.game, silence), judge("the program", from.game, to.game, to.page, silence)] { must(wrong == "", wrong)? }
+}
+
+/// The module of the page, as it was built before.
+pub const MODULE: str = "out/trial/trial.wasm"
+/// All that such a test needs: its folder, the meeting server, and the program, which has opened a room of its own.
+pub fn begin(name: str) -> Match needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let home = lay_out(name, MODULE)?
+    new_match(home, serve(home, 0)?, "")?
+}
+/// What went over which line of the program, as it wrote it last.
+pub fn Match.told_ways(m: Match) -> str needs { std.sys.Fs } { std.text.join(["${w.0} came ${w.1} went ${w.2}" for w in m.game.stand().ways], ", ") }
+
+/// Runs in a page before its own scripts: keeps every direct line that it makes in `roads`. After `cut()` those over WebRTC are gone, and no new one comes to stand.
+pub const ROADS: str = r#"{
+  globalThis.roads = []
+  let is_cut = false
+  for (const name of ['RTCPeerConnection', 'WebTransport']) {
+    const Real = globalThis[name]
+    globalThis[name] = class extends Real { constructor(...all) { if (is_cut && name === 'RTCPeerConnection') throw Error('cut'); super(...all); roads.push({ name, road: this, address: all[0] }) } }
+  }
+  globalThis.cut = () => { is_cut = true; for (const { name, road } of roads) if (name === 'RTCPeerConnection') road.close() }
+}
+"#
+
+/// A page joins the program over WebTransport, and after a while that is the only way left: the meeting server has ended, and WebRTC is gone, or was never there if
+/// `first` takes it away. What each side heard in a minute from then on comes back in words.
+pub fn directly(name: str, first: str) -> str needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let m = begin(name)?
+    let went = try {
+        let page = m.join("$COUNTS$ROADS$first")?
+        let has_rtc = page.run("typeof RTCPeerConnection")? == "function"
+        let late = std.sys.Clock.now() + 60_000_000_000
+        loop {
+            let sent = sent_by(page)?
+            if sent.direct > 120 && sent.socket > 120 && (sent.rtc > 120 || !has_rtc) { break }
+            must(std.sys.Clock.now() < late, "after a minute the page had sent ${sent.socket} packets over its socket, ${sent.rtc} over WebRTC and ${sent.direct} over WebTransport. It shows:\n${page.run("document.querySelector('pre').textContent")?}")?
+            std.time.sleep(std.time.millis(100))
+        }
+        let _ = page.run("cut()")?
+        m.stop_server()
+        // What was under way may still come. After that there is one line.
+        let start = m.both(page)?
+        let from = m.until(page, "packets over WebTransport alone", { b => b.page.got > start.page.got + 120 && b.game.got > start.game.got + 120 })?
+        let before = sent_by(page)?
+        let to = m.minute(page, from)?
+        let after = sent_by(page)?
+        to.went_well(from, 250)?
+        must(after.socket == before.socket && after.rtc == before.rtc, "something still went over a road that was cut")?
+        must(to.page.twice == from.page.twice && to.game.twice == from.game.twice, "a packet came twice, and there was only one line")?
+        "${to.page.got - from.page.got} of ${to.page.of - from.page.of} packets came to the page and ${to.game.got - from.game.got} of ${to.game.of - from.game.of} to the program"
+    }
+    (move m).end()
+    went?
 }
