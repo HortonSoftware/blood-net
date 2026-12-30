@@ -1,5 +1,6 @@
 /// What travels, bit by bit, lowest bit first. Every packet starts with the same six bytes. The first two keep their meaning
-/// in every later format, so that two builds can always tell each other that they do not fit.
+/// in every later format, so that two builds can always tell each other that they do not fit. Every reader reads its packet to
+/// the end and hands out only what can be.
 namespace net
 
 const FORMAT: u64 = 1
@@ -21,8 +22,10 @@ fn Head.read(src: [u8], mut at: u64) -> Option<Head> fails { std.Malformed } {
     let format = take(src, mut at, 8)?
     let (kind, why) = (take(src, mut at, 3)?, take(src, mut at, 5)?)
     if format != FORMAT { return if kind == NO { .Some(Head { kind, why, game: 0 }) } else { .None } }
-    if kind > STRANGER { fail std.Malformed { at: 1 } }
-    .Some(Head { kind, why, game: take(src, mut at, 32)? })
+    if kind > STRANGER || src.len() > PACKET { fail std.Malformed { at: 1 } }
+    let game = take(src, mut at, 32)?
+    if kind == NO || kind == STRANGER { ends(src, at)? }
+    .Some(Head { kind, why, game })
 }
 
 /// "May I come in?" Every 20 steps, until the list comes or a `NO`. `shape` is the same in every build with the same fields in
@@ -31,7 +34,11 @@ fn Head.read(src: [u8], mut at: u64) -> Option<Head> fails { std.Malformed } {
 /// that arrives late must not give them a chair again.
 @derive(Copy, Eq) struct Knock { shape: u64, house: bool, visit: u64 }
 fn Knock.write(k: Knock, mut w: Bits) { w.put(k.shape, 32); w.flag(k.house); w.put(k.visit, 8) }
-fn Knock.read(src: [u8], mut at: u64) -> Knock fails { std.Malformed } { Knock { shape: take(src, mut at, 32)?, house: flag(src, mut at)?, visit: take(src, mut at, 8)? } }
+fn Knock.read(src: [u8], mut at: u64) -> Knock fails { std.Malformed } {
+    let k = Knock { shape: take(src, mut at, 32)?, house: flag(src, mut at)?, visit: take(src, mut at, 8)? }
+    ends(src, at)?
+    k
+}
 
 /// What somebody lacks: the world before tick `at`, 0 for the newest, and what they have of the one that is coming: its tick,
 /// every piece below `below`, and of the 64 pieces after that those with a bit in `have`.
@@ -102,6 +109,7 @@ fn Said.read<P: Pad + Copy + Default>(src: [u8], mut at: u64) -> Said<P> fails {
     let numbers = (num == 0 || is_number(num)) && (state == 0 || is_number(state)) && state <= num
     let places = match heir { .Some(place) => place < PLACES, .None => true } && match order { .Some(o) => o.what < 3 && o.place < (if o.what == 0 { 4 } else { PLACES }), .None => true }
     if !numbers || !places { fail std.Malformed { at: at / 8 } }
+    ends(src, at)?
     Said { num, state, hears, adrift, heir, speaks, fit, listed, order, want, first, pads }
 }
 fn put_pad<P: Pad>(x: P, old: P, mut w: Bits) {
@@ -153,6 +161,7 @@ fn Word.read<P: Pad + Copy + Default>(src: [u8], mut at: u64, before: |u64| -> O
         let .Some(old) = before(first) else { fail std.Malformed { at: at / 8 } }
         for _ in 0..count { old = take_row(old, src, mut at)?; rows.push(old.clone()) }
     }
+    ends(src, at)?
     Word { num, term, list, first, margin, lag, sum, rows }
 }
 /// One bit for a row in which nobody did anything new, else for each seat one bit "as before", or what it is now.
@@ -205,5 +214,8 @@ fn Piece.read(src: [u8], mut at: u64) -> Piece fails { std.Malformed } {
     let p = Piece { what: take(src, mut at, 2)?, num: take(src, mut at, 32)?, mark: take(src, mut at, 32)?, index: take(src, mut at, 11)?, total: take(src, mut at, 11)? }
     let most = if p.what == 0 { (LARGEST + 256) / PART + 1 } else { 6 }
     if p.what > 1 || !is_number(p.num) || p.index >= p.total || p.total > most { fail std.Malformed { at: at / 8 } }
+    // The bytes that follow: each piece is full, only the last one may be shorter.
+    let bytes = src.len() - at / 8
+    if bytes > PART || bytes < (if p.index + 1 < p.total { PART } else { 1 }) { fail std.Malformed { at: at / 8 } }
     p
 }

@@ -7,24 +7,95 @@ fn bytes_of<W: World>(w: W) -> Vec<u8> {
     out
 }
 
+/// Everything that a world can be made of, in all places where it can stand.
+@derive(net.World) @net.World(value: true) struct Spot { x: f32, y: f64 }
+@derive(net.World) enum Form { Plain, Called { a: u8, text: str }, Placed(i32, Option<Spot>), Holding { @net.World(value: true) list: Vec<u16> }, Listed(Vec<Small>) }
+@derive(net.World) struct Small { a: u8, mark: Mark }
+@derive(net.World) @net.World(value: true) struct Label { text: str, @net.World(value: true) more: Vec<str> }
+@derive(net.World) struct Inner { form: Form, @net.World(smooth: 10) at: Spot, @net.World(smooth: 10) hp: i32, mark: Mark }
+@derive(net.World)
+struct Every {
+    a: u8, b: u16, c: u32, d: u64, e: i8, f: i16, g: i32, h: i64, i: f32, j: f64, k: bool, l: str
+    @net.World(value: true) m: Vec<str>, n: Option<bool>, o: std.rand.Rng, p: Vec<Inner>, q: Option<Label>, r: Option<Vec<Small>>, s: Option<Option<i8>>, mark: Mark
+}
+fn a_spot(mut t: std.Tape) -> Spot { Spot { x: std.f32.from_bits(any_of(32, mut t).to_u32()), y: std.f64.from_bits(any_of(64, mut t)) } }
+fn some_small(mut t: std.Tape) -> Vec<Small> { [Small { a: a_byte(mut t), mark: Mark.new() } for _ in 0..up_to(4, mut t)] }
+fn an_inner(mut t: std.Tape) -> Inner {
+    let form: Form = match t.pick(5) {
+        0 => .Plain
+        1 => .Called { a: a_byte(mut t), text: a_text(9, mut t) }
+        2 => .Placed(any_of(32, mut t).to_u32().to_i32(), if t.bool() { .Some(a_spot(mut t)) } else { .None })
+        3 => .Holding { list: [any_of(16, mut t).to_u16() for _ in 0..up_to(9, mut t)] }
+        _ => .Listed(some_small(mut t))
+    }
+    Inner { form, at: a_spot(mut t), hp: any_of(32, mut t).to_u32().to_i32(), mark: Mark.new() }
+}
+fn an_every(mut t: std.Tape) -> Every {
+    let at = a_spot(mut t)
+    Every {
+        a: a_byte(mut t), b: any_of(16, mut t).to_u16(), c: any_of(32, mut t).to_u32(), d: any_of(64, mut t), e: any_of(8, mut t).to_u8().to_i8()
+        f: any_of(16, mut t).to_u16().to_i16(), g: any_of(32, mut t).to_u32().to_i32(), h: any_of(64, mut t).to_i64(), i: at.x, j: at.y, k: t.bool(), l: a_text(40, mut t)
+        m: [a_text(5, mut t) for _ in 0..up_to(5, mut t)], n: match t.pick(3) { 0 => .None, 1 => .Some(false), _ => .Some(true) }, o: std.rand.seeded(any_of(64, mut t))
+        p: [an_inner(mut t) for _ in 0..up_to(6, mut t)], q: if t.bool() { .Some(Label { text: a_text(3, mut t), more: [a_text(3, mut t) for _ in 0..up_to(3, mut t)] }) } else { .None }
+        r: if t.bool() { .Some(some_small(mut t)) } else { .None }, s: match t.pick(3) { 0 => .None, 1 => .Some(.None), _ => .Some(.Some(a_byte(mut t).to_i8())) }, mark: Mark.new()
+    }
+}
+
+fn comes_back<W: World + std.Storable>(w: W, other: W) fails { std.Malformed } {
+    let (at, words, bytes): (u64, str, Vec<u8>) = (0, "", bytes_of(w))
+    let back: W = World.read(bytes, mut at)?
+    assert !World.differs(w, back, mut words) && words == "" && at == bytes.len() && bytes_of(back) == bytes && bytes_of(World.fresh(w)) == bytes
+    // In the memory of another one, which was longer or shorter, or had another form.
+    let into = World.fresh(other)
+    World.become(mut into, w)
+    assert bytes_of(into) == bytes
+}
 test "world: what is written is read back the same" (seed: u64, mut t: std.Tape) {
-    let w = net.lab.Toy.new(t.pick(9))
-    for _ in 0..t.pick(9) { w.tick([.Here(net.lab.Press { x: t.pick(256).to_u8().to_i8(), push: t.bool() })], mut []) }
-    let (at, words): (u64, str) = (0, "")
-    let back: net.lab.Toy = World.read(bytes_of(w), mut at)?
-    assert !World.differs(w, back, mut words) && words == "" && at == bytes_of(w).len()
-    let other = net.lab.Toy.new(t.pick(9))
-    World.become(mut other, w)
-    assert bytes_of(other) == bytes_of(w)
+    comes_back(an_every(mut t), an_every(mut t))?
+    let (toy, other) = (net.lab.Toy.new(t.pick(9)), net.lab.Toy.new(t.pick(9)))
+    for _ in 0..t.pick(9) { toy.tick([.Here(net.lab.Press { x: a_byte(mut t).to_i8(), push: t.bool() }), .Away, .Empty], mut []) }
+    comes_back(toy, other)?
 }
 
-test "world: every not-a-number is written as the same one" {
-    let (a, b): (f32, f32) = (std.f32.from_bits(0x7fc0_0000), std.f32.from_bits(0xffc0_0001))
+@derive(net.World) struct Long { @net.World(value: true) bytes: Vec<u8>, text: str, things: Vec<Small>, mark: Mark }
+/// A length has four bytes, and here three of them count.
+test "world: a list of 70,000 things comes back" {
+    let w = Long { bytes: [(i & 255).to_u8() for i: u64 in 0..70_000], text: "\u{20ac}".repeat(30_000), things: [Small { a: (i % 251).to_u8(), mark: Mark.new() } for i: u64 in 0..70_001], mark: Mark.new() }
+    assert bytes_of(w).len() == 4 + 70_000 + 4 + 90_000 + 4 + 70_001
+    comes_back(w, Long { bytes: [], text: "", things: [], mark: Mark.new() })?
+}
+
+/// By the text of `docs/spec/room.md`, 3.7. A machine with another build, or in a browser, reads the same bytes.
+test "world: each kind of value has its bytes" {
+    let w = Every {
+        a: 1, b: 0x0302, c: 0x0706_0504, d: 0x0f0e_0d0c_0b0a_0908, e: -2, f: -2, g: -2, h: -2, i: 1.0, j: -2.0, k: true, l: "h\u{e9}", m: ["a", ""], n: .Some(false)
+        o: std.rand.seeded(5), p: [], q: .None, r: .None, s: .Some(.Some(-1)), mark: Mark.new()
+    }
+    let right: Vec<str> = [
+        "01", "0203", "04050607", "08090a0b0c0d0e0f", "fe", "feff", "feffffff", "feffffffffffffff", "0000803f", "00000000000000c0", "01", "0300000068c3a9"
+        "02000000", "0100000061", "00000000", "0100", "0500000000000000", "00000000", "00", "00", "0101ff"
+    ]
+    assert std.enc.hex_str(bytes_of(w)) == std.text.join(right, "")
+    assert std.enc.hex_str(bytes_of(Form.Plain)) == "00" && std.enc.hex_str(bytes_of(Form.Called { a: 9, text: "x" })) == "01090100000078"
+    assert std.enc.hex_str(bytes_of(Form.Placed(-1, .Some(Spot { x: 0.0, y: 0.0 })))) == "02ffffffff01000000000000000000000000"
+    assert std.enc.hex_str(bytes_of(Form.Holding { list: [0x0201] })) == "03010000000102"
+}
+
+test "world: every not-a-number is written as the same one" (seed: u64, mut t: std.Tape) {
+    // The exponent of a not-a-number is all ones, and the rest is not 0. Which bits it has differs between builds.
+    let (few, many) = (any_of(23, mut t).to_u32() | (1 << t.pick(23)).to_u32(), any_of(52, mut t) | 1 << t.pick(52))
+    let (a, b): (f32, f64) = (std.f32.from_bits(0x7f80_0000 | few), std.f64.from_bits(0x7ff0_0000_0000_0000 | many))
     let words = ""
-    assert bytes_of(a) == bytes_of(b) && !World.differs(a, b, mut words)
-    assert bytes_of(0.0f32) != bytes_of(-0.0f32)
+    for (x, y) in [(a, b), (-a, -b)] {
+        assert std.enc.hex_str(bytes_of(x)) == "0000c07f" && std.enc.hex_str(bytes_of(y)) == "000000000000f87f"
+        assert !World.differs(x, a, mut words) && !World.differs(y, b, mut words)
+        assert World.differs(x, 0.0f32, mut words) && World.differs(1.0f64, y, mut words)
+    }
+    assert bytes_of(0.0f32) != bytes_of(-0.0f32) && bytes_of(0.0f64) != bytes_of(-0.0f64)
+    assert World.differs(0.0f32, -0.0f32, mut words) && World.differs(-0.0f64, 0.0f64, mut words)
 }
 
+fn first(here: net.lab.Toy, there: net.lab.Toy) -> str { let words = ""; let _ = World.differs(here, there, mut words); words }
 test "world: the first field that differs is named" {
     let (here, there) = (net.lab.Toy.new(3), net.lab.Toy.new(3))
     here.things[1].hp = 4
@@ -32,13 +103,107 @@ test "world: the first field that differs is named" {
     there.things[1].hp = 5
     let words = ""
     assert World.differs(here, there, mut words) && words == ".things[1].hp is 4 here and 5 in the room"
+    here = net.lab.Toy.new(3)
+    here.rng = std.rand.seeded(2)
+    assert first(here, net.lab.Toy.new(3)) == ".rng has drawn other numbers here than in the room"
+    here = net.lab.Toy.new(2)
+    assert first(here, net.lab.Toy.new(3)) == ".things has 2 entries here and 3 in the room"
+    here.count = 7
+    here.name = "a"
+    assert first(here, net.lab.Toy.new(3)) == ".count is 7 here and 0 in the room"
 }
 
-test "world: a length that is a lie takes no memory" {
+fn wrong_at<W: World>(bytes: [u8]) -> u64 {
     let at: u64 = 0
-    assert (try World.read<Vec<net.lab.Thing>>([255, 255, 255, 255, 1, 2, 3], mut at)).is_err()
+    match try World.read<W>(bytes, mut at) { .Ok(_) => 999, .Err(std.Malformed { at }) => at }
+}
+test "world: a length that is a lie takes no memory" {
+    // It is found where it stands, before the first thing of the list is read.
+    let lies = [[255u8, 255, 255, 255, 1, 2, 3], [4u8, 0, 0, 0, 1, 2, 3], [0u8, 0, 0, 128, 0, 0, 0]]
+    for lie in lies {
+        assert wrong_at<Vec<net.lab.Thing>>(lie) == 4 && wrong_at<Vec<u8>>(lie) == 4 && wrong_at<Vec<Vec<Option<bool>>>>(lie) == 4 && wrong_at<str>(lie) == 4
+    }
+    let deep: Vec<u8> = [1, 0, 0, 0, 255, 255, 255, 127, 0, 0, 0]
+    assert wrong_at<Vec<Vec<bool>>>(deep) == 8 && wrong_at<Vec<str>>(deep) == 8
+}
+
+test "world: a value that nobody can have is refused" {
+    assert wrong_at<bool>([1]) == 999 && wrong_at<bool>([2]) == 1 && wrong_at<Option<u8>>([0]) == 999 && wrong_at<Option<u8>>([2, 0]) == 1
+    // An enum with five forms, a text that is none, and everything that is too short by one byte.
+    assert wrong_at<Form>([4, 0, 0, 0, 0]) == 999 && wrong_at<Form>([5, 0, 0, 0, 0]) == 1
+    assert wrong_at<str>([2, 0, 0, 0, 0xc3, 0xa9]) == 999 && wrong_at<str>([1, 0, 0, 0, 0xc3]) != 999
+    assert wrong_at<u16>([1]) != 999 && wrong_at<i16>([1]) != 999 && wrong_at<u32>([1, 2, 3]) != 999 && wrong_at<i32>([1, 2, 3]) != 999 && wrong_at<f32>([1, 2, 3]) != 999
+    let seven: Vec<u8> = [1, 2, 3, 4, 5, 6, 7]
+    assert wrong_at<u64>(seven) != 999 && wrong_at<i64>(seven) != 999 && wrong_at<f64>(seven) != 999 && wrong_at<std.rand.Rng>(seven) != 999
+    assert wrong_at<u8>([]) != 999 && wrong_at<i8>([]) != 999 && wrong_at<bool>([]) != 999 && wrong_at<Form>([]) != 999 && wrong_at<Vec<u8>>([0, 0, 0]) != 999
 }
 
 @derive(net.World) @net.World(value: true) struct Before { hp: i32, x: f32 }
-@derive(net.World) @net.World(value: true) struct After { hp: i32, y: f32 }
-test "world: another name of a field is another shape" { assert World.shape<Before>() != World.shape<After>() }
+@derive(net.World) @net.World(value: true) struct Renamed { hp: i32, y: f32 }
+@derive(net.World) @net.World(value: true) struct Swapped { x: f32, hp: i32 }
+@derive(net.World) @net.World(value: true) struct Wider { hp: i32, x: f64 }
+@derive(net.World) @net.World(value: true) struct Signless { hp: u32, x: f32 }
+@derive(net.World) @net.World(value: true) struct Longer { hp: i32, x: f32, more: bool }
+@derive(net.World) enum One { A, B { hp: i32 } }
+@derive(net.World) enum Two { A, C { hp: i32 } }
+@derive(net.World) enum Three { A, B { mp: i32 } }
+@derive(net.World) enum Four { A, B { hp: u32 } }
+@derive(net.World) enum Five { B { hp: i32 }, A }
+@derive(net.World) enum Six { A, B { hp: i32 }, C }
+@derive(net.World) enum Seven { A, B }
+test "world: another name of a field is another shape" {
+    let shapes = [
+        World.shape<Before>(), World.shape<Renamed>(), World.shape<Swapped>(), World.shape<Wider>(), World.shape<Signless>(), World.shape<Longer>()
+        World.shape<One>(), World.shape<Two>(), World.shape<Three>(), World.shape<Four>(), World.shape<Five>(), World.shape<Six>(), World.shape<Seven>()
+        World.shape<bool>(), World.shape<u8>(), World.shape<u16>(), World.shape<u32>(), World.shape<u64>(), World.shape<i8>(), World.shape<i16>(), World.shape<i32>(), World.shape<i64>()
+        World.shape<f32>(), World.shape<f64>(), World.shape<str>(), World.shape<std.rand.Rng>(), World.shape<Vec<u8>>(), World.shape<Vec<i8>>(), World.shape<Option<u8>>(), World.shape<Vec<Vec<u8>>>()
+    ]
+    for i in 0..shapes.len() { for k in 0..i { assert shapes[i] != shapes[k] } }
+}
+
+fn nudged<W: World + std.Storable>(x: W, here: W, there: W, part: f64, limit: f64) -> W {
+    let shown = World.fresh(x)
+    World.nudge(mut shown, here, there, part, limit)
+    shown
+}
+test "world: a smooth number goes part of the way, unless the way is too long" {
+    // 3 was shown, now it is 11: with half of the way left, 4 of the 8 are taken back.
+    assert nudged(11.0f32, 11.0, 3.0, -0.5, 8.0) == 7.0 && nudged(11.0f64, 11.0, 3.0, -0.5, 8.0) == 7.0 && nudged(11i32, 11, 3, -0.5, 8.0) == 7
+    assert nudged(3.0f32, 3.0, 11.0, -0.5, 8.0) == 7.0 && nudged(3.0f64, 3.0, 11.0, -0.5, 8.0) == 7.0 && nudged(3i32, 3, 11, -0.5, 8.0) == 7
+    assert nudged(11.0f32, 11.0, 3.0, -0.5, 7.9) == 11.0 && nudged(11.0f64, 11.0, 3.0, -0.5, 7.9) == 11.0 && nudged(11i32, 11, 3, -0.5, 7.9) == 11
+    assert nudged(3.0f32, 3.0, 11.0, -0.5, 7.9) == 3.0 && nudged(3.0f64, 3.0, 11.0, -0.5, 7.9) == 3.0 && nudged(3i32, 3, 11, -0.5, 7.9) == 3
+    // Without a limit nothing moves. A whole number comes to its end: the last 1 is not carried along for ever.
+    assert nudged(11.0f32, 11.0, 3.0, -0.5, 0.0) == 11.0 && nudged(11.0f64, 11.0, 3.0, -0.5, 0.0) == 11.0 && nudged(11i32, 11, 3, -0.5, 0.0) == 11
+    assert nudged(11i32, 11, 10, -0.9, 8.0) == 11 && nudged(10i32, 10, 11, -0.9, 8.0) == 10
+}
+test "world: no number that is shown ends the program" {
+    let far = 1.0e300
+    for part in [-0.9f64, -1.0, 1.0] {
+        for (x, here, there) in [(i32.MAX, i32.MAX, i32.MIN), (i32.MIN, i32.MIN, i32.MAX), (i32.MAX, i32.MIN, i32.MAX), (0, i32.MAX, i32.MIN)] {
+            let shown = nudged(x, here, there, part, far)
+            assert shown >= i32.MIN && shown <= i32.MAX
+        }
+    }
+    let odd = [std.f64.from_bits(0x7ff8_0000_0000_0000), std.f64.from_bits(0x7ff0_0000_0000_0000), std.f64.from_bits(0xfff0_0000_0000_0000)]
+    for a in odd {
+        // A number that is none, or without an end, is shown as it is.
+        assert std.enc.hex_str(bytes_of(nudged(a, a, 3.0, -0.5, far))) == std.enc.hex_str(bytes_of(a)) && nudged(3.0f64, 3.0, a, -0.5, far) == 3.0
+        assert std.enc.hex_str(bytes_of(nudged(a.to_f32(), a.to_f32(), 3.0, -0.5, far))) == std.enc.hex_str(bytes_of(a.to_f32())) && nudged(3.0f32, 3.0, a.to_f32(), -0.5, far) == 3.0
+    }
+}
+@derive(net.World) @net.World(value: true) struct Both<T> { a: T, b: T }
+@derive(net.World) struct Rails { @net.World(smooth: 10) ends: Both<f32>, @net.World(smooth: 10, value: true) heights: Vec<f32>, mark: Mark }
+test "world: a struct is smooth in each of its numbers, and what stands beside it is not" {
+    let inner = Inner { form: .Plain, at: Spot { x: 11.0, y: 21.0 }, hp: 8, mark: Mark.new() }
+    let before = Inner { form: .Called { a: 1, text: "" }, at: Spot { x: 1.0, y: 31.0 }, hp: 5, mark: Mark.new() }
+    let shown = nudged(inner, inner, before, -0.5, 0.0)
+    assert shown.at.x == 6.0 && shown.at.y == 26.0 && shown.hp == 7 && shown.form is .Plain
+    // Lists of different lengths: what both have moves.
+    let list = nudged<Vec<Inner>>([World.fresh(inner), World.fresh(inner)], [World.fresh(inner), World.fresh(inner)], [World.fresh(before)], -0.5, 0.0)
+    assert list[0].at.x == 6.0 && list[1].at.x == 11.0
+    // A pair of the game's own, and a list of numbers.
+    let now = Rails { ends: Both { a: 11.0, b: 21.0 }, heights: [11.0, 4.0], mark: Mark.new() }
+    let old = Rails { ends: Both { a: 1.0, b: 31.0 }, heights: [1.0, 4.0], mark: Mark.new() }
+    let on = nudged(now, now, old, -0.5, 0.0)
+    assert on.ends.a == 6.0 && on.ends.b == 26.0 && on.heights == [6.0, 4.0]
+}
