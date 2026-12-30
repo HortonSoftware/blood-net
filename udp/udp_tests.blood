@@ -883,6 +883,62 @@ test "whoever has a new address is called when the lines ask for it the first ti
         (move w).end()
     }
 }
+/// A player whose program has the real `net.Lines` over this way, and what a room does with it: a seat for whoever comes, and a packet for everybody in each turn.
+/// `gap`: the longest time in which nothing was heard.
+struct Player { sits: Vec<str>, guest: bool = false, with: Vec<net.Peer> = [], heard: u64 = 0, gap: u64 = 0 }
+fn Player.turn(mut p: Player) needs { net.Net } {
+    let into: Vec<u8> = []
+    while net.Net.next(mut into) is .Some(news) {
+        match news {
+            .Packet(_) => p.heard = net.Net.now()
+            .Came(who) if p.with.is_empty() => {
+                p.with.push(who)
+                p.sits.push(net.Net.who(.Some(who)).ids[0].clone())
+                net.Net.open(net.Sign { guests: .Invited, seats: 4, taken: 2, seated: p.sits.clone(), host: if p.guest { .Some(who) } else { .None } })
+            }
+            .Came(who) | .Lost(who) => assert p.with == [who]
+            _ => assert false
+        }
+    }
+    p.gap = std.num.max(p.gap, net.Net.now() - p.heard)
+    for who in p.with { let _ = net.Net.send(who, [7]) }
+}
+/// Ben plays with Ann from behind a router: he calls its near end, and she hears what leaves from its far one. That one gets a new address eight times. `anns`: a turn of Ann.
+fn behind_a_router(mut ann: Player, anns: (mut Player) -> (), place: str) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.sim.ClockCtrl, std.sim.NetCtrl } {
+    let (near, outside, his): (Socket, Socket, Option<std.sys.SocketAddr>) = (socket_at("127.0.0.1:6000"), socket_at("127.0.0.1:6001"), .None)
+    provide { Kept(Vec.filled(32, 2)), net.Ways.None, Live(0, "127.0.0.1"), net.Lines(net.game("floe", 3)) } {
+        let ben = Player { sits: [net.Net.who(.None).ids[0].clone()], guest: true }
+        net.Net.open(net.Sign { seats: 4, seated: ben.sits.clone() })
+        assert net.Net.dial(place)
+        for i: u64 in 0..9 {
+            // At any moment between two words of theirs.
+            for _ in 0..500 + 7 * i {
+                std.sim.Env.advance_ns(SECOND / 60)
+                while near.receive() is .Some(from) { his = .Some(from); let _ = outside.send(std.sys.SocketAddr.localhost(4433), near.came.view_of()) }
+                while outside.receive() is .Some(_) { if his is .Some(at) { let _ = near.send(at, outside.came.view_of()) } }
+                anns(mut ann)
+                ben.turn()
+            }
+            if i > 0 { for gap in [ann.gap, ben.gap] { assert gap > 2 * SECOND && gap < 7 * SECOND / 2 } }
+            let old: Socket = std.mem.replace(mut outside, socket_at("127.0.0.1:${6_002 + i}"))
+            (move old).close()
+            ann.gap = 0
+            ben.gap = 0
+        }
+    }
+    (move near).close()
+    (move outside).close()
+}
+
+test "a new address of the router costs three seconds, not eight" {
+    provide { Pretend } {
+        provide { Kept(Vec.filled(32, 1)), net.Ways.None, Live(4433, "127.0.0.1"), net.Lines(net.game("floe", 3)) } {
+            let ann = Player { sits: [net.Net.who(.None).ids[0].clone()] }
+            net.Net.open(net.Sign { guests: .Invited, seats: 4, seated: ann.sits.clone() })
+            behind_a_router(mut ann, { mut p => p.turn() }, net.Net.doors()[0].link.replace(":4433", ":6000"))
+        }
+    }
+}
 test "somebody whom this player dialled is called for five minutes without a seat" {
     provide { Pretend } {
         let w = new_world()
