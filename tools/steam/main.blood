@@ -6,7 +6,7 @@
 /// returns what we think, also behind every pointer, whether a number is the one we wrote down, and where each field lies. Names
 /// it cannot compare: functions and parameters are held against the lines of the headers that declare them. Then a C++ program
 /// fills every record by Valve's own names, once as on Windows and once as elsewhere, and Blood reads what it wrote. Last, the calls
-/// themselves: see `calls.blood`.
+/// themselves: see `calls.blood`. Before all that it looks whether the files that `steam.gen` writes are still as it writes them.
 namespace records
 
 /// Valve's SDK 1.61, in a public copy.
@@ -41,6 +41,7 @@ fn compare() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
     let tools = std.path.parent(std.path.parent(compiler.replace("\\", "/")) ?? ".") ?? "."
     let valve = headers(tools)?
     std.sys.Fs.make_dir_all(OUT)?
+    as_written(tools, valve)?
     let (functions, numbers) = declared(tools, valve)?
     let records = read_back(tools, valve)?
     let into = calls(tools, valve)?
@@ -77,6 +78,14 @@ fn same_files(folder: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Mal
     }
 }
 
+/// Whether somebody changed a file by hand that `steam.gen` writes, or changed `steam.gen` and did not start it.
+fn as_written(tools: str, valve: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Trouble } {
+    let written = try { steam.gen.text.write(tools, valve)? } catch { steam.gen.text.Trouble { what } => fail Trouble { what }, _ => ? }
+    for (path, text) in written.files {
+        if std.sys.Fs.read_text(path)? != text { fail Trouble { what: "$path is not what steam.gen writes. To write it anew: .\\b run steam.gen.main -- $valve" } }
+    }
+}
+
 /// Writes what we declare as C++ that only compiles if Valve declares the same, and compiles it for every system.
 fn declared(tools: str, valve: str) -> (u64, u64) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Trouble } {
     let text: Vec<str> = ["#include \"../../tools/steam/signature.h\"", "#include \"../../tools/steam/positions.cpp\""]
@@ -89,7 +98,7 @@ fn declared(tools: str, valve: str) -> (u64, u64) needs { std.sys.Fs, std.sys.Pr
         for line in std.sys.Fs.read_text(entry.path)?.lines() {
             // A number or a record that somebody writes by hand would be compared with nothing.
             if !made && (line.contains("const k_") || line.contains(".NUMBER: ") || line.contains(".read(b: [u8]")) {
-                strange.push("${entry.path}: only tools/steam/gen.ts writes Valve's numbers and records, but here stands ${line.trim()}")
+                strange.push("${entry.path}: only tools/steam/gen writes Valve's numbers and records, but here stands ${line.trim()}")
             }
             named.append_move(valves_words(line))
             if !line.starts_with("    fn ") || !line.contains(" = \"Steam") { continue }

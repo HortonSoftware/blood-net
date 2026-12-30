@@ -899,7 +899,7 @@ What it prints replaces the assumed values in `pretend.Habits`. **What the real 
 
 ### Building without Valve's files
 
-The programs link against `steam/session/vendor/steam_api64.lib`. It is no file of Valve's: `tools/setup.ps1` makes it from `tools/steam/steam_api64.def`, a list of the names that we declare, with `zig dlltool -m i386:x86-64 -d steam_api64.def -l steam_api64.lib`. `tools/steam/gen.ts` writes the list: `LIBRARY "steam_api64.dll"`, `EXPORTS`, then one name in a line. The .lib is made anew when the list says something else. With `/DELAYLOAD:steam_api64.dll` the program starts without Valve's file *(measured: all 480 names link; without the file `LoadLibraryExA` says so, and with a file of our own beside the program both calls arrived)*. That switch exists for Windows only; elsewhere a build with Steam has to bring Valve's file along *(read)*.
+The programs link against `steam/session/vendor/steam_api64.lib`. It is no file of Valve's: `tools/setup.ps1` makes it from `tools/steam/steam_api64.def`, a list of the names that we declare, with `zig dlltool -m i386:x86-64 -d steam_api64.def -l steam_api64.lib`. `tools/steam/gen` writes the list: `LIBRARY "steam_api64.dll"`, `EXPORTS`, then one name in a line. The .lib is made anew when the list says something else. With `/DELAYLOAD:steam_api64.dll` the program starts without Valve's file *(measured: all 480 names link; without the file `LoadLibraryExA` says so, and with a file of our own beside the program both calls arrived)*. That switch exists for Windows only; elsewhere a build with Steam has to bring Valve's file along *(read)*.
 
 ## 3 The stand-in for Steam
 

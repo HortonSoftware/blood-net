@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $env:PSModulePath = "$PSHOME\Modules"
 
 # What a program with Steam links against: no file of Valve's, only the names of its functions, out of the list that
-# tools\steam\gen.ts writes. The list it was made of lies beside it, and b looks there whether it is still the same one.
+# tools\steam\gen writes. The list it was made of lies beside it, and b looks there whether it is still the same one.
 function New-SteamLibrary([string]$Tools) {
     $list = Join-Path $PSScriptRoot 'steam\steam_api64.def'
     $folder = Join-Path (Split-Path $PSScriptRoot -Parent) 'steam\session\vendor'
