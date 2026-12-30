@@ -1,0 +1,40 @@
+/// A room that stands still ends itself. For its parent it runs, and everybody in it waits: so only the room can find out, with a thread that looks at it from beside.
+namespace house
+
+/// How often `goes_on` was called, and whether the room has come to its end by itself.
+struct Pulse { turns: std.sync.Atomic<u64>, over: std.sync.WaitFlag }
+/// So many looks in a row without a turn. They are counted, and not the time: a PC that slept for an hour comes back with one look, and loses no room.
+const STILL: u64 = 10
+/// With this number the process ends then. 2 is a wrong command line, 101 a program that fell over.
+const STOOD_STILL: u8 = 102
+
+/// `looks`: so many have found no new turn. `seen`: how many turns there were before them.
+struct Looks { seen: u64 = 0, looks: u64 = 0 }
+/// One more look. Whether the room stands still. Without a first turn it is still starting, and that may take as long as it likes.
+fn Looks.again(mut l: Looks, turns: u64) -> bool {
+    if turns == 0 || turns != l.seen { l = Looks { seen: turns } } else { l.looks += 1 }
+    l.looks >= STILL
+}
+
+/// What the thread needs. `every`: the pause between two looks.
+linear struct Watch { room: u32, every: u64, pulse: Shared<Pulse>, lines: std.sync.Sink<str> }
+/// `.None`: no thread could be had. Then the room goes on without one.
+fn Watch.start(move w: Watch) -> Option<std.sys.Thread<()>> needs { std.sys.Process, std.sys.Threads } {
+    match move std.sys.Thread.spawn(move w, std.sys.Thread.Options { name: .Some("watch") }, { move w => { w.look(); (move w).end() } }) {
+        .Ok(thread) => .Some(move thread)
+        .Err(e) => { let std.sys.Thread.SpawnError { arg, .. } = move e; (move arg).end(); .None }
+    }
+}
+/// Until the room is over. No layer ends properly when it stands still: Windows takes back all that this process has.
+fn Watch.look(w: Watch) needs { std.sys.Process } {
+    let l = Looks {}
+    while !w.rest() {
+        if !l.again(w.pulse.with({ p => p.turns.load(.Relaxed) })) { continue }
+        let _ = w.lines.try_send("room ${w.room} stands still, so a fresh one takes its place\n")
+        if !w.rest() { std.sys.Process.exit(STOOD_STILL) } // the console had a moment for the line, and no more: somebody may be marking text in it
+        return
+    }
+}
+/// Whether the room was over before the next look was due.
+fn Watch.rest(w: Watch) -> bool { w.pulse.with({ p => p.over.wait_timeout(w.every) }) }
+fn Watch.end(move w: Watch) { let Watch { pulse, lines, .. } = move w; (move pulse).release(); (move lines).release() }

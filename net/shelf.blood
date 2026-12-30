@@ -6,7 +6,7 @@ namespace net
 pub shareable service Shelf {
     /// Empty if there is nothing.
     fn get(name: str) -> Vec<u8>;
-    /// `false`: at the next start it will not be there. Until this program ends `get` has it all the same, but for more than 65,536 bytes: those are not taken.
+    /// `false`: at the next start it will not be there, but what was there before. Until this program ends `get` has it all the same, but for more than 65,536 bytes: those are not taken.
     fn put(name: str, bytes: [u8]) -> bool;
 }
 /// The most bytes of one entry.
@@ -18,13 +18,19 @@ pub layer Shelf.Folder(folder: str): Shelf needs { std.sys.Fs } {
     defer give_back(move ours)
     // What did not get into the folder. Every way asks for the player's key by itself, and all of them have to get the same one.
     let here: Mutex<Map<str, Vec<u8>>> = Mutex.new(Map.new())
+    // What is there and could not be read, because another program had it just then. It is not written over: this player would be a stranger from then on, or their save gone.
+    let unread: Mutex<Vec<str>> = Mutex.new([])
     fn get(name: str) -> Vec<u8> {
         let kept = here.with { mut h => h.get_cloned(name) }
-        if kept is .Some(bytes) { bytes } else if ours.with({ mut l => l.is_empty() }) { [] } else { read_small(folder, name) }
+        if kept is .Some(bytes) { return bytes }
+        if ours.with({ mut l => l.is_empty() }) { return [] }
+        let read = read_small(folder, name)
+        unread.with { mut u => u.retain({ n => n != name }); if read is .None { u.push(name.clone()) } }
+        read ?? []
     }
     fn put(name: str, bytes: [u8]) -> bool {
         if bytes.len() > ENTRY { return false }
-        let written = !ours.with({ mut l => l.is_empty() }) && (try std.sys.Fs.write_atomic("$folder/$name", bytes)).is_ok()
+        let written = !ours.with({ mut l => l.is_empty() }) && !unread.with({ mut u => u.contains(name) }) && (try std.sys.Fs.write_atomic("$folder/$name", bytes)).is_ok()
         here.with { mut h => if written { let _ = h.remove(name) } else { h.insert(name.clone(), bytes.to_vec()) } }
         written
     }
@@ -37,9 +43,12 @@ priv fn take_folder(folder: str) -> Mutex<Vec<std.sys.Fs.Lock>> needs { std.sys.
     Mutex.new(move all)
 }
 priv fn give_back(move ours: Mutex<Vec<std.sys.Fs.Lock>>) needs { std.sys.Fs } { for lock in move (move ours).into_inner() { (move lock).release() } }
-priv fn read_small(folder: str, name: str) -> Vec<u8> needs { std.sys.Fs } {
-    let bytes: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded("$folder/$name", ENTRY)
-    if move bytes is .Some(b) { (move b).into_vec() } else { [] }
+/// Empty if there is nothing, or nothing that this library has written: a folder, or too much. `.None`: it is there, and cannot be read just now.
+priv fn read_small(folder: str, name: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    match move (try std.sys.Fs.read_regular_bounded("$folder/$name", ENTRY)) {
+        .Ok(bytes) => .Some((move bytes).into_vec())
+        .Err(e) => if e.kind is .NotFound || e.kind is .Invalid || e.kind is .IsDir { .Some([]) } else { .None }
+    }
 }
 /// This player's own folder for a game. On Windows %LOCALAPPDATA%/GAME, on macOS ~/Library/Application Support/GAME, elsewhere
 /// ~/.local/share/GAME. "" if the system names none: then nothing is kept.
