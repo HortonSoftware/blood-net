@@ -214,8 +214,8 @@ fn match_number(start: u64, count: u64) -> u64 { std.num.max(mixed(start, count)
 fn Core.place<W, P, C>(c: Core<W, P, C>) -> u64 { c.list.place(c.me) }
 fn Core.named<W, P, C>(c: Core<W, P, C>, num: u64) -> bool { num & WHO == (c.life << 4 | c.place()) }
 fn Core.self_only<W, P, C>(c: Core<W, P, C>) -> u64 { one(c.place(), c.life) }
-/// Nobody else has a say in this match.
-fn Core.alone<W, P, C>(c: Core<W, P, C>) -> bool { c.term.rule.members == c.self_only() }
+/// Nobody else has a say in this match, and the rule before is not needed any more or was the same.
+fn Core.alone<W, P, C>(c: Core<W, P, C>) -> bool { c.term.rule.members == c.self_only() && (c.settled > c.term.start || c.term.before.enough(c.self_only())) }
 /// The chair of a place, if the match has it.
 fn Core.chair<W, P, C>(c: Core<W, P, C>, place: u64) -> Option<u64> { if place == HOUSE { .Some(c.setup.seats) } else if place < c.setup.seats { .Some(place) } else { .None } }
 
@@ -500,6 +500,7 @@ fn Core.hear_word<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default
     c.trail.begun = std.num.max(c.trail.begun, x.num)
     let theirs = x.num & WHO == (c.others[p].life << 4 | p)
     if theirs { c.others[p].grew = c.clock }
+    if theirs && x.term is .Some(t) && t.num == x.num && (c.trail.term is .None || c.trail.term is .Some(old) && old.num < t.num) { c.trail.term = .Some(t) }
     let helps = !c.room && (c.names_me(c.others[p].said) || (c.agreed > c.term.num && c.named(c.agreed) && c.others[p].said.num == c.agreed))
     if (theirs || helps) && c.takes(x.num) { c.accept(x.num); c.take_word(x) }
 }
@@ -595,10 +596,12 @@ fn Core.speak<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
         if c.room { c.serve(p, to) }
         // Whoever is to be the room and has fewer ticks than this machine gets them from here.
         else if waits && c.agreed & WHO == (c.others[p].life << 4 | p) && c.lags(p) && !c.far(p) { c.tell(p, to, false) }
+        if !c.room && c.misses_list(p) { c.send_list(p, to) }
         if c.adrift || waits || (!c.room && (owner(c.term.num) == p || (c.clock + p * 4) % GREET == 0)) { c.errands.push(.Send { to, bytes: mine.clone() }) }
     }
-    // Whoever holds the room by now may be somebody whom the list here does not know. They answer only whoever speaks to them.
-    if c.astray() || c.stuck() { for x in c.peers { if !c.list.chairs.any({ s => s.taken && s.start == x.who.start }) { c.errands.push(.Send { to: x.peer, bytes: mine.clone() }) } } }
+    // Whoever holds the room by now, or has the list that this machine misses, may be somebody whom the list here does not know. They answer only
+    // whoever speaks to them.
+    if c.astray() || c.stuck() || (c.adrift && c.outdated()) { for x in c.peers { if !c.list.chairs.any({ s => s.taken && s.start == x.who.start }) { c.errands.push(.Send { to: x.peer, bytes: mine.clone() }) } } }
 }
 /// Whether somebody who has said yes to the same number knows less than this machine.
 fn Core.lags<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { c.others[p].said.num == c.agreed && rank(c.others[p].said.state, c.others[p].said.first) < rank(c.term.num, c.confirmed) }
@@ -703,7 +706,8 @@ fn Core.standing<W, P, C>(c: Core<W, P, C>) -> Status {
     if c.seek && !c.company() { return .Seeking }
     if c.visit.on && !c.visit.own { return .Joining }
     // On a server a player may be alone, and still has to read it when that one falls silent.
-    if c.company() || !c.room { return if c.stuck() { .Retrying } else { .Joined } }
+    // And whoever holds the room and has sent out all others may still need them for a tick.
+    if c.company() || !c.room || c.stuck() { return if c.stuck() { .Retrying } else { .Joined } }
     if c.list.guests > 0 && c.porter.open { .Open } else { .Alone }
 }
 /// Whether somebody else has a seat.

@@ -235,3 +235,106 @@ test "referee: somebody with two chairs, and somebody without one" {
     assert end(|mut s: Storm| -> () { for i in 0..3 { s.l.machines[i].core.list.chairs[2].start = s.l.machines[1].start } }) == "the list is wrong"
     assert end(|mut s: Storm| -> () { for i in 0..3 { s.l.machines[i].core.list.chairs[0].taken = false } }) == "the list is wrong"
 }
+
+// The referee asks for nothing that the text does not promise. Each of these cases shows both sides of the line.
+
+test "referee: a room keeps the pace when enough are near, and only then somebody who is far ahead is wrong" {
+    // How many steps it is to B and back, and to C and back, and how early B's presses come.
+    for (b, c, early, wrong) in [(30u64, 30u64, 11i64, true), (31, 31, 60, false), (30, 31, 11, true), (31, 30, 11, true)] {
+        let s = calm(3)
+        for (k, trip) in [(1u64, b), (2, c)] { s.r.ways[k] = 30; s.r.ways[k * s.l.n] = 2 * trip - 30 }
+        s.r.remember(s.l)
+        assert s.until(100) == ""
+        s.l.machines[1].core.margin = .Some(early)
+        assert (if (try s.r.finish(s.l)) is .Err(w) { sentence(w.what) } else { "" }) == (if wrong { "still ahead of the room" } else { "" })
+        // Now they are near. What they are ahead is given back one tick after the other.
+        if wrong { continue }
+        for x in mut s.r.ways { x = 4 }
+        s.r.remember(s.l)
+        assert s.until(100) == ""
+        s.l.machines[1].core.margin = .Some(55)
+        assert (try s.r.finish(s.l)) is .Ok(_)
+        s.l.machines[1].core.margin = .Some(56)
+        assert (try s.r.finish(s.l)) is .Err(x) && sentence(x.what) == "still ahead of the room"
+    }
+}
+/// A match of A and B in which A is gone, and B alone is not enough. And the goodbye that A would have said: its word is for B, who knows as much and has
+/// heard two of its packets.
+fn alone() -> (Storm, Gone) {
+    let s = calm(2)
+    let word = word_of(s.l.machines[0].core)
+    let start = s.l.machines[0].start
+    s.crash(0)
+    assert s.until(100) == "" && s.l.machines[1].core.status is .Retrying && s.late() == ""
+    let t = s.l.machines[1].core.term
+    let g = Gone { game: s.l.machines[1].core.game, machine: 0, start, word, heir: word_of(s.l.machines[1].core), speaks: 0, had: (t.num, s.l.machines[1].core.confirmed), rule: t.rule, near: [], reached: Vec.filled(s.l.n, 2), lost: 0, until: 0 }
+    (s, g)
+}
+/// What the referee says when the time to go on by oneself is over.
+fn Storm.late(mut s: Storm) -> str { if (try s.r.in_time_again(s.l)) is .Err(w) { sentence(w.what) } else { "" } }
+
+test "referee: a word that nobody who is there can use is no reason to go on, and any other one is" {
+    let (s, g) = alone()
+    let b = g.heir
+    let c: u64 = 1 << 14
+    // Whom it is for, how many ticks it has more than B, who has left as well, with which words, for whom, and how many of those packets came.
+    let cases: Vec<(u64, u64, Option<(u64, u64, u64)>, bool)> = [
+        (b, 0, .None, true), (b, 1, .None, false), (NEVER, 0, .None, false), (c, 0, .None, false),
+        // C gives it on to B, or to somebody who is not there, or nobody has heard that.
+        (c, 0, .Some((g.word, b, 2)), true), (c, 0, .Some((g.word, NEVER, 2)), false), (c, 0, .Some((g.word, b, 1)), false),
+        // C has left without it. Then it is for B, who has a say. But B does not know it if it did not hear C.
+        (c, 0, .Some((0, b, 2)), true), (c, 0, .Some((0, b, 1)), false),
+    ]
+    for (heir, more, other, wrong) in cases {
+        s.r.gone = [Gone { heir, had: (g.had.0, g.had.1 + more), ..g.clone() }]
+        if other is .Some(x) { s.r.gone.push(Gone { word: c, speaks: x.0, heir: x.1, reached: Vec.filled(s.l.n, x.2), ..g.clone() }) }
+        assert s.late() == (if wrong { "goes on too late" } else { "" })
+    }
+    // Without a say it is not for B. And whoever left out of a newer number may have used it.
+    for (members, state) in [(g.word | c, g.had.0), (g.rule.members | c, g.had.0 + 2_048), (g.rule.members | c, g.had.0)] {
+        s.r.gone = [Gone { heir: c, rule: net.Rule { members, chief: 0 }, ..g.clone() }, Gone { word: c, had: (state, 0), ..g.clone() }]
+        assert s.r.can_be_used(s.l, s.r.gone[0]) == (members != (g.word | c) && state == g.had.0)
+    }
+}
+test "referee: a goodbye of which fewer than two packets came is no reason to go on, but only when a line has lost them" {
+    let (s, g) = alone()
+    let near = [(1u64, s.l.machines[1].start)].to_vec()
+    for (came, line, lost, wrong) in [(2u64, false, 2u64, true), (1, false, 0, false), (0, true, 0, true), (1, true, 2, false), (2, true, 2, true), (0, true, 1, true)] {
+        s.r.gone = [Gone { near: if line { near.clone() } else { [] }, reached: Vec.filled(s.l.n, came), lost, ..g.clone() }]
+        assert s.late() == (if wrong { "goes on too late" } else { "" })
+    }
+    // What the storm tells about it. On good lines everything comes, and here nothing does.
+    for lost in [0u64, 100] {
+        let t = calm(3)
+        let (word, heir) = (word_of(t.l.machines[0].core), [word_of(t.l.machines[k].core) for k: u64 in 1..3])
+        t.trouble = lost > 0
+        t.plan.lost = lost
+        t.leave(0)
+        let _ = t.until(8)
+        let x = t.r.gone[t.r.gone.len() - 1].clone()
+        assert x.word == word && heir.contains(x.heir) && x.had.1 > 100 && x.rule.members == word | heir[0] | heir[1]
+        assert (x.lost == 6, x.reached[1] >= 2 && x.reached[2] >= 2) == (lost > 0, lost == 0)
+    }
+}
+test "referee: somebody who was sent out for good is only asked, unless somebody is there who could tell them" {
+    let (s, g) = alone()
+    s.r.gone = [g.clone()]
+    // The host wanted it, and a room has done it.
+    for (order, wrong) in [((g.game, s.l.machines[1].start, true), false), ((g.game, s.l.machines[1].start, false), true), ((g.game, g.start, true), true), ((g.game + 1, s.l.machines[1].start, true), true)] {
+        s.r.orders = [order]
+        assert s.late() == (if wrong { "goes on too late" } else { "" })
+    }
+    // C has heard of it, or has not.
+    for knows in [false, true] {
+        let t = calm(3)
+        for k in 0..5 { t.cut(k, 1, 1_000); t.cut(1, k, 1_000) }
+        let (word, start) = (word_of(t.l.machines[0].core), t.l.machines[0].start)
+        if !knows { for k in 0..5 { t.cut(k, 2, 1_000) } }
+        t.kick(0, 1, true)
+        assert t.until(20) == "" && t.r.orders[0].2
+        t.crash(0)
+        assert t.until(100) == "" && t.l.machines[1].core.status is .Retrying && !t.l.machines[1].core.list.chairs.all({ x => !x.taken })
+        t.r.gone = [Gone { word, start, heir: word_of(t.l.machines[1].core), had: (0, 0), game: t.l.machines[1].core.game, reached: Vec.filled(t.l.n, 2), ..g.clone() }]
+        assert (try t.r.in_time(t.l, 1)) is .Err(_) == knows
+    }
+}
