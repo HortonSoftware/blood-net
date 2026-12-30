@@ -544,13 +544,24 @@ fn Pair.run(mut p: Pair, ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Ran
 /// Another page calls the first program.
 fn Pair.visit(mut p: Pair, link: str, pass: str) needs { std.sys.Net, std.sys.Random } { if move open_page(link, pass, p.now, p.wall) is .Some(page) { p.pages.push(move page) } }
 /// A line between the two, number `n` for both: `a` makes the offer. The cards go by hand.
-fn Pair.join(mut p: Pair, n: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
-    p.a.begin(n, true, [], p.now, p.wall)
-    p.run(5)
+fn Pair.join(mut p: Pair, n: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } { let card = p.offer(n); p.answer(n, card) }
+fn Pair.offer(mut p: Pair, n: u32) -> Vec<u8> needs { std.sys.Net, std.sys.Poll, std.sys.Random } { p.a.begin(n, true, [], p.now, p.wall); p.run(5); p.to_a.card.clone() }
+fn Pair.answer(mut p: Pair, n: u32, card: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     p.b.begin(n, false, [], p.now, p.wall)
-    p.b.meet(n, p.to_a.card, p.now)
+    p.b.meet(n, card, p.now)
     p.run(5)
     p.a.meet(n, p.to_b.card, p.now)
+}
+/// Both say something on line `n` every 50 ms, `count` times. How much of it comes to the first program, and how much to the second.
+fn Pair.chat(mut p: Pair, n: u32, count: u64) -> (u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    p.to_a.all = []
+    p.to_b.all = []
+    for i in 0..count {
+        let _ = p.a.send(n, std.bytes.of_str("word $i"), p.now)
+        let _ = p.b.send(n, std.bytes.of_str("word $i"), p.now)
+        p.run(50)
+    }
+    (p.to_a.all.count({ w => w.starts_with("packet $n word ") }), p.to_b.all.count({ w => w.starts_with("packet $n word ") }))
 }
 
 /// The first program is a real layer, the second one is in our hands. `offers`: whether the first one makes the offer.
@@ -696,8 +707,31 @@ fn anew() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Rando
     (move p).close()
     if first && second { "" } else { "open on this side: $first, on the other: $second" }
 }
+/// As `renew` wants it: line 1 stands, and line 2 begins beside it. `whole`: it comes to stand, and then the first program drops line 1. Else the second card gets lost.
+fn beside(whole: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    let wrong: Vec<str> = []
+    p.join(1)
+    p.run(500)
+    let card = p.offer(2)
+    if whole { p.answer(2, card) } else { p.b.begin(2, false, [], p.now, p.wall); p.b.meet(2, card, p.now) }
+    let old = p.chat(1, 40)
+    if old != (40, 40) { wrong.push("of 40 words each on line 1 $old came") }
+    if p.to_a.all.contains("open 2") != whole || p.to_b.all.contains("open 2") != whole { wrong.push("line 2: ${p.to_a.all} ${p.to_b.all}") }
+    if whole {
+        p.a.drop(1, p.now)
+        let next = p.chat(2, 40)
+        if next != (40, 40) || !p.to_b.all.contains("shut 1") { wrong.push("of 40 words each on line 2 $next came, and the second program was told ${p.to_b.all}") }
+    }
+    (move p).close()
+    "$wrong"
+}
 test "a new line between the same two programs stands beside the old one on 127.0.0.1" {
-    provide { std.sys.Host } { assert anew() == "" }
+    provide { std.sys.Host } {
+        assert anew() == ""
+        assert beside(true) == "[]"
+        assert beside(false) == "[]"
+    }
 }
 
 /// Somebody sends more than one turn takes. How much waits after the first turn, and after the second.
