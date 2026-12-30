@@ -299,7 +299,7 @@ test "list: whoever hears that somebody unknown is to hold the room speaks to th
     let _ = s.missed_d()
     s.steps(1)
     let said = s.sent(net.PLAYER)
-    for _ in 0..3 { s.says(0, net.Said { heir: .Some(3), ..farewell(d, m, t) }); s.steps(1) }
+    for _ in 0..3 { s.says(0, net.Said { heir: .Some(d & net.WHO), ..farewell(d, m, t) }); s.steps(1) }
     assert !s.core().adrift && s.core().agreed == d && s.sent(net.PLAYER) >= said + 8
 }
 
@@ -938,7 +938,7 @@ test "alone: nobody goes on by themselves while anybody else may still hold the 
             let last = match case {
                 "the last yes of one was for the other" => farewell(newer, m, t)
                 "a yes for a stranger" => farewell(net.number_above(newer, 5, 9), m, t)
-                "a word for a stranger" => net.Said { heir: .Some(5), ..farewell(yes, m, t) }
+                "a word for a stranger" => net.Said { heir: .Some(9 << 4 | 5), ..farewell(yes, m, t) }
                 _ => farewell(yes, m, t)
             }
             if !(both || gone || case == "one is silent" || (case == "one packet" && k > 0)) { s.says(2, last) }
@@ -984,6 +984,55 @@ test "alone: whoever was sent out may have the words that this machine does not 
         assert s.core().opened == 1 && s.core().status is .Retrying
         s.lab.machines[s.me].core.play_on()
         assert s.core().opened == 2
+    }
+}
+// C's player sat down at another PC, and has left there. C hears nothing of that and leaves last: it has a say, although its chair is no longer its own. B
+// lacks the ticks that the others have, so it can use no word, but nobody else is left. A second passes first: C may have opened another match in that moment. When
+// C has heard a newer room than B, somebody may be there.
+test "alone: whoever leaves last may have lost their chair before" {
+    for newer in [false, true] {
+        let s = scene(3, 1)
+        let (m, t, old, list) = (s.num(), s.first(), s.life(2), net.World.fresh(s.core().list))
+        list.sit(2, net.Who { start: 78, ids: [], name: "" }, old % 127 + 1, 1)
+        list.chairs[2].taken = false
+        list.changes += 1
+        for _ in 0..20 { s.rules(0, net.Word { list: list.mark(), ..s.word(m, s.first(), 0) }); s.lists(s.peer(0), m, list.mark(), list); s.steps(1) }
+        for _ in 0..3 { s.says(0, farewell(s.names(m, 1), m, t + 5)); s.steps(1) }
+        s.steps(200)
+        assert s.life(2) != old && s.core().opened == 1
+        let state = if newer { s.names(m, 0) } else { m }
+        for _ in 0..3 { s.says(2, net.Said { life: old, ..farewell(s.names(state, 1), state, t + 5) }); s.steps(1) }
+        s.steps(net.TURN - 5)
+        assert s.core().opened == 1
+        s.steps(200)
+        assert s.core().opened == (if newer { 1 } else { 2 })
+    }
+}
+// D has left. In B's history, into which C goes over, somebody else came and got the same chair with the same life: each room gives the next one. Then A and B
+// leave as well. The one in D's chair has only fallen silent, and may hold the match with their words. When that one has left, too, nobody is there any more.
+test "alone: whoever left in another history is not the one who has that life now" {
+    for (another, again, leaves) in [(true, false, false), (true, true, false), (true, false, true), (false, false, false)] {
+        let s = scene(4, 2)
+        let (t, list) = (s.first(), net.World.fresh(s.core().list))
+        if another { list.chairs[3].start = 78 }
+        // The first one had started their game again, too.
+        if again { s.lab.machines[2].core.trail.ended.push(s.group([3])) }
+        list.changes += 1
+        let n = s.goes_to_b(list)
+        s.lists(s.peer(1), n, list.mark(), list)
+        s.steps(1)
+        assert s.num() == n && s.core().listed == list.mark()
+        if leaves { s.lab.machines[2].news.push(.Came { peer: net.Peer { id: 1_005 }, who: net.Who { start: 78, ids: s.core().list.chairs[3].ids.clone(), name: "" } }) }
+        for _ in 0..3 {
+            for p in 0..2u64 { s.says(p, net.Said { heir: .Some(2), ..farewell(s.names(n, 2), n, t + 5) }) }
+            if leaves {
+                let bytes = s.spoken(3, net.Said { heir: .Some(2), ..farewell(s.names(n, 2), n, t + 5) })
+                s.lab.machines[2].news.push(.Packet { from: net.Peer { id: 1_005 }, bytes })
+            }
+            s.steps(1)
+        }
+        s.steps(400)
+        assert s.core().opened == (if another && !leaves { 1 } else { 2 })
     }
 }
 // A holds the room and sends B and C out. Neither hears it, so they may go on without A, and it needs one of them for every tick. Its list is empty, but it is
