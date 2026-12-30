@@ -132,10 +132,10 @@ struct Core<W, P, C> {
     /// Whoever left and gave this machine their word, one life each. Of those who knew more than it did then: how much that was, as `rank` counts it.
     given: Vec<u64>
     lent: Vec<(u64, u64)>
-    /// How many ticks early this player's newest press came, by what the room said last and by what this machine has leapt since that press: before which tick, and how many
-    /// ticks at once. When the pace was last changed.
+    /// How many ticks early this player's newest press came, as the room said last. What this machine has gained on the clock with each tick since that press, or given back, in
+    /// sixteenths of a tick. When the pace was last changed.
     margin: Option<i64>
-    leaps: Vec<(u64, i64)>
+    gains: Vec<(u64, i64)>
     paced: u64
     newest: (u64, u64)
     /// It cannot go on from what it has and needs the room's world. Or its own turned out wrong: before which tick, and a copy of it. And
@@ -209,7 +209,7 @@ fn Core.new<W: World + std.Storable, P: Pad + Copy + Default, C: Copy>(move worl
         setup: set, me, mine, life: 1, tick: 0, world, ring, heard: [[] for _ in 0..RING], floor: 0, rows, sums: Vec.filled(KEPT, NO_SUM), own: Vec.filled(RING, (0, nothing.clone())), fresh: false, spent: false, busy: false,
         confirmed: 0, settled: 0, sure, pad: nothing, due: now, lean: 0, clock: DAWN, beat: now, called: now, asked: now, peers: [], over: [], game: match_number(start, 1), opened: 1, stays: [],
         list, listed, spoken: listed, root: num, strange: false, term: Term.first(num, 0), agreed: num, least: num, top: num, said: 0, tries: 0, room: true, began: 0, lately: LATELY, held: 0,
-        mark: rank(num, 0), since: DAWN, adrift: false, lost: 0, height: (0, 0), moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], former: [], given: [], lent: [], margin: .None, leaps: [], paced: 0, newest: (0, 0),
+        mark: rank(num, 0), since: DAWN, adrift: false, lost: 0, height: (0, 0), moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], former: [], given: [], lent: [], margin: .None, gains: [], paced: 0, newest: (0, 0),
         lacks: false, wrong: .None, copy, wrongs: [], parts: Parts.none(), pages: Parts.none(), packs: [], pieces: 0, porter: Porter.new(set.seats + 1), visit: Visit.new(false, 0, 0), visits: 0, trail: Trail.new(0), hidden: false, page: std.os.target() is .Wasm, seek: false, status: .Alone, out: .None, trouble: "",
         first, errands: [], doorway: Doorway {}, shown: (listed + 1, 0, false), leaving: (0, 0), parting: [], turns: [], parted: 0, left: (0, .None), ear: Ear { told: [], done: 0 }, eye: Eye { tick: 0, part: 0.0, last, fresh: true },
     }
@@ -393,6 +393,8 @@ fn Core.ahead<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C:
         if c.stands() { c.due = until; return () }
         c.due = (c.due.to_i64() + TICK.to_i64() / 16 * (16 + c.lean)).to_u64()
         c.play()
+        // The next one comes so much earlier or later.
+        if c.lean != 0 { c.gains.push((c.tick, 0 - c.lean)) }
     }
 }
 fn Core.stands<W, P, C>(c: Core<W, P, C>) -> bool { c.tick >= c.confirmed + AHEAD || c.tick + 1 >= c.settled + RING }
@@ -426,26 +428,27 @@ fn Core.last_press<W, P: Copy, C>(c: Core<W, P, C>, t: u64) -> Option<(u64, P)> 
 /// How a guest stays so far ahead that its presses are in time (part 4.4). A machine that took the room over is ahead of it, and lets
 /// the room catch up.
 fn Core.pace<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>) {
-    if c.room { c.lean = if c.tick > c.confirmed { 1 } else { 0 }; return () }
+    if c.room { c.lean = if c.tick > c.confirmed { 1 } else { 0 }; c.gains = []; return () }
     if c.clock < c.paced + PACE { return () }
     c.lean = 0
-    let .Some(early) = c.margin else { return () }
+    let .Some(early) = c.early() else { return () }
     if early >= EARLY_LEAST && early <= EARLY_MOST { return () }
     c.paced = c.clock
     if early > EARLY_MOST { c.lean = 1; return () }
     if early >= 0 { c.lean = early - EARLY_LEAST; return () }
-    let from = c.tick
-    for _ in 0..std.num.min(EARLY_LEAST - early, 6) { c.play() }
-    let more = (c.tick - from).to_i64()
-    c.leaps.push((from, more))
-    c.margin = .Some(early + more)
+    for _ in 0..std.num.min(EARLY_LEAST - early, 6) { let t = c.tick; c.play(); if c.tick > t { c.gains.push((t, 16)) } }
 }
-/// The room had every tick before `end` when it said that. What this machine has leapt since the newest press that had come by then is still on the way to it. Over a way of
-/// more than 16 steps there and back this machine would else run the same missing ticks again and again.
+/// The room had every tick before `end` when it said that. What this machine has gained or given back since the newest press that had come by then is still on the way to it. Over a
+/// way of more than 16 steps there and back this machine would else make up for the same missing ticks again and again.
 fn Core.hears_early<W, P, C>(mut c: Core<W, P, C>, end: u64, early: i64) {
     let upto = end.to_i64() + early
-    c.leaps.retain { x => x.0.to_i64() >= upto }
-    c.margin = .Some([x.1 for x in c.leaps].fold(early, { a, b => a + b }))
+    c.gains.retain { x => x.0.to_i64() >= upto }
+    c.margin = .Some(early)
+}
+/// How many ticks early the press comes that this machine makes now.
+fn Core.early<W, P, C>(c: Core<W, P, C>) -> Option<i64> {
+    let .Some(early) = c.margin else { return .None }
+    .Some(early + ([x.1 for x in c.gains].fold(8, { a, b => a + b }) >> 4))
 }
 
 /// What a tick is run with before the room has spoken of it: this player's own press, and the others go on with what they did. The tick before it has its row.

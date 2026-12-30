@@ -902,13 +902,13 @@ A guest runs ahead of the room's word, so that its presses reach the room before
 | margin | What it does |
 |---|---|
 | 2 to 5 | nothing |
-| 3 or more too late, that is below 0 | runs the missing ticks at once, at most 6 more in one step. What it has run so since that press counts as well (new) |
+| 3 or more too late, that is below 0 | runs the missing ticks at once, at most 6 more in one step |
 | 0 or 1 | the next 16 ticks come 1/16 of a tick earlier each, for each missing tick (new) |
 | 6 or more | the next 16 ticks come 1/16 later each (new) |
 
 The proven code runs or leaves out whole ticks; a picture then jumps by one tick. The smooth change is assumed to be invisible.
 
-`margin` speaks of a press that was made one round trip ago. Over more than 16 steps there and back a guest looked at the same missing ticks two or three times and ran them each time: it was up to 13 ticks too far ahead for the next three seconds, and each change of the others showed as a larger correction *(measured: random matches, seeds 3213, 6000, 6300, 6824, 8081, 10611, 14674, cut 2026)*. The room had every tick before the last one in its word, so the guest knows for which tick that press was, and adds what it has run at once since then.
+`margin` speaks of a press that was made one round trip ago. Over more than 16 steps there and back a guest looked at the same missing ticks two or three times and made up for them each time: it was up to 13 ticks too far ahead for the next three seconds, and each change of the others showed as a larger correction *(measured: random matches, seeds 3213, 6000, 6300, 6824, 8081, 10611, 14674, cut 2026)*. **So it adds what it has gained on the clock since that press, and takes off what it has given back** (new). The room had every tick before the last one in its word, so the guest knows for which tick that press was. Each tick that it runs at once counts as one, and each one that comes earlier or later as a sixteenth or two. With only the first of the two counted, a guest whose packets need up to 6 steps more by chance made up for one late press for 60 steps on end, and was 11 ticks early *(measured: random matches, seed 9920; also 6361, cut 942, 3227, 3724)*.
 
 A new room says nothing about somebody's presses until they have said yes to its number (new). Guests speak to each other only every 30 steps, so what it knows of them is old: they have sent their presses to the room before. Else each change of the room told everybody that they were late, and they ran up to 18 ticks too many *(measured: random matches, seed 7243)*.
 
@@ -1811,6 +1811,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | goodbye: two players, in the middle of a silence | 6.6: 200 of 200 stood still in the trial |
 | away: the last press is repeated for 60 ticks and no longer | 4.3 |
 | pace: a new room says how early somebody's presses come once they have said yes to it | 4.4. The room goes to a machine that has heard a guest every 30 steps only |
+| pace: whoever is far away gains or gives back what is missing once and not three times | 4.4. The way of 17 steps gets a little longer or shorter, so that the presses come 0, 1, 6, 7 or 9 ticks early |
 | pace: whoever is far away runs the ticks that they miss once and not three times | 4.4. The way gets 17 steps long in each direction. And 10, with a line that falls silent after the first six ticks |
 | pace: presses come 2 to 5 ticks early, also when the way gets longer | 4.4 |
 | pace: after a second without any line nobody is ahead for long | 4.7. Three players at 120 ms: 60 steps after the lines are back the presses come at most 10 ticks early. Without the rule it takes about 400 steps (reckoned) |
@@ -2135,7 +2136,9 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever is named again gets another number | 4.6 | 2 | patience: nobody asks the same one again under a new number, unless somebody spoke of a higher one |
 | More than one tick in a step only after a change of the room | 4.7 | - | pace: after a second without any line nobody is ahead for long |
 | A new room calls the presses late that went to the one before | 4.4 | 7243 | pace: a new room says how early somebody's presses come once they have said yes to it |
-| Whoever is far away runs the ticks that they miss at every look, until the room speaks of a press after that; or until a silent line is back; or counts them for good | 4.4 | 3213 and seven more | pace: whoever is far away runs the ticks that they miss once and not three times |
+| Whoever is far away runs the ticks that they miss at every look, until the room speaks of a press after that | 4.4 | 3213 and seven more | pace: whoever is far away runs the ticks that they miss once and not three times |
+| What somebody far away gains or gives back with a lean is not counted; what they have gained counts for good | 4.4 | 9920 and four more | pace: whoever is far away gains or gives back what is missing once and not three times |
+| The holder writes down for ever what its own ticks give back | 4.4 | | pace: after a crash the new room catches up, and its own player waits for it |
 | The heir counts a word that is only lent for itself | 6.3, rule 5 | the model after 6 steps | lent: the heir does not begin with it |
 | Whoever is named counts a word that is only lent and does not know as much | 6.3, rule 5 | the model | lent: whoever is named counts it if they know as much as its owner did |
 | Nobody notes that the leaver knew more; or that the owner of a word that comes along did | 6.6, points 4 and 6 | the model | lent: the heir takes the word at once and says how much its owner knew; lent: the word goes on to the next heir, with what its owner knew |
