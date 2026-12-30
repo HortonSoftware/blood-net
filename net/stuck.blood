@@ -3,17 +3,11 @@
 namespace net
 
 /// What it keeps for that: when it came into its match, and when it may knock by itself again. `ended`: lives of this match that are over
-/// for good, one each. Either they have said their last words, or their player started the game again on the same PC and sits here once more.
-/// `heirs`: whom those named with their last words, with their yes and with their word.
+/// for good, one each: their player started the game again on the same PC and sits here once more.
 /// `begun`: the highest number under which anybody here ever stood, by what they or an unknown room said. `term`: the newest one that a room told, also when
 /// this machine could not follow it there.
-struct Trail { entered: u64, again: u64, ended: Vec<u64>, heirs: Vec<u64>, begun: u64, term: Option<Term> }
-fn Trail.new(now: u64) -> Trail { Trail { entered: now, again: 0, ended: [], heirs: [], begun: 0, term: .None } }
-/// Somebody at place `p` has said these last words.
-fn Trail.ends<P>(mut t: Trail, p: u64, x: Said<P>) {
-    t.ended.push(one(p, x.life))
-    for who in [x.num, x.heir ?? x.num] { t.heirs.push(one(owner(who), owner_life(who))) }
-}
+struct Trail { entered: u64, again: u64, ended: Vec<u64>, begun: u64, term: Option<Term> }
+fn Trail.new(now: u64) -> Trail { Trail { entered: now, again: 0, ended: [], begun: 0, term: .None } }
 
 /// Whether the second number is another start of the game on the same PC as the first. Then what ran there before is gone for good: the upper half comes
 /// from the player's key, which one running program has at a time. The same person at a second PC proves nothing, because the first may only be asleep.
@@ -152,6 +146,7 @@ fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
     let (there, known): (u64, Vec<u64>) = (0, [over])
     known.append_copy(c.given)
     known.append_copy(c.trail.ended)
+    for (p, _, x) in c.leavers() { known.push(one(p, x.life)) }
     for i in 0..c.list.chairs.len() {
         let p = c.list.place(i)
         let it = one(p, c.list.chairs[i].life.to_u64())
@@ -171,16 +166,25 @@ fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
 /// may go on with words that this machine does not know of. So they count like anybody else until there is a number without them, and one after it.
 /// And whoever has just left may have opened a new match in that moment. Then its list is on its way.
 /// All of that by the newest number under which anybody stood, or the match may have gone on with somebody whom this machine does not know.
-fn Core.left_alone<W, P, C>(c: Core<W, P, C>) -> bool {
+fn Core.left_alone<W, P: Copy, C>(c: Core<W, P, C>) -> bool {
     let newest = c.term
     if c.trail.term is .Some(t) && t.num > newest.num { newest = t }
     if c.trail.begun > newest.num { return false }
-    let here = c.trail.ended.clone()
-    here.push(c.self_only())
-    for i in 0..c.list.chairs.len() { if c.list.chairs[i].taken && !here.contains(one(c.list.place(i), c.list.chairs[i].life.to_u64())) { return false } }
-    for n in [newest.rule.members, newest.before.members] { for p in 0..PLACES { if life_of(n, p) != 0 && !here.contains(one(p, life_of(n, p))) { return false } } }
     for o in c.others { if o.parted > 0 && c.clock < o.heard + TURN { return false } }
-    !c.trail.heirs.any({ h => !here.contains(h) })
+    for f in c.former { if f.parted > 0 && c.clock < f.heard + TURN { return false } }
+    // Whoever has a chair or a say, and then whomever each of them named last.
+    let (gone, asked) = (c.leavers(), [one(c.list.place(i), c.list.chairs[i].life.to_u64()) for i: u64 in 0..c.list.chairs.len() if c.list.chairs[i].taken])
+    for n in [newest.rule.members, newest.before.members] { for p in 0..PLACES { if life_of(n, p) > 0 { asked.push(one(p, life_of(n, p))) } } }
+    let k: u64 = 0
+    while k < asked.len() {
+        let who = asked[k]
+        k += 1
+        if who == c.self_only() || c.trail.ended.contains(who) { continue }
+        let .Some(j) = gone.find_index({ g => one(g.0, g.2.life) == who }) else { return false }
+        let x = gone[j].2.clone()
+        for num in [x.num, x.heir ?? x.num] { if !asked.contains(one(owner(num), owner_life(num))) { asked.push(one(owner(num), owner_life(num))) } }
+    }
+    true
 }
 /// The list of another match, while this machine is on no way to one. It goes there if that match came out of this one and nothing comes forward
 /// here, or if both came out of the same one a moment ago: then everybody goes to the one with the lower number. But whoever has no chair here will
