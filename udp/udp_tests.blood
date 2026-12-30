@@ -762,8 +762,10 @@ test "whoever belongs here is called again after 1, 2, 4 and then every 5 second
         w.run(10_000)
         assert w.road.hellos(left).is_empty() && w.ben.desk.calls.is_empty()
         (move w).end()
-        // A line that is only quiet: the first try comes at once, and asking for it again changes nothing.
+        // A line that is only quiet: the first try comes at once, and asking for it again changes nothing. For one that is not, nothing is done at all.
         let v = seated_world()
+        v.ben.desk.renew(v.ben.talks[0].id)
+        assert v.ben.desk.calls.is_empty()
         v.road.cut = true
         let quiet_since = v.ben.talks[0].heard
         for _ in 0..105 { v.run(100); v.ben.desk.renew(v.ben.talks[0].id) }
@@ -849,6 +851,81 @@ test "a line that is closed says why, and nothing more comes of it" {
         (move u).end()
     }
 }
+test "nothing is told of a line after it was closed, also if it had ended a moment before" {
+    provide { Pretend } {
+        let w = seated_world()
+        let (first, into): (u64, Vec<u8>) = (w.ann.talks[0].id, [])
+        for i in 1..3 { w.ann.desk.stand(0, far(), i, i) } // the second line, the end of the first one, and the third line are still to be told
+        w.ann.desk.close(first, .Goodbye)
+        for id in first + 1..first + 3 { assert w.ann.desk.next(mut into, 0) == .Some(.Open(net.Line { way: 3, id })) }
+        assert w.ann.desk.next(mut into, 0) is .None
+        (move w).end()
+    }
+}
+test "a line carries up to 1,101 bytes, and what the ways say to each other on it is never handed up" {
+    provide { Pretend } {
+        let w = seated_world()
+        w.ann.idle = true
+        w.ben.idle = true
+        let (line, into): (u64, Vec<u8>) = (w.ben.talks[0].id, [])
+        for size in [1u64, net.LINE] {
+            let bytes: Vec<u8> = Vec.filled(size, 200)
+            assert w.ben.desk.send(line, bytes)
+            for _ in 0..2 { w.road.run(std.sim.Env.now_ns()) }
+            assert w.ann.desk.next(mut into, std.sim.Env.now_ns()) is .Some(.Packet(_)) && into == bytes
+        }
+        let too_much: Vec<u8> = Vec.filled(net.LINE + 1, 200)
+        assert !w.ben.desk.send(line, []) && !w.ben.desk.send(line, too_much) && !w.ben.desk.send(line + 1, [200])
+        for first in 16..32 { for size in [1u64, 2, 52] { let bytes: Vec<u8> = Vec.filled(size, first.to_u8()); if size != 2 || first != 17 { assert w.ben.desk.send(line, bytes) } } }
+        for first in [15u8, 32] { assert w.ben.desk.send(line, [first]) }
+        for _ in 0..2 { w.road.run(std.sim.Env.now_ns()) }
+        for first in [15u8, 32] { assert w.ann.desk.next(mut into, std.sim.Env.now_ns()) is .Some(.Packet(_)) && into == [first] }
+        assert w.ann.desk.next(mut into, std.sim.Env.now_ns()) is .None && w.ann.desk.ends.len() == 1
+        (move w).end()
+    }
+}
+test "nobody gets in with a badge that somebody else signed, and nobody who was in once with another name" {
+    provide { Pretend } {
+        let ann = begin(1, "10.0.0.1:4433")
+        let (cat, mallory) = (stranger(3, "10.0.9.3:900"), stranger(9, "10.0.9.9:900"))
+        ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+        // Cat has a seat. Mallory writes her key into his badge, and seals with his own start.
+        let own = mallory.keys.badge
+        let false_one = net.Badge { key: cat.keys.badge.key, start: own.start, sign: own.sign }
+        ann.desk.sign.seated = [cat.keys.badge.id()]
+        for is_known in [false, true] {
+            let (proof, badge) = mallory.cookie(mut ann, 7)
+            mallory.keys.badge = false_one
+            let show = mallory.show(7, proof, badge, "")
+            assert mallory.ask(mut ann, show).is_empty() && ann.opened == if is_known { 1 } else { 0 }
+            mallory.keys.badge = own
+            // Then he comes in with the word, as himself. That his start is known now helps him nothing.
+            if !is_known {
+                let honest = mallory.show(7, proof, badge, ann.desk.word)
+                assert mallory.verdict(mallory.ask(mut ann, honest), badge) == .Some(.None) && ann.opened == 1
+            }
+        }
+        (move cat).end()
+        (move mallory).end()
+        (move ann).end()
+    }
+}
+test "of many answers to one try of a call eight are looked at" {
+    provide { Pretend } {
+        let w = new_world()
+        let liar = stranger(9, "10.0.7.7:7000")
+        w.ben.dial("10.0.7.7:7000")
+        w.run(20)
+        let .Some(ben) = liar.socket.receive() else { assert false; return }
+        let .Some(.Hi { session, start: _ }) = Word.read(liar.socket.came.view_of()) else { assert false; return }
+        for n in 0..8 { let _ = liar.socket.send(ben, Word.write(.Cookie { session, cookie: Vec.filled(32, 7), badge: Vec.filled(128, n.to_u8()) })) }
+        let _ = liar.socket.send(ben, Word.write(.Cookie { session, cookie: Vec.filled(32, 7), badge: liar.keys.badge.write() }))
+        w.run(20)
+        assert w.ben.desk.calls.len() == 1 && w.ben.desk.calls[0].looked == 8 && w.ben.desk.met.is_empty()
+        (move liar).end()
+        (move w).end()
+    }
+}
 test "whoever moved to another network is called where they were heard last" {
     provide { Pretend } {
         // Ann's router gets another address. Nobody can tell Ben. So she calls him, from there.
@@ -861,7 +938,10 @@ test "whoever moved to another network is called where they were heard last" {
         w.ben.desk.open(net.Sign { guests: .Nobody, seats: 3, taken: 2, seated, host: .Some(net.Peer { id: 1 }) })
         w.run(1_000)
         w.ann.move_to("10.0.0.9:4433")
-        w.run(5_000)
+        let heard = w.ben.numbers.len()
+        w.run(2_500)
+        assert w.ben.numbers.len() == heard // a line belongs to one address
+        w.run(2_500)
         assert w.ann.hears() && w.ben.hears() && w.ben.talks.len() == 2
         // Then she is silent, and Ben has two quiet lines. He calls where the newer one leads, also after either of them has been closed.
         let there = std.sys.SocketAddr.parse("10.0.0.9:4433") ?? far()
@@ -917,8 +997,9 @@ test "the host introduces people to each other, and they call as soon as the roo
         w.ann.desk.open(sign.clone())
         w.run(100)
         assert w.ben.desk.told.len() == 1 && w.cat.desk.told.len() == 1
-        // Their own rooms do not know it yet.
-        w.run(400)
+        // Their own rooms do not know it yet. The host says it every 15 seconds, so that nobody forgets.
+        w.run(50_000)
+        assert w.ben.desk.told.len() == 1 && w.cat.desk.told.len() == 1
         assert w.ben.opened == 1 && w.cat.opened == 1 && w.ben.desk.calls.is_empty() && w.cat.desk.calls.is_empty()
         sign.host = .Some(net.Peer { id: 1 })
         w.ben.desk.open(sign.clone())
@@ -930,7 +1011,7 @@ test "the host introduces people to each other, and they call as soon as the roo
         // Whoever is reached is not called, however often they hear of each other.
         let (ben, cat) = (w.ben.opened, w.cat.opened)
         w.run(40_000)
-        assert w.ben.opened == ben && w.cat.opened == cat
+        assert w.ben.opened == ben && w.cat.opened == cat && w.ben.desk.introduce <= w.ben.desk.now // and the guests introduce nobody
         // The host goes. The two play on.
         w.ann.desk.shut(.Goodbye)
         w.ann.talks = []
@@ -984,6 +1065,11 @@ test "whoever tells of people counts only if they belong here themselves, and on
         // Nobody is there. He tries it for five seconds, and that is all.
         w.run(5_000)
         assert w.ben.desk.calls.is_empty() && w.ben.refused.is_empty()
+        // Somebody else is at home there, and would let him in. That is no line to Ann.
+        dan.desk.open(net.Sign { guests: .Everybody, seats: 4 })
+        assert w.cat.desk.send(to_ben, meet(w.ann, "10.0.0.4:5004"))
+        for _ in 0..600 { w.run(10); dan.step(std.sim.Env.now_ns()) }
+        assert w.ben.desk.calls.is_empty() && dan.opened == 0 && w.ben.opened == 1
         // A liar can send him to eight wrong addresses at a time.
         for port in 7_100..7_200 { assert w.cat.desk.send(to_ben, meet(w.ann, "10.0.7.7:$port")); w.run(20) }
         assert w.ben.desk.calls.len() == 8
@@ -1026,6 +1112,11 @@ test "without an address of its own to show, the door shows that of this machine
             desk.open(net.Sign { guests: .Invited, seats: 2 })
             let (own, door) = (own_address(), desk.door())
             assert door.open && door.link == if own == "" { "" } else { "$own:4433/${desk.word}" }
+            // It is looked up again after ten seconds: machines move.
+            desk.own = "10.9.9.9"
+            assert desk.door().link == "10.9.9.9:4433/${desk.word}"
+            let _ = desk.next(mut [], 10 * SECOND)
+            assert desk.door().link == door.link
             end_desk(move desk)
         }
     }
@@ -1182,6 +1273,9 @@ test "nobody on the way learns the word, or is of any use with what they saw" {
             assert seal.unwrap(sealed, mut shown)
         }
         assert shown.len() == net.CODE && shown != std.bytes.of_str(word)
+        for size in [24u64, 25] { let _ = liar.socket.send(ben, Word.write(.Ok { session, mine: 1, sealed: Vec.filled(size, 1) })) }
+        w.run(20)
+        assert w.ben.opened == 0 && w.ben.refused.is_empty() // an answer without their seal is none
         // They show Ann what they got. It is no word there.
         let (proof, badge) = liar.cookie(mut w.ann, 7)
         let .Some(seal) = liar.keys.seal(claimed(badge)) else { assert false; return }
