@@ -183,11 +183,21 @@ fn next_pause(last: u64, stood: u64) -> u64 { if last == 0 || stood >= WELL { 1 
 ///         }
 ///     }
 /// `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold`.
-pub fn hold<R>(p: Plan, work: (mut Life) -> R from { work }) -> R {
-    let life = Life { room: p.room }
-    work(mut life)
+///
+/// A second thread looks once a second whether `goes_on` was called. After ten looks in a row without it the room stands still, and the process ends with 102.
+pub fn hold<R>(p: Plan, work: (mut Life) -> R from { work }) -> R needs { Console, std.sys.Process, std.sys.Threads } { hold_watched(p, SECOND, work) }
+/// `every`: the pause between two looks.
+fn hold_watched<R>(p: Plan, every: u64, work: (mut Life) -> R from { work }) -> R needs { Console, std.sys.Process, std.sys.Threads } {
+    let life = Life { room: p.room, pulse: Shared.new(Pulse { turns: std.sync.Atomic.new(0), over: std.sync.WaitFlag.new() }) }
+    let watch = Watch { room: p.room, every, pulse: life.pulse.share(), lines: Console.lines() }.start()
+    let done = work(mut life)
+    life.pulse.with({ p => p.over.notify_all() })
+    if move watch is .Some(w) { std.sys.Thread.join(move w) }
+    let Life { pulse, .. } = move life
+    (move pulse).release()
+    done
 }
-pub struct Life { room: u32, told: Vec<str> = [], due: u64 = 0, over: bool = false }
+pub linear struct Life { room: u32, pulse: Shared<Pulse>, told: Vec<str> = [], due: u64 = 0, over: bool = false }
 /// So much an empty room may hold.
 const MEMORY: u64 = 512 * 1024 * 1024
 /// Half a tick. The room is asked twice in each of the 60 ticks of a second, so nothing that is due waits for longer than that.
@@ -195,6 +205,7 @@ const TURN: u64 = 8_333_333
 /// Waits until the next tick is due. `false`, and from then on always: Ctrl+C was pressed; or nobody is here and this process holds more than 512 MB, which it never
 /// should: then a fresh one takes over. `players`: how many have a seat.
 pub fn Life.goes_on(mut l: Life, players: u64) -> bool needs { Console, std.sys.Clock } {
+    let _ = l.pulse.with({ p => p.turns.fetch_add(1, .Relaxed) })
     let now = std.sys.Clock.now()
     l.due = std.num.max(l.due + TURN, now)
     std.sys.Clock.sleep(std.time.nanos(l.due - now))

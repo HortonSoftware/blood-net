@@ -1415,7 +1415,7 @@ floe-server [--rooms 4] [--port 4433] [--address 203.0.113.7] [--meeting https:/
 | `house.plan(std.os.args())` | reads the command line into a `Plan`, or says in a sentence what is wrong with it |
 | `plan.own_folder()`, `own_port()`, `page_port()` | what belongs to one room |
 | `house.keep(plan, 480)` | the parent: it starts and restarts the rooms. `app` is the number of the game on Steam, given without its name: Blood refuses `app: 480` there (built) |
-| `house.hold(plan) { mut life => play(mut life) }` | what a child does: it holds one room as long as it lives. `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold` |
+| `house.hold(plan) { mut life => play(mut life) }` | what a child does: it holds one room as long as it lives. `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold`. It needs `std.sys.Threads` and `std.sys.Process` as well, for the thread that finds a room standing still |
 | `life.goes_on(players)` | waits until the next tick is due. `false`: Ctrl+C was pressed, or nobody is here and this process holds more than 512 MB |
 | `life.tell(room.doors())` | writes down how others get in, whenever that has changed |
 
@@ -1425,6 +1425,7 @@ In Blood a trap, such as a sum that overflows, ends the whole process. So a room
 
 - **The parent** holds no room. It starts itself once for each room with `--room N` behind its arguments, all children in one job, so that Windows ends them with it. With `--steam` it puts `SteamAppId` and `SteamGameId` around each room, both the number of the game that `keep` was given.
 - **A child that ends** is started again: after 1 s, then 2, 4 and so on up to 60, and after 1 s again once a room has stood for 10 minutes. The parent writes `room 2 ended with 101, again in 4 s`.
+- **A room that stands still ends itself** (`house/still.blood`). To its parent it looks well. So `hold` starts a second thread, which looks once a second whether `goes_on` was called since its last look. After ten looks in a row without it, it writes `room 2 stands still, so a fresh one takes its place` and ends the process with 102, and the parent does the rest. It counts looks and not the time, so a PC that slept loses no room, and it begins with the first `goes_on`, so a room may start as slowly as it likes. A room that stands still is gone for its players as after a crash of a host: they play on without it.
 - **Ctrl+C** reaches the parent and the rooms. A room says goodbye, the match goes on among its players, and the process ends. The parent waits 5 s for all. The rooms start with `stdout: .Inherit, stderr: .Inherit, own_group: true` and never `detached`: so they are in the parent's console, and Ctrl+C gets there. A child that inherits none of its three streams gets a hidden console of its own *(read: `std/sys/win_process/spawn.blood`)*.
 - **A room lives as long as its process.** One match follows the other in it, and its links stay the same, until somebody is banned: then the meeting server gives it a new code. A new process has a new word, a new code and a new Steam number, and prints them.
 - **The match of a room that fell over** goes on among its players as after any crash of a host. The new process does not go back into it: it opens a new room.
@@ -1790,8 +1791,10 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | **`webtransport`**, **`webtransport/visits`** | come with the package: without a socket, and with the real Chrome and Edge on 127.0.0.1 |
 | **`house/house_tests.blood`**, beside those of the command line and of `Life` | |
 | a room of a server with Steam finds the number of the game around it | a child of a plan with `--steam` finds `SteamAppId` and `SteamGameId`, one without finds neither |
+| a room that stands still says so and makes place for a fresh one, but not while it starts or is only slow | the counting alone, and then the thread with a thousandth of a second between two looks and a console that hands on what is said. **Bugs:** nobody looks; a room that starts counts as standing still; the turns are not counted |
 | **`ways/program_tests.blood`** | |
 | a room that falls over takes no other with it on 127.0.0.1 | a server with two rooms, a player in each. The test ends one child by its number. The other player notices nothing, and a new room stands |
+| a room that stands still ends itself, and a fresh one takes its place, on 127.0.0.1 | the first process of the room stands still after its first turn, because the test has put a file into its folder. The parent reads 102, and the second process opens its door |
 | Ctrl+C lets every room say goodbye on 127.0.0.1 | |
 | only programs can open Steam | reads all manifests and sources: who names `steam.session` has an `entry` and no test, and none of the four calls stands anywhere else |
 
