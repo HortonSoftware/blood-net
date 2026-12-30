@@ -19,9 +19,9 @@ const [BELOW, HERE] = ['below', 'here'] // our two entries in the history: Back 
 
 export async function play(address, ...parts) {
   const main = document.querySelector('main'), canvas = document.querySelector('canvas'), field = document.querySelector('input')
-  const down = new Map(), fingers = new Map()
+  const down = new Map(), fingers = new Map(), phone = matchMedia('(pointer: coarse)') // or a tablet
   let e = null, game = 0n, busy = false, over = false, late = 0
-  let struck = 0, held = 0, leant = 0, pressed = -TAP, by = matchMedia('(pointer: coarse)').matches ? 2 : 0, laid = by
+  let struck = 0, held = 0, leant = 0, pressed = -TAP, by = phone.matches ? 2 : 0, laid = by
   let mouse = null, moved = false, turned = 0, rows = 0, taps = [], text = '', typing = false, sent = 0
   let paint = null, glass = [0, 0], times = 1, sea = -1, audio = null, ends = 0, lit = null, begun = false, here = '', shares = true
 
@@ -48,7 +48,7 @@ export async function play(address, ...parts) {
     if (over) return
     begun = true
     try { audio ??= new AudioContext({ sampleRate: RATE }) } catch {}
-    if (audio && audio.state !== 'running') audio.resume().catch(() => {})
+    audio?.resume().catch(() => {}) // also if it says that it runs: it may be about to stop, see `visibilitychange`
     // Else a phone in the lobby would lock itself. A browser that says no is asked again with the next press.
     if (!lit) {
       lit = true
@@ -178,7 +178,8 @@ export async function play(address, ...parts) {
   const clock = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16)'])))
   clock.onmessage = () => { if (document.hidden) frame() }
   const let_go = () => { down.clear(); fingers.clear() }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) let_go(); else if (begun) wake() })
+  // A phone that is put away is silent: some browsers play on in the pocket. On a PC the music goes on behind another tab.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { let_go(); if (phone.matches) audio?.suspend().catch(() => {}) } else if (begun) wake() })
 
   addEventListener('keydown', ev => {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return

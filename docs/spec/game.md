@@ -461,6 +461,8 @@ The game asks once a picture how much the machine wants, `Screen.hungry()`, and 
 
 **A page may only sound after the player has done something there** *(read: MDN, autoplay)*. So `page.js` makes the `AudioContext` in the first key press, lifted finger or button of a gamepad, and until then `hungry` is 0. The game asks nobody and explains nothing: the first press is needed anyhow. The lobby is silent until then. With the ring switch of an iPhone on silent the page is silent *(read: WebKit bug 237322)*. That stays so: the player wanted silence.
 
+**A phone that is put away is silent**: some browsers play on in the pocket *(read: the bug lists of the browsers)*. While the page is hidden `page.js` stops the `AudioContext`, if the main pointer of the machine is a finger, and as soon as the page is seen again it goes on, without a press. Behind another tab of a PC and in a minimised window the music plays on.
+
 **No test makes a sound.** `screen.Acted` has no way out. `window.Hidden` never opens the device: `hungry` is 0. Browsers in tests run with `--mute-audio` (`tools/browser`). Sound is heard only by a person who starts the game.
 
 ## 5 The service Screen
@@ -608,7 +610,7 @@ The clock, chance and the shelf of a page come from `web.page.Browser` (`ways.md
 
 `screen/stage.blood`: `Stage`, what the player will do and what the game did, and the layer `Acted(stage)`.
 
-A test puts hands in, lets the game run and looks at what came out. The hands are taken one after the other, one for each picture. When none is left, the last one stays as it lies, without its presses, taps and text. Painting is nearly all the work of a picture, and a match on made-up time has about 15,000 of them. With `looks: 60` one in a second is painted.
+A test puts hands in, lets the game run and looks at what came out. The hands are taken one after the other, one for each picture. When none is left, the last one stays as it lies, without its presses, taps and text. Painting is nearly all the work of a picture, and a match on made-up time has about 15,000 of them. With `looks: 60` one in a second is painted. Whoever looks less often is away, and a match that they play alone waits (6.1).
 
 ## 6 Screens and words
 
@@ -631,7 +633,7 @@ In a window `floe.play` calls `Game.frame` until the player quits. In a page `fr
 
 - `goal` and `bots`: what the world has. This player's own ones only while they are first at the table and have just changed them or started the game (1.1).
 - `host` is held by the player for whom `Player.host` is true. Who is first at the table the screen finds out in the same way as the rules: whoever is here and has `Player.host`, else the lowest seat that is here.
-- `pause` is held while a menu is open, in a match that somebody plays alone.
+- `pause` is held in a match that somebody plays alone: while a menu is open, and once `seen` has said `false` for 60 pictures in a row, about a second. So whoever puts the phone away, looks at another tab or minimises the window finds the round where they left it.
 - While a menu is open the stick and the button belong to the menu, and the animal stands.
 - When a match begins, an open menu closes: hands on the animal.
 
@@ -1356,6 +1358,7 @@ Nothing of this can be tried by an agent on this PC. Each is one short look.
 | A PC without a driver for its graphics | start `out\floe.exe` on it. Windows then paints OpenGL itself | the game runs, slower. If it is too slow to play, the README says so |
 | The firewall | start the game without `--port` and join somebody | Windows asks nothing. If it does, that becomes a sentence in the README |
 | A phone, upright and on its side, ring switch on | open the page from a real https address | thumbs find stick and button, nothing lies under the notch or the bar of the browser, the keyboard does not cover the field, sending the link opens the phone's own window, and an hour of play does not empty the battery |
+| A phone that is put away | play alone, lock the screen for half a minute, unlock it; then the same in a match with a friend | no sound comes out of the pocket. The round alone is where it was, the one with the friend has gone on, and the music is back without a tap |
 | A thumb and Android's Back | ten minutes with the phone on its side, in a tab that was opened from a chat | a thumb that comes in from the edge opens the menu at the most, and never ends the match |
 | Copying inside a chat app | open the page in the browser of a chat app, Copy link, paste it there | the link; or the game shows the code and does not say "Copied." |
 | Steam | first `tools\steam\first.cmd`, then the game, then a second account (`ways.md`, "The first real session") | the overlay lies on the picture, the invitation arrives, "Join Game" leads into the match |
