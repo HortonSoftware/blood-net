@@ -1,0 +1,78 @@
+/// What a player sees and hears: a world between two ticks without jumps, and every sound once.
+namespace net
+
+/// How much of a mistake is still to be seen a tick later: after 6 ticks it is down to a third, after 15 to a tenth.
+const KEEP: f64 = 0.85
+
+/// The last picture: the tick and the part of the way to the next one that it showed. `fresh`: another world came since then,
+/// there is nothing to compare with.
+struct Eye<W> { tick: u64, part: f64, last: W, fresh: bool }
+
+/// The world at the moment that lies `part` of the way from the newest tick to the next one. The next one is a draft with
+/// what is held down right now, so the picture is not a tick late.
+fn Core.paint<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>, part: f64) -> W {
+    let draft = World.fresh(c.world)
+    let row = [if p == c.me { Seat<P>.Here(c.pad.clone()) } else { c.rows[(c.tick + RING - 1) % RING * c.setup.seats + p].clone() } for p: u64 in 0..c.setup.seats]
+    let unheard: Vec<C> = []
+    draft.tick(row, mut unheard)
+    let out = between(c.world, draft, part)
+    // What the last picture should have shown, by what is known now. The difference is the mistake, and most of it stays for
+    // another moment.
+    let then = c.eye.tick
+    if !c.eye.fresh && then <= c.tick && then + RING / 2 > c.tick {
+        let right = if then == c.tick { between(c.world, draft, c.eye.part) } else if then + 1 == c.tick { between(c.ring[then % RING], c.world, c.eye.part) } else { between(c.ring[then % RING], c.ring[(then + 1) % RING], c.eye.part) }
+        let gone = std.f64.max((c.tick - then).to_f64() + part - c.eye.part, 0.0)
+        World.nudge(mut out, c.eye.last, right, std.f64.pow(KEEP, gone), 0.0)
+    }
+    c.eye.tick = c.tick
+    c.eye.part = part
+    c.eye.fresh = false
+    World.become(mut c.eye.last, out)
+    out
+}
+
+/// A world that lies `part` of the way from `a` to `b`, the tick after it. What jumps, and what cannot be smooth, is as in `b`.
+fn between<W: World + std.Storable>(a: W, b: W, part: f64) -> W {
+    let out = World.fresh(b)
+    World.nudge(mut out, a, b, 1.0 - part, 0.0)
+    out
+}
+
+/// A cue that was handed out and has not been found again in a tick that is final.
+@derive(Copy) struct Told<C> { tick: u64, cue: C }
+/// Everything before tick `done` is final and was dealt with.
+struct Ear<C> { told: Vec<Told<C>>, done: u64 }
+/// So far may the same cue lie from where it was heard first.
+const NEAR: u64 = 12
+/// What is older than this when it is first known stays silent: half a second late, a splash only confuses.
+const STALE: u64 = 30
+
+/// The cues that this player has not heard yet.
+fn Core.listen<W, P, C: Copy + Eq>(mut c: Core<W, P, C>) -> Vec<C> {
+    let from = std.num.max(c.ear.done, c.tick.saturating_sub(RING))
+    let open: Vec<Told<C>> = []
+    for t in from..c.tick { for i in 0..c.heard[t % RING].len() { open.push(Told { tick: t, cue: c.heard[t % RING][i].clone() }) } }
+    // The nearest ones find each other first, so that two equal cues in a row stay two.
+    let free: Vec<bool> = Vec.filled(c.ear.told.len(), true)
+    let spent: Vec<bool> = Vec.filled(c.ear.told.len(), false)
+    for far in 0..NEAR + 1 {
+        let i: u64 = 0
+        while i < open.len() {
+            let x = open[i]
+            let hit = [k for k: u64 in 0..c.ear.told.len() if free[k] && c.ear.told[k].cue == x.cue && std.num.max(c.ear.told[k].tick, x.tick) - std.num.min(c.ear.told[k].tick, x.tick) == far]
+            if hit.len() == 0 { i += 1; continue }
+            free[hit[0]] = false
+            spent[hit[0]] = x.tick < c.confirmed
+            let _ = try open.remove(i)
+        }
+    }
+    c.ear.told = [c.ear.told[k].clone() for k: u64 in 0..c.ear.told.len() if !spent[k] && c.ear.told[k].tick + NEAR >= c.confirmed]
+    let out: Vec<C> = []
+    for x in open {
+        if x.tick + STALE < c.tick { continue }
+        out.push(x.cue.clone())
+        if x.tick >= c.confirmed { c.ear.told.push(x.clone()) }
+    }
+    c.ear.done = c.confirmed
+    out
+}

@@ -1,0 +1,209 @@
+/// What travels, bit by bit, lowest bit first. Every packet starts with the same six bytes. The first two keep their meaning
+/// in every later format, so that two builds can always tell each other that they do not fit.
+namespace net
+
+const FORMAT: u64 = 1
+/// Kinds of packets.
+const KNOCK: u64 = 0
+const NO: u64 = 1
+const PLAYER: u64 = 2
+const ROOM: u64 = 3
+const PIECE: u64 = 4
+/// "I do not know you. Knock." Only for somebody who speaks like a member and is none.
+const STRANGER: u64 = 5
+
+/// `why` is a `Why.number` in a packet of the kind `NO`, else 0. `game` is the number of the match, drawn anew for every match;
+/// 0 in a knock at a match whose number is not known yet.
+@derive(Copy, Eq) struct Head { kind: u64, why: u64, game: u64 }
+fn Head.write(h: Head, mut w: Bits) { w.put(FORMAT, 8); w.put(h.kind, 3); w.put(h.why, 5); w.put(h.game, 32) }
+/// `.None`: another format. The one who gets it answers `NO` with `OlderGame` or `NewerGame`, which every format understands.
+fn Head.read(src: [u8], mut at: u64) -> Option<Head> fails { std.Malformed } {
+    let format = take(src, mut at, 8)?
+    let (kind, why) = (take(src, mut at, 3)?, take(src, mut at, 5)?)
+    if format != FORMAT { return if kind == NO { .Some(Head { kind, why, game: 0 }) } else { .None } }
+    if kind > STRANGER { fail std.Malformed { at: 1 } }
+    .Some(Head { kind, why, game: take(src, mut at, 32)? })
+}
+
+/// "May I come in?" Every 20 steps, until the list comes or a `NO`. `shape` is the same in every build with the same fields in
+/// `World` and `Pad`. `house`: a program without a player, which gets the ninth place and no seat. `visit` grows with every match
+/// that this start of the program goes to: whoever left and comes back has forgotten what they promised, and a knock from before
+/// that arrives late must not give them a chair again.
+@derive(Copy, Eq) struct Knock { shape: u64, house: bool, visit: u64 }
+fn Knock.write(k: Knock, mut w: Bits) { w.put(k.shape, 32); w.flag(k.house); w.put(k.visit, 8) }
+fn Knock.read(src: [u8], mut at: u64) -> Knock fails { std.Malformed } { Knock { shape: take(src, mut at, 32)?, house: flag(src, mut at)?, visit: take(src, mut at, 8)? } }
+
+/// What somebody lacks: the world before tick `at`, 0 for the newest, and what they have of the one that is coming: its tick,
+/// every piece below `below`, and of the 64 pieces after that those with a bit in `have`.
+@derive(Copy, Eq) struct Want { at: u64, tick: u64, below: u64, have: u64 }
+
+/// What the player who opened the match wants at the door. `what`: 0 the door stands as `place` says, a `Guests`; 1 whoever is
+/// at `place` in this `life` goes out; 2 they go out and do not come back. Said again until the list shows it.
+@derive(Copy, Eq) struct Order { what: u64, place: u64, life: u64 }
+
+/// What a player says: "yes to `num`; I have every tick before `first` of term `state`; from `first` on this is what I press."
+struct Said<P> {
+    num: u64
+    state: u64
+    /// Whom this machine hears, a bit for each place: a packet of theirs came in the last 90 steps or, once it has been adrift
+    /// for 24, in the last 8.
+    hears: u64
+    /// Nothing has come forward for this machine for 24 steps.
+    adrift: bool
+    /// This machine is gone. Its word belongs to the machine at this place from now on.
+    heir: Option<u64>
+    /// Whose words this machine holds besides its own, as in `Rule.members`.
+    speaks: u64
+    /// How well this machine can hold the room: 0 not at all, its world is wrong or not here yet, or it has no right list; 1 it
+    /// may be stopped at any moment; 2 a page; 3 a program, which has a second thread.
+    fit: u64
+    /// It has the list of players that the room spoke of last.
+    listed: bool
+    order: Option<Order>
+    want: Option<Want>
+    first: u64
+    pads: Vec<P>
+}
+fn Said.write<P: Pad + Copy + Default>(s: Said<P>, mut w: Bits) {
+    w.put(s.num, 32)
+    w.flag(s.state == s.num)
+    if s.state != s.num { w.put(s.state, 32) }
+    w.put(s.hears, 9)
+    w.flag(s.adrift)
+    w.flag(s.heir is .Some)
+    if s.heir is .Some(place) { w.put(place, 4) }
+    w.flag(s.speaks != 0)
+    if s.speaks != 0 { w.put(s.speaks, 63) }
+    w.put(s.fit, 2)
+    w.flag(s.listed)
+    w.flag(s.order is .Some)
+    if s.order is .Some(o) { w.put(o.what, 2); w.put(o.place, 4); w.put(o.life, 7) }
+    w.flag(s.want is .Some)
+    if s.want is .Some(n) { w.put(n.at, 32); w.put(n.tick, 32); w.put(n.below, 11); w.put(n.have, 64) }
+    w.put(s.first, 32)
+    w.put(s.pads.len(), 6)
+    let old: P = std.Default.default<P>()
+    for x in s.pads { put_pad(x, old, mut w); old = x.clone() }
+}
+fn Said.read<P: Pad + Copy + Default>(src: [u8], mut at: u64) -> Said<P> fails { std.Malformed } {
+    let num = take(src, mut at, 32)?
+    let state = if flag(src, mut at)? { num } else { take(src, mut at, 32)? }
+    let hears = take(src, mut at, 9)?
+    let adrift = flag(src, mut at)?
+    let heir: Option<u64> = if flag(src, mut at)? { .Some(take(src, mut at, 4)?) } else { .None }
+    let speaks = if flag(src, mut at)? { take(src, mut at, 63)? } else { 0 }
+    let (fit, listed) = (take(src, mut at, 2)?, flag(src, mut at)?)
+    let order: Option<Order> = if flag(src, mut at)? { .Some(Order { what: take(src, mut at, 2)?, place: take(src, mut at, 4)?, life: take(src, mut at, 7)? }) } else { .None }
+    let want: Option<Want> = if flag(src, mut at)? { .Some(Want { at: take(src, mut at, 32)?, tick: take(src, mut at, 32)?, below: take(src, mut at, 11)?, have: take(src, mut at, 64)? }) } else { .None }
+    let first = take(src, mut at, 32)?
+    let pads: Vec<P> = []
+    let old: P = std.Default.default<P>()
+    for _ in 0..take(src, mut at, 6)? { old = take_pad(old, src, mut at)?; pads.push(old.clone()) }
+    let numbers = (num == 0 || is_number(num)) && (state == 0 || is_number(state)) && state <= num
+    let places = match heir { .Some(place) => place < PLACES, .None => true } && match order { .Some(o) => o.what < 3 && o.place < (if o.what == 0 { 4 } else { PLACES }), .None => true }
+    if !numbers || !places { fail std.Malformed { at: at / 8 } }
+    Said { num, state, hears, adrift, heir, speaks, fit, listed, order, want, first, pads }
+}
+fn put_pad<P: Pad>(x: P, old: P, mut w: Bits) {
+    let same = Pad.same(x, old)
+    w.flag(!same)
+    if !same { Pad.write(x, old, mut w) }
+}
+fn take_pad<P: Pad + Copy>(old: P, src: [u8], mut at: u64) -> P fails { std.Malformed } { if flag(src, mut at)? { Pad.read(old, src, mut at)? } else { old.clone() } }
+
+/// The room's word. The rows are what every seat did in the ticks from `first` on; `sum` is that of the world after the last.
+struct Word<P> {
+    num: u64
+    /// Only for somebody who does not have this term yet.
+    term: Option<Term>
+    /// Which list of players is the right one: how often it changed, 8 bits, and a sum of it, 16 bits.
+    list: u64
+    first: u64
+    /// How many ticks early the newest press of this player came, 0 to 254 for -127 to 127; 255 not known.
+    margin: u64
+    /// How many ticks before the end the settled ones stop, at most 255.
+    lag: u64
+    sum: u64
+    rows: Vec<Vec<Seat<P>>>
+}
+/// `before` is the row of the tick before `first`, which the reader has.
+fn Word.write<P: Pad + Copy + Default>(x: Word<P>, before: [Seat<P>], mut w: Bits) {
+    w.put(x.num, 32)
+    w.flag(x.term is .Some)
+    if x.term is .Some(t) { t.write(mut w) }
+    w.put(x.list, 24)
+    w.put(x.first, 32)
+    w.put(x.rows.len(), 7)
+    w.put(x.margin, 8)
+    w.put(x.lag, 8)
+    w.put(x.sum, 32)
+    for i in 0..x.rows.len() { if i == 0 { put_row(x.rows[0], before, mut w) } else { put_row(x.rows[i], x.rows[i - 1], mut w) } }
+}
+/// `before` gives the row of the tick before the one it is asked for, if this machine still has it. A word that begins after a hole
+/// is dropped like one that is broken.
+fn Word.read<P: Pad + Copy + Default>(src: [u8], mut at: u64, before: |u64| -> Option<Vec<Seat<P>>>) -> Word<P> fails { std.Malformed } {
+    let num = take(src, mut at, 32)?
+    let term: Option<Term> = if flag(src, mut at)? { .Some(Term.read(src, mut at)?) } else { .None }
+    let (list, first, count) = (take(src, mut at, 24)?, take(src, mut at, 32)?, take(src, mut at, 7)?)
+    let (margin, lag, sum) = (take(src, mut at, 8)?, take(src, mut at, 8)?, take(src, mut at, 32)?)
+    let fits = is_number(num) && match term { .Some(t) => t.num == num, .None => true }
+    if !fits { fail std.Malformed { at: at / 8 } }
+    let rows: Vec<Vec<Seat<P>>> = []
+    if count > 0 {
+        let .Some(old) = before(first) else { fail std.Malformed { at: at / 8 } }
+        for _ in 0..count { old = take_row(old, src, mut at)?; rows.push(old.clone()) }
+    }
+    Word { num, term, list, first, margin, lag, sum, rows }
+}
+/// One bit for a row in which nobody did anything new, else for each seat one bit "as before", or what it is now.
+fn put_row<P: Pad + Copy + Default>(row: [Seat<P>], old: [Seat<P>], mut w: Bits) {
+    let same = true
+    for i in 0..row.len() { same = same && alike(row[i], old[i]) }
+    w.flag(!same)
+    if same { return () }
+    for i in 0..row.len() {
+        w.flag(!alike(row[i], old[i]))
+        if alike(row[i], old[i]) { continue }
+        match row[i] {
+            .Empty => w.put(0, 2)
+            .Away => w.put(1, 2)
+            .Here(x) => { w.put(2, 2); Pad.write(x, held(old[i]), mut w) }
+        }
+    }
+}
+fn take_row<P: Pad + Copy + Default>(old: [Seat<P>], src: [u8], mut at: u64) -> Vec<Seat<P>> fails { std.Malformed } {
+    if !flag(src, mut at)? { return old.to_vec() }
+    let row: Vec<Seat<P>> = []
+    for i in 0..old.len() {
+        if !flag(src, mut at)? { row.push(old[i].clone()); continue }
+        row.push(match take(src, mut at, 2)? {
+            0 => .Empty
+            1 => .Away
+            2 => .Here(Pad.read(held(old[i]), src, mut at)?)
+            _ => fail std.Malformed { at: at / 8 }
+        })
+    }
+    row
+}
+fn held<P: Copy + Default>(x: Seat<P>) -> P { if x is .Here(p) { p.clone() } else { std.Default.default<P>() } }
+fn alike<P: Pad + Copy>(a: Seat<P>, b: Seat<P>) -> bool {
+    match (a, b) {
+        (.Empty, .Empty) | (.Away, .Away) => true
+        (.Here(x), .Here(y)) => Pad.same(x, y)
+        _ => false
+    }
+}
+
+/// One piece of something that is too large for a packet: `what` 0 a world, 1 the list of players. `mark` says which one: the
+/// tick of the world, or the 24 bits of the list. The bytes follow, at most `PART` of them.
+@derive(Copy, Eq) struct Piece { what: u64, num: u64, mark: u64, index: u64, total: u64 }
+const PART: u64 = 1_083
+/// The most bytes of a world: 485 pieces. A larger one is not sent, and `Room.trouble` says so.
+const LARGEST: u64 = 524_288
+fn Piece.write(p: Piece, mut w: Bits) { w.put(p.what, 2); w.put(p.num, 32); w.put(p.mark, 32); w.put(p.index, 11); w.put(p.total, 11) }
+fn Piece.read(src: [u8], mut at: u64) -> Piece fails { std.Malformed } {
+    let p = Piece { what: take(src, mut at, 2)?, num: take(src, mut at, 32)?, mark: take(src, mut at, 32)?, index: take(src, mut at, 11)?, total: take(src, mut at, 11)? }
+    let most = if p.what == 0 { (LARGEST + 256) / PART + 1 } else { 6 }
+    if p.what > 1 || !is_number(p.num) || p.index >= p.total || p.total > most { fail std.Malformed { at: at / 8 } }
+    p
+}

@@ -1,0 +1,149 @@
+/// The other players, as a room sees them. This is the seam between `docs/spec/room.md` and `docs/spec/ways.md`: the stubs of
+/// both carry it word for word.
+namespace net
+
+/// No packet of a room is larger. Every way carries this much in one piece, with all that it wraps around it.
+pub const PACKET: u64 = 1_100
+
+/// One start of a game on some machine. Compare it and hand it back, nothing else. No number is ever given twice.
+@derive(Copy, Eq, Show)
+pub struct Peer { pub id: u64 }
+
+/// Who somebody is, by the word of the ways and never of a packet.
+pub struct Who {
+    /// The number that their program drew when it started. Another start is another number, also on the same machine.
+    pub start: u64 = 0
+    /// All that is proven, the strongest first: "steam:7656..." or "key:" and 64 hex letters. Theirs tomorrow too. A seat
+    /// belongs to whoever proves one of these. Empty: nobody vouches for them.
+    pub ids: Vec<str> = []
+    /// What they call themselves, or what Steam calls them: at most 32 characters, no line breaks. Nobody vouches for it.
+    pub name: str = ""
+    /// "steam:..." of the one whose copy of the game this is, if Steam said that it is borrowed; else "".
+    pub owner: str = ""
+}
+
+/// Who may come in without having been invited.
+@derive(Copy, Eq, Show)
+pub enum Guests {
+    /// Nobody at all, and nobody is told that there is a room. A game for one, or a match that has begun without late joiners.
+    Nobody
+    /// Whoever got an invitation, the link or the code.
+    Invited
+    /// Friends of anybody in the room, too.
+    Friends
+    /// Everybody, and the match stands in the list of open matches.
+    Everybody
+}
+
+/// What stands at the door of a room. Every machine of a match puts up the same one: the room tells them all.
+pub struct Sign {
+    pub guests: Guests = .Nobody
+    pub seats: u64 = 1
+    pub taken: u64 = 1
+    /// The ids of everybody who has a seat, also of those who are away. A way keeps a line to each of them that it can reach
+    /// and lets them back in without an invitation.
+    pub seated: Vec<str> = []
+    /// The ids of people who may not come in, and of owners whose copy may not.
+    pub banned: Vec<str> = []
+    /// The machine that holds the room. `.None`: this one.
+    pub host: Option<Peer> = .None
+    /// This player looks for any open match. See "Quick match".
+    pub seek: bool = false
+    /// For the list of open matches, at most 32 characters.
+    pub name: str = ""
+    /// What friends read beside this player's name, such as "Round 3 of 5".
+    pub words: str = ""
+}
+
+/// What comes in.
+@derive(Copy, Eq, Show)
+pub enum News {
+    /// They can be spoken to now, for the first time or again.
+    Came(Peer)
+    /// A packet of theirs. Its bytes are in `into`.
+    Packet(Peer)
+    /// No line to them stands any more. The ways are at it; `Came` tells when they are back.
+    Lost(Peer)
+    /// They are gone for good. This number does not come again.
+    Left(Peer, Why)
+    /// The place of the last `dial` did not let this player in.
+    Refused(Why)
+    /// This machine may be stopped at any moment, or no longer: a page was hidden or shown, a PC is about to sleep or awake.
+    Hidden(bool)
+}
+
+/// One way in, for the player's eyes.
+@derive(Eq, Show)
+pub struct Door {
+    /// "Steam", "Link", "Address".
+    pub way: str
+    /// Whether others can come in over it now.
+    pub open: bool
+    /// How it stands, as one sentence.
+    pub state: str
+    /// What `dial` takes on another machine, ready to be sent to somebody; "" while there is none.
+    pub link: str = ""
+}
+
+/// Somebody whom this player knows, by the word of a way.
+@derive(Eq, Show)
+pub struct Friend {
+    pub id: str
+    pub name: str
+    pub online: bool
+    /// Where they can be joined now, for `dial`; "" if nowhere.
+    pub place: str = ""
+}
+
+/// An open match that a way knows of. All but the place is what its players say.
+@derive(Eq, Show)
+pub struct Found { pub place: str, pub name: str, pub seats: u64, pub taken: u64 }
+
+/// The clock and all other players. Nothing in here waits and nothing fails: what goes wrong is told by `next` and `doors`.
+/// Two threads may call it at once.
+pub shareable service Net default Net.Alone {
+    /// Nanoseconds on a clock that never goes back.
+    fn now() -> u64;
+    /// Puts up the sign. Again whenever anything in it has changed; the same once more is harmless.
+    fn open(sign: Sign);
+    /// Sets out for another match: a link, a code, or what `wish` gave. The ways try until somebody there `Came`, or tell
+    /// `Refused`. The lines of the present match stand until the room calls `part`. `false`: this is no place at all.
+    fn dial(place: str) -> bool;
+    /// Where this player wants to go: an accepted invitation, "Join Game", or what the program was started with. Once each.
+    fn wish() -> Option<str>;
+    /// Says goodbye to everybody and closes every door and line. Harmless twice.
+    fn shut(why: Why);
+    /// One packet of at most `PACKET` bytes, on every line that stands. It may get lost, doubled or late, never damaged.
+    /// `false`: no line took it. That is no fault, the room says everything again.
+    fn send(to: Peer, bytes: [u8]) -> bool;
+    /// The next thing that came in, `.None` when there is nothing more for now.
+    fn next(mut into: Vec<u8>) -> Option<News>;
+    /// Tells them why and closes every line to them. They do not come back as this peer.
+    fn part(peer: Peer, why: Why);
+    /// `.None` asks for this player.
+    fn who(peer: Option<Peer>) -> Who;
+    fn doors() -> Vec<Door>;
+    /// Invites one friend, by their id. "": opens the window in which Steam lets this player pick.
+    fn invite(friend: str);
+    /// Friends who are online, for a game that draws its own list. Those who can be joined first, then by name.
+    fn friends() -> Vec<Friend>;
+    /// Open matches. Asking for them keeps the list fresh: new every 5 seconds while somebody asks.
+    fn rooms() -> Vec<Found>;
+}
+
+/// No way in or out: a game for one, and tests of a single room.
+pub layer Net.Alone: Net needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn open(_sign: Sign) {}
+    fn dial(_place: str) -> bool { false }
+    fn wish() -> Option<str> { .None }
+    fn shut(_why: Why) {}
+    fn send(_to: Peer, _bytes: [u8]) -> bool { false }
+    fn next(mut _into: Vec<u8>) -> Option<News> { .None }
+    fn part(_peer: Peer, _why: Why) {}
+    fn who(_peer: Option<Peer>) -> Who { Who {} }
+    fn doors() -> Vec<Door> { [] }
+    fn invite(_friend: str) {}
+    fn friends() -> Vec<Friend> { [] }
+    fn rooms() -> Vec<Found> { [] }
+}

@@ -1,0 +1,101 @@
+/// What a player sees and hears. The machine plays alone, and the test does to it what a room's word would do.
+namespace net
+
+fn alone() -> Core<net.lab.Toy, net.lab.Press, net.lab.Heard> { Core.new(net.lab.Toy.new(4), Setup {}, Who { start: 1 }, 0) }
+fn Core.steps(mut c: Core<net.lab.Toy, net.lab.Press, net.lab.Heard>, n: u64, pad: net.lab.Press) { for _ in 0..n { c.step(c.due, [], .Some(pad)) } }
+/// Something that a machine had guessed wrong is put right: from now on thing 1 stands `by` to the right, in every tick.
+fn Core.corrected(mut c: Core<net.lab.Toy, net.lab.Press, net.lab.Heard>, by: f32) {
+    c.world.things[1].x += by
+    for i in 0..c.ring.len() { c.ring[i].things[1].x += by }
+}
+const STILL: net.lab.Press = net.lab.Press { x: 0, push: false }
+
+test "alone: one tick for each step, and nothing is a guess" {
+    let c = alone()
+    c.steps(100, STILL)
+    let words = ""
+    assert c.tick == 100 && c.settled == 100 && !World.differs(c.world, c.sure, mut words)
+}
+
+test "picture: what is held down now is in the next picture" {
+    let c = alone()
+    c.steps(10, STILL)
+    c.pad = net.lab.Press { x: 4, push: false }
+    assert c.look(0.5).world.things[0].x == 2.0 && c.world.things[0].x == 0.0
+}
+
+test "picture: a correction never jumps" {
+    let c = alone()
+    c.steps(10, STILL)
+    let before = c.look(0.5).world.things[1].x
+    c.corrected(5.0)
+    let last = c.look(0.7).world.things[1].x
+    assert std.f32.abs(last - before) < 0.2
+    for _ in 0..15 {
+        c.steps(1, STILL)
+        let x = c.look(0.7).world.things[1].x
+        assert std.f32.abs(x - last) < 0.8 && x >= last
+        last = x
+    }
+    assert std.f32.abs(last - 5.0) < 0.5
+}
+
+test "picture: a new place is a jump" {
+    let c = alone()
+    c.steps(10, STILL)
+    let _ = c.look(0.5)
+    c.corrected(50.0)
+    assert c.look(0.7).world.things[1].x == 50.0
+}
+
+/// A machine that has run 40 ticks and has the room's word for the first 30.
+fn guessing() -> Core<net.lab.Toy, net.lab.Press, net.lab.Heard> {
+    let c = alone()
+    c.steps(40, STILL)
+    c.confirmed = 30
+    let _ = c.look(0.0)
+    c
+}
+
+test "cue: a tick that runs again is heard once" {
+    let c = guessing()
+    c.heard[33] = [.Push(1)]
+    assert c.look(0.0).cues == [.Push(1)]
+    assert c.look(0.0).cues.is_empty()
+    // The same press belongs three ticks later, says the room.
+    c.heard[33] = []
+    c.heard[36] = [.Push(1)]
+    assert c.look(0.0).cues.is_empty()
+    c.confirmed = 40
+    assert c.look(0.0).cues.is_empty()
+    // Long after, the same thing happens again.
+    c.steps(20, STILL)
+    c.heard[55] = [.Push(1)]
+    assert c.look(0.0).cues == [.Push(1)]
+}
+
+test "cue: two equal ones stay two" {
+    let c = guessing()
+    c.heard[33] = [.Push(1), .Push(1)]
+    c.heard[34] = [.Push(1)]
+    assert c.look(0.0).cues.len() == 3
+    c.heard[33] = [.Push(1)]
+    c.heard[34] = [.Push(1), .Push(1), .Push(1)]
+    assert c.look(0.0).cues.len() == 1
+}
+
+test "cue: half a second late is too late" {
+    let c = guessing()
+    c.steps(40, STILL)
+    c.confirmed = 30
+    c.heard[45] = [.Push(1)]
+    c.heard[55] = [.Push(2)]
+    assert c.look(0.0).cues == [.Push(2)]
+}
+
+test "cue: the draft of a picture is silent" {
+    let c = alone()
+    c.steps(10, STILL)
+    c.pad = net.lab.Press { x: 0, push: true }
+    assert c.look(0.9).cues.is_empty()
+}

@@ -1,0 +1,462 @@
+/// What a world is made of. `@derive(net.World)` stands above every struct and enum in it.
+namespace net
+
+/// What everything in a world has: whole numbers, `f32`, `f64`, `bool`, `str`, `Vec`, `Option`, `std.rand.Rng`, `net.Mark`,
+/// and each struct and enum of the game that says `@derive(net.World)`. The compiler refuses the rest. The functions are for
+/// the room; a game never calls one.
+@deriver(net.derive_world, attrs: WorldAttrs, uses: [net.put_tag, net.take_tag, net.differ_whole, net.in_field, net.mixed])
+pub trait World {
+    /// Another one that is equal.
+    fn fresh(x: Self) -> Self from {}
+    /// Makes `into` equal to `x`, in the memory that `into` has.
+    fn become(mut into: Self, x: Self)
+    fn write(x: Self, mut out: Vec<u8>)
+    fn read(bytes: [u8], mut at: u64) -> Self from {} fails { std.Malformed }
+    /// Finds the first place where the two are not the same and puts it into words.
+    fn differs(here: Self, there: Self, mut words: str) -> bool
+    /// Moves each smooth number of `x` by `part` of the way from `there` to `here`, unless that way is longer than its limit.
+    fn nudge(mut _x: Self, _here: Self, _there: Self, _part: f64, _limit: f64) {}
+    /// Another number for a type with other fields: two builds with different worlds never play together.
+    fn shape() -> u64
+}
+
+/// `@net.World(smooth: 60)` before a number: the picture shows it moving. A way longer than 60 is a jump, a respawn for
+/// example, and is shown at once. For `f32`, `f64` and `i32`, and for a struct of such numbers.
+/// `@net.World(value: true)` above a small struct that is only ever replaced as a whole, a pair of coordinates for example,
+/// or before a list of plain numbers: it needs no mark.
+@derive(Copy)
+pub struct WorldAttrs { pub smooth: i64 = 0, pub value: bool = false }
+
+/// A field for the things in a world: `mark: net.Mark`. With it Blood refuses `let foe = w.foes[i]; foe.hp -= 1`, which would
+/// only hurt a copy. It takes no room, in memory or in a packet.
+pub struct Mark { priv here: std.cell.Cell<()> }
+pub fn Mark.new() -> Mark { Mark { here: std.cell.Cell.new(()) } }
+
+// ---- plain values
+
+fn put_le(value: u64, bytes: u64, mut out: Vec<u8>) { for i in 0..bytes { out.push(((value >> (i * 8)) & 255).to_u8()) } }
+fn take_le(from: [u8], mut at: u64, bytes: u64) -> u64 fails { std.Malformed } {
+    if from.len() - at < bytes { fail std.Malformed { at } }
+    let value: u64 = 0
+    for i in 0..bytes { value |= from[at + i].to_u64() << (i * 8) }
+    at += bytes
+    value
+}
+fn differ<T: std.Show>(here: T, there: T, same: bool, mut words: str) -> bool {
+    if !same { words.push(" is ${std.text.show(here)} here and ${std.text.show(there)} in the room") }
+    !same
+}
+fn moved(x: f64, here: f64, there: f64, part: f64, limit: f64) -> f64 {
+    let way = here - there
+    if way <= limit && way >= -limit { x + way * part } else { x }
+}
+
+impl World for bool {
+    fn fresh(x: bool) -> bool { x }
+    fn become(mut into: bool, x: bool) { into = x }
+    fn write(x: bool, mut out: Vec<u8>) { out.push(if x { 1 } else { 0 }) }
+    fn read(bytes: [u8], mut at: u64) -> bool fails { std.Malformed } {
+        let v = take_le(bytes, mut at, 1)?
+        if v > 1 { fail std.Malformed { at } }
+        v == 1
+    }
+    fn differs(here: bool, there: bool, mut words: str) -> bool { differ(here, there, here == there, mut words) }
+    fn shape() -> u64 { 1 }
+}
+impl World for u8 {
+    fn fresh(x: u8) -> u8 { x }
+    fn become(mut into: u8, x: u8) { into = x }
+    fn write(x: u8, mut out: Vec<u8>) { out.push(x) }
+    fn read(bytes: [u8], mut at: u64) -> u8 fails { std.Malformed } { take_le(bytes, mut at, 1)?.to_u8() }
+    fn differs(here: u8, there: u8, mut words: str) -> bool { differ(here, there, here == there, mut words) }
+    fn shape() -> u64 { 2 }
+}
+impl World for u16 {
+    fn fresh(x: u16) -> u16 { x }
+    fn become(mut into: u16, x: u16) { into = x }
+    fn write(x: u16, mut out: Vec<u8>) { put_le(x.to_u64(), 2, mut out) }
+    fn read(bytes: [u8], mut at: u64) -> u16 fails { std.Malformed } { take_le(bytes, mut at, 2)?.to_u16() }
+    fn differs(here: u16, there: u16, mut words: str) -> bool { differ(here, there, here == there, mut words) }
+    fn shape() -> u64 { 3 }
+}
+impl World for u32 {
+    fn fresh(x: u32) -> u32 { x }
+    fn become(mut into: u32, x: u32) { into = x }
+    fn write(x: u32, mut out: Vec<u8>) { put_le(x.to_u64(), 4, mut out) }
+    fn read(bytes: [u8], mut at: u64) -> u32 fails { std.Malformed } { take_le(bytes, mut at, 4)?.to_u32() }
+    fn differs(here: u32, there: u32, mut words: str) -> bool { differ(here, there, here == there, mut words) }
+    fn shape() -> u64 { 4 }
+}
+impl World for u64 {
+    fn fresh(x: u64) -> u64 { x }
+    fn become(mut into: u64, x: u64) { into = x }
+    fn write(x: u64, mut out: Vec<u8>) { put_le(x, 8, mut out) }
+    fn read(bytes: [u8], mut at: u64) -> u64 fails { std.Malformed } { take_le(bytes, mut at, 8)? }
+    fn differs(here: u64, there: u64, mut words: str) -> bool { differ(here, there, here == there, mut words) }
+    fn shape() -> u64 { 5 }
+}
+impl World for i8 {
+    fn fresh(x: i8) -> i8 { x }
+    fn become(mut into: i8, x: i8) { into = x }
+    fn write(x: i8, mut out: Vec<u8>) { out.push(x.to_u8()) }
+    fn read(bytes: [u8], mut at: u64) -> i8 fails { std.Malformed } { take_le(bytes, mut at, 1)?.to_u8().to_i8() }
+    fn differs(here: i8, there: i8, mut words: str) -> bool { differ(here, there, here == there, mut words) }
+    fn shape() -> u64 { 6 }
+}
+impl World for i16 {
+    fn fresh(x: i16) -> i16 { x }
+    fn become(mut into: i16, x: i16) { into = x }
+    fn write(x: i16, mut out: Vec<u8>) { put_le(x.to_u16().to_u64(), 2, mut out) }
+    fn read(bytes: [u8], mut at: u64) -> i16 fails { std.Malformed } { take_le(bytes, mut at, 2)?.to_u16().to_i16() }
+    fn differs(here: i16, there: i16, mut words: str) -> bool { differ(here, there, here == there, mut words) }
+    fn shape() -> u64 { 7 }
+}
+impl World for i32 {
+    fn fresh(x: i32) -> i32 { x }
+    fn become(mut into: i32, x: i32) { into = x }
+    fn write(x: i32, mut out: Vec<u8>) { put_le(x.to_u32().to_u64(), 4, mut out) }
+    fn read(bytes: [u8], mut at: u64) -> i32 fails { std.Malformed } { take_le(bytes, mut at, 4)?.to_u32().to_i32() }
+    fn differs(here: i32, there: i32, mut words: str) -> bool { differ(here, there, here == there, mut words) }
+    fn nudge(mut x: i32, here: i32, there: i32, part: f64, limit: f64) {
+        if limit > 0.0 && here != there { x = moved(x.to_f64(), here.to_f64(), there.to_f64(), part, limit).round().to_i32() }
+    }
+    fn shape() -> u64 { 8 }
+}
+impl World for i64 {
+    fn fresh(x: i64) -> i64 { x }
+    fn become(mut into: i64, x: i64) { into = x }
+    fn write(x: i64, mut out: Vec<u8>) { put_le(x.to_u64(), 8, mut out) }
+    fn read(bytes: [u8], mut at: u64) -> i64 fails { std.Malformed } { take_le(bytes, mut at, 8)?.to_i64() }
+    fn differs(here: i64, there: i64, mut words: str) -> bool { differ(here, there, here == there, mut words) }
+    fn shape() -> u64 { 9 }
+}
+/// Every not-a-number is written as the same one: which bits it has differs between builds (measured).
+impl World for f32 {
+    fn fresh(x: f32) -> f32 { x }
+    fn become(mut into: f32, x: f32) { into = x }
+    fn write(x: f32, mut out: Vec<u8>) { put_le(if x == x { x.to_bits().to_u64() } else { 0x7fc0_0000 }, 4, mut out) }
+    fn read(bytes: [u8], mut at: u64) -> f32 fails { std.Malformed } { std.f32.from_bits(take_le(bytes, mut at, 4)?.to_u32()) }
+    fn differs(here: f32, there: f32, mut words: str) -> bool {
+        differ(here, there, here.to_bits() == there.to_bits() || (here != here && there != there), mut words)
+    }
+    fn nudge(mut x: f32, here: f32, there: f32, part: f64, limit: f64) {
+        if limit > 0.0 && here != there { x = moved(x.to_f64(), here.to_f64(), there.to_f64(), part, limit).to_f32() }
+    }
+    fn shape() -> u64 { 10 }
+}
+impl World for f64 {
+    fn fresh(x: f64) -> f64 { x }
+    fn become(mut into: f64, x: f64) { into = x }
+    fn write(x: f64, mut out: Vec<u8>) { put_le(if x == x { x.to_bits() } else { 0x7ff8_0000_0000_0000 }, 8, mut out) }
+    fn read(bytes: [u8], mut at: u64) -> f64 fails { std.Malformed } { std.f64.from_bits(take_le(bytes, mut at, 8)?) }
+    fn differs(here: f64, there: f64, mut words: str) -> bool {
+        differ(here, there, here.to_bits() == there.to_bits() || (here != here && there != there), mut words)
+    }
+    fn nudge(mut x: f64, here: f64, there: f64, part: f64, limit: f64) {
+        if limit > 0.0 && here != there { x = moved(x, here, there, part, limit) }
+    }
+    fn shape() -> u64 { 11 }
+}
+impl World for str {
+    fn fresh(x: str) -> str { x.clone() }
+    fn become(mut into: str, x: str) { if into != x { into = x.clone() } }
+    fn write(x: str, mut out: Vec<u8>) {
+        put_le(x.len(), 4, mut out)
+        out.append_copy(std.bytes.of_str(x))
+    }
+    fn read(bytes: [u8], mut at: u64) -> str fails { std.Malformed } {
+        let n = take_le(bytes, mut at, 4)?
+        if n > bytes.len() - at { fail std.Malformed { at } }
+        at += n
+        std.text.from_utf8_slice(bytes[at - n..at])?
+    }
+    fn differs(here: str, there: str, mut words: str) -> bool { differ(here, there, here == there, mut words) }
+    fn shape() -> u64 { 12 }
+}
+
+// ---- what holds other things
+
+impl<T: World + std.Storable> World for Vec<T> {
+    fn fresh(x: Vec<T>) -> Vec<T> { [World.fresh(x[i]) for i: u64 in 0..x.len()] }
+    fn become(mut into: Vec<T>, x: Vec<T>) {
+        into.truncate(x.len())
+        for i in 0..into.len() { World.become(mut into[i], x[i]) }
+        for i in into.len()..x.len() { into.push(World.fresh(x[i])) }
+    }
+    fn write(x: Vec<T>, mut out: Vec<u8>) {
+        put_le(x.len(), 4, mut out)
+        for i in 0..x.len() { World.write(x[i], mut out) }
+    }
+    fn read(bytes: [u8], mut at: u64) -> Vec<T> fails { std.Malformed } {
+        let n = take_le(bytes, mut at, 4)?
+        // Everything in a world is at least one byte long, so a length that is a lie ends here.
+        if n > bytes.len() - at { fail std.Malformed { at } }
+        let out: Vec<T> = []
+        for _ in 0..n { out.push(World.read(bytes, mut at)?) }
+        out
+    }
+    fn differs(here: Vec<T>, there: Vec<T>, mut words: str) -> bool {
+        if here.len() != there.len() {
+            words.push(" has ${here.len()} entries here and ${there.len()} in the room")
+            return true
+        }
+        for i in 0..here.len() {
+            if World.differs(here[i], there[i], mut words) {
+                words = "[$i]$words"
+                return true
+            }
+        }
+        false
+    }
+    fn nudge(mut x: Vec<T>, here: Vec<T>, there: Vec<T>, part: f64, limit: f64) {
+        for i in 0..std.num.min(x.len(), std.num.min(here.len(), there.len())) { World.nudge(mut x[i], here[i], there[i], part, limit) }
+    }
+    fn shape() -> u64 { mixed(13, World.shape<T>()) }
+}
+impl<T: World + std.Storable> World for Option<T> {
+    fn fresh(x: Option<T>) -> Option<T> { if x is .Some(v) { .Some(World.fresh(v)) } else { .None } }
+    fn become(mut into: Option<T>, x: Option<T>) { into = World.fresh(x) }
+    fn write(x: Option<T>, mut out: Vec<u8>) {
+        out.push(if x is .Some { 1 } else { 0 })
+        if x is .Some(v) { World.write(v, mut out) }
+    }
+    fn read(bytes: [u8], mut at: u64) -> Option<T> fails { std.Malformed } {
+        if take_tag(bytes, mut at, 2)? == 1 { .Some(World.read(bytes, mut at)?) } else { .None }
+    }
+    fn differs(here: Option<T>, there: Option<T>, mut words: str) -> bool { differ_whole(here, there, mut words) }
+    fn shape() -> u64 { mixed(14, World.shape<T>()) }
+}
+/// The random numbers of the rules, which every machine draws alike: `rng: std.rand.Rng`, begun with `std.rand.seeded(1)`.
+impl World for std.rand.Rng {
+    fn fresh(x: std.rand.Rng) -> std.rand.Rng { std.rand.Rng { state: x.state } }
+    fn become(mut into: std.rand.Rng, x: std.rand.Rng) { into.state = x.state }
+    fn write(x: std.rand.Rng, mut out: Vec<u8>) { put_le(x.state, 8, mut out) }
+    fn read(bytes: [u8], mut at: u64) -> std.rand.Rng fails { std.Malformed } { std.rand.Rng { state: take_le(bytes, mut at, 8)? } }
+    fn differs(here: std.rand.Rng, there: std.rand.Rng, mut words: str) -> bool {
+        if here.state != there.state { words.push(" has drawn other numbers here than in the room") }
+        here.state != there.state
+    }
+    fn shape() -> u64 { 15 }
+}
+impl World for Mark {
+    fn fresh(_x: Mark) -> Mark { Mark.new() }
+    fn become(mut _into: Mark, _x: Mark) {}
+    fn write(_x: Mark, mut _out: Vec<u8>) {}
+    fn read(_bytes: [u8], mut _at: u64) -> Mark fails { std.Malformed } { Mark.new() }
+    fn differs(_here: Mark, _there: Mark, mut _words: str) -> bool { false }
+    fn shape() -> u64 { 0 }
+}
+
+// ---- what the derive writes
+
+fn put_tag(tag: u64, mut out: Vec<u8>) { out.push(tag.to_u8()) }
+fn take_tag(bytes: [u8], mut at: u64, forms: u64) -> u64 fails { std.Malformed } {
+    let tag = take_le(bytes, mut at, 1)?
+    if tag >= forms { fail std.Malformed { at } }
+    tag
+}
+fn differ_whole<T: World>(here: T, there: T, mut words: str) -> bool {
+    let (a, b): (Vec<u8>, Vec<u8>) = ([], [])
+    World.write(here, mut a)
+    World.write(there, mut b)
+    if a != b { words.push(" is not the same here and in the room") }
+    a != b
+}
+fn in_field(name: str, mut words: str) -> bool {
+    words = ".$name$words"
+    true
+}
+@overflow(wrap)
+fn mixed(h: u64, x: u64) -> u64 {
+    let a = (h ^ x) * 0xff51afd7ed558ccd
+    a ^ (a >> 32)
+}
+fn named(name: str) -> u64 {
+    let h: u64 = 16
+    for c in std.bytes.of_str(name) { h = mixed(h, c.to_u64()) }
+    h
+}
+
+const LOST: str = "a change to a copy would be lost without a word: give it a field `mark: net.Mark`, or write `@net.World(value: true)` above it if it is only ever replaced as a whole"
+const LOST_LIST: str = "a change to a copy of this list would be lost without a word: make what is in it a struct with a field `mark: net.Mark`, or write `@net.World(value: true)` before the field and change it only through the world"
+const ORDER: str = "two equal maps can have different orders, and then two machines walk through them differently: keep a list, and let things name each other by a number"
+const ITSELF: str = "a thing cannot hold things of its own kind: keep them in one list, and let them name each other by a number"
+const PLAIN: str = "only an `f32`, an `f64` or an `i32` can be smooth, or a struct of such numbers"
+const NOTHING: str = "there is nothing in it: a world has at least one byte for everything"
+
+pub fn derive_world(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    let about = std.meta.def_info(s, s.target)
+    let seen: Vec<u64> = []
+    if reaches(s, s.target, mut seen) { fail std.meta.Refused { field: about.name, reason: ITSELF } }
+    match about.shape {
+        .Struct { fields, .. } => {
+            let seen: Vec<u64> = []
+            if !std.meta.attr_bool(std.meta.def_attrs(s, s.target), "value")? && !marked(s, s.target, mut seen) { fail std.meta.Refused { field: about.name, reason: LOST } }
+            for f in fields { fits(s, f)? }
+            if !fields.any({ f => !is_mark(s, f.ty) }) { fail std.meta.Refused { field: about.name, reason: NOTHING } }
+            derive_struct(s, fields)?
+        }
+        .Enum { variants, .. } => {
+            for v in variants { for f in v.fields { fits(s, f)? } }
+            derive_enum(s, variants)?
+        }
+        _ => fail std.meta.Refused { field: about.name, reason: "a world is made of structs and enums" }
+    }
+}
+
+/// Refuses in plain words what the type checker would only call a missing impl.
+fn fits(s: std.meta.Schema, f: std.meta.Field) fails { std.meta.Refused } {
+    let value = std.meta.attr_bool(f.attrs, "value")?
+    if holds_map(s, f.ty) { fail std.meta.Refused { field: f.name.clone(), reason: ORDER } }
+    if !value && bare_list(s, f.ty) { fail std.meta.Refused { field: f.name.clone(), reason: LOST_LIST } }
+    if std.meta.attr_int(f.attrs, "smooth", 0)? != 0 {
+        let plain = match std.meta.ty_node(s, f.ty) {
+            .Scalar(.F32) | .Scalar(.F64) | .Scalar(.I32) | .Named { .. } => true
+            _ => false
+        }
+        if !plain { fail std.meta.Refused { field: f.name.clone(), reason: PLAIN } }
+    }
+}
+fn path_of(s: std.meta.Schema, def: std.meta.Def) -> str {
+    let info = std.meta.def_info(s, def)
+    if info.generic_path != "" { info.generic_path } else { info.path }
+}
+fn args_of(s: std.meta.Schema, def: std.meta.Def, args: Vec<std.meta.Ty>) -> Vec<std.meta.Ty> {
+    if args.len() > 0 { args.clone() } else { std.meta.def_info(s, def).type_args }
+}
+fn holds_map(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let .Named { def, args } = std.meta.ty_node(s, ty) else { return false }
+    let path = path_of(s, def)
+    if path == "std.Map" || path == "std.Set" || path == "std.OrderedMap" { return true }
+    for a in args_of(s, def, args) { if holds_map(s, a) { return true } }
+    false
+}
+fn is_mark(s: std.meta.Schema, ty: std.meta.Ty) -> bool { if std.meta.ty_node(s, ty) is .Named { def, .. } { path_of(s, def) == "net.Mark" } else { false } }
+fn bare_list(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
+    let .Named { def, args } = std.meta.ty_node(s, ty) else { return false }
+    let seen: Vec<u64> = []
+    path_of(s, def) == "std.Vec" && !args_of(s, def, args).any({ a => holds_mark(s, a, mut seen) })
+}
+fn marked(s: std.meta.Schema, def: std.meta.Def, mut seen: Vec<u64>) -> bool {
+    if path_of(s, def) == "net.Mark" { return true }
+    if seen.contains(def.id) { return false }
+    seen.push(def.id)
+    match std.meta.def_info(s, def).shape {
+        .Struct { fields, .. } => for f in fields { if holds_mark(s, f.ty, mut seen) { return true } }
+        .Enum { variants, .. } => for v in variants { for f in v.fields { if holds_mark(s, f.ty, mut seen) { return true } } }
+        _ => ()
+    }
+    false
+}
+fn holds_mark(s: std.meta.Schema, ty: std.meta.Ty, mut seen: Vec<u64>) -> bool {
+    let .Named { def, args } = std.meta.ty_node(s, ty) else { return false }
+    if marked(s, def, mut seen) { return true }
+    for a in args_of(s, def, args) { if holds_mark(s, a, mut seen) { return true } }
+    false
+}
+/// Whether something in `def` is of the target's own kind again.
+fn reaches(s: std.meta.Schema, def: std.meta.Def, mut seen: Vec<u64>) -> bool {
+    if seen.contains(def.id) { return false }
+    seen.push(def.id)
+    let fields: Vec<std.meta.Field> = match std.meta.def_info(s, def).shape {
+        .Struct { fields, .. } => fields
+        .Enum { variants, .. } => {
+            let all: Vec<std.meta.Field> = []
+            for v in variants { for f in v.fields { all.push(f.clone()) } }
+            all
+        }
+        _ => []
+    }
+    for f in fields { if reaches_in(s, f.ty, mut seen) { return true } }
+    false
+}
+fn reaches_in(s: std.meta.Schema, ty: std.meta.Ty, mut seen: Vec<u64>) -> bool {
+    let .Named { def, args } = std.meta.ty_node(s, ty) else { return false }
+    if def.id == s.target.id { return true }
+    for a in args_of(s, def, args) { if reaches_in(s, a, mut seen) { return true } }
+    reaches(s, def, mut seen)
+}
+
+fn derive_struct(s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let b = std.meta.builder(s)
+    let (me, target) = (s.trait_def, s.target)
+    let (in_field_fn, mixed_fn) = (std.meta.declared_use(s, "net.in_field")?, std.meta.declared_use(s, "net.mixed")?)
+    let (p0, p1, p2, p3, p4) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1), std.meta.param(mut b, 2), std.meta.param(mut b, 3), std.meta.param(mut b, 4))
+    let (become, write, nudge): (Vec<std.meta.Expr>, Vec<std.meta.Expr>, Vec<std.meta.Expr>) = ([], [], [])
+    let read: Vec<std.meta.Step> = []
+    let (made, fresh): (Vec<std.meta.FieldInit>, Vec<std.meta.FieldInit>) = ([], [])
+    let shape = quote { 17u64 }
+    for f in fields {
+        let (name, local, hash) = (f.name.clone(), "f_".concat(f.name), named(f.name))
+        become.push(quote { $me.become(mut $p0.$name, $p1.$name) })
+        write.push(quote { $me.write($p0.$name, mut $p1) })
+        let smooth = std.meta.attr_int(f.attrs, "smooth", 0)?
+        let far = smooth.to_f64()
+        let limit = if smooth > 0 { std.meta.push_expr(mut b, std.meta.ExprNode.Lit { lit: .F64 { bits: far.to_bits() } }) } else { p4 }
+        nudge.push(quote { $me.nudge(mut $p0.$name, $p1.$name, $p2.$name, $p3, $limit) })
+        read.push(.Let { name: local.clone(), ty: f.ty, value: quote { $me.read($p0, mut $p1)? } })
+        made.push(std.meta.FieldInit { name: name.clone(), value: std.meta.local(mut b, local) })
+        fresh.push(std.meta.FieldInit { name: name.clone(), value: quote { $me.fresh($p0.$name) } })
+        shape = quote { $mixed_fn($mixed_fn($shape, $hash), $me.shape::<$(f.ty)>()) }
+    }
+    let differs = quote { false }
+    for i in 0..fields.len() {
+        let name = fields[fields.len() - 1 - i].name.clone()
+        let text = name.clone()
+        differs = quote { if $me.differs($p0.$name, $p1.$name, mut $p2) { $in_field_fn($text, mut $p2) } else { $differs } }
+    }
+    let built = quote { $target { ..$made } }
+    let mode = std.meta.OverflowMode.Default
+    let bodies = [quote { $target { ..$fresh } }, quote { ..$become; }, quote { ..$write; }, std.meta.seq(mut b, read, built), differs, quote { ..$nudge; }, shape]
+    let names = ["fresh", "become", "write", "read", "differs", "nudge", "shape"]
+    std.meta.emit(b, [std.meta.ImplFn { name: names[i].clone(), overflow: mode, body: bodies[i] } for i: u64 in 0..names.len()])
+}
+
+fn derive_enum(s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let b = std.meta.builder(s)
+    let (me, target) = (s.trait_def, s.target)
+    let (put_tag_fn, take_tag_fn) = (std.meta.declared_use(s, "net.put_tag")?, std.meta.declared_use(s, "net.take_tag")?)
+    let (whole_fn, mixed_fn) = (std.meta.declared_use(s, "net.differ_whole")?, std.meta.declared_use(s, "net.mixed")?)
+    let (p0, p1, p2) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1), std.meta.param(mut b, 2))
+    if variants.len() == 0 { fail std.meta.Refused { field: std.meta.def_info(s, target).name, reason: NOTHING } }
+    if variants.len() > 256 { fail std.meta.Refused { field: std.meta.def_info(s, target).name, reason: "an enum in a world has at most 256 forms" } }
+    let (fresh, write): (Vec<std.meta.MatchArm>, Vec<std.meta.MatchArm>) = ([], [])
+    let shape = quote { 18u64 }
+    let forms = variants.len()
+    let read: Option<std.meta.Expr> = .None
+    for k in 0..forms {
+        let i = forms - 1 - k
+        let v = variants[i]
+        let vname = v.name.clone()
+        let hash = named(v.name)
+        shape = quote { $mixed_fn($shape, $hash) }
+        let (made, again): (Vec<std.meta.FieldInit>, Vec<std.meta.FieldInit>) = ([], [])
+        let puts: Vec<std.meta.Expr> = [quote { $put_tag_fn($i, mut $p1) }]
+        let steps: Vec<std.meta.Step> = []
+        for f in v.fields {
+            let (bound, local) = (std.meta.local(mut b, "v_".concat(f.name)), "f_".concat(f.name))
+            again.push(std.meta.FieldInit { name: f.name.clone(), value: quote { $me.fresh($bound) } })
+            puts.push(quote { $me.write($bound, mut $p1) })
+            steps.push(.Let { name: local.clone(), ty: f.ty, value: quote { $me.read($p0, mut $p1)? } })
+            made.push(std.meta.FieldInit { name: f.name.clone(), value: std.meta.local(mut b, local) })
+            shape = quote { $mixed_fn($shape, $me.shape::<$(f.ty)>()) }
+        }
+        let (pat_a, pat_b) = (std.meta.variant_bind_pat(mut b, target, vname, "v_", v.fields), std.meta.variant_bind_pat(mut b, target, vname, "v_", v.fields))
+        let same = if v.positional { std.meta.positional_variant(mut b, target, vname, again) } else { quote { $target.$vname { ..$again } } }
+        let new = if v.positional { std.meta.positional_variant(mut b, target, vname, made) } else { quote { $target.$vname { ..$made } } }
+        fresh.push(std.meta.arm(mut b, pat_a, same))
+        write.push(std.meta.arm(mut b, pat_b, quote { ..$puts; }))
+        let here = std.meta.seq(mut b, steps, new)
+        let tag = std.meta.local(mut b, "tag")
+        read = .Some(if read is .Some(rest) { quote { if $tag == $i { $here } else { $rest } } } else { here })
+    }
+    let .Some(forms_read) = read else { fail std.meta.Refused { field: "", reason: NOTHING } }
+    let u64_ty = std.meta.u64_ty(mut b)
+    let read_body = std.meta.let_expr(mut b, "tag", u64_ty, quote { $take_tag_fn($p0, mut $p1, $forms)? }, forms_read)
+    let mode = std.meta.OverflowMode.Default
+    let bodies = [quote { match $p0 { ..$fresh } }, quote { $p0 = $me.fresh($p1) }, quote { match $p0 { ..$write } }, read_body, quote { $whole_fn($p0, $p1, mut $p2) }, shape]
+    let names = ["fresh", "become", "write", "read", "differs", "shape"]
+    std.meta.emit(b, [std.meta.ImplFn { name: names[i].clone(), overflow: mode, body: bodies[i] } for i: u64 in 0..names.len()])
+}
+

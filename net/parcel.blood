@@ -1,0 +1,39 @@
+/// A whole world as bytes, for somebody who has none or whose own is too old or wrong.
+namespace net
+
+/// The world before tick `tick`, the number it belongs to, how much of it nobody can take back, and what everybody did in the
+/// tick before: the rows that follow are changes to that one.
+struct Parcel<W, P> { tick: u64, term: Term, settled: u64, last: Vec<Seat<P>>, world: W }
+
+/// In front stands a sum of all that follows: a byte that went wrong on the way must not become a world.
+fn Parcel.pack<W: World, P: Pad + Copy + Default>(x: Parcel<W, P>) -> Vec<u8> {
+    let w = Bits.new()
+    w.put(x.tick, 32)
+    x.term.write(mut w)
+    w.put(x.settled, 32)
+    let empty: Vec<Seat<P>> = nobody(x.last.len())
+    put_row(x.last, empty, mut w)
+    let body = w.finish()
+    World.write(x.world, mut body)
+    let out: Vec<u8> = []
+    put_le(sum(body) & low(32), 4, mut out)
+    out.append_copy(body)
+    out
+}
+/// Reads all of it before anything is taken over.
+fn unpack<W: World, P: Pad + Copy + Default>(bytes: [u8], seats: u64) -> Parcel<W, P> fails { std.Malformed } {
+    let start: u64 = 0
+    let right = take_le(bytes, mut start, 4)?
+    if sum(bytes[4..bytes.len()]) & low(32) != right { fail std.Malformed { at: 0 } }
+    let at: u64 = 32
+    let tick = take(bytes, mut at, 32)?
+    let term = Term.read(bytes, mut at)?
+    let settled = take(bytes, mut at, 32)?
+    let empty: Vec<Seat<P>> = nobody(seats)
+    let last = take_row(empty, bytes, mut at)?
+    let from = (at + 7) / 8
+    let world: W = World.read(bytes, mut from)?
+    if from != bytes.len() || settled > tick || term.start > tick { fail std.Malformed { at: from } }
+    Parcel { tick, term, settled, last, world }
+}
+fn nobody<P>(seats: u64) -> Vec<Seat<P>> { [Seat<P>.Empty for _ in 0..seats] }

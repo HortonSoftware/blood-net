@@ -1,0 +1,98 @@
+/// Who has enough, and who is named to hold the room.
+namespace net
+
+test "rule: of two halves exactly one has enough" {
+    for n in 1..PLACES + 1 {
+        for chief in 0..n {
+            let all: u64 = 0
+            for p in 0..n { all |= one(p, 1) }
+            let rule = Rule { members: all, chief }
+            for side in 0..1 << n {
+                let (a, b): (u64, u64) = (0, 0)
+                for p in 0..n { if (side >> p) & 1 == 1 { a |= one(p, 1) } else { b |= one(p, 1) } }
+                assert rule.enough(a) != rule.enough(b)
+            }
+        }
+    }
+}
+
+test "rule: a machine that was started again has no say" {
+    let rule = Rule { members: one(0, 1) | one(1, 2) | one(2, 1), chief: 0 }
+    assert rule.enough(one(1, 2) | one(2, 1))
+    assert !rule.enough(one(1, 1) | one(2, 1))
+}
+
+test "rule: two lives at one place are not a third" {
+    let rule = Rule { members: one(0, 1) | one(1, 3) | one(2, 1), chief: 2 }
+    assert !rule.enough(one(0, 1) | rule.of(one(1, 1)) | rule.of(one(1, 2)))
+}
+
+test "over: a match is over only when enough can never come together again" {
+    let t = Term { num: 5, line: 5, from: 0, cut: 0, start: 100, rule: rule_of(2), before: rule_of(4) }
+    // Two: the holder can go on alone, the guest cannot.
+    assert !t.over(101, one(0, 1)) && t.over(101, one(1, 1))
+    // Before a tick of the term is settled the four from before must agree as well, and the holder alone is not enough of them.
+    assert t.over(100, one(0, 1)) && !t.over(100, one(0, 1) | one(3, 1))
+    // Four without the holder are enough. When one more has started their game again, their new life does not count.
+    let four = Term { rule: rule_of(4), ..t }
+    assert !four.over(101, one(1, 1) | one(2, 1) | one(3, 1)) && four.over(101, one(1, 1) | one(2, 1) | one(3, 2))
+}
+
+test "life: a number that is still counted is not given again" {
+    let l = List.new(4)
+    l.chairs[2].life = 126
+    assert l.next_life(2, []) == 127
+    assert l.next_life(2, [one(2, 127), one(2, 1) | one(3, 2), one(2, 3)]) == 2
+}
+
+/// Somebody at `place` who lost the room, hears everybody and has every tick before `first`.
+fn voice(place: u64, first: u64) -> Voice { Voice { place, life: 1, state: 5, first, hears: 511, speaks: 0, adrift: true, fit: 3 } }
+fn rule_of(n: u64) -> Rule {
+    let members: u64 = 0
+    for p in 0..n { members |= one(p, 1) }
+    Rule { members, chief: 0 }
+}
+
+test "pick: nobody asks alone" {
+    assert pick(rule_of(3), [voice(1, 9)], true, 5, 0) is .None
+    assert pick(rule_of(3), [voice(1, 9), voice(2, 9)], true, 5, 0) == .Some(1)
+    // Somebody who still hears the room does not count.
+    assert pick(rule_of(3), [voice(1, 9), Voice { adrift: false, ..voice(2, 9) }], true, 5, 0) is .None
+}
+
+test "pick: whoever knows most, and the third attempt names another" {
+    let voices = [voice(1, 9), voice(2, 10), voice(3, 10), voice(4, 8)]
+    assert [pick(rule_of(5), voices, true, 5, turn) for turn: u64 in 0..6] == [.Some(2), .Some(3), .Some(1), .Some(4), .Some(2), .Some(3)]
+    // As long as there is a best one, the first two attempts are theirs.
+    let one_best = [voice(1, 9), voice(2, 10), voice(3, 8)]
+    assert pick(rule_of(4), one_best, true, 5, 0) == .Some(2) && pick(rule_of(4), one_best, true, 5, 1) == .Some(2)
+}
+
+test "pick: only somebody whom enough hear and who hears them" {
+    // Four, and the holder is gone, so all three others are needed. 1 does not hear 3, who knows most: only 2 reaches both.
+    let voices = [Voice { hears: 0b0100, ..voice(1, 9) }, voice(2, 9), voice(3, 10)]
+    assert pick(rule_of(4), voices, true, 5, 0) == .Some(2)
+}
+
+test "pick: whoever has a wrong world or no list is not named" {
+    assert pick(rule_of(3), [Voice { fit: 0, ..voice(1, 10) }, voice(2, 9)], true, 5, 0) == .Some(2)
+    assert pick(rule_of(3), [Voice { fit: 0, ..voice(1, 10) }, Voice { fit: 0, ..voice(2, 9) }], true, 5, 0) is .None
+}
+
+test "pick: whoever leaves finds an heir among two, and the better home among many" {
+    let gone = Voice { fit: 0, adrift: false, ..voice(0, 10) }
+    assert pick(rule_of(2), [gone, Voice { adrift: false, ..voice(1, 7) }], false, 5, 0) == .Some(1)
+    let page = Voice { fit: 2, adrift: false, ..voice(1, 9) }
+    let program = Voice { adrift: false, ..voice(2, 7) }
+    assert pick(rule_of(3), [gone, page, program], false, 5, 0) == .Some(2)
+    // One that may be stopped at any moment only if there is nobody else.
+    let hidden = Voice { fit: 1, ..voice(1, 10) }
+    assert pick(rule_of(3), [hidden, voice(2, 9)], true, 5, 0) == .Some(2)
+}
+
+test "pick: a word that was given away counts for whoever holds it" {
+    // Three, the holder said goodbye and gave its word to 1, and 2 has crashed.
+    let heir = Voice { speaks: one(0, 1), ..voice(1, 9) }
+    assert pick(rule_of(3), [voice(1, 9)], true, 5, 0) is .None
+    assert pick(rule_of(3), [heir], true, 5, 0) == .Some(1)
+}

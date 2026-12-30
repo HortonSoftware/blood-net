@@ -1,0 +1,75 @@
+/// Between the room and the service: fetching, running errands, and the second thread that goes on while the game is busy.
+namespace net
+
+/// A game that has not called `step` for so long is busy.
+const BUSY: u64 = 50_000_000
+/// What is more than this in one go waits for the next one, so that a flood cannot hold a game up.
+const FETCH: u64 = 256
+
+/// What came in, fetched before the lock is taken.
+enum Mail { Came { peer: Peer, who: Who }, Packet { from: Peer, bytes: Vec<u8> }, Lost { peer: Peer }, Left { peer: Peer, why: Why }, Refused { why: Why }, Hidden { on: bool } }
+/// What the room wants from the service, done after the lock is let go.
+enum Errand { Send { to: Peer, bytes: Vec<u8> }, Open { sign: Sign }, Part { peer: Peer, why: Why } }
+
+/// What came in. First who `unsure` are by now, as if they had just come.
+fn fetch(unsure: Vec<Peer>) -> Vec<Mail> needs { Net } {
+    let out: Vec<Mail> = [.Came { peer, who: Net.who(.Some(peer)) } for peer in unsure]
+    let bytes: Vec<u8> = []
+    for _ in 0..FETCH {
+        match Net.next(mut bytes) {
+            .None => break
+            .Some(.Came(peer)) => out.push(.Came { peer, who: Net.who(.Some(peer)) })
+            .Some(.Packet(from)) => out.push(.Packet { from, bytes: std.mem.take(mut bytes) })
+            .Some(.Lost(peer)) => out.push(.Lost { peer })
+            .Some(.Left(peer, why)) => out.push(.Left { peer, why })
+            .Some(.Refused(why)) => out.push(.Refused { why })
+            .Some(.Hidden(on)) => out.push(.Hidden { on })
+        }
+    }
+    out
+}
+fn run_errands(errands: Vec<Errand>) needs { Net } {
+    for e in errands {
+        match e {
+            .Send { to, bytes } => { let _ = Net.send(to, bytes) }
+            .Open { sign } => Net.open(sign)
+            .Part { peer, why } => Net.part(peer, why)
+        }
+    }
+}
+
+/// The second thread. It looks every 8 thousandths of a second whether the game still calls `step`. When it has not for 50, the
+/// stand-in takes in what came, runs the ticks that are due and sends, with nothing new from this player.
+fn stand_in<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: Cue + Copy + Eq + std.Portable + std.Storable>(core: Shared<Mutex<Core<W, P, C>>>) needs { Net, std.tasks.Tasks } {
+    // In a page this would run before the game does, and never end.
+    if std.os.target() is .Wasm { return () }
+    while (try std.tasks.sleep(std.time.millis(8))).is_ok() {
+        let now = Net.now()
+        let (busy, unsure): (bool, Vec<Peer>) = Shared.with_mutex(core) { mut c =>
+            let busy = now > c.called + BUSY
+            (busy, if busy { c.unsure(now) } else { [] })
+        }
+        if !busy { continue }
+        let mail = fetch(unsure)
+        let errands = Shared.with_mutex(core) { mut c =>
+            c.step(now, mail, .None)
+            std.mem.take(mut c.errands)
+        }
+        run_errands(errands)
+    }
+}
+/// The goodbye of a program that ends: again and again for up to half a second, until somebody else speaks for this machine.
+fn farewell<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: Cue + Copy + Eq + std.Portable + std.Storable>(core: Shared<Mutex<Core<W, P, C>>>) needs { Net, std.tasks.Tasks } {
+    for _ in 0..60 {
+        let mail = fetch([])
+        let now = Net.now()
+        let (errands, heard) = Shared.with_mutex(core) { mut c =>
+            c.go()
+            c.step(now, mail, .None)
+            (std.mem.take(mut c.errands), c.parting.len() == 0)
+        }
+        run_errands(errands)
+        if heard { return () }
+        let _ = try std.tasks.sleep(std.time.millis(8))
+    }
+}

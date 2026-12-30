@@ -1,0 +1,75 @@
+/// What a player holds down, as it travels.
+namespace net
+
+/// `@derive(Copy, Default, net.Pad)` above the struct that says what one player holds down in one tick. It has whole numbers
+/// and `bool`s, at most 128 bits: a stick is two `i8`, an angle a `u16`. `Default` is a player who touches nothing.
+@deriver(net.derive_pad, uses: [net.put_change, net.take_change, net.mixed])
+pub trait Pad {
+    fn same(a: Self, b: Self) -> bool
+    /// For each field one bit "changed?", and the field if it did.
+    fn write(x: Self, old: Self, mut w: Bits)
+    fn read(old: Self, src: [u8], mut at: u64) -> Self from {} fails { std.Malformed }
+    fn shape() -> u64
+}
+
+/// A plain value as a row of bits.
+trait Raw {
+    fn raw(x: Self) -> u64
+    fn of_raw(raw: u64) -> Self
+}
+impl Raw for bool { fn raw(x: bool) -> u64 { if x { 1 } else { 0 } } fn of_raw(raw: u64) -> bool { raw == 1 } }
+impl Raw for u8 { fn raw(x: u8) -> u64 { x.to_u64() } fn of_raw(raw: u64) -> u8 { raw.to_u8() } }
+impl Raw for u16 { fn raw(x: u16) -> u64 { x.to_u64() } fn of_raw(raw: u64) -> u16 { raw.to_u16() } }
+impl Raw for u32 { fn raw(x: u32) -> u64 { x.to_u64() } fn of_raw(raw: u64) -> u32 { raw.to_u32() } }
+impl Raw for u64 { fn raw(x: u64) -> u64 { x } fn of_raw(raw: u64) -> u64 { raw } }
+impl Raw for i8 { fn raw(x: i8) -> u64 { x.to_u8().to_u64() } fn of_raw(raw: u64) -> i8 { raw.to_u8().to_i8() } }
+impl Raw for i16 { fn raw(x: i16) -> u64 { x.to_u16().to_u64() } fn of_raw(raw: u64) -> i16 { raw.to_u16().to_i16() } }
+impl Raw for i32 { fn raw(x: i32) -> u64 { x.to_u32().to_u64() } fn of_raw(raw: u64) -> i32 { raw.to_u32().to_i32() } }
+impl Raw for i64 { fn raw(x: i64) -> u64 { x.to_u64() } fn of_raw(raw: u64) -> i64 { raw.to_i64() } }
+
+fn put_change<T: Raw>(x: T, old: T, bits: u64, mut w: Bits) {
+    let (a, b) = (Raw.raw(x), Raw.raw(old))
+    w.flag(a != b)
+    if a != b { w.put(a, bits) }
+}
+fn take_change<T: Raw + Copy>(old: T, bits: u64, src: [u8], mut at: u64) -> T fails { std.Malformed } {
+    if flag(src, mut at)? { Raw.of_raw(take(src, mut at, bits)?) } else { old }
+}
+
+const TOO_WIDE: str = "what a player holds down has at most 128 bits: it travels 60 times a second"
+const NOT_PLAIN: str = "a pad holds whole numbers and `bool`s: a stick is two `i8`, an angle a `u16`"
+
+pub fn derive_pad(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    std.meta.check_target_non_linear(s)?
+    let b = std.meta.builder(s)
+    let target = s.target
+    let (put_fn, take_fn, mixed_fn) = (std.meta.declared_use(s, "net.put_change")?, std.meta.declared_use(s, "net.take_change")?, std.meta.declared_use(s, "net.mixed")?)
+    let (p0, p1, p2) = (std.meta.param(mut b, 0), std.meta.param(mut b, 1), std.meta.param(mut b, 2))
+    let puts: Vec<std.meta.Expr> = []
+    let steps: Vec<std.meta.Step> = []
+    let made: Vec<std.meta.FieldInit> = []
+    let (same, shape) = (quote { true }, quote { 19u64 })
+    let wide: u64 = 0
+    for f in s.fields() {
+        let (name, local, hash) = (f.name.clone(), "f_".concat(f.name), named(f.name))
+        let bits: u64 = match std.meta.ty_node(s, f.ty) {
+            .Bool => 1
+            .Scalar(.U8) | .Scalar(.I8) => 8
+            .Scalar(.U16) | .Scalar(.I16) => 16
+            .Scalar(.U32) | .Scalar(.I32) => 32
+            .Scalar(.U64) | .Scalar(.I64) => 64
+            _ => fail std.meta.Refused { field: name, reason: NOT_PLAIN }
+        }
+        wide += bits
+        same = quote { $same && $p0.$name == $p1.$name }
+        shape = quote { $mixed_fn($mixed_fn($shape, $hash), $bits) }
+        puts.push(quote { $put_fn($p0.$name, $p1.$name, $bits, mut $p2) })
+        steps.push(.Let { name: local.clone(), ty: f.ty, value: quote { $take_fn($p0.$name, $bits, $p1, mut $p2)? } })
+        made.push(std.meta.FieldInit { name: name.clone(), value: std.meta.local(mut b, local) })
+    }
+    if wide > 128 { fail std.meta.Refused { field: std.meta.def_info(s, target).name, reason: TOO_WIDE } }
+    let read = std.meta.seq(mut b, steps, quote { $target { ..$made } })
+    let bodies = [same, quote { ..$puts; }, read, shape]
+    let names = ["same", "write", "read", "shape"]
+    std.meta.emit(b, [std.meta.ImplFn { name: names[i].clone(), overflow: .Default, body: bodies[i] } for i: u64 in 0..names.len()])
+}

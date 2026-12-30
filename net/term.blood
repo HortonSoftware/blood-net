@@ -1,0 +1,87 @@
+/// Who runs the match, and who decides that. A term is the time under one number. Numbers only go up, and nobody uses one
+/// twice. Taken from `room-moves/rollback/term.blood`; new is that a match has nine places instead of eight seats.
+namespace net
+
+/// The eight seats of a world are the places 0 to 7. A program without a player has place 8.
+const PLACES: u64 = 9
+const HOUSE: u64 = 8
+/// No place yet: a machine that knocks.
+const NOWHERE_YET: u64 = 15
+
+/// Who has a say: seven bits for each place with the life that counts, 0 for nobody. A machine that was started again has
+/// forgotten what it promised, so it is somebody new, with a new life. The chief's word weighs half a word more: of two equal
+/// halves exactly one has enough.
+@derive(Copy, Eq)
+struct Rule { members: u64, chief: u64 }
+
+fn one(place: u64, life: u64) -> u64 { life << (place * 7) }
+fn life_of(group: u64, place: u64) -> u64 { (group >> (place * 7)) & 127 }
+
+/// Is `group` more than half? Two groups that are both enough always share a machine.
+fn Rule.enough(r: Rule, group: u64) -> bool {
+    let (all, here): (u64, u64) = (0, 0)
+    for place in 0..PLACES {
+        let life = life_of(r.members, place)
+        if life > 0 { all += 1 }
+        if life > 0 && life == life_of(group, place) { here += if place == r.chief { 3 } else { 2 } }
+    }
+    here > all
+}
+
+/// The places of `group` whose life is the one that has a say. Only what went through here may be put together with `|`.
+fn Rule.of(r: Rule, group: u64) -> u64 {
+    let out: u64 = 0
+    for place in 0..PLACES { if life_of(group, place) == life_of(r.members, place) { out |= one(place, life_of(group, place)) } }
+    out
+}
+
+@derive(Copy, Eq)
+struct Term {
+    num: u64
+    /// The number under which this room began. It names the line of ticks that the room makes, also when the room asks
+    /// everybody again under a new number.
+    line: u64
+    /// The line it grew out of, and the tick up to which it kept that one.
+    from: u64
+    cut: u64
+    /// The first tick under this number.
+    start: u64
+    /// Who has a say now, and who had before. Until a tick of this term is settled both must agree.
+    rule: Rule
+    before: Rule
+}
+
+/// A count, then the life and the place of the machine that is to be the room: 21, 7 and 4 bits.
+fn number_above(top: u64, place: u64, life: u64) -> u64 { (((top >> 11) + 1) << 11) | (life << 4) | place }
+fn owner(num: u64) -> u64 { num & 15 }
+fn owner_life(num: u64) -> u64 { (num >> 4) & 127 }
+/// Nobody asks for a number above this count: 2,097,000 changes are more than any match has.
+const LAST_COUNT: u64 = 2_097_000
+/// Which of two machines knows more: the newer term first, then the newer tick.
+fn rank(num: u64, tick: u64) -> u64 { (num << 32) | tick }
+
+/// A number that somebody can have: a place that there is, a life, and a count that is not used up.
+fn is_number(num: u64) -> bool { owner(num) < PLACES && owner_life(num) > 0 && num >> 11 <= LAST_COUNT }
+
+/// Whether a term that came in a packet can be one at all. One that cannot is thrown away with its packet.
+fn Term.possible(t: Term) -> bool {
+    let named = t.rule.chief < PLACES && t.before.chief < PLACES && life_of(t.rule.members, t.rule.chief) > 0
+    is_number(t.num) && is_number(t.line) && t.line <= t.num && t.from < t.line && t.cut <= t.start && named && t.rule.members < 1 << 63 && t.before.members < 1 << 63
+}
+
+/// Whether a match can never go on, when only the lives in `there` can still say anything: nobody could settle a tick of this term,
+/// or begin another one, any more. `settled` is the first tick that is not settled.
+fn Term.over(t: Term, settled: u64, there: u64) -> bool { !t.rule.enough(there) || (settled <= t.start && !t.before.enough(there)) }
+
+fn Term.write(t: Term, mut w: Bits) {
+    for part in [t.num, t.line, t.from, t.cut, t.start] { w.put(part, 32) }
+    for r in [t.rule, t.before] { w.put(r.members, 63); w.put(r.chief, 4) }
+}
+fn Term.read(src: [u8], mut at: u64) -> Term fails { std.Malformed } {
+    let t = Term {
+        num: take(src, mut at, 32)?, line: take(src, mut at, 32)?, from: take(src, mut at, 32)?, cut: take(src, mut at, 32)?, start: take(src, mut at, 32)?,
+        rule: Rule { members: take(src, mut at, 63)?, chief: take(src, mut at, 4)? }, before: Rule { members: take(src, mut at, 63)?, chief: take(src, mut at, 4)? },
+    }
+    if !t.possible() { fail std.Malformed { at: at / 8 } }
+    t
+}

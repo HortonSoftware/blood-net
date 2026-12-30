@@ -1,0 +1,300 @@
+/// The rules of the change of the room (`docs/spec/room.md`, 6.3 to 6.6), each asked for alone. `m` is the number of the match when
+/// the scene begins, `t` the first tick that the real machine does not have for sure. In a scene of three they are A, B and C at the
+/// places 0, 1 and 2, and A holds the room.
+namespace net.lab
+
+/// Whoever looks for a room has heard nothing new for 24 steps.
+const LONG: u64 = net.GONE + 1
+
+// A has crashed. C knows one tick more than B and says yes to B.
+test "begin: waits for whoever knows more" {
+    let s = scene(3, 1)
+    let (m, t) = (s.num(), s.first())
+    let mine = s.names(m, 1)
+    s.steps(LONG)
+    for _ in 0..5 { s.says(2, lost(mine, m, t + 1)); s.steps(1) }
+    assert s.said(2)?.num == mine && s.said(2)?.state == m && s.sent(net.ROOM) == 0
+    s.rules(2, s.word(m, t, 1))
+    for _ in 0..3 { s.says(2, lost(mine, m, t + 1)); s.steps(1) }
+    let x = s.ruled(2)?
+    assert x.num == mine && x.term is .Some(b) && b.start == t + 1
+}
+
+// B says yes to C and hears nothing more from it. A was only cut off, and is back. C may have begun long ago.
+test "yes: binds although the answer is lost" {
+    let s = scene(3, 1)
+    let (m, t) = (s.num(), s.first())
+    let theirs = s.names(m, 2)
+    s.steps(LONG)
+    s.says(2, lost(theirs, m, t))
+    s.steps(1)
+    assert s.said(2)?.num == theirs
+    for _ in 0..net.PATIENCE + 2 { s.says(0, lost(m, m, t + 3)); s.steps(1) }
+    assert net.owner(s.said(0)?.num) == 0 && s.said(0)?.num > theirs
+    s.rules(0, s.word(m, t, 3))
+    s.steps(1)
+    assert s.said(0)?.first == t
+}
+
+// A asks everybody again and B says yes. Between the two numbers lies one of C, who may have begun with others.
+test "yes: between two numbers only the one it said yes to counts" {
+    let s = scene(5, 1)
+    let (m, t) = (s.num(), s.first())
+    let theirs = s.names(m, 2)
+    let again = s.names(theirs, 0)
+    s.says(0, voice(again, m, t))
+    s.steps(1)
+    assert s.said(0)?.num == again
+    let grown = net.Term { num: theirs, line: theirs, from: s.core().term.line, cut: t, start: t, rule: s.rule([2, 3, 4], 2), before: s.core().term.rule }
+    s.rules(2, net.Word { term: .Some(grown), ..s.word(theirs, t, 2) })
+    s.steps(1)
+    assert s.said(0)?.state == m && s.said(0)?.first == t
+    // What A itself says under its old number still counts.
+    s.rules(0, s.word(m, t, 2))
+    s.steps(1)
+    assert s.said(0)?.first == t + 2
+}
+
+// A asks everybody again and B says yes. Then A is silent, and B names itself. A may have begun under its new number without B, so
+// what A had said under its old one counts no more.
+test "yes: whoever names itself afterwards is still bound" {
+    let s = scene(4, 1)
+    let (m, t) = (s.num(), s.first())
+    let again = s.names(m, 0)
+    s.says(0, voice(again, m, t))
+    s.steps(1)
+    assert s.said(0)?.num == again
+    for _ in 0..60 { for p in 2..4 { s.says(p, lost(again, m, t - 1)) }; s.steps(1) }
+    assert net.owner(s.said(0)?.num) == 1 && s.num() == m
+    s.rules(0, s.word(m, t, 3))
+    s.steps(1)
+    assert s.said(0)?.first == t
+}
+
+test "yes: not while the room is heard" {
+    let s = scene(3, 1)
+    let (m, t) = (s.num(), s.first())
+    for k in 0..40 {
+        s.rules(0, s.word(m, t + k, 1))
+        s.says(2, lost(s.names(m, 2), m, t))
+        s.steps(1)
+    }
+    assert s.said(0)?.num == m && s.said(0)?.first == t + 40
+}
+
+/// Four, D was silent, and A has asked again without D under `now`. Then A crashes, before anybody has a tick of that number. C says
+/// yes to B.
+fn begun(rows: u64) -> (Scene, u64, net.Term) {
+    let s = scene(4, 1)
+    let (m, t) = (s.num(), s.first())
+    let now = s.names(m, 0)
+    let term = net.Term { num: now, start: t, rule: s.rule([0, 1, 2], 0), before: s.rule([0, 1, 2, 3], 0), ..s.core().term }
+    s.rules(0, net.Word { term: .Some(term), ..s.word(now, t, rows) })
+    s.steps(LONG + 1)
+    let mine = s.names(now, 1)
+    for _ in 0..10 { s.says(2, lost(mine, now, t + rows)); s.steps(1) }
+    (s, m, term)
+}
+
+test "begin: both rules until a tick is settled" {
+    let (s, m, term) = begun(0)
+    let mine = s.names(term.num, 1)
+    assert s.said(2)?.num == mine && s.sent(net.ROOM) == 0
+    for _ in 0..3 { s.says(2, lost(mine, term.num, term.start)); s.says(3, lost(mine, m, term.start)); s.steps(1) }
+    assert s.sent(net.ROOM) > 0
+}
+
+test "begin: a yes does not say that somebody has a tick" {
+    let (s, m, term) = begun(0)
+    let mine = s.names(term.num, 1)
+    for _ in 0..3 { s.says(2, lost(mine, term.num, term.start)); s.says(3, lost(mine, m, term.start)); s.steps(1) }
+    // Nobody has a tick under A's number, so nobody knows whether it counts, and both rules are only repeated.
+    assert s.ruled(2)?.term is .Some(b) && b.num == mine && b.rule == term.rule && b.before == term.before
+}
+
+// Six. A has begun with B and C, and the half that would have to agree too, D, E and F, knows nothing of it.
+test "begin: a term counts only with both rules" {
+    let s = scene(6, 1)
+    let t = s.first()
+    let now = s.names(s.num(), 0)
+    let term = net.Term { num: now, line: now, from: s.core().term.line, cut: t, start: t, rule: s.rule([0, 1, 2], 0), before: s.rule([0, 1, 2, 3, 4, 5], 3) }
+    s.rules(0, net.Word { term: .Some(term), ..s.word(now, t, 1) })
+    s.steps(LONG + 1)
+    let mine = s.names(now, 1)
+    for _ in 0..10 { s.says(2, lost(mine, now, t + 1)); s.steps(1) }
+    assert s.said(2)?.num == mine && s.said(2)?.first == t + 1 && s.sent(net.ROOM) == 0
+}
+
+test "begin: the new rule stands beside the old one" {
+    let s = scene(3, 1)
+    let (m, t) = (s.num(), s.first())
+    let mine = s.names(m, 1)
+    s.steps(LONG)
+    for _ in 0..3 { s.says(2, lost(mine, m, t)); s.steps(1) }
+    assert s.ruled(2)?.term is .Some(b) && b.before == s.rule([0, 1, 2], 0) && b.rule == s.rule([1, 2], 1) && b.cut == t && b.start == t
+}
+
+// D was cut off together with A and has five more ticks from there.
+test "settle: a tick of another history is not the same tick" {
+    let s = scene(5, 1)
+    let (m, t) = (s.num(), s.first())
+    let mine = s.names(m, 1)
+    s.steps(LONG)
+    for _ in 0..net.WELCOME + 8 { for p in [2u64, 4] { s.says(p, lost(mine, m, t)) }; s.says(3, lost(m, m, t + 5)); s.steps(1) }
+    let x = s.ruled(3)?
+    assert x.num == mine && x.first <= t && x.term is .Some(b) && b.cut == t
+}
+
+// D is much further ahead than any machine that keeps to the lease can be. It needs a world, and says so.
+test "want: whoever is far ahead in another history is heard all the same" {
+    let s = scene(5, 1)
+    let (m, t) = (s.num(), s.first())
+    let mine = s.names(m, 1)
+    s.steps(LONG)
+    let lacks = net.Want { at: 0, tick: 0, below: 0, have: 0 }
+    for _ in 0..net.WELCOME + 8 { for p in [2u64, 4] { s.says(p, lost(mine, m, t)) }; s.says(3, net.Said { want: .Some(lacks), ..lost(m, m, t + 200) }); s.steps(1) }
+    assert s.num() == mine && s.sent(net.PIECE) > 0
+}
+
+// One packet of B says too much, as a spoiled one may. All that B says from then on is true, and looks late.
+test "late: one packet that says too much does not count for ever" {
+    let s = scene(3, 0)
+    let (m, t) = (s.num(), s.first())
+    s.says(1, voice(m, m, t))
+    s.steps(1)
+    for _ in 0..20 { s.says(1, voice(m, m, t - 4)); s.steps(1) }
+    assert s.ruled(1)?.first == t
+    for _ in 0..10 { s.says(1, voice(m, m, t - 4)); s.steps(1) }
+    assert s.ruled(1)?.first == t - 4
+}
+
+// D is the real one here. What A said to it alone never happened.
+test "word: what the old room said after the cut is taken back" {
+    let s = scene(5, 3)
+    let (m, t) = (s.num(), s.first())
+    let alone = s.word(m, t, 5)
+    for row in mut alone.rows { row[0] = .Here(Press { x: 5, push: true }) }
+    alone.sum = s.sum_after(t, alone.rows)
+    s.rules(0, alone)
+    let news = s.word(s.names(m, 1), t, 3)
+    s.steps(1)
+    assert s.said(0)?.first == t + 5
+    news.term = .Some(net.Term { num: news.num, line: news.num, from: s.core().term.line, cut: t, start: t, rule: s.rule([1, 2, 4], 1), before: s.core().term.rule })
+    s.rules(1, news)
+    s.steps(1)
+    assert s.said(1)?.state == news.num && s.said(1)?.first == t + 3 && s.said(1)?.want is .None
+}
+
+test "yes: whoever says yes to another is no room any more" {
+    let s = scene(3, 0)
+    let m = s.num()
+    s.steps(LONG + 1)
+    s.says(2, lost(s.names(m, 2), m, s.core().settled))
+    s.steps(1)
+    assert s.said(1)?.num == s.names(m, 2)
+    let last = s.lab.machines[0].ruled[1].clone()
+    for _ in 0..60 { s.says(1, voice(m, m, s.first())); s.steps(1) }
+    assert s.lab.machines[0].ruled[1] == last
+}
+
+// C is the real one and has a tick that B lacks. B is named.
+test "begin: the others send what the successor lacks" {
+    let s = scene(3, 2)
+    let (m, t) = (s.num(), s.first())
+    s.rules(0, s.word(m, t, 1))
+    s.steps(LONG + 1)
+    for _ in 0..3 { s.says(1, lost(s.names(m, 1), m, t)); s.steps(1) }
+    let x = s.ruled(1)?
+    assert x.num == m && x.first == t && x.rows.len() == 1
+}
+
+/// The packet with which a machine at place 0 gives its word to the one at place 1.
+fn farewell(num: u64, state: u64, first: u64) -> net.Said<Press> { net.Said { heir: .Some(1), fit: 0, ..voice(num, state, first) } }
+
+test "goodbye: the heir counts the word only when it knows as much" {
+    let s = scene(2, 1)
+    let (m, t) = (s.num(), s.first())
+    for _ in 0..3 { s.says(0, farewell(s.names(m, 1), m, t + 3)); s.steps(1) }
+    assert s.sent(net.NO) == 0 && s.num() == m
+    s.rules(0, s.word(m, t, 3))
+    for _ in 0..20 { s.says(0, farewell(s.names(m, 1), m, t + 3)); s.steps(1) }
+    assert s.sent(net.NO) > 0 && s.num() == s.names(m, 1) && s.core().settled > t + 10
+}
+
+// B leaves, has already said yes to C, and gives C its word. But C still hears A and has promised nothing to anybody else.
+test "goodbye: the heir counts the word only when it has said yes to as much" {
+    let s = scene(3, 2)
+    let (m, t) = (s.num(), s.first())
+    for k in 0..30 {
+        s.rules(0, s.word(m, t + k, 1))
+        s.says(1, net.Said { heir: .Some(2), fit: 0, ..voice(s.names(m, 2), m, t) })
+        s.steps(1)
+    }
+    assert s.num() == m && s.sent(net.NO) == 0 && s.said(0)?.speaks == 0
+}
+
+// A holds the room, D and E are silent, and B has the word of C. Three of five have to have a tick. What B has, C has too, until B says
+// yes to another number.
+test "goodbye: the heir's ticks count for whoever left, but not beside a yes to something else" {
+    let s = scene(5, 0)
+    let m = s.num()
+    for _ in 0..20 { s.says(1, net.Said { speaks: s.group([2]), ..voice(m, m, s.first()) }); s.steps(1) }
+    let t = s.core().settled
+    assert t + 2 >= s.first()
+    for _ in 0..20 { s.says(1, net.Said { speaks: s.group([2]), ..voice(s.names(m, 1), m, s.first()) }); s.steps(1) }
+    assert s.core().settled <= t + 1
+}
+
+// A leaves, and nobody answers. After 24 steps without anything new everybody else would say yes to C.
+test "goodbye: whoever has left says yes to nobody any more" {
+    let s = scene(3, 0)
+    let m = s.num()
+    for p in 1..3 { s.says(p, voice(m, m, s.first())) }
+    s.steps(1)
+    s.lab.machines[0].core.leave()
+    s.steps(1)
+    let last = s.said(1)?
+    for _ in 0..28 { s.says(2, lost(s.names(last.num, 2), m, last.first)); s.steps(1) }
+    let x = s.said(1)?
+    assert last.heir is .Some(_) && x.num == last.num && x.state == last.state && x.first == last.first
+}
+
+test "goodbye: whoever has gone is not named" {
+    let s = scene(3, 0)
+    let m = s.num()
+    s.says(1, net.Said { heir: .Some(0), fit: 0, ..voice(m, m, s.first()) })
+    s.says(2, voice(m, m, s.first()))
+    s.steps(1)
+    s.lab.machines[0].core.leave()
+    s.steps(1)
+    assert s.said(2)?.heir == .Some(2) && net.owner(s.said(2)?.num) == 2
+}
+
+// A sleeps. In its queue lie words of B from before, and one of C, which has long looked for a new room.
+test "sleep: what waited is no sign of life" {
+    let s = scene(3, 0)
+    let m = s.num()
+    s.steps(5)
+    for k in 1..4 { s.says(1, voice(m, m, s.core().settled + k)) }
+    s.sleeps(100)
+    s.says(2, lost(s.names(m, 2), m, s.core().settled))
+    s.steps(1)
+    assert s.said(2)?.num == s.names(m, 2)
+}
+
+test "lease: a cut-off room stops" {
+    let s = scene(3, 0)
+    s.steps(300)
+    let c = s.core()
+    assert c.confirmed <= std.num.max(c.settled, c.term.start) + 32 && c.world.count <= c.confirmed + 60
+}
+
+// B and C hear A and say yes to every number, but nothing of what A closes reaches them.
+test "lease: a new number gives no new lease" {
+    let s = scene(3, 0)
+    let (m, t) = (s.num(), s.first())
+    s.steps(LONG + 1)
+    for _ in 0..900 { for p in 1..3 { s.says(p, lost(s.said(p)?.num, m, t)) }; s.steps(1) }
+    let used = (s.num() >> 11) - (m >> 11)
+    assert used >= 3 && s.first() <= s.core().settled + 64 + used
+}

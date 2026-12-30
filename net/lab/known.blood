@@ -1,0 +1,187 @@
+/// The known match: 6,000 ticks of a small shooter with four players and 60 drones, whose presses come from a seed. Its number has
+/// to come out on every machine, in every build and in every browser. The rules are `spike-rollback/rollback/sim.blood`; only the
+/// derives and the signature of `tick` are new. Do not tidy anything up in here: each line is part of the number.
+namespace net.lab.known
+
+pub const RIGHT: u64 = 14_074_086_621_384_593_480
+
+@derive(Copy, Default, Eq, Show, net.Pad)
+struct Input { move_x: i8, move_y: i8, aim: u16, fire: bool }
+@derive(Copy, net.World) @net.World(value: true)
+struct Body { x: f32, y: f32, vx: f32, vy: f32, angle: f32, hp: i32, cooldown: u32, score: u32 }
+@derive(Copy, net.World) @net.World(value: true)
+struct Shot { owner: u32, x: f32, y: f32, vx: f32, vy: f32, life: u32 }
+/// The first `players` bodies are steered by presses, the rest are drones.
+@derive(net.World)
+struct Arena { tick: u64, rng: std.rand.Rng, players: u64, @net.World(value: true) bodies: Vec<Body>, @net.World(value: true) shots: Vec<Shot>, mark: net.Mark }
+
+const EDGE: f32 = 400.0
+const DT: f32 = 0.016666668
+const TAU: f32 = 6.2831855
+
+fn Arena.new(seed: u64, players: u64, drones: u64) -> Arena {
+    let w = Arena { tick: 0, rng: std.rand.seeded(seed), players, bodies: [], shots: [], mark: net.Mark.new() }
+    for _ in 0..players + drones { w.bodies.push(spawn(mut w.rng)) }
+    w
+}
+fn spawn(mut rng: std.rand.Rng) -> Body {
+    let (x, y, angle) = (rng.range_f32(-EDGE, EDGE), rng.range_f32(-EDGE, EDGE), rng.range_f32(0.0, TAU))
+    Body { x, y, vx: 0.0, vy: 0.0, angle, hp: 100, cooldown: 0, score: 0 }
+}
+
+impl net.Rules<Input, ()> for Arena {
+    fn tick(mut w: Arena, seats: [net.Seat<Input>], mut _cues: Vec<()>) {
+        for i in 0..w.players {
+            let input: Input = if seats[i] is .Here(x) { x } else { Input.default() }
+            steer(mut w.bodies[i], input)
+            if input.fire && w.bodies[i].cooldown == 0 {
+                w.bodies[i].cooldown = 12
+                let spread = w.rng.range_f32(-0.05, 0.05)
+                let b = w.bodies[i]
+                let dir = b.angle + spread
+                w.shots.push(Shot { owner: i.to_u32(), x: b.x + dir.cos() * 8.0, y: b.y + dir.sin() * 8.0, vx: b.vx + dir.cos() * 320.0, vy: b.vy + dir.sin() * 320.0, life: 90 })
+            }
+        }
+        for i in w.players..w.bodies.len() {
+            let prey = w.bodies[i % w.players]
+            chase(mut w.bodies[i], prey, mut w.rng)
+        }
+        for b in mut w.bodies { drift(mut b) }
+        w.fly()
+        w.tick += 1
+    }
+}
+fn steer(mut b: Body, input: Input) {
+    b.angle = input.aim.to_f32() * (TAU / 65536.0)
+    let (mx, my) = (input.move_x.to_f32(), input.move_y.to_f32())
+    let len = (mx * mx + my * my).sqrt()
+    if len > 0.0 {
+        b.vx += mx / len * 900.0 * DT
+        b.vy += my / len * 900.0 * DT
+    }
+    if b.cooldown > 0 { b.cooldown -= 1 }
+}
+/// A drone turns to its player and pushes, with a little wobble from the world's own chance.
+fn chase(mut b: Body, prey: Body, mut rng: std.rand.Rng) {
+    let (dx, dy) = (prey.x - b.x, prey.y - b.y)
+    let far = (dx * dx + dy * dy).sqrt()
+    b.angle = dy.atan2(dx) + rng.range_f32(-0.2, 0.2)
+    let push = if far > 40.0 { 300.0 } else { -300.0 }
+    b.vx += b.angle.cos() * push * DT
+    b.vy += b.angle.sin() * push * DT
+}
+fn drift(mut b: Body) {
+    b.vx *= 0.96
+    b.vy *= 0.96
+    b.x += b.vx * DT
+    b.y += b.vy * DT
+    if b.x < -EDGE || b.x > EDGE { b.vx = -b.vx }
+    if b.y < -EDGE || b.y > EDGE { b.vy = -b.vy }
+    b.x = b.x.clamp(-EDGE, EDGE)
+    b.y = b.y.clamp(-EDGE, EDGE)
+}
+/// Shots move, hit players and die. The list keeps its order: that is part of the result.
+fn Arena.fly(mut w: Arena) {
+    let kept: u64 = 0
+    for i in 0..w.shots.len() {
+        let s = w.shots[i]
+        s.x += s.vx * DT
+        s.y += s.vy * DT
+        s.life -= 1
+        let gone = s.life == 0 || s.x.abs() > EDGE || s.y.abs() > EDGE
+        if !gone && !w.hits(s) {
+            w.shots[kept] = s
+            kept += 1
+        }
+    }
+    w.shots.truncate(kept)
+}
+fn Arena.hits(mut w: Arena, s: Shot) -> bool {
+    for p in 0..w.players {
+        let b = w.bodies[p]
+        let (dx, dy) = (b.x - s.x, b.y - s.y)
+        if p.to_u32() != s.owner && dx * dx + dy * dy < 36.0 {
+            w.bodies[p].hp -= 10
+            if w.bodies[p].hp <= 0 {
+                w.bodies[p] = spawn(mut w.rng)
+                w.bodies[p].score = b.score
+                w.bodies[s.owner.to_u64()].score += 1
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// What the four players hold down in each tick.
+fn script(seed: u64, ticks: u64) -> Vec<Vec<Input>> {
+    let hands = std.rand.seeded(seed + 1)
+    let held: Vec<Input> = [Input.default() for _ in 0..4]
+    let out: Vec<Vec<Input>> = []
+    for _ in 0..ticks {
+        for p in 0..4 {
+            if hands.below(15) == 0 { held[p].move_x = (hands.below(16).to_i32() - 8).to_i8() }
+            if hands.below(15) == 0 { held[p].move_y = (hands.below(16).to_i32() - 8).to_i8() }
+            held[p].aim = held[p].aim.wrapping_add(hands.below(400).to_u16())
+            held[p].fire = hands.below(3) > 0
+        }
+        out.push(held.clone())
+    }
+    out
+}
+/// The match without a room. `replay(7, 6_000)` is `RIGHT`.
+pub fn replay(seed: u64, ticks: u64) -> u64 {
+    let w = Arena.new(seed, 4, 60)
+    let h: u64 = 0
+    for held in script(seed, ticks) {
+        let seats: Vec<net.Seat<Input>> = [.Here(x) for x in held]
+        w.tick(seats, mut [])
+        h = mix(h, w.number())
+    }
+    h
+}
+/// Everything in the world as one number, by its bits. Not `World.sum`: the number is older than that.
+fn Arena.number(w: Arena) -> u64 {
+    let h = mix(mix(mix(0xcbf29ce484222325, w.tick), w.rng.state), w.bodies.len())
+    for b in w.bodies {
+        h = mix(mix(mix(h, pair(b.x, b.y)), pair(b.vx, b.vy)), pair(b.angle, 0.0))
+        h = mix(mix(h, (b.hp.to_u32().to_u64() << 32) | b.cooldown.to_u64()), b.score.to_u64())
+    }
+    h = mix(h, w.shots.len())
+    for s in w.shots { h = mix(mix(mix(h, pair(s.x, s.y)), pair(s.vx, s.vy)), (s.owner.to_u64() << 32) | s.life.to_u64()) }
+    h
+}
+fn pair(a: f32, b: f32) -> u64 { (a.to_bits().to_u64() << 32) | b.to_bits().to_u64() }
+@overflow(wrap)
+fn mix(h: u64, x: u64) -> u64 {
+    let a = (h ^ x) * 0xff51afd7ed558ccd
+    a ^ (a >> 32)
+}
+
+/// The known match with a room around it: it begins when all four seats have been taken for 300 ticks, stops after `last`, and
+/// carries its number along.
+@derive(net.World)
+struct Evening { waited: u64, last: u64, h: u64, arena: Arena, mark: net.Mark }
+impl net.Rules<Input, ()> for Evening {
+    fn tick(mut w: Evening, seats: [net.Seat<Input>], mut cues: Vec<()>) {
+        let here: u64 = 0
+        for s in seats { if s is .Here(_) { here += 1 } }
+        if w.waited < 300 { w.waited = if here == 4 { w.waited + 1 } else { 0 }; return () }
+        if w.arena.tick == w.last { return () }
+        w.arena.tick(seats, mut cues)
+        w.h = mix(w.h, w.arena.number())
+    }
+}
+/// Four machines play it over a made-up network. All four must come to the same number as one alone.
+pub fn over_a_network(ticks: u64, line: net.lab.Line) -> Vec<u64> {
+    let hands = script(7, ticks + 1)
+    let first = Evening { waited: 0, last: ticks, h: 0, arena: Arena.new(7, 4, 60), mark: net.Mark.new() }
+    let l: net.lab.Lab<Evening, Input, ()> = net.lab.Lab.new(first, 4, net.Setup { seats: 4 }, line, 1)
+    l.machines[0].core.admit(.Everybody)
+    for step in 0..ticks + 1_500 {
+        if step % 100 == 50 && step < 300 { l.join(step / 100 + 1, 0) }
+        // What a player holds down belongs to the tick that their machine runs next.
+        l.turn([hands[l.machines[i].core.world.arena.tick][i] for i: u64 in 0..4])
+    }
+    [l.machines[i].core.sure.h for i: u64 in 0..4]
+}

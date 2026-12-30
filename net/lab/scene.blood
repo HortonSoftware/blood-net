@@ -1,0 +1,95 @@
+/// One real machine among puppets. All are real until the match runs well. Then only `me` takes steps, and the others say what the
+/// test lets them say. So each rule can be asked for alone, and a rule that is left out shows at once.
+namespace net.lab
+
+struct Scene { lab: Lab<Toy, Press, Heard>, me: u64 }
+
+/// `n` machines in one match, A, B, C and so on in seats 0, 1, 2. A holds the room, everybody touches nothing, every tick is
+/// settled up to the last few, and a packet takes 2 steps. From now on only `me` runs.
+fn scene(n: u64, me: u64) -> Scene {
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(8), n, net.Setup { seats: 8 }, Line {}, 1)
+    l.machines[0].core.admit(.Everybody)
+    let still: Vec<Press> = Vec.filled(n, Press.default())
+    for i in 1..n { l.join(i, 0); for _ in 0..60 { l.turn(still) } }
+    for _ in 0..200 { l.turn(still) }
+    for i in 0..n { if i != me { l.machines[i].on = false } }
+    // What is still under way arrives first.
+    for _ in 0..3 { l.turn(still) }
+    Scene { lab: l, me }
+}
+/// `n` steps of the real machine. Whoever says nothing in them is silent.
+fn Scene.steps(mut s: Scene, n: u64) { let still: Vec<Press> = Vec.filled(s.lab.n, Press.default()); for _ in 0..n { s.lab.turn(still) } }
+/// It sleeps for `n` steps; what is sent to it waits in its queue.
+fn Scene.sleeps(mut s: Scene, n: u64) { s.lab.step += n }
+
+/// The real machine from inside: the number of its term, the first tick it does not have for sure, and the lives by its own list.
+fn Scene.core(s: Scene) -> view net.Core<Toy, Press, Heard> from { s } { s.lab.machines[s.me].core }
+fn Scene.num(s: Scene) -> u64 { s.core().term.num }
+fn Scene.first(s: Scene) -> u64 { s.core().confirmed }
+fn Scene.life(s: Scene, place: u64) -> u64 { s.core().list.chairs[place].life.to_u64() }
+fn Scene.group(s: Scene, places: [u64]) -> u64 {
+    let out: u64 = 0
+    for p in places { out |= net.one(p, s.life(p)) }
+    out
+}
+fn Scene.rule(s: Scene, places: [u64], chief: u64) -> net.Rule { net.Rule { members: s.group(places), chief } }
+/// The number right above `num` that names whoever sits at `place`.
+fn Scene.names(s: Scene, num: u64, place: u64) -> u64 { net.number_above(num, place, s.life(place)) }
+
+/// What a puppet says: "yes to `num`, I have every tick before `first` of term `state`, and I hear everybody".
+fn voice(num: u64, state: u64, first: u64) -> net.Said<Press> {
+    net.Said { num, state, hears: 511, adrift: false, heir: .None, speaks: 0, fit: 3, listed: true, order: .None, want: .None, first, pads: [] }
+}
+/// The same from somebody for whom nothing comes forward any more.
+fn lost(num: u64, state: u64, first: u64) -> net.Said<Press> { net.Said { adrift: true, ..voice(num, state, first) } }
+fn Scene.says(mut s: Scene, from: u64, x: net.Said<Press>) {
+    let w = s.head(net.PLAYER)
+    x.write(mut w)
+    s.hand(from, w.finish())
+}
+/// A word about ticks in which nobody did anything new, just as the real machine has guessed them.
+fn Scene.word(s: Scene, num: u64, first: u64, rows: u64) -> net.Word<Press> {
+    net.Word { num, term: .None, list: s.core().list.mark(), first, margin: 255, lag: 255, sum: s.core().sum_before(first + rows), rows: [s.row(first) for _ in 0..rows] }
+}
+fn Scene.rules(mut s: Scene, from: u64, x: net.Word<Press>) {
+    let w = s.head(net.ROOM)
+    x.write(s.row(x.first), mut w)
+    s.hand(from, w.finish())
+}
+fn Scene.head(s: Scene, kind: u64) -> net.Bits {
+    let w = net.Bits.new()
+    let at: u64 = 0
+    let last = if s.me == 0 { s.lab.machines[0].ruled[1].clone() } else { s.lab.machines[s.me].said[0].clone() }
+    let game = if (try net.Head.read(last, mut at)) is .Ok(.Some(h)) { h.game } else { 0 }
+    net.Head { kind, why: 0, game }.write(mut w)
+    w
+}
+/// It arrives in the next step.
+fn Scene.hand(mut s: Scene, from: u64, move bytes: Vec<u8>) {
+    let (to, start) = (s.me, s.lab.machines[s.me].start)
+    s.lab.flying.push(Flight { from, to, start, due: s.lab.step + 1, bytes })
+}
+/// What everybody did in the tick before `t`, as the real machine has it.
+fn Scene.row(s: Scene, t: u64) -> Vec<net.Seat<Press>> {
+    let i = (t + net.RING - 1) % net.RING * 8
+    s.core().rows.view_of()[i..i + 8].to_vec()
+}
+
+/// The newest thing that the real machine said to somebody, as a player and as the room, and how many packets of a kind it sent.
+fn Scene.said(s: Scene, to: u64) -> net.Said<Press> fails { std.Malformed } {
+    let at: u64 = 48
+    net.Said.read(s.lab.machines[s.me].said[to], mut at)?
+}
+fn Scene.ruled(s: Scene, to: u64) -> net.Word<Press> fails { std.Malformed } {
+    let at: u64 = 48
+    net.Word.read(s.lab.machines[s.me].ruled[to], mut at, { t => .Some(s.row(t)) })?
+}
+fn Scene.sent(s: Scene, kind: u64) -> u64 { s.lab.machines[s.me].sent[kind] }
+/// The sum of the world after `rows`, run from the real machine's world before tick `t`.
+fn Scene.sum_after(s: Scene, t: u64, rows: Vec<Vec<net.Seat<Press>>>) -> u64 {
+    let w = s.core().before(t)
+    for row in rows { w.tick(row, mut []) }
+    let bytes: Vec<u8> = []
+    net.World.write(w, mut bytes)
+    net.sum(bytes) & net.low(32)
+}

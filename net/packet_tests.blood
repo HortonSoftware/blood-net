@@ -1,0 +1,123 @@
+/// Everything that travels: written, read back the same, and never a danger when it is broken.
+namespace net
+
+fn a_number(mut t: std.Tape) -> u64 { number_above(t.pick(9000) << 11, t.pick(PLACES), 1 + t.pick(127)) }
+fn a_rule(mut t: std.Tape) -> Rule {
+    let r = Rule { members: 0, chief: t.pick(PLACES) }
+    for p in 0..PLACES { if p == r.chief || t.bool() { r.members |= one(p, 1 + t.pick(127)) } }
+    r
+}
+fn a_term(mut t: std.Tape) -> Term {
+    let (num, cut) = (a_number(mut t), t.pick(5000))
+    Term { num, line: num, from: 0, cut, start: cut + t.pick(100), rule: a_rule(mut t), before: a_rule(mut t) }
+}
+fn a_press(mut t: std.Tape) -> net.lab.Press { net.lab.Press { x: t.pick(256).to_u8().to_i8(), push: t.bool() } }
+fn a_seat(mut t: std.Tape) -> Seat<net.lab.Press> { match t.pick(4) { 0 => .Empty, 1 => .Away, _ => .Here(a_press(mut t)) } }
+fn a_row(seats: u64, mut t: std.Tape) -> Vec<Seat<net.lab.Press>> { [a_seat(mut t) for _ in 0..seats] }
+fn a_said(mut t: std.Tape) -> Said<net.lab.Press> {
+    let num = a_number(mut t)
+    Said {
+        num, state: if t.bool() { num } else { 0 }, hears: t.pick(512), adrift: t.bool(), heir: if t.bool() { .Some(t.pick(PLACES)) } else { .None },
+        speaks: if t.bool() { one(t.pick(PLACES), 1 + t.pick(127)) } else { 0 }, fit: t.pick(4), listed: t.bool(),
+        order: if t.bool() { .Some(Order { what: 1, place: t.pick(PLACES), life: t.pick(128) }) } else { .None },
+        want: if t.bool() { .Some(Want { at: t.pick(9000), tick: t.pick(9000), below: t.pick(400), have: t.draw<u64>() }) } else { .None },
+        first: t.pick(9000), pads: [a_press(mut t) for _ in 0..t.pick(64)],
+    }
+}
+fn a_word(seats: u64, before: [Seat<net.lab.Press>], mut t: std.Tape) -> Word<net.lab.Press> {
+    let num = a_number(mut t)
+    Word {
+        num, term: if t.bool() { .Some(Term { num, line: num, ..a_term(mut t) }) } else { .None }, list: t.pick(1 << 24), first: t.pick(9000), margin: t.pick(256),
+        lag: t.pick(256), sum: t.pick(1 << 32), rows: [if t.bool() { before.to_vec() } else { a_row(seats, mut t) } for _ in 0..t.pick(30)],
+    }
+}
+
+test "packets: what a player says is read back the same" (seed: u64, mut t: std.Tape) {
+    let s = a_said(mut t)
+    let w = Bits.new()
+    s.write(mut w)
+    let at: u64 = 0
+    let b: Said<net.lab.Press> = Said.read(w.finish(), mut at)?
+    assert b.num == s.num && b.state == s.state && b.hears == s.hears && b.adrift == s.adrift && b.heir == s.heir && b.speaks == s.speaks
+    assert b.fit == s.fit && b.listed == s.listed && b.order == s.order && b.want == s.want && b.first == s.first && b.pads == s.pads
+}
+test "packets: the room's word is read back the same" (seed: u64, mut t: std.Tape) {
+    let seats = 1 + t.pick(8)
+    let before = a_row(seats, mut t)
+    let s = a_word(seats, before, mut t)
+    let w = Bits.new()
+    s.write(before, mut w)
+    let bytes = w.finish()
+    let at: u64 = 0
+    let b: Word<net.lab.Press> = Word.read(bytes, mut at, { first => if first == s.first { .Some(before.clone()) } else { .None } })?
+    assert b.num == s.num && b.term == s.term && b.list == s.list && b.first == s.first && b.margin == s.margin && b.lag == s.lag && b.sum == s.sum && b.rows == s.rows
+    assert bytes.len() * 8 - at < 8
+}
+
+test "pack: a world is read back the same, and one that was cut short or has a wrong byte is refused" (seed: u64, mut t: std.Tape) {
+    let world = net.lab.Toy.new(1 + t.pick(20))
+    let last = a_row(3, mut t)
+    for _ in 0..t.pick(5) { world.tick(a_row(3, mut t), mut []) }
+    let term = a_term(mut t)
+    let bytes = Parcel.pack(Parcel { tick: term.start + 9, term, settled: term.start, last: last.clone(), world: World.fresh(world) })
+    let back: Parcel<net.lab.Toy, net.lab.Press> = unpack(bytes, 3)?
+    let words = ""
+    assert !World.differs(world, back.world, mut words) && back.term == term && back.last == last && back.tick == term.start + 9 && back.settled == term.start
+    let broken = bytes.clone()
+    let i = t.pick(bytes.len())
+    broken[i] = broken[i] ^ (1 + t.pick(255)).to_u8()
+    assert (try unpack<net.lab.Toy, net.lab.Press>(broken, 3)).is_err()
+    bytes.truncate(t.pick(bytes.len()))
+    assert (try unpack<net.lab.Toy, net.lab.Press>(bytes, 3)).is_err()
+}
+
+test "list: what is written is read back the same, and one that cannot be is refused" (seed: u64, mut t: std.Tape) {
+    let l = List.new(1 + t.pick(8))
+    for c in mut l.chairs { c = Chair { life: 1 + t.pick(127).to_u8(), taken: true, start: t.draw<u64>(), visit: t.pick(256).to_u8(), ids: ["steam:$i" for i in 0..t.pick(4)], name: "Ada" } }
+    let bytes: Vec<u8> = []
+    World.write(l, mut bytes)
+    let words = ""
+    assert !World.differs(l, List.of(bytes)?, mut words)
+    match t.pick(6) {
+        0 => l.chairs[0].life = 200
+        1 => l.chairs[0].ids = ["a", "b", "c", "d"]
+        2 => l.chairs[0].name = "x".repeat(200)
+        3 => l.chairs = [l.chairs[0].clone() for _ in 0..10]
+        4 => l.guests = 4
+        _ => l.host = 9
+    }
+    let wrong: Vec<u8> = []
+    World.write(l, mut wrong)
+    assert (try List.of(wrong)).is_err()
+}
+
+test "hostile: no bytes end a reader" (seed: u64, mut t: std.Tape) {
+    for _ in 0..40 {
+        // A real packet with some bytes changed, cut short, or nothing but noise.
+        let w = Bits.new()
+        let before = a_row(4, mut t)
+        match t.pick(3) {
+            0 => a_said(mut t).write(mut w)
+            1 => a_word(4, before, mut t).write(before, mut w)
+            _ => Piece { what: 0, num: a_number(mut t), mark: t.pick(9000), index: t.pick(2048), total: t.pick(2048) }.write(mut w)
+        }
+        let bytes = w.finish()
+        match t.pick(3) {
+            0 => for _ in 0..1 + t.pick(4) { bytes[t.pick(bytes.len())] = t.pick(256).to_u8() }
+            1 => bytes.truncate(t.pick(bytes.len()))
+            _ => bytes = [t.pick(256).to_u8() for _ in 0..t.pick(200)]
+        }
+        let at: u64 = 0
+        let _ = try Head.read(bytes, mut at)
+        at = 0
+        let _ = try Knock.read(bytes, mut at)
+        at = 0
+        let _ = try Said.read<net.lab.Press>(bytes, mut at)
+        at = 0
+        let _ = try Word.read<net.lab.Press>(bytes, mut at, { _ => .Some(before.clone()) })
+        at = 0
+        let _ = try Piece.read(bytes, mut at)
+        let _ = try List.of(bytes)
+        let _ = try unpack<net.lab.Toy, net.lab.Press>(bytes, 4)
+    }
+}
