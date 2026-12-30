@@ -185,3 +185,50 @@ priv fn Desk.call(d: Desk, page: browser.Page, n: u64, pass: str) needs { browse
         }) == ""
     }
 }
+
+/// A number as WebAssembly writes it, seven bits in each byte.
+priv fn number_at(bytes: [u8], mut at: u64) -> u64 {
+    let (n, shift): (u64, u64) = (0, 0)
+    loop {
+        let b = bytes[at].to_u64()
+        at += 1
+        n |= (b & 127) << shift
+        shift += 7
+        if b < 128 { return n }
+    }
+}
+/// What a module wants from the page around it, each by its name.
+priv fn wants(module: [u8]) -> Vec<str> {
+    let (all, at): (Vec<str>, u64) = ([], 8)
+    while at < module.len() {
+        let section = module[at]
+        at += 1
+        let end = number_at(module, mut at) + at
+        if section == 2 {
+            for _ in 0..number_at(module, mut at) {
+                let names: Vec<str> = []
+                for _ in 0..2 { let long = number_at(module, mut at); names.push(std.text.from_utf8_lossy(module[at..at + long])); at += long }
+                let is_function = module[at] == 0
+                at += 1
+                let _ = number_at(module, mut at)
+                if names[0] != "env" || !is_function { return ["${names[0]}.${names[1]}, which is no function of env"] }
+                all.push(names[1].clone())
+            }
+        }
+        at = end
+    }
+    all
+}
+
+test "the page's module asks for nothing that the two scripts do not offer" {
+    provide { std.sys.Host } {
+        for (module, script) in [("out/trial/trial.wasm", "trial/page/index.html"), ("out/page/floe.wasm", "page/page.js")] {
+            assert missing(module) == ""
+            let offers = "${std.sys.Fs.read_text(script)?}\n${std.sys.Fs.read_text("web/page/web.js")?}".lines()
+            let names = wants(std.sys.Fs.read(module)?)
+            assert names.contains("web_next")
+            let nobody: Vec<str> = [n.clone() for n in names if !offers.any({ l => l.trim().starts_with("$n(") || l.trim().starts_with("$n:") })]
+            assert std.text.join(nobody, " ") == ""
+        }
+    }
+}
