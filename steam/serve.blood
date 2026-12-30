@@ -35,9 +35,9 @@ struct Counter {
     up: bool = false, sign: net.Sign = net.Sign {}, seated: Vec<u64> = [], banned: Vec<u64> = []
     given: u64 = 0, guests: Vec<Guest> = [], papers: Vec<Paper> = [], unproven: Vec<(u64, u64)> = [], tidings: Vec<net.Tiding> = []
 }
-/// One line of somebody to this server, taken as soon as they called. `told`: they have shown what they need, and the ways above know of the line.
+/// One line of somebody to this server, taken as soon as they called. `told`: they have shown what they need, and the ways above know of the line. `since`: when it began, or that.
 @derive(Copy)
-struct Guest { id: u64, handle: u32, who: u64, since: u64, heard: u64, stands: bool = false, has_word: bool = false, told: bool = false }
+struct Guest { id: u64, handle: u32, who: u64, since: u64, stands: bool = false, has_word: bool = false, told: bool = false }
 /// What Steam says of somebody's ticket. `open`: it looks at one. `good`: it is, or Steam itself cannot say. How often they were asked for another one, and when that is due.
 @derive(Copy)
 struct Paper { who: u64, open: bool = false, good: bool = false, owner: u64 = 0, asked: u64 = 0, next: Option<u64> = .None }
@@ -178,8 +178,8 @@ fn Counter.line_says(mut d: Counter, handle: u32, who: u64, state: i32, reason: 
     d.forgets(i)
     if g.told { d.tidings.push(.Shut(g.line(), why_of(reason))) }
 }
-/// Anybody may call, and the line is taken at once: what they have to show comes on it. At most 32 have not shown it yet. For one more the one that has waited the longest goes, so
-/// nobody can hold all the places, and whoever has the word is through in a moment.
+/// Anybody may call, and the line is taken at once: what they have to show comes on it. At most 32 are not in yet. For one more the one goes that has waited the longest without the
+/// word. So nobody can hold all the places, and whoever has shown the word is not thrown out for somebody who has not.
 fn Counter.comes(mut d: Counter, handle: u32, who: u64) needs { Client } {
     let no: Option<net.Why> = if !d.up { .Some(.Closed) } else if d.banned.contains(who) { .Some(.Banned) } else if d.unproven.any({ u => u.0 == who && d.now < u.1 }) { .Some(.NotProven) }
         else if !is_person(who) { .Some(.NotInvited) } else { .None }
@@ -187,15 +187,13 @@ fn Counter.comes(mut d: Counter, handle: u32, who: u64) needs { Client } {
     let answer = Client.accept(handle)
     if answer != steam.valve.k_EResultOK && answer != steam.valve.k_EResultDuplicateRequest { Client.close(handle, 0, false); return () }
     d.given += 1
-    d.guests.push(Guest { id: d.given, handle, who, since: d.now, heard: d.now })
-    // Two lines to one person at most, as among players.
-    let theirs = [g for g in d.guests if g.who == who && g.id != d.given]
-    if theirs.len() >= 2 {
-        let quiet = theirs[0]
-        for g in theirs { if g.heard < quiet.heard { quiet = g } }
-        d.end(quiet.id, .Silent)
-    }
-    if d.guests.count({ g => !g.told }) > WAITING && d.guests.find_index({ g => !g.told }) is .Some(i) { d.end(d.guests[i].id, .Busy) }
+    d.guests.push(Guest { id: d.given, handle, who, since: d.now })
+    let theirs = [g.id for g in d.guests if g.who == who]
+    if theirs.len() > MOST_LINES { d.end(theirs[0], .Silent) }
+    if d.guests.count({ g => !g.told }) <= WAITING { return () }
+    let first = d.guests.find({ g => !g.told && !g.has_word })
+    if first is .None { first = d.guests.find({ g => !g.told }) }
+    if first is .Some(g) { d.end(g.id, .Busy) }
 }
 /// Whether this one gets in without the word.
 fn Counter.knows(d: Counter, who: u64) -> bool { d.sign.guests is .Everybody || d.seated.contains(who) }
@@ -206,9 +204,12 @@ fn Counter.run(mut d: Counter) needs { Client } {
         let Some(i) = d.guests.find_index({ o => o.id == g.id }) else { continue }
         let (p, late, may) = (d.paper(g.who), d.now >= g.since + SHOW, g.has_word || d.knows(g.who))
         if d.banned.contains(g.who) || p.owner != 0 && d.banned.contains(p.owner) { d.end(g.id, .Banned) }
-        else if g.stands && may && (p.good || late && p.open) { d.guests[i].told = true; d.tidings.push(.Open(g.line())) }
+        else if g.stands && may && (p.good || late && p.open) { d.guests[i].told = true; d.guests[i].since = d.now; d.tidings.push(.Open(g.line())) }
         else if late { d.end(g.id, if may { .NotProven } else { .NotInvited }) }
     }
+    // Two lines to one person are enough: see `Desk.thin_out`.
+    let now = d.now
+    for g in d.guests.clone() { if g.told && d.guests.count({ o => o.who == g.who && o.told && o.id > g.id && now >= o.since + SECOND }) >= 2 { d.end(g.id, .Silent) } }
     for i in 0..d.papers.len() {
         let p = d.papers[i]
         if p.next is .Some(at) && d.now >= at && d.guests.find_index({ g => g.who == p.who && g.told }) is .Some(g) && says(d.guests[g].handle, ASK, []) {
@@ -272,7 +273,6 @@ fn Counter.receive(mut d: Counter, mut into: Vec<u8>) -> Option<net.Tiding> need
     while Client.receive(mut into) is .Some(handle) {
         let .Some(i) = d.guests.find_index({ g => g.handle == handle }) else { continue }
         if into.is_empty() { continue }
-        d.guests[i].heard = d.now
         let g = d.guests[i]
         if into[0] == WORD { if into[1..] == std.bytes.of_str(d.word) { d.guests[i].has_word = true } else if !d.knows(g.who) { d.end(g.id, .NotInvited) } }
         else if into[0] == TICKET { if into.len() <= MOST_TICKET + 1 { d.takes_ticket(g.who, into[1..]) } }

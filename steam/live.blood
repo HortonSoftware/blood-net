@@ -302,10 +302,8 @@ fn Desk.dial(mut d: Desk, place: Place, now: u64) needs { Client } {
     d.give_up_aim()
     if !d.is_in(place) { d.making = .None; d.aim = .Some(Aim { place, since: d.now, fresh: true }) }
 }
-/// Whether this machine is in this lobby, or a guest of this server.
-fn Desk.is_in(d: Desk, place: Place) -> bool {
-    match place { .Lobby(lobby) => d.lobby == lobby, .Server { .. } => d.aim is .Some(a) && a.place == place && !a.fresh }
-}
+/// Whether this machine is in this lobby, or belongs there and is on its way back, or is a guest of this server.
+fn Desk.is_in(d: Desk, place: Place) -> bool { place == Place.Lobby(d.lobby) || d.aim is .Some(a) && a.place == place && !a.fresh }
 fn Desk.leave(mut d: Desk, place: Place) needs { Client } {
     let aims = d.aim is .Some(a) && a.place == place
     if !aims && !d.is_in(place) { return () }
@@ -393,6 +391,7 @@ fn Desk.refuse(mut d: Desk, why: net.Why) needs { Client } {
         d.refused.push((lobby, d.now))
         if d.lobby == lobby { d.go_out() }
     }
+    d.wished_at = std.num.min(d.wished_at, d.now.saturating_sub(4 * SECOND)) // whoever clicks on it once more a second later means it
     d.give_up_aim()
     d.tidings.push(.Refused(WAY, why))
 }
@@ -512,7 +511,12 @@ fn Desk.is_written(d: Desk) -> bool { !d.owns() || ["tag", "seats", "taken", "na
 
 // ---- The door ----
 
-fn Desk.places(d: Desk) -> Vec<str> { let place = d.place(); if place.is_empty() { [] } else { [place] } }
+/// Also a lobby that this machine has lost with its Steam or its network, and into which it goes back. Else the ways above would take it for somebody else's.
+fn Desk.places(d: Desk) -> Vec<str> {
+    let place = d.place()
+    if place.is_empty() && d.aim is .Some(a) && a.place is .Lobby(lobby) && !a.fresh { place = "steam:$lobby" }
+    if place.is_empty() { [] } else { [place] }
+}
 /// The lobby that this machine is in, or the server whose guest it is; "" if neither.
 fn Desk.place(d: Desk) -> str {
     if d.lobby != 0 { return "steam:${d.lobby}" }
@@ -639,15 +643,15 @@ const BROKEN: i32 = steam.valve.k_ESteamNetworkingConnectionState_ProblemDetecte
 const GONE: i32 = steam.valve.k_ESteamNetworkingConnectionState_None
 /// More than this waiting in front of a line: the next packet is left out, not queued.
 const QUEUE: u64 = 8_800
-/// Why a line has ended: a reason of ours begins here, and the two others are Steam's own words for silence.
-const OURS: i32 = 1_000
-const FELL_SILENT: i32 = 4_001
-const NO_ANSWER: i32 = 5_003
+/// Why a line has ended: a reason of ours begins here, and Steam has two words for silence.
+const OURS: i32 = steam.valve.k_ESteamNetConnectionEnd_App_Min
 fn why_of(reason: i32) -> net.Why {
-    if reason >= OURS && reason < OURS + 256 { net.Why.from((reason - OURS).to_u8()) } else if reason == FELL_SILENT || reason == NO_ANSWER { .Silent } else { .WayDown }
+    if reason >= OURS && reason < OURS + 256 { return net.Why.from((reason - OURS).to_u8()) }
+    if reason == steam.valve.k_ESteamNetConnectionEnd_Remote_Timeout || reason == steam.valve.k_ESteamNetConnectionEnd_Misc_Timeout { .Silent } else { .WayDown }
 }
-/// Whether this is about the player at the other end. The others are about the line, or say that they are gone themselves.
-fn is_a_no(why: net.Why) -> bool { !(why is (.Silent | .WayDown | .Busy | .Goodbye)) }
+/// Whether `who` means this player with it. The others are about the line, or say that they are gone themselves. And a player who has not invited us has only not heard yet from
+/// their Steam that we are in the lobby.
+fn is_a_no(who: u64, why: net.Why) -> bool { !(why is (.Silent | .WayDown | .Busy | .Goodbye)) && !(why is .NotInvited && is_person(who)) }
 
 fn Wire.line(w: Wire) -> net.Line { net.Line { way: WAY, id: w.id } }
 /// Whether both sides want this line. A call that nobody here has answered yet is none.
@@ -708,9 +712,9 @@ fn Desk.is_over(mut d: Desk, i: u64, why: net.Why, by_them: bool) needs { Client
     Client.close(w.handle, 0, false)
     let _ = d.wires.try_remove(i)
     if w.told { d.tidings.push(.Shut(w.line(), why)) }
-    d.try_again(w.who, by_them && is_a_no(why))
+    d.try_again(w.who, by_them && is_a_no(w.who, why))
     // The first no is what the player hears. That everybody there is busy is said only if nobody has more to say.
-    if by_them && (is_a_no(why) || why is .Busy) && d.aim is .Some(a) && a.fresh && a.no is (.None | .Some(.Busy)) && d.others_there().contains(w.who) { d.aim = .Some(Aim { no: .Some(why), ..a }) }
+    if by_them && (is_a_no(w.who, why) || why is .Busy) && d.aim is .Some(a) && a.fresh && a.no is (.None | .Some(.Busy)) && d.others_there().contains(w.who) { d.aim = .Some(Aim { no: .Some(why), ..a }) }
 }
 /// This machine ends a line by itself.
 fn Desk.end(mut d: Desk, i: u64, why: net.Why) needs { Client } {
@@ -762,9 +766,11 @@ fn Desk.take(mut d: Desk, i: u64) needs { Client } {
         return ()
     }
     d.wires[i].taken = true
-    // Somebody who starts again and again gets in each time, although their dead lines are still here. But nobody can heap them up.
-    if d.wires.count({ o => o.who == w.who && o.counts() }) > 8 && d.wires.find_index({ o => o.who == w.who && o.counts() }) is .Some(oldest) { d.end(oldest, .Silent) }
+    let theirs = [o.id for o in d.wires if o.who == w.who && o.counts()]
+    if theirs.len() > MOST_LINES && d.wires.find_index({ o => o.id == theirs[0] }) is .Some(oldest) { d.end(oldest, .Silent) }
 }
+/// Somebody who starts again and again gets in each time, although their dead lines are still here. But nobody can heap up more than so many.
+const MOST_LINES: u64 = 8
 /// Calls everybody who is wanted and has no line. Whoever is new has 3 s to call first; where there is no lobby the smaller number does not wait.
 fn Desk.call(mut d: Desk) needs { Client } {
     for id in [w.id for w in d.wires if !w.told && w.counts()] {

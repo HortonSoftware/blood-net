@@ -6,24 +6,25 @@ namespace web.wires
 pub layer Live(port: u16, shown: str): web.Pipes needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Threads, std.sys.Clock, std.sys.Random } {
     let desk: Mutex<Desk> = open_desk(port, shown)
     defer shut_desk(move desk)
+    // The clock is read under the lock, so time never goes back, however many threads call.
     // What a thread uses has to be named here: Blood lets no layer that keeps something pass on to a thread what it was given itself, and says so only when it builds.
-    fn call(n: u32, address: str) { let now = std.sys.Clock.now(); provide { std.sys.Dns.Live, std.sys.TlsRoots.Live } { desk.with { mut d => d.call(n, address, now) } } }
-    fn hang_up(n: u32) { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); desk.with { mut d => d.hang_up(n, now, wall) } }
-    fn tell(n: u32, bytes: [u8]) -> bool { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); desk.with { mut d => d.tell(n, bytes, now, wall) } }
-    fn next(mut into: Vec<u8>) -> Option<web.Heard> { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); desk.with { mut d => d.next(mut into, now, wall) } }
-    fn begin(n: u32, offers: bool, stun: Vec<str>) { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); desk.with { mut d => d.begin(n, offers, stun, now, wall) } }
-    fn meet(n: u32, card: [u8]) { let now = std.sys.Clock.now(); desk.with { mut d => d.meet(n, card, now) } }
+    fn call(n: u32, address: str) { provide { std.sys.Dns.Live, std.sys.TlsRoots.Live } { desk.with { mut d => d.call(n, address, std.sys.Clock.now()) } } }
+    fn hang_up(n: u32) { desk.with { mut d => d.hang_up(n, std.sys.Clock.now(), std.sys.Clock.wall()) } }
+    fn tell(n: u32, bytes: [u8]) -> bool { desk.with { mut d => d.tell(n, bytes, std.sys.Clock.now(), std.sys.Clock.wall()) } }
+    fn next(mut into: Vec<u8>) -> Option<web.Heard> { desk.with { mut d => d.next(mut into, std.sys.Clock.now(), std.sys.Clock.wall()) } }
+    fn begin(n: u32, offers: bool, stun: Vec<str>) { desk.with { mut d => d.begin(n, offers, stun, std.sys.Clock.now(), std.sys.Clock.wall()) } }
+    fn meet(n: u32, card: [u8]) { desk.with { mut d => d.meet(n, card, std.sys.Clock.now()) } }
     /// Programs are called by pages and call nobody: the line is gone.
     fn reach(n: u32, _link: str) { desk.with { mut d => d.heard.push_back((.Shut(n), [])) } }
     fn reachable() -> str { desk.with { mut d => d.reachable() } }
-    fn send(n: u32, bytes: [u8]) -> bool { let now = std.sys.Clock.now(); desk.with { mut d => d.send(n, bytes, now) } }
-    fn drop(n: u32) { let now = std.sys.Clock.now(); desk.with { mut d => d.drop(n, now) } }
+    fn send(n: u32, bytes: [u8]) -> bool { desk.with { mut d => d.send(n, bytes, std.sys.Clock.now()) } }
+    fn drop(n: u32) { desk.with { mut d => d.drop(n, std.sys.Clock.now()) } }
     /// There is no page here.
     fn show(_code: str) {}
 }
 
 /// One socket to the meeting server. `n`: its number, 0 after `hang_up`: then only its last words still go out. `until`: when it is given up.
-linear struct Call { n: u32, goal: http.Url, road: Road, ws: http.WsClient, until: u64 }
+linear struct Call { n: u32, goal: http.Url, road: Road, rest: Looked = Looked {}, ws: http.WsClient, until: u64 }
 /// From `call` to a socket that stands.
 const TO_OPEN: u64 = 10_000_000_000
 /// For the last words of a socket. Closed at once, it could take back what is still under way.
@@ -78,9 +79,10 @@ fn Desk.close(move d: Desk) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, st
         std.time.sleep(std.time.millis(5))
         d.look(std.sys.Clock.now(), std.sys.Clock.wall())
     }
-    // Whoever has not answered by now is told the short way. That is what a line does two seconds after its end, and it believes one second at a time.
+    // Whoever has not answered by now is told the short way. `rtc` does that two seconds after the end of a line, and between two calls it counts one second at most: so it is told
+    // twice that another second has passed.
     let out: Vec<rtc.Packet> = []
-    for s in 1..4 { for i in 0..d.left.len() { d.left[i].flush(std.sys.Clock.now() / 1_000_000 + s * 1_000, mut out) } }
+    for s in 1..3 { for i in 0..d.left.len() { d.left[i].flush(std.sys.Clock.now() / 1_000_000 + s * 1_000, mut out) } }
     if !d.direct.is_empty() { d.direct[0].post(out) }
     let Desk { calls, late, direct, .. } = move d
     (move calls).drain_with { move c => let Call { road, .. } = move c; if move (move road).end() is .Some(q) { (move q).leave() } }
@@ -123,9 +125,9 @@ fn Desk.hang_up(mut d: Desk, n: u32, now: u64, wall: std.time.Timestamp) needs {
 fn Desk.end(mut d: Desk, move road: Road) needs { std.sys.Net } { if move (move road).end() is .Some(q) { d.late.push(move q) } }
 /// One step of this call. If it ends, whoever has its number is told.
 fn Desk.step(mut d: Desk, move c: Call, now: u64, wall: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
-    let Call { n, goal, road, ws, until } = move c
+    let Call { n, goal, road, rest, ws, until } = move c
     let events: Vec<http.WsEvent> = []
-    let next = (move road).step(goal, mut ws, mut events, now, wall)
+    let next = (move road).step(goal, mut rest, mut ws, mut events, now, wall)
     if n != 0 {
         for e in events {
             match e {
@@ -137,7 +139,7 @@ fn Desk.step(mut d: Desk, move c: Call, now: u64, wall: std.time.Timestamp) need
     }
     if move next is .Some(road) {
         if now < until {
-            d.calls.push(Call { n, goal, road, ws, until })
+            d.calls.push(Call { n, goal, road, rest, ws, until })
             return ()
         }
         d.end(move road)
@@ -197,14 +199,16 @@ fn Desk.sort(mut d: Desk, from: std.sys.SocketAddr, packet: [u8], now: u64) {
     }
     let .V4(ip) = from.ip() else { return () } // `rtc` knows IPv4 only
     let port = from.port().to_u32()
-    // The newest first: an older try with the same player comes from the same address, and would swallow what is meant for the new one.
+    // Several lines may lead to one address: a new one beside the old, or one of somebody whose card names an address that is not theirs. The questions and answers that
+    // look for a way name their line. What is sealed names none, but only one line has the key for it: so every line that knows this address may try.
+    let named = !packet.is_empty() && packet[0] < 20
+    for p in 0..d.left.len() { if d.left[p].receive(now / 1_000_000, ip.addr, port, packet) && named { return () } }
     let i = d.lines.len()
-    while i > 0 {
+    while i > 0 { // backwards, for a line that ends goes out of the list
         i -= 1
         if d.lines[i].answered(packet) { return () }
-        if d.lines[i].peer.receive(now / 1_000_000, ip.addr, port, packet) { d.news(i, now); return () }
+        if d.lines[i].peer.receive(now / 1_000_000, ip.addr, port, packet) { d.news(i, now); if named { return () } }
     }
-    for p in 0..d.left.len() { if d.left[p].receive(now / 1_000_000, ip.addr, port, packet) { return () } }
 }
 /// What has happened to the pages.
 fn Desk.mail(mut d: Desk) {
@@ -253,7 +257,7 @@ fn Desk.begin(mut d: Desk, n: u32, offers: bool, stun: Vec<str>, now: u64, wall:
     let .Some(who) = d.who else { return () }
     let peer = rtc.Peer.new(who, offers, entropy())
     peer.limits = rtc.Limits { message: LARGEST, memory: 131_072, waiting: CHOKED, ..peer.limits }
-    homes(d.direct[0], mut peer)
+    homes(d.direct[0], udp.own_addresses(), mut peer)
     let questions: Vec<Question> = []
     for s in stun { if questions.len() < SERVERS { if question_of(s) is .Some(q) { questions.push(q) } } }
     d.lines.push(Line { n, peer, offers, questions, ask_at: now, card_at: now + TO_ASK })

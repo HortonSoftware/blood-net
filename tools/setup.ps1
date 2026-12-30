@@ -31,6 +31,8 @@ if ($SteamOnly) { New-SteamLibrary (Resolve-Path $Into).Path; exit 0 }
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+# Blood's version is in the names that the starters look for, so a new one fetches itself. Zig's is not: for a new Zig alone, give the
+# env files and the folder shim other names here and in b and b.cmd, and change forward.c. Else nobody who has the old one gets it.
 $pins = @(
     @{ Name = 'blood-0.0.26'; Skip = 0; Sum = '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb'
        From = 'https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip' }

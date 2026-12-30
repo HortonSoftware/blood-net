@@ -251,6 +251,7 @@ fn Core.hear<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
     if head.kind == KNOCK { c.knocked(from, start, head.game, Knock.read(bytes, mut at)?); return () }
     // What comes from the match that this machine is on the way to.
     if head.game != c.game { c.hear_there(from, start, head, bytes, mut at)?; return () }
+    if head.kind == PIECE && c.astray() { let x = Piece.read(bytes, mut at)?; c.hear_list(start, x, bytes[at / 8..bytes.len()]); return () }
     let .Some(i) = c.seat_of(start) else { return () }
     let p = c.list.place(i)
     if i == c.me || c.others[p].life == 0 { return () }
@@ -496,7 +497,8 @@ fn Core.far<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
 const ROWS: u64 = 960
 /// Tells somebody what each seat did in the ticks that they lack, the oldest first and as many as fit. `bare`: only who the room is
 /// and how far it has come.
-fn Core.tell<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, to: Peer, bare: bool) {
+fn Core.tell<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, to: Peer, bare: bool) { if c.word_for(p, bare) is .Some(w) { c.send(to, w) } }
+fn Core.word_for<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, bare: bool) -> Option<Bits> {
     let first = if bare { c.confirmed } else { c.has(p) }
     let (before, rows, size): (Vec<Seat<P>>, Vec<Vec<Seat<P>>>, Bits) = (c.row(first + KEPT - 1), [], Bits.new())
     let old = before.clone()
@@ -510,13 +512,13 @@ fn Core.tell<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     // It has to end at a tick whose sum is known.
     let sum = c.sum_at(first + rows.len())
     while sum is .None && rows.len() > 0 { rows.truncate(rows.len() - 1); sum = c.sum_at(first + rows.len()) }
-    let .Some(right) = sum else { return () }
+    let .Some(right) = sum else { return .None }
     let end = first + rows.len()
     let margin = if c.others[p].upto == 0 { 255 } else { std.num.min((c.others[p].upto + 127).saturating_sub(c.confirmed), 254) }
     let term: Option<Term> = if c.others[p].said.state == c.term.num { .None } else { .Some(c.term) }
     let w = c.head(ROOM)
     Word { num: c.term.num, term, list: c.spoken, first, margin, lag: std.num.min(end.saturating_sub(c.settled), 255), sum: right, rows }.write(before, mut w)
-    c.send(to, w)
+    .Some(w)
 }
 
 /// One packet for each machine that gets one in this step, by the table of part 4.2.
@@ -533,6 +535,7 @@ fn Core.speak<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
         else if waits && c.agreed & WHO == (c.others[p].life << 4 | p) && c.lags(p) && !c.far(p) { c.tell(p, to, false) }
         if c.adrift || waits || (!c.room && (owner(c.term.num) == p || (c.clock + p * 4) % GREET == 0)) { c.errands.push(.Send { to, bytes: mine.clone() }) }
     }
+    if c.astray() { for x in c.peers { if !c.list.chairs.any({ s => s.taken && s.start == x.who.start }) { c.errands.push(.Send { to: x.peer, bytes: mine.clone() }) } } }
 }
 /// Whether somebody who has said yes to the same number knows less than this machine.
 fn Core.lags<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { c.others[p].said.num == c.agreed && rank(c.others[p].said.state, c.others[p].said.first) < rank(c.term.num, c.confirmed) }
@@ -563,7 +566,7 @@ fn Core.words<W, P: Pad + Copy + Default, C>(c: Core<W, P, C>) -> Said<P> {
     // Two lives of the same place would make a third one, so each goes in alone.
     for g in c.given { for p in 0..PLACES { if life_of(g, p) > 0 && life_of(speaks, p) == 0 { speaks |= one(p, life_of(g, p)) } } }
     let want: Option<Want> = if c.wrong is .Some(t) { .Some(c.parts.want(t)) } else if c.lacks || c.parts.bytes.len() > 0 { .Some(c.parts.want(0)) } else { .None }
-    Said { num: c.agreed, state: c.term.num, hears: c.hears(), adrift: c.adrift, heir: .None, speaks, fit: c.fit(), listed: c.spoken == c.listed, order: .None, want, first: c.confirmed, pads }
+    Said { num: c.agreed, state: c.term.num, hears: c.hears(), adrift: c.adrift, heir: .None, speaks, fit: c.fit(), listed: c.spoken == c.listed && !c.astray(), order: .None, want, first: c.confirmed, pads }
 }
 /// From whom something came lately, a bit for each place. Once it has been adrift for a while only the last steps count.
 fn Core.hears<W, P, C>(c: Core<W, P, C>) -> u64 {

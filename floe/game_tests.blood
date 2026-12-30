@@ -95,3 +95,165 @@ test "the game and the rules take the same one for the first at the table" {
         if first == SEATS { assert w.goal == 2 } else { assert w.goal == 0 && w.bots.to_u64() == first }
     } }
 }
+
+/// Lets go of everything, and does these keys one after the other, each in a picture of its own: as in `floe.whole`.
+fn keys(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.Cue>, stage: view Shared<Mutex<screen.Stage>>, text: str) needs { net.Net, net.Shelf, screen.Screen, Prize, std.sys.Clock.TestControl } {
+    for key in text.chars() {
+        next(mut g, mut room, stage, screen.Hands { menu: key == 'm', back: key == 'b', down: key == 'd', up: key == 'u', left: key == 'l', yes: key == 'y' })
+    }
+}
+
+test "while the menu is open the animal hears nothing, and the press that closes it is not the animal's" {
+    let stage = Shared.new_mutex(screen.Stage { hungry: 0, looks: 60 })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.new(true)
+        keys(mut g, mut room, stage, "--------mdddy")
+        assert g.menu.open && g.menu.page is .Settings
+        // The lobby goes on behind the settings. Stick and button are held down, and only the mark moves.
+        let (tick, face) = (room.world().tick, room.world().animals[0].face)
+        assert face != 24
+        for _ in 0..60 {
+            next(mut g, mut room, stage, screen.Hands { y: -127, button: true, by: .Gamepad })
+            assert room.world().animals[0].puff == 0 && room.world().animals[0].face == face
+        }
+        assert room.world().tick >= tick + 58 && g.menu.at != 0
+        // Back and back with the button still down: it is the animal's only once it was let go.
+        for n in 0..30 { next(mut g, mut room, stage, screen.Hands { back: n < 2, button: true }); assert room.world().animals[0].puff == 0 }
+        assert !g.menu.open
+        keys(mut g, mut room, stage, "-")
+        next(mut g, mut room, stage, screen.Hands { button: true })
+        assert room.world().animals[0].puff > 0
+        // In the match A takes "Continue", and nobody dashes off with it.
+        keys(mut g, mut room, stage, "-y")
+        for _ in 0..300 { if room.world().phase is .Play { break }; keys(mut g, mut room, stage, "-") }
+        assert room.world().phase is .Play && room.world().animals[0].state is .Stands
+        keys(mut g, mut room, stage, "m")
+        for n in 0..30 { next(mut g, mut room, stage, screen.Hands { yes: n == 0, button: true, by: .Gamepad }); assert !g.menu.open && room.world().animals[0].puff == 0 }
+        room.close()
+    }
+}
+
+test "a match that one plays alone stands still while the menu is open, and goes on where it was" {
+    let stage = Shared.new_mutex(screen.Stage { hungry: 0, looks: 60 })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.new(true)
+        keys(mut g, mut room, stage, "--y")
+        for _ in 0..200 { keys(mut g, mut room, stage, "-") }
+        assert room.world().phase is .Play
+        let before = room.world().tick
+        keys(mut g, mut room, stage, "m-")
+        let (tick, clock) = (room.world().tick, room.world().clock)
+        assert room.world().paused && before - tick <= 1
+        for _ in 0..300 { keys(mut g, mut room, stage, "-") }
+        assert room.world().tick == tick && room.world().clock == clock && room.world().paused
+        keys(mut g, mut room, stage, "m")
+        for _ in 0..60 { keys(mut g, mut room, stage, "-") }
+        assert room.world().tick >= tick + 58 && room.world().tick <= tick + 62 && !room.world().paused
+        room.close()
+    }
+}
+
+fn touch(fingers: [screen.Finger], taps: [(i32, i32)]) -> screen.Hands { screen.Hands { fingers: [f for f in fingers], taps: [t for t in taps], by: .Fingers } }
+test "with fingers one thumb steers, the other one is the button, and in a match the corner is the menu" {
+    let stage = Shared.new_mutex(screen.Stage { hungry: 0, looks: 60, view: screen.View { wide: 390, high: 180, touch: true } })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.new(true)
+        next(mut g, mut room, stage, touch([], []))
+        // A tap on "Play" begins.
+        let (f, view) = (g.facts(room), screen.View { wide: 390, high: 180, touch: true })
+        let play = g.menu.spots(g.picture, f, view)[0]
+        assert play.row is .Play
+        next(mut g, mut room, stage, touch([], [(play.x + 9, play.y + 9)]))
+        for _ in 0..300 { if room.world().phase is .Play { break }; next(mut g, mut room, stage, touch([], [])) }
+        assert room.world().phase is .Play && room.world().animals[0].state is .Stands
+        // All of this before a bot can be there and push. A finger in the upper right corner is not the button.
+        for _ in 0..8 { next(mut g, mut room, stage, touch([screen.Finger { id: 7, x: 380, y: 10 }], [])); assert room.world().animals[0].puff == 0 }
+        next(mut g, mut room, stage, touch([], []))
+        // The left thumb comes down anywhere and slides to the right: the animal looks there and goes there. The right one puffs it up, and lifted it dashes.
+        for n: i32 in 0..20 { next(mut g, mut room, stage, touch([screen.Finger { id: 5, x: 90 + n, y: 120 }], [])) }
+        assert room.world().animals[0].face == 0 && room.world().animals[0].vx > 100 && room.world().animals[0].puff == 0
+        for _ in 0..10 { next(mut g, mut room, stage, touch([screen.Finger { id: 5, x: 110, y: 120 }, screen.Finger { id: 6, x: 260, y: 90 }], [])) }
+        assert room.world().animals[0].puff >= 9 && room.world().animals[0].face == 0
+        for _ in 0..2 { next(mut g, mut room, stage, touch([screen.Finger { id: 5, x: 110, y: 120 }], [])) }
+        assert room.world().animals[0].dashed != 0
+        // Lifted in that corner a finger opens the menu, and once more there it closes it.
+        next(mut g, mut room, stage, touch([], [(380, 10)]))
+        assert g.menu.open && g.menu.page is .Home
+        next(mut g, mut room, stage, touch([], [(380, 10)]))
+        assert !g.menu.open
+        room.close()
+    }
+}
+
+test "a phone shows its keyboard only on the page where something is typed" {
+    let stage = Shared.new_mutex(screen.Stage { hungry: 0, looks: 60 })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.new(true)
+        for (text, on) in [("-", false), ("m", false), ("dd", false), ("y", true), ("dd-", true), ("b", false), ("ddy", true)] {
+            keys(mut g, mut room, stage, text)
+            std.test.assert_eq(text, stage.with_mutex({ mut s => s.typing }), on)
+        }
+        // A link that is pasted there closes the page, and the keyboard with it.
+        next(mut g, mut room, stage, screen.Hands { text: "https://play.example.org/#ABCDE23456" })
+        assert !g.menu.open && !stage.with_mutex({ mut s => s.typing })
+        room.close()
+    }
+}
+
+/// The loudest sound since the last question.
+fn loudest(stage: view Shared<Mutex<screen.Stage>>) -> i32 { stage.with_mutex { mut s => let was = s.loudest; s.loudest = 0; was } }
+test "sound and music that are turned off are silent, and are still off at the next start" {
+    let stage = Shared.new_mutex(screen.Stage { looks: 60 })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.new(true)
+        for _ in 0..60 { keys(mut g, mut room, stage, "-") }
+        assert loudest(stage) > 0
+        // Music from 2 to 0. Then a step in the menu and a dash are all that is heard.
+        keys(mut g, mut room, stage, "mdddydllbb")
+        assert g.taste == Taste { music: 0 }
+        for n in 0..240 { next(mut g, mut room, stage, screen.Hands { button: n % 120 < 40 }) }
+        assert loudest(stage) > 0
+        // Sound from 3 to 0.
+        keys(mut g, mut room, stage, "mdddylllbb")
+        for _ in 0..120 { keys(mut g, mut room, stage, "-") }
+        let _ = loudest(stage)
+        for n in 0..240 { next(mut g, mut room, stage, screen.Hands { button: n % 120 < 40, menu: n == 200 }) }
+        assert loudest(stage) == 0 && room.world().animals[0].dashed != 0
+        assert Game.new(true).taste == Taste { music: 0, sound: 0 }
+        room.close()
+    }
+}
+
+test "each frame paints the world of now, with the press that has just come" {
+    let stage = Shared.new_mutex(screen.Stage { hungry: 0 })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let (g, late) = (Game.new(true), 0u64)
+        keys(mut g, mut room, stage, "---")
+        for n in 0..40u64 {
+            let down = n > 4 && n < 20
+            next(mut g, mut room, stage, screen.Hands { button: down })
+            assert (room.world().animals[0].puff > 0) == down
+            let shown = stage.with_mutex { mut s => s.dots.clone() }
+            let (f, (sight, all)) = (g.facts(room), g.look(room))
+            g.paint(room.world(), sight, all, f, WIDE, .Keys)
+            assert g.picture.dots == shown
+            g.paint(room.sure(), sight, all, f, WIDE, .Keys)
+            if g.picture.dots != shown { late += 1 }
+        }
+        // What everybody agrees on is another picture nearly every time.
+        assert late > 20
+        room.close()
+    }
+}
