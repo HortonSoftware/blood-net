@@ -3,7 +3,10 @@
 ///     out\steam-first.exe --steam
 ///     out\steam-first.exe --steam --start floe.exe
 ///
-/// The second line starts a program of ours as Steam would, after the same yes: so a person tries the game over Steam before it has a number of its own.
+/// The second line starts a program of ours as Steam would, after the same yes: so a person tries the game over Steam before it has a number of its own. What Steam says
+/// to that program is shown here, see steam/aloud.blood.
+///
+/// Without --steam it opens nothing. It only says which of Steam's names are around it: so Steam can start it out of its library, and shows what it puts around a game.
 ///
 /// What the first line looks at is in steam/look.blood. Exit code 0: all of it was as we take for granted.
 namespace steam.first
@@ -12,6 +15,13 @@ namespace steam.first
 const APP: u32 = 480
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    say(steam.names_around())
+    if !steam.is_asked() {
+        say("Nothing was opened: that takes --steam. Enter ends this.")
+        let typed = std.bytes.Bytes.new()
+        let _ = try std.sys.Stdio.read_in_max(mut typed, 1) // a window that Steam has opened for this goes away with it
+        return 1
+    }
     let leave = steam.session.leave()
     if !leave.is_given() { say("Nothing was opened."); return 1 }
     if std.sys.Env.arg(1) == .Some("--start") { return provide { std.sys.Host } { start(std.sys.Env.arg(2) ?? "") } }
@@ -24,14 +34,19 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
 }
 fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
 
-/// Runs `program` out of the folder that we stand in, with the names around it that Steam gives a game, and waits until it has ended.
+/// Runs `program` out of the folder that we stand in, with the names around it that Steam gives a game, and waits until it has ended. A game with a window has no terminal,
+/// and cannot write into this one: so what it writes comes here, and goes on from here.
 fn start(program: str) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    // A name without a folder would be looked for everywhere but here.
-    let run = std.sys.RawCommand { argv: [std.bytes.Bytes.from_vec(std.bytes.of_str(".\\$program"))], cwd: "", env: try around() }
-    let told: Option<std.sys.Exit> = try std.sys.run_raw_inherit(run, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true })
-    if told is .Some(.Code { code }) { code } else { say("$program could not be started, or did not end by itself."); 1 }
+    let run = std.sys.command(".\\$program") // a name without a folder would be looked for everywhere but here
+    run.env = try around()
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: false, reset_sigpipe: true }
+    let .Ok(game) = move (try std.sys.spawn_io(run, how)) else { say("$program could not be started. Is it in this folder?"); return 1 }
+    let said = std.bytes.Bytes.new()
+    while (try game.read_stdout_some(mut said)) is .Ok(n) && n > 0 { let _ = try std.sys.Stdio.write_err_bytes(said.view_of()); said.clear() }
+    let told: Option<std.sys.Exit> = try (move game).wait()
+    if told is .Some(.Code { code }) { say("$program has ended with $code."); code } else { say("$program did not end by itself."); 1 }
 }
-fn around() -> std.sys.EnvMap needs { std.sys.Env } fails { std.Malformed } {
-    let own = std.sys.EnvMap.from_entries_in(std.sys.EnvCase.host(), std.sys.Env.vars_bytes())?
-    own.set("SteamAppId", "$APP")?.set("SteamGameId", "$APP")?.set("SteamClientLaunch", "1")?
+fn around() -> Vec<str> needs { std.sys.Env } fails { std.Malformed } {
+    let all = std.sys.Env.snapshot().set("SteamAppId", "$APP")?.set("SteamGameId", "$APP")?.set("SteamClientLaunch", "1")?.set(steam.session.READ, "1")?
+    ["${e.key.clone().into_str_lossy()}=${e.value.clone().into_str_lossy()}" for e in all.entries_bytes()]
 }

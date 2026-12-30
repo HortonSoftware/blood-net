@@ -13,11 +13,14 @@ blood-net that holds one of them passes on its notice: this file is all it takes
 | Blood's standard library, runtime and packages | fetched by `tools/setup.ps1`, linked into every program that is built here | Copyright (c) 2026 Anomaly | MIT, below; the parts others made are named in `.tools/blood-0.0.26/THIRD-PARTY-NOTICES.md`, which belongs beside every game you give away |
 | The eight root certificates by which a game on a PC knows the meeting server | `web/wires/ask.blood`, as text: ISRG Root X1 and X2 from https://letsencrypt.org/certs/, YE and YR from https://letsencrypt.org/certs/gen-y/, GTS Root R1 and R4 from https://pki.goog/repo/certs/, SSL.com TLS ECC and RSA Root CA 2022 from https://repo-certs.ssl.com/repo/certs/ | Internet Security Research Group (Let's Encrypt); Google Trust Services; SSL Corporation | given out to be trusted. None of https://letsencrypt.org/certificates/, https://pki.goog/repository/ and https://www.ssl.com/repository/ asks for a notice |
 | Microsoft's runtime for programs in C | `libvcruntime`, from the C++ build tools of whoever builds, linked into a program whose package names it, so that it starts on a Windows without `VCRUNTIME140.dll` | Copyright (c) Microsoft Corporation | The terms of Microsoft's C++ build tools, which whoever builds has agreed to |
-| Zig 0.17.0, for the compiler and linkers inside it | fetched by `tools/setup.ps1`, used to build, not in this repository and not in a game | Zig contributors, LLVM project | MIT; Apache License 2.0 with LLVM exceptions |
+| Zig 0.17.0, for the compiler and linkers inside it | fetched by `tools/setup.ps1`, used to build, not in this repository. A program that is built with it may hold small pieces of its runtime `compiler_rt` | Copyright (c) Zig contributors; LLVM project | MIT, below; what comes from LLVM: Apache License 2.0 with LLVM exceptions, which asks for no notice in a program that was built with it |
+
+The README files in `vendor` are their authors' own. The programs under `tools` that they name, except `tools/accept`, are in the authors' repository.
 
 Nothing of Valve's is in this repository. `steam/valve` says in Blood which functions, numbers and records Valve's library has, and
-`b run records.main` compares that with Valve's own headers, which it fetches into `.tools` and which stay there. A game that uses
-Steam needs Valve's `steam_api64.dll`, under the terms that Valve agrees on with whoever makes the game.
+`b run records.main` compares that with the headers of Valve's SDK 1.61. It fetches them into `.tools`, where they stay, from a public
+copy that somebody else keeps, https://github.com/rlabrecque/SteamworksSDK, because Valve's own download takes an account. A game that
+uses Steam needs Valve's `steam_api64.dll`, under the terms that Valve agrees on with whoever makes the game.
 
 ## MIT License
 

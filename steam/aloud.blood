@@ -1,0 +1,92 @@
+/// What Steam says, in lines for a person at a terminal. They hand them on when a first match does not come about, so there is only in them what decided something: no
+/// name, no code, and of every number of Steam's only the end. Which programs show these lines stands in `steam.session`.
+namespace steam
+
+/// About what, and what of it. Without the first there is nothing that anybody needs. `more`: Valve's own words, if the letter had some.
+fn aloud(word: Word, more: str) -> (str, str) {
+    match word {
+        .Online => ("Steam", "online")
+        .Offline { result } => ("Steam", "offline, ${in_words(result)}")
+        .Relay { state } => ("relay", "$state${quoted(more)}")
+        .Created { result, lobby, .. } => ("new lobby", if result == steam.valve.k_EResultOK { "made, ${end_of(lobby)}" } else { "none, ${in_words(result)}" })
+        .Entered { lobby, answer, .. } => ("lobby ${end_of(lobby)}", if answer == steam.valve.k_EChatRoomEnterResponseSuccess.to_u32() { "in" } else { "not in, answer $answer" })
+        .Kicked { lobby } => ("lobby ${end_of(lobby)}", "put out")
+        .Members { .. } => ("", "") // how many there are now is told when somebody asks
+        .Listed { count, .. } => ("search", "$count lobbies")
+        .Failed { .. } => ("question to Valve's servers", "no answer")
+        .Invited { lobby, by } => ("invitation", "into lobby ${end_of(lobby)} by ${end_of(by)}")
+        .JoinText { .. } => ("invitation", "with a text")
+        .StartText => ("invitation", "the game was started once more")
+        .Line { line, who, state, reason, ours } => ("line ${end_of(line.to_u64())}", match state {
+            steam.valve.k_ESteamNetworkingConnectionState_Connecting => if ours { "calls ${them(who)}" } else { "called by ${them(who)}" }
+            steam.valve.k_ESteamNetworkingConnectionState_Connected => "stands, with ${them(who)}"
+            steam.valve.k_ESteamNetworkingConnectionState_ClosedByPeer => "ended by ${them(who)}, ${reason_in_words(reason)}${quoted(more)}"
+            steam.valve.k_ESteamNetworkingConnectionState_ProblemDetectedLocally => "broke, ${reason_in_words(reason)}${quoted(more)}"
+            _ => "state $state"
+        })
+        .Ticket { result, .. } => ("own ticket", in_words(result))
+        .Checked { who, answer, .. } => ("ticket of ${end_of(who)}", if answer == steam.valve.k_EAuthSessionResponseOK { "good" } else { "not good, answer $answer" })
+        .Woke => ("this PC", "has slept")
+        .Gone => ("Steam", "gone")
+        .Other { number } => if knows(number) { ("record $number", "has another size than in steam/valve/structs.blood, so nobody reads it") } else { ("", "") }
+    }
+}
+/// Valve's words in a letter that has some.
+fn words_in(l: steam.valve.Letter, p: steam.valve.Pack) -> str {
+    match l.number {
+        steam.valve.SteamRelayNetworkStatus.NUMBER if l.bytes.len() == steam.valve.SteamRelayNetworkStatus.size(p) => steam.valve.SteamRelayNetworkStatus.read(l.bytes, 0, p).debug_msg
+        steam.valve.SteamNetConnectionStatusChanged.NUMBER if l.bytes.len() == steam.valve.SteamNetConnectionStatusChanged.size(p) => steam.valve.SteamNetConnectionStatusChanged.read(l.bytes, 0, p).info.end_debug
+        _ => ""
+    }
+}
+
+/// Tells the terminal, unless it has just heard the same about the same thing: Steam says much twice. `told`: what it heard last about each.
+fn tell(told: view Mutex<Vec<(str, str)>>, line: (str, str)) needs { Opener } {
+    let (about, what) = line
+    if about == "" { return () }
+    let is_new = told.with { mut t =>
+        if t.any({ o => o.0 == about && o.1 == what }) { false } else {
+            t.retain({ o => o.0 != about })
+            if t.len() >= 64 { let _ = t.try_remove(0) }
+            t.push((about.clone(), what.clone()))
+            true
+        }
+    }
+    if is_new { Opener.tell("$about: $what") }
+}
+/// With the time since the program began.
+pub fn after(ns: u64, line: str) -> str { "Steam ${ns / 1_000_000_000}.${ns / 100_000_000 % 10} s  $line" }
+
+/// What an answer of Valve's servers means, for those that say something about this game or this PC.
+fn in_words(result: i32) -> str {
+    match result {
+        steam.valve.k_EResultOK => "yes"
+        steam.valve.k_EResultFail => "$result (something went wrong at Valve)"
+        steam.valve.k_EResultNoConnection => "$result (this Steam has no connection to Valve)"
+        steam.valve.k_EResultAccessDenied => "$result (this account or this game may not)"
+        steam.valve.k_EResultTimeout => "$result (Valve did not answer in time)"
+        steam.valve.k_EResultLimitExceeded => "$result (this account has made too many)"
+        _ => "$result"
+    }
+}
+/// Steam does not always know yet who is at the other end.
+fn them(who: u64) -> str { if who == 0 { "somebody" } else { end_of(who) } }
+/// Why a line ended. From 1000 on it is one of us who said so.
+fn reason_in_words(reason: i32) -> str { if reason >= OURS && reason < OURS + 256 { "$reason (${"${why_of(reason)}".replace("Why.", "")})" } else { "$reason" } }
+fn quoted(more: str) -> str { if more == "" { "" } else { ", \"${passed_on(more)}\"" } }
+/// Valve's own words in one line, without a number by which somebody finds an account or a PC.
+fn passed_on(text: str) -> str { std.text.join([without_number(word) for word in text.replace("\n", " ").trim().split(" ")], " ") }
+fn end_of(number: u64) -> str { without_number("$number") }
+/// Of a word with more than six digits only the last four of them, enough to tell two apart, and nothing of an address like 203.0.113.7:27015.
+fn without_number(word: str) -> str {
+    if [true for part in word.split(".") if !digits_in(part).is_empty()].len() > 3 { return ".." }
+    let digits = digits_in(word)
+    if digits.len() > 6 { "..${std.text.from_utf8_lossy(digits[digits.len() - 4..])}" } else { word.clone() }
+}
+fn digits_in(word: str) -> Vec<u8> { [b for b in std.bytes.of_str(word) if std.text.is_ascii_digit(b)] }
+
+/// Which of the names stand around this program that Steam is said to set around a game. `steam.session.leave` goes by the last two.
+pub fn names_around() -> str needs { std.sys.Env } {
+    let said = ["$name ${if std.sys.Env.var_non_empty(name) is .Some(_) { "yes" } else { "no" }}" for name in ["SteamAppId", "SteamGameId", "SteamClientLaunch"]]
+    "Names around it   ${std.text.join(said, ", ")}"
+}

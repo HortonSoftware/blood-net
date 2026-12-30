@@ -50,6 +50,13 @@ struct Hearing { could: Vec<u64>, heard: u64, done: u64, mute: bool, tick: u64 =
 /// believed (part 6.6). And a bit for each machine to which one of them was lost on the way.
 struct Gone { game: u64, machine: u64, start: u64, word: u64, heir: u64, speaks: u64, had: (u64, u64), rule: net.Rule, near: Vec<(u64, u64)>, reached: Vec<u64>, lost: u64, until: u64 }
 
+/// Somebody whom the host sent out, `good`: for good. Their seat with its life and the start of their program, who they are, and the host: the start of their
+/// program and their word in this match. `free`: a room has them on its list no more. `out`: that was not because they had left by themselves, or they have read it.
+/// `known`: everybody in the match has the ban on their list.
+struct Sent { game: u64, start: u64, seat: u64 = 0, life: u64 = 0, person: u64 = 0, host: u64 = 0, word: u64 = 0, kind: str = "", good: bool = true, free: bool = false, out: bool = false, known: bool = false }
+/// How the host wanted the door last.
+@derive(Copy) struct Wish { game: u64, host: u64, word: u64, guests: u64 }
+
 struct Referee {
     step: u64
     seats: u64
@@ -78,8 +85,11 @@ struct Referee {
     restarts: u64
     /// Words that were with a machine when it crashed, with their match.
     lost: Vec<(u64, u64)>
-    /// Whom the host sent out for good: the match, the start, and whether a room has done it.
-    orders: Vec<(u64, u64, bool)>
+    orders: Vec<Sent>
+    wishes: Vec<Wish>
+    /// Of each machine that is a room: its match, and when its last step was over, whether somebody could come in, and what its clock said. What it hears
+    /// in the next step it answers at that time.
+    open: Vec<(u64, bool, u64)>
     /// How long a packet is on its way from each to each, twice the middle, and when each machine was last in a match that cannot keep the pace, 0 for never.
     ways: Vec<u64>
     slow: Vec<u64>
@@ -110,7 +120,7 @@ fn Referee.new(n: u64, seats: u64) -> Referee {
     Referee {
         step: 0, seats, histories: [], matches: [], seen: Vec.filled(n, Seen { start: 0, game: 0, word: 0, at: 0, line: 0, num: 0, floor: 0, confirmed: 0, settled: 0, odd: 0, rule: net.Rule { members: 0, chief: 0 } }),
         in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], mail: [], pressed: [Vec.filled(128, nothing) for _ in 0..n], ran: Vec.filled(n, (0, 0, false)), ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
-        height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], ways: Vec.filled(n * n, 0), slow: Vec.filled(n, 0), quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
+        height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], open: Vec.filled(n, (0, false, 0)), ways: Vec.filled(n * n, 0), slow: Vec.filled(n, 0), quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
     }
 }
 fn Referee.wrong(r: Referee, machine: u64, what: str) -> Wrong { Wrong { step: r.step, machine, what: what.clone() } }
@@ -187,17 +197,60 @@ fn Referee.look(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong
     r.follow(l, i)?
     r.compare(l.machines[i].core, i, stays)?
     r.asks(l.machines[i].core, i, stays, old.num)?
-    if l.machines[i].core.room { r.of_room(l, i) }
+    r.of_orders(l, i)
+    if l.machines[i].core.room { r.of_room(l, i)?; r.open[i] = (l.machines[i].core.game, has_room(l.machines[i].core), l.machines[i].core.clock) } else { r.open[i] = (0, false, 0) }
     r.seen[i].start = l.machines[i].start
     if l.machines[i].core.trouble.len() > 0 && !r.spoiled { fail r.wrong(i, "trouble without a cause: ${l.machines[i].core.trouble}") }
 }
-/// What only a room shows: whether its match can keep the pace, and who is out by now.
-fn Referee.of_room(mut r: Referee, l: Lab<Toy, Press, Heard>, h: u64) {
+/// Whether somebody new can come in: the door is open, and a seat is free.
+fn has_room(c: net.Core<Toy, Press, Heard>) -> bool { c.list.guests > 0 && c.list.chairs[0..c.setup.seats].any({ x => !x.taken }) }
+/// What only a room shows: whether its match can keep the pace, who is out by now, and whom it refused in this step.
+fn Referee.of_room(mut r: Referee, l: Lab<Toy, Press, Heard>, h: u64) fails { Wrong } {
     let game = l.machines[h].core.game
     let all = [k for k: u64 in 0..l.n if l.machines[k].on && l.machines[k].core.game == game]
     let near = [word_of(l.machines[k].core) for k: u64 in all if k == h || r.ways[h * l.n + k] + r.ways[k * l.n + h] <= 2 * NEAR]
     if !most_of(l.machines[h].core.term.rule, near) { for k in all { r.slow[k] = r.step } }
-    for x in mut r.orders { let start = x.1; if x.0 == game && !l.machines[h].core.list.chairs.any({ s => s.taken && s.start == start }) { x.2 = true } }
+    for x in mut r.orders {
+        if x.game != game { continue }
+        let start = x.start
+        if !l.machines[h].core.list.seats(start) { x.free = true }
+        if x.free && !l.machines[h].core.list.chairs[x.seat].taken && !r.gone.any({ g => g.game == game && g.start == start }) { x.out = true }
+        if x.good && x.out && !x.known { let key = "key:${x.person}"; x.known = all.all({ k => l.machines[k].core.list.banned.contains(key) }) }
+    }
+    let (before, open, clock) = r.open[h]
+    if before != game || !open || !has_room(l.machines[h].core) { return () }
+    for a in l.machines[h].core.porter.answers {
+        if a.last < clock || !(a.why is .Some(.Full | .Closed)) { continue }
+        // A program without a player never comes in as a guest.
+        if l.whom(h, a.peer) is .Some(k) && l.machines[k].core.setup.player { fail r.wrong(k, "somebody was refused at an open door") }
+    }
+}
+/// Whether this machine has read that it was sent out. And what its player wanted as the host is over when they are not the host any more, or when their
+/// machine was the room and somebody else holds it now, or may do so, because it hears too few: nobody knows whom that one has let in.
+fn Referee.of_orders(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
+    let start = l.machines[i].start
+    if l.machines[i].core.status is .Out(.Removed | .Banned) { for x in mut r.orders { if x.start == start { x.out = true } } }
+    let lost = if l.machines[i].core.room { l.machines[i].core.adrift } else { r.open[i].0 == l.machines[i].core.game }
+    if r.is_host(l, i) && !lost { return () }
+    for x in mut r.orders { if x.host == start { x.host = 0 } }
+    for x in mut r.wishes { if x.host == start { x.host = 0 } }
+}
+fn Referee.is_host(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> bool { l.machines[i].core.list.host.to_u64() == l.machines[i].core.place() }
+/// The host who wanted it is still there, and is the host of the room at machine `h` as well.
+fn Referee.wants_it(r: Referee, l: Lab<Toy, Press, Heard>, h: u64, host: u64, word: u64) -> bool {
+    l.started(host) is .Some(k) && l.machines[k].on && l.machines[k].core.game == l.machines[h].core.game && word_of(l.machines[k].core) == word && l.machines[h].core.list.host.to_u64() == l.machines[k].core.place()
+}
+/// At the end, at the machine that holds the room: what the host wanted is done.
+fn Referee.obeyed(r: Referee, l: Lab<Toy, Press, Heard>, h: u64) fails { Wrong } {
+    let game = l.machines[h].core.game
+    for x in r.wishes { if x.game == game && r.wants_it(l, h, x.host, x.word) && l.machines[h].core.list.guests.to_u64() != x.guests { fail r.wrong(h, "an order of the host is still owed: the door") } }
+    for x in r.orders {
+        if x.game != game { continue }
+        let there = r.wants_it(l, h, x.host, x.word)
+        if there && l.machines[h].core.list.chairs[x.seat].taken && l.machines[h].core.list.chairs[x.seat].life.to_u64() == x.life { fail r.wrong(h, "an order of the host is still owed: somebody has to go") }
+        if !x.good || !(x.known || (x.out && there)) { continue }
+        for k in 0..l.n { if l.machines[k].person == x.person && l.machines[h].core.list.seats(l.machines[k].start) { fail r.wrong(k, "somebody banned has a seat") } }
+    }
 }
 /// It is in another match, or in the same one with another life. What was remembered of it is about somebody else.
 fn Referee.moved(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
@@ -552,7 +605,19 @@ fn Referee.loses(mut r: Referee, i: u64, to: u64, bytes: [u8]) {
     for g in mut r.gone { if g.machine == i && head.kind == 2 && head.game == g.game { g.lost |= 1 << to } }
 }
 /// The host sends machine `i` out for good.
-fn Referee.sends_out(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) { r.orders.push((l.machines[i].core.game, l.machines[i].start, false)) }
+/// The host at machine `host` sends out whoever sits at `seat` by their own list.
+fn Referee.sends_out(mut r: Referee, l: Lab<Toy, Press, Heard>, host: u64, seat: u64, good: bool, kind: str) {
+    let start = l.machines[host].core.list.chairs[seat].start
+    let .Some(i) = l.started(start) else { return () }
+    if r.is_host(l, host) { r.orders.push(Sent { game: l.machines[host].core.game, start, seat, life: l.machines[host].core.list.chairs[seat].life.to_u64(), person: l.machines[i].person, host: l.machines[host].start, word: word_of(l.machines[host].core), kind: kind.clone(), good }) }
+}
+/// And opens or closes the door.
+fn Referee.admits(mut r: Referee, l: Lab<Toy, Press, Heard>, host: u64, guests: u64) {
+    let game = l.machines[host].core.game
+    if !r.is_host(l, host) { return () }
+    r.wishes.retain { x => x.game != game }
+    r.wishes.push(Wish { game, host: l.machines[host].start, word: word_of(l.machines[host].core), guests })
+}
 /// Whether somebody who is there has heard this goodbye: two of its packets came, or all of them could, and it is not the fault of a line that they did not.
 fn Referee.is_heard(l: Lab<Toy, Press, Heard>, g: Gone) -> bool {
     for k in 0..l.n { if l.machines[k].on && l.machines[k].core.game == g.game && (g.reached[k] >= 2 || ((g.lost >> k) & 1 == 0 && g.near.contains((k, l.machines[k].start)))) { return true } }
@@ -599,16 +664,20 @@ fn most_of(rule: net.Rule, lives: [u64]) -> bool {
     here > all
 }
 /// Whether the match `game` can go on, with everybody who is in it and whom they speak for. `gone`: whoever said goodbye counts too, if their word can
-/// be used.
+/// be used. A word that somebody has only lent counts if anybody here knows as much as its owner did.
 fn Referee.can_go_on(r: Referee, l: Lab<Toy, Press, Heard>, game: u64, gone: bool) -> bool {
     let (best, lives): (Option<u64>, Vec<u64>) = (.None, [])
     for k in 0..l.n {
         if !l.machines[k].on || l.machines[k].core.game != game { continue }
         lives.push(word_of(l.machines[k].core))
-        lives.append_copy(l.machines[k].core.given)
         if best is .None || (l.machines[k].core.term.num, l.machines[k].core.confirmed) > (l.machines[best ?? 0].core.term.num, l.machines[best ?? 0].core.confirmed) { best = .Some(k) }
     }
     let .Some(b) = best else { return false }
+    let most = net.rank(l.machines[b].core.term.num, l.machines[b].core.confirmed)
+    for k in 0..l.n {
+        if !l.machines[k].on || l.machines[k].core.game != game { continue }
+        for g in l.machines[k].core.given { if !l.machines[k].core.lent.any({ x => x.0 == g && x.1 > most }) { lives.push(g) } }
+    }
     if gone { for x in r.gone { if x.game == game && r.can_be_used(l, x) { lives.push(x.word) } } }
     let t = l.machines[b].core.term
     most_of(t.rule, lives) && (l.machines[b].core.settled > t.start || most_of(t.before, lives))
@@ -626,7 +695,7 @@ fn Referee.in_time(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong 
 fn Referee.is_out(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> bool {
     let (game, start) = (l.machines[i].core.game, l.machines[i].start)
     for k in 0..l.n { if k != i && l.machines[k].on && l.machines[k].core.game == game && !l.machines[k].core.list.chairs.any({ s => s.taken && s.start == start }) { return false } }
-    r.orders.contains((game, start, true))
+    r.orders.any({ x => x.game == game && x.start == start && x.good && x.free })
 }
 /// What machine `i` waits for.
 fn Referee.why(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> str {
@@ -671,6 +740,7 @@ fn Referee.finish(mut r: Referee, l: Lab<Toy, Press, Heard>) fails { Wrong } {
             let twin = l.machines[h].core.list.chairs[k].taken && l.machines[h].core.list.chairs[k].start == start
             if twin != (k == me) || (twin && l.machines[h].core.list.chairs[k].life.to_u64() != life) { fail r.wrong(i, "the list is wrong: ${if twin { "two chairs" } else { "no chair" }}") }
         }
+        if i == h { r.obeyed(l, h)? }
         // While the room could not keep the pace everybody ran ahead as far as they may. They give that back one tick after the other.
         let most = if r.slow[i] == 0 { 10 } else { std.num.max(10, AHEAD.saturating_sub((r.step - r.slow[i]) / BACK)) }
         if i != h && l.machines[i].core.margin is .Some(early) && early > most.to_i64() { fail r.wrong(i, "still ahead of the room: $early ticks") }

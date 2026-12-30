@@ -10,7 +10,7 @@ pub layer Serve(app: u32, title: str): net.Ways needs { net.Ways, Client, std.sy
     fn shut(why: net.Why) { desk.with { mut d => d.shut(why) }; net.Ways.shut(why) }
     fn next(mut into: Vec<u8>) -> Option<net.Tiding> { serve_next(desk, app, title, mut into) }
     fn send(on: net.Line, bytes: [u8]) -> bool { if on.way == WAY { desk.with { mut d => d.send(on.id, bytes) } } else { net.Ways.send(on, bytes) } }
-    /// A server calls nobody. Whoever hears nothing of it calls once more.
+    /// A server calls nobody who knows its number. Whoever hears nothing of it calls once more.
     fn renew(on: net.Line) { if on.way != WAY { net.Ways.renew(on) } }
     fn close(on: net.Line, why: net.Why) { if on.way == WAY { desk.with { mut d => d.close(on.id, why) } } else { net.Ways.close(on, why) } }
     fn proof(on: Option<net.Line>) -> Vec<net.Proof> { let own = desk.with { mut d => d.proof(on) }; own.append_move(net.Ways.proof(on)); own }
@@ -31,14 +31,18 @@ struct Counter {
     trouble: Option<NoSteam> = .None, starting: bool = false, look_at: u64 = 0
     now: u64 = 0, begun: u64 = 0, run_at: u64 = 0, own_first: bool = false
     /// The number that Steam has given this server, 0 before that, and the word that opens it. Together they are the link.
-    me: u64 = 0, word: str = "", online: bool = false, relay: i32 = 0
+    me: u64 = 0, word: str = "", online: bool = false, relay: i32 = 0, relay_at: u64 = 0
+    /// The number under which somebody was let in last, and the one of those before the present one; 0 if none. The first line under the present one. `calls`: who has a seat and does
+    /// not know that one yet.
+    known: u64 = 0, was: u64 = 0, since: u64 = 0, calls: Vec<Try> = [], tokens: Tokens = Tokens {}
     up: bool = false, sign: net.Sign = net.Sign {}, seated: Vec<u64> = [], banned: Vec<u64> = []
     given: u64 = 0, guests: Vec<Guest> = [], papers: Vec<Paper> = [], unproven: Vec<(u64, u64)> = [], tidings: Vec<net.Tiding> = []
 }
 /// One line of somebody to this server, taken as soon as they called. `told`: they have shown what they need, and the ways above know of the line. `since`: when it began, or that.
-/// `brought`: a ticket has come on it. Another one is looked at only if it was asked for, so nobody can keep Steam busy with them.
+/// `brought`: a ticket has come on it. Another one is looked at only if it was asked for, so nobody can keep Steam busy with them. `ours`: the server has called them. `has_token`: it has
+/// said its token there.
 @derive(Copy)
-struct Guest { id: u64, handle: u32, who: u64, since: u64, stands: bool = false, has_word: bool = false, brought: bool = false, told: bool = false }
+struct Guest { id: u64, handle: u32, who: u64, since: u64, stands: bool = false, has_word: bool = false, brought: bool = false, told: bool = false, ours: bool = false, has_token: bool = false }
 /// What Steam says of somebody's ticket. `open`: it looks at one. `good`: it is, or Steam itself cannot say. How often they were asked for another one, and when that is due.
 @derive(Copy)
 struct Paper { who: u64, open: bool = false, good: bool = false, owner: u64 = 0, asked: u64 = 0, next: Option<u64> = .None }
@@ -47,10 +51,33 @@ struct Paper { who: u64, open: bool = false, good: bool = false, owner: u64 = 0,
 const SHOW: u64 = 5 * SECOND
 const WAITING: u64 = 32
 
+/// Steam gives a server its number when it signs in, and after a break that may be another one: it has no account. Whoever calls the old one reaches nobody then. So the server calls
+/// everybody who has a seat until they have had a line under the new one, and keeps the one before beside it: by that the others know who it is.
+fn Counter.has_number(mut d: Counter, me: u64) {
+    if me == d.me { return () }
+    d.me = me
+    d.was = if me == d.known { 0 } else { d.known }
+    d.since = d.given + 1
+    d.calls = if me == 0 || d.was == 0 { [] } else { [Try { who, since: d.now, next: d.now } for who in d.seated if is_person(who)] }
+}
+fn Counter.call(mut d: Counter) needs { Client } {
+    let seated = d.seated
+    d.calls.retain({ c => seated.contains(c.who) })
+    for i in 0..d.calls.len() {
+        let c = d.calls[i]
+        if !d.online || d.relay != READY || d.now < c.next || d.guests.any({ g => g.ours && g.who == c.who && g.id >= d.since }) { continue }
+        d.calls[i] = Try { next: d.now + c.wait, wait: std.num.min(2 * c.wait, 5 * SECOND), ..c }
+        let handle = Client.connect(c.who)
+        if handle == 0 { continue }
+        d.given += 1
+        d.guests.push(Guest { id: d.given, handle, who: c.who, since: d.now, ours: true })
+    }
+}
+
 // ---- The session ----
 
 fn open_counter(app: u32, title: str) -> Mutex<Counter> needs { Client, std.sys.Clock, std.sys.Random } {
-    let d = Counter { word: net.new_code() }
+    let d = Counter { word: net.new_code(), tokens: Tokens { secret: net.draw(32) } }
     let no = start_server(app, title)
     d.started(no, std.sys.Clock.now())
     Mutex.new(d)
@@ -89,15 +116,17 @@ fn Counter.is_there(d: Counter) -> bool { d.trouble is .None && !d.starting }
 /// `Client.is_running` looks for the Steam of a player, and a server needs none. So it tries the start itself.
 fn Counter.shall_start(mut d: Counter, now: u64) -> bool {
     d.now = std.num.max(d.now, now)
-    if d.starting || !(d.trouble is (.Some(.NotRunning) | .Some(.Closed))) || d.now < d.look_at { return false }
+    if d.starting || !d.may_come_back() || d.now < d.look_at { return false }
     d.starting = true
     true
 }
+fn Counter.may_come_back(d: Counter) -> bool { d.trouble is (.Some(.NotRunning) | .Some(.Closed)) }
 fn Counter.started(mut d: Counter, no: Option<NoSteam>, now: u64) {
     d.now = std.num.max(d.now, now)
     d.starting = false
-    d.trouble = no
     d.look_at = d.now + 5 * SECOND
+    if no is .Some(.Refused) && d.may_come_back() { return () } // see `Desk.started`
+    d.trouble = no
     d.begun = d.now
 }
 fn Counter.is_closed(mut d: Counter) needs { Client } {
@@ -106,7 +135,8 @@ fn Counter.is_closed(mut d: Counter) needs { Client } {
     d.look_at = d.now + 5 * SECOND
     for g in d.guests { if g.told { tells_end(mut d.tidings, g.line(), .WayDown) } }
     d.guests = []; d.papers = []
-    d.me = 0; d.online = false; d.relay = 0
+    d.online = false; d.relay = 0
+    d.has_number(0)
 }
 
 fn Counter.next(mut d: Counter, mut into: Vec<u8>, now: u64) -> Option<net.Tiding> needs { Client } {
@@ -121,7 +151,7 @@ fn Counter.hear(mut d: Counter, move word: Word) needs { Client } {
     match move word {
         .Line { line, who, state, reason, ours } => d.line_says(line, who, state, reason, ours)
         .Relay { state } => d.relay = state
-        .Online => { d.online = true; d.me = Client.me() }
+        .Online => { d.online = true; d.has_number(Client.me()) }
         .Offline { .. } => d.online = false
         .Checked { who, answer, owner } => d.is_checked(who, answer, owner)
         .Gone => d.is_closed()
@@ -143,7 +173,7 @@ fn Counter.shut(mut d: Counter, why: net.Why) needs { Client } {
         for g in d.guests { Client.close(g.handle, OURS + why.number().to_i32(), true) }
         for p in d.papers { if p.open { Client.end_check(p.who) } }
     }
-    d.guests = []; d.papers = []; d.unproven = []; d.tidings = []
+    d.guests = []; d.papers = []; d.unproven = []; d.tidings = []; d.calls = []; d.tokens.heard = []
     d.up = false; d.sign = net.Sign {}; d.seated = []; d.banned = []
 }
 fn Counter.places(d: Counter) -> Vec<str> { if d.up && d.me != 0 { ["steam:${d.me}/${d.word}"] } else { [] } }
@@ -151,13 +181,14 @@ fn Counter.door(d: Counter) -> net.Door {
     let (state, open) = d.sentence()
     net.Door { way: "Steam", open, state, link: d.places().get(0) ?? "" }
 }
-/// The first that fits, as for a player.
+/// The first that fits, as for a player. But a server is signed in only after its start, and has no number before that.
 fn Counter.sentence(d: Counter) -> (str, bool) {
     if !d.starting && d.trouble is .Some(.ByHand) { return ("This server was started without --steam.", false) }
     if !d.starting && d.trouble is .Some(no) { return (no.told(), false) }
-    if d.starting || (d.relay != READY || d.me == 0) && d.now < d.begun + 30 * SECOND { return ("Steam is getting ready.", false) }
-    if d.relay != READY { return ("Steam's network cannot be reached. The game keeps trying.", false) }
+    if d.starting || d.me == 0 && d.now < d.begun + 30 * SECOND { return ("Steam is getting ready.", false) }
     if !d.online { return ("Steam is offline. Nobody new can join over it until it is back.", false) }
+    if d.relay != READY && d.now < d.begun + 30 * SECOND { return ("Steam is getting ready.", false) }
+    if d.relay != READY { return ("Steam's network cannot be reached. The game keeps trying.", false) }
     if !d.up || d.sign.guests is .Nobody { return ("Nobody can join just now.", false) }
     if d.sign.taken >= d.sign.seats { return ("The match is full.", false) }
     (match d.sign.guests { .Everybody => "Everybody can join.", .Friends => "Friends can join.", _ => "Whoever has the link can join." }, true)
@@ -172,7 +203,7 @@ fn Counter.line_says(mut d: Counter, handle: u32, who: u64, state: i32, reason: 
         if !ours && state == CONNECTING { d.comes(handle, who) }
         return ()
     }
-    if state == STANDS { d.guests[i].stands = true }
+    if state == STANDS { d.guests[i].stands = true; if d.guests[i].ours { d.guests[i].since = d.now } }
     if state != CLOSED_THERE && state != BROKEN && state != GONE { return () }
     let g = d.guests[i]
     Client.close(handle, 0, false)
@@ -191,23 +222,31 @@ fn Counter.comes(mut d: Counter, handle: u32, who: u64) needs { Client } {
     d.guests.push(Guest { id: d.given, handle, who, since: d.now })
     let theirs = [g.id for g in d.guests if g.who == who]
     if theirs.len() > MOST_LINES { d.end(theirs[0], .Silent) }
-    if d.guests.count({ g => !g.told }) <= WAITING { return () }
-    let first = d.guests.find({ g => !g.told && !g.has_word })
-    if first is .None { first = d.guests.find({ g => !g.told }) }
+    if d.guests.count({ g => !g.told && !g.ours }) <= WAITING { return () }
+    let first = d.guests.find({ g => !g.told && !g.ours && !g.has_word })
+    if first is .None { first = d.guests.find({ g => !g.told && !g.ours }) }
     if first is .Some(g) { d.end(g.id, .Busy) }
 }
 /// Whether this one gets in without the word.
 fn Counter.knows(d: Counter, who: u64) -> bool { d.sign.guests is .Everybody || d.seated.contains(who) }
 fn Counter.paper(d: Counter, who: u64) -> Paper { d.papers.find({ p => p.who == who }) ?? Paper { who } }
 /// Lets in whoever has shown the word and a ticket. Steam's last word on a ticket mostly comes in a moment; if there is none after 5 s, the ticket is good enough that Steam looks at it.
+/// Whoever was called says the word as soon as they know the server again, so without it they do not have its number yet.
 fn Counter.run(mut d: Counter) needs { Client } {
+    if d.relay != READY && d.now >= d.relay_at { d.relay_at = d.now + SECOND; d.relay = Client.relay().0 } // as in `Desk.run`
+    d.call()
     for g in [g for g in d.guests if !g.told] {
         let Some(i) = d.guests.find_index({ o => o.id == g.id }) else { continue }
-        let (p, late, may) = (d.paper(g.who), d.now >= g.since + SHOW, g.has_word || d.knows(g.who))
+        let (p, may) = (d.paper(g.who), g.has_word || !g.ours && d.knows(g.who))
+        let late = d.now >= g.since + (if g.ours && !g.stands { 11 * SECOND } else { SHOW })
         if d.banned.contains(g.who) || p.owner != 0 && d.banned.contains(p.owner) { d.end(g.id, .Banned) }
-        else if g.stands && may && (p.good || late && p.open) { d.guests[i].told = true; d.guests[i].since = d.now; d.tidings.push(.Open(g.line())) }
+        else if g.stands && may && (p.good || late && p.open) {
+            d.guests[i].told = true; d.guests[i].since = d.now; d.tidings.push(.Open(g.line()))
+            if g.id >= d.since { d.known = d.me; d.calls.retain({ c => c.who != g.who }) }
+        }
         else if late { d.end(g.id, if may { .NotProven } else { .NotInvited }) }
     }
+    for i in 0..d.guests.len() { let g = d.guests[i]; if !g.has_token && (g.told || g.ours && g.stands) { d.guests[i].has_token = says(g.handle, TOKEN, d.tokens.to(g.who)) } }
     // Two lines to one person are enough: see `Desk.thin_out`.
     let now = d.now
     for g in d.guests.clone() { if g.told && d.guests.count({ o => o.who == g.who && o.told && o.id > g.id && now >= o.since + SECOND }) >= 2 { d.end(g.id, .Silent) } }
@@ -279,6 +318,7 @@ fn Counter.receive(mut d: Counter, mut into: Vec<u8>) -> Option<net.Tiding> need
         let g = d.guests[i]
         if into[0] == WORD { if into[1..] == std.bytes.of_str(d.word) { d.guests[i].has_word = true } else if !d.knows(g.who) { d.end(g.id, .NotInvited) } }
         else if into[0] == TICKET { if !g.brought && into.len() <= MOST_TICKET + 1 { d.guests[i].brought = true; d.takes_ticket(g.who, into[1..]) } }
+        else if into[0] == TOKEN { d.tokens.hear(g.who, into[1..]) }
         else if is_own_word(into[0]) || into.len() > net.LINE || !g.told {}
         else { return .Some(.Packet(g.line())) }
         if d.tidings.len() > 0 { return d.tidings.try_remove(0) }
@@ -287,8 +327,10 @@ fn Counter.receive(mut d: Counter, mut into: Vec<u8>) -> Option<net.Tiding> need
 }
 /// Steam has proven who calls. Names of strangers it tells to nobody but players.
 fn Counter.proof(d: Counter, on: Option<net.Line>) -> Vec<net.Proof> {
-    let .Some(line) = on else { return if d.me == 0 { [] } else { [net.Proof { id: "steam:${d.me}" }] } }
+    let .Some(line) = on else { return [net.Proof { id: "steam:$n" } for n in [d.was, d.me] if n != 0 && d.me != 0] }
     let .Some(i) = d.guests.find_index({ g => line.way == WAY && g.id == line.id }) else { return [] }
     let who = d.guests[i].who
-    [net.Proof { id: "steam:$who", owner: owner_of(who, d.paper(who).owner) }]
+    let ids = d.tokens.before(who)
+    ids.push(net.Proof { id: "steam:$who", owner: owner_of(who, d.paper(who).owner) })
+    ids
 }

@@ -6,6 +6,8 @@ You write the rules of a game once, as if everybody sat at one PC. blood-net run
 
 [Floe](floe) is a whole game made with it: up to four round animals on a floe of ice that breaks away at the edge, one stick, one button, and bots on the empty seats.
 
+![Four animals with hats on a floe of ice. At its left edge the ice is cracking, and one of them has fallen into the water.](docs/floe.png)
+
 ## Try Floe
 
 You need a PC with Windows 10 or 11, [Git](https://git-scm.com) and Microsoft's C++ build tools. Put this repository into a folder with a short path and no blanks in it, such as `C:\games\blood-net`, and open PowerShell there:
@@ -44,7 +46,7 @@ The last one says where the page is, and runs until you press Ctrl+C. Open the p
 - Blood itself refuses rules that look at the clock, draw chance from the machine, read a file, or lose a change in a copy. And sixty times a second each machine compares a sum of its world with the one that holds the room: if two of them ever compute differently, the game can say when, and in which number of the world.
 - Steam, browsers and plain UDP are layers that the `main` of a game names. The game knows none of them, and a test puts others in their place.
 
-[docs/DECISIONS.md](docs/DECISIONS.md) says what was decided and why. The details are in [the room](docs/spec/room.md), [the ways to other players](docs/spec/ways.md) and [the game](docs/spec/game.md).
+[docs/DECISIONS.md](docs/DECISIONS.md) says what was decided and why. The details are in [the room](docs/spec/room.md), [the ways to other players](docs/spec/ways.md) and [the game](docs/spec/game.md). [Working here](docs/spec/checks.md) has the commands and the tests, and [Blood 0.0.26](docs/blood.md) what that language refuses, and what to write instead.
 
 ## What is in it
 
@@ -57,21 +59,21 @@ The last one says where the page is, and runs until you press Ctrl+C. Open the p
 | `floe`, `games` | Floe; the small game of the guide, as a program and as a page |
 | `pretend`, `trial`, `ways`, `agree` | for tests: a made-up network with a made-up Steam and browsers; lines without a game; several ways at once; the proof that a match never becomes two |
 | `webtransport`, `vendor` | QUIC for browsers; WebRTC by somebody else |
-| `tools` | the set-up, real browsers for tests, Valve's declarations, and the run that tries everything: `.\b run accept.main` in a fresh clone |
+| `tools` | the set-up, real browsers for tests, Valve's declarations, and the run that tries everything: `.\b run accept.main` in a fresh clone. It takes some hours and all of the PC, and starts Chrome and Edge without a window |
 
 ## What it cannot do
 
 - **At most eight players** in a match, and a world of at most half a megabyte. Up to about a thousand moving things are fine.
 - **Nothing is secret, and nothing stops a cheat.** Every machine has the whole world. A changed game can show its player everything, such as the cards in another hand, and if it holds the room it can change the world for all. This is for people who trust each other; `kick` and `ban` send somebody out.
-- **A crash of the game that holds the room** does not end the match while more than half of the players are left and reach each other. If nobody is farther away than a fifth of a second there and back, hardly anybody sees it; at a third of a second the picture can stand still for some seconds. If only half of them or fewer are left, such as one of two, the match stands still, and the game can offer "Play on without them". After a goodbye it always goes on, also with two.
+- **A crash of the game that holds the room** does not end the match while more than half of the players are left and reach each other. If nobody is farther away than a fifth of a second there and back, hardly anybody sees it. At a third of a second the picture stands still for about that long, at half a second for one or two seconds, and from six tenths on it may stand for more than ten. If only half of them or fewer are left, such as one of two, the match stands still, and the game can offer "Play on without them". After a goodbye it always goes on, also with two.
 - **Windows and browsers**, nothing else: Chrome and Edge from 108 on, Firefox from 101 on, Safari and iOS from 16 on. A phone plays in its browser.
-- **Blood is early pre-alpha.** Its makers say that it will change a lot, that its cryptography is unaudited, and that nobody should use that in production. This repository pins version 0.0.26.
+- **Blood is pre-alpha and changes a lot.** This repository pins version 0.0.26. Nobody has audited Blood's cryptography, on which every line between two players rests.
 - **A program for Windows needs a processor with AVX2**, unless you build it [for all others](docs/going-on.md#giving-it-away).
 - **Windows is wary of programs that nobody has signed.** Windows Defender has taken freshly built programs for malware here, wrongly. If a program is missing after it was built, build it again; if that happens once more, allow it under Windows Security, Protection history.
 
 ## Not tried yet
 
-Two people with the real Steam. A phone. Firefox and Safari. Two homes with a real network between them. The code for all of it is here and passes its tests on stand-ins and in Chrome and Edge, and that is all that is known.
+Two people with the real Steam. A phone. Firefox and Safari, and versions of Chrome and Edge older than today's. Windows 10, and any other PC than the one it was built on. A gamepad in somebody's hands, and the sound in somebody's ears: tests press and listen in their place. Two homes with a real network between them. The code for all of it is here and passes its tests on stand-ins and in Chrome and Edge, and that is all that is known.
 
 ## Licence
 

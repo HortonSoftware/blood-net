@@ -13,12 +13,18 @@ pub layer Own.None: Own { fn unlock(_achievement: str) {} }
 
 /// This player's Steam, from the start of the `provide` block to its end. It stands left of the window, so that Steam's own window can lie over the
 /// game. No Steam, no relay, Steam closed in mid-match: the door says so and all else goes on.
-pub layer Live(app: u32): net.Ways, Own needs { net.Ways, Client, std.sys.Clock } {
+pub layer Live(app: u32): net.Ways, Own needs { net.Ways, Client, std.sys.Clock, std.sys.Random } {
     let desk: Mutex<Desk> = open_desk(app)
     defer shut_desk(desk)
     fn open(tag: str, sign: net.Sign) { desk.with { mut d => d.open(tag, sign) }; net.Ways.open(tag, sign) }
     fn knows(text: str) -> Option<str> { if place_in(text) is .Some(_) { .Some(text.clone()) } else { net.Ways.knows(text) } }
-    fn dial(place: str) -> u8 { let now = std.sys.Clock.now(); if place_in(place) is .Some(goal) { desk.with { mut d => d.dial(goal, now) }; WAY } else { net.Ways.dial(place) } }
+    fn dial(place: str) -> u8 {
+        let now = std.sys.Clock.now()
+        if place_in(place) is .Some(goal) { desk.with { mut d => d.dial(goal, now) }; return WAY }
+        // Whoever goes to somebody by another way looks for strangers no longer. The next sign says whether they do again.
+        desk.with { mut d => d.sign.seek = false }
+        net.Ways.dial(place)
+    }
     fn leave(place: str) { if place_in(place) is .Some(goal) { desk.with { mut d => d.leave(goal) } } else { net.Ways.leave(place) } }
     fn wish() -> Option<str> { let own = desk.with { mut d => d.wish() }; if own is .Some(_) { own } else { net.Ways.wish() } }
     fn shut(why: net.Why) { desk.with { mut d => d.shut(why) }; net.Ways.shut(why) }
@@ -48,8 +54,8 @@ struct Desk {
     now: u64 = 0, begun: u64 = 0, heard: u64 = 0, run_at: u64 = 0
     /// What is ours and what comes from below take turns.
     own_first: bool = false
-    /// This player. `owner`: whose copy of the game it is. The first two stay when Steam is closed.
-    me: u64 = 0, name: str = "", owner: u64 = 0, online: bool = false, relay: i32 = 0
+    /// This player. `owner`: whose copy of the game it is. The first two stay when Steam is closed. `was`: the number before this one, if Steam was signed in to another account meanwhile.
+    me: u64 = 0, name: str = "", owner: u64 = 0, was: u64 = 0, online: bool = false, relay: i32 = 0
 
     /// From the first `open` or `dial` until `shut`. `away`: from a `dial` until the next `open`. The sign is that of another match then.
     up: bool = false, away: bool = false
@@ -69,9 +75,10 @@ struct Desk {
     /// Tickets of others that this machine wants to see, and its own that it has made. Who could not prove themselves, and until when that is held against them.
     /// What Steam last called the others: it forgets the names of strangers as soon as they are out of the lobby.
     checks: Vec<Check> = [], tickets: Vec<Ticket> = [], unproven: Vec<(u64, u64)> = [], names: Vec<(u64, str)> = []
+    tokens: Tokens = Tokens {}
 
-    /// Where this player wants to go, and the last thing that was one, and when. The start text counts once.
-    wishes: Vec<str> = [], wished: str = "", wished_at: u64 = 0, has_read: bool = false
+    /// Where this player wants to go, and whether only the search says so. The last such place, and when. The start text counts once.
+    wishes: Vec<(str, bool)> = [], wished: str = "", wished_at: u64 = 0, has_read: bool = false
     asked: Vec<Asked> = [], no_window: bool = false
     /// What friends see. `web`: the place of the way for browsers, or "".
     shown: Vec<(str, str)> = [], show_at: u64 = 0, web: str = ""
@@ -91,7 +98,7 @@ struct Desk {
 struct Aim {
     /// `fresh`: `dial` has named it at `since`, and nobody there has a line yet. As long as that is so it can end with `Refused`.
     place: Place, since: u64, fresh: bool = false
-    /// The question for a lobby that Steam has not answered yet, or 0, and when it was asked. When it may be asked again, and after how long the time after that.
+    /// The question for a lobby that Steam has not answered yet, or 0. When it was asked, and from then on when Steam said yes. When it may be asked again, and after how long the time after that.
     call: u64 = 0, asked: u64 = 0, next: u64 = 0, wait: u64 = SECOND
     /// Whether Steam had trouble once already, and the first no of somebody there.
     trouble: bool = false, no: Option<net.Why> = .None
@@ -107,7 +114,7 @@ struct Wire {
     id: u64, handle: u32, who: u64, ours: bool
     /// When it began, or when it came to stand.
     since: u64
-    /// Valve's state. `taken`: we have answered their call. `told`: the ways above know of this line. `said`: a server has our word.
+    /// Valve's state. `taken`: we have answered their call. `told`: the ways above know of this line. `said`: they have our token, and a server our word.
     state: i32 = CONNECTING, taken: bool = false, told: bool = false, said: bool = false
 }
 /// Somebody who is wanted and has no line. `no`: they have closed one for a reason that is about this player.
@@ -128,8 +135,8 @@ struct Mark { name: str, next: u64 = 0, noes: u64 = 0 }
 
 // ---- The session ----
 
-fn open_desk(app: u32) -> Mutex<Desk> needs { Client, std.sys.Clock } {
-    let d = Desk {}
+fn open_desk(app: u32) -> Mutex<Desk> needs { Client, std.sys.Clock, std.sys.Random } {
+    let d = Desk { tokens: Tokens { secret: net.draw(32) } }
     let no = Client.start(.Player, app)
     d.started(no, std.sys.Clock.now())
     Mutex.new(d)
@@ -179,12 +186,16 @@ fn Desk.may_come_back(d: Desk) -> bool { d.trouble is (.Some(.NotRunning) | .Som
 fn Desk.started(mut d: Desk, no: Option<NoSteam>, now: u64) needs { Client } {
     d.now = std.num.max(d.now, now)
     d.starting = false
-    d.trouble = no
     d.look_at = d.now + 5 * SECOND
+    // A Steam that has only just been started runs already, and says no as long as nobody is signed in to it. So a no is the last word only at the first start.
+    if no is .Some(.Refused) && d.may_come_back() { return () }
+    d.trouble = no
     if no is .Some(_) { return () }
     d.begun = d.now
     d.heard = d.now
-    d.me = Client.me()
+    let me = Client.me()
+    if d.me != 0 && d.me != me { d.was = d.me }
+    d.me = me
     d.name = plain(Client.name(d.me))
     d.owner = Client.owner()
     d.online = Client.is_online()
@@ -252,6 +263,7 @@ fn Desk.run(mut d: Desk) needs { net.Ways, Client } {
     }
     d.go()
     if !d.is_there() { return () }
+    if again && d.relay != READY { d.relay = Client.relay().0 } // one that has failed comes back only for whoever asks
     if again && d.lobby != 0 { d.look_inside(); d.mind_keeper() }
     if again && d.no_window { d.no_window = !Client.overlay() }
     d.make_lobby()
@@ -356,7 +368,7 @@ fn Desk.shut(mut d: Desk, why: net.Why) needs { Client } {
         for c in d.checks { if c.open { Client.end_check(c.who) } }
     }
     d.making = .None
-    d.wires = []; d.tries = []; d.tickets = []; d.checks = []; d.tidings = []; d.asked = []; d.unproven = []
+    d.wires = []; d.tries = []; d.tickets = []; d.checks = []; d.tidings = []; d.asked = []; d.unproven = []; d.tokens.heard = []
     d.up = false; d.away = false; d.sign = net.Sign {}; d.seated = []; d.banned = []
 }
 
@@ -383,8 +395,8 @@ fn Desk.go(mut d: Desk) needs { Client } {
     if a.place is .Server { .. } && d.is_ready() { d.go_out() }
     let there = d.others_there()
     if there.any({ who => d.wires.any({ w => w.told && w.who == who }) }) { d.aim = .Some(Aim { fresh: false, ..a }); return () }
-    // Steam may let somebody in just as the last one leaves. As long as it does not even name this player it has not told us anything.
-    if there.is_empty() && d.members.contains(d.me) { d.refuse(.NoSuchRoom); return () }
+    // Steam may let somebody in just as the last one leaves. But as long as it does not even name this player it has not told us anything, and it may name the others a moment after its yes.
+    if there.is_empty() && d.members.contains(d.me) { if d.now >= a.asked + SECOND { d.refuse(.NoSuchRoom) } else { d.look_inside() }; return () }
     if !there.is_empty() && there.all({ who => d.tries.any({ t => t.who == who && t.no }) }) { d.refuse(a.no ?? .NoAnswer) }
 }
 /// Everybody else at the place of the aim: those in its lobby, or its server.
@@ -433,7 +445,7 @@ fn Desk.is_let_into(mut d: Desk, lobby: u64) needs { Client } {
     d.lobby = lobby
     d.fine_at = d.now
     if goes {
-        if d.aim is .Some(a) { d.aim = .Some(Aim { call: 0, wait: SECOND, trouble: false, ..a }) }
+        if d.aim is .Some(a) { d.aim = .Some(Aim { call: 0, asked: d.now, wait: SECOND, trouble: false, ..a }) }
         d.look_inside()
         let there = d.others_there()
         d.tries.retain({ t => !there.contains(t.who) })
@@ -542,9 +554,10 @@ fn Desk.door(d: Desk) -> net.Door {
 /// The first that fits.
 fn Desk.sentence(d: Desk) -> (str, bool) {
     if !d.starting && d.trouble is .Some(no) { return (no.told(), false) }
-    if d.starting || d.relay != READY && d.now < d.begun + 30 * SECOND { return ("Steam is getting ready.", false) }
-    if d.relay != READY { return ("Steam's network cannot be reached. The game keeps trying.", false) }
+    if d.starting { return ("Steam is getting ready.", false) }
     if !d.online { return ("Steam is offline. Nobody new can join over it until it is back.", false) }
+    if d.relay != READY && d.now < d.begun + 30 * SECOND { return ("Steam is getting ready.", false) }
+    if d.relay != READY { return ("Steam's network cannot be reached. The game keeps trying.", false) }
     if !d.up || d.away || d.sign.guests is .Nobody { return ("Nobody can join just now.", false) }
     // Whoever holds the room makes a lobby. Everybody else has none only in a match that is held by somebody without Steam.
     let none = if d.sign.host is .None { d.lobby == 0 } else { d.way_in().is_empty() }
@@ -633,16 +646,17 @@ fn Desk.friends(mut d: Desk, now: u64) -> Vec<net.Friend> needs { Client } {
 /// What this program was started with, or started with again.
 fn Desk.read_start(mut d: Desk) needs { Client } { if wish_in(Client.launch_text()) is .Some(place) { d.wants_to(place) } }
 /// This player wants to go there. Steam may tell of one click in two ways, so the same once more within 5 s is none.
-fn Desk.wants_to(mut d: Desk, place: str) {
+/// `found`: nobody has asked for it, the search has found it. So it counts only as long as this player looks for company.
+fn Desk.wants_to(mut d: Desk, place: str, found: bool = false) {
     if d.is_at(place) || place == d.wished && d.now < d.wished_at + 5 * SECOND { return () }
     d.wished = place.clone()
     d.wished_at = d.now
-    d.wishes.retain({ w => w != place })
-    d.wishes.push(place.clone())
+    d.wishes.retain({ w => w.0 != place })
+    d.wishes.push((place.clone(), found))
 }
 fn Desk.is_at(d: Desk, place: str) -> bool { if place_in(place) is .Some(p) { d.is_in(p) } else { place == d.web } }
 fn Desk.wish(mut d: Desk) -> Option<str> {
-    while d.wishes.try_remove(0) is .Some(place) { if !d.is_at(place) { return .Some(place) } }
+    while d.wishes.try_remove(0) is .Some((place, found)) { if !d.is_at(place) && (!found || d.is_seeking()) { return .Some(place) } }
     .None
 }
 
@@ -698,10 +712,24 @@ fn Desk.line_says(mut d: Desk, handle: u32, who: u64, state: i32, reason: i32, o
     d.wires[i].state = state
     if state == STANDS && !stood { d.stands(i) }
 }
-/// It carries both ways. A server has to be shown its word and a ticket first, and tells us that it is content by saying something.
+/// It carries both ways. A server has to be shown its word and a ticket first, and tells us that it is content by saying something. One that is not ours has to show something itself.
 fn Desk.stands(mut d: Desk, i: u64) needs { Client } {
     let w = d.wires[i]
-    if d.is_banned(w.who) { d.end(i, .Banned) } else if is_person(w.who) { d.tell(i) } else { d.prove(w.who) }
+    if d.is_banned(w.who) { d.end(i, .Banned) } else if is_person(w.who) { d.tell(i) } else if d.wants(w.who) { d.prove(w.who) }
+}
+/// Whether this can be the server to which this machine belongs, although its number is another one. Only the line can tell, so the call is taken.
+fn Desk.may_be_ours(d: Desk, who: u64) -> bool { !is_person(who) && !d.wants(who) && d.aim is .Some(a) && a.place is .Server { id, .. } && d.tokens.heard.any({ h => h.who == id }) }
+/// The other end says its token. A server that is not ours has to know that of ours: then it is ours, under another number, and that one is where this machine belongs from then on.
+fn Desk.sees_token(mut d: Desk, i: u64, said: [u8]) needs { Client } {
+    let w = d.wires[i]
+    if !is_person(w.who) && !w.ours && !w.told && !d.wants(w.who) {
+        let .Some(a) = d.aim else { return () }
+        let .Server { id, word } = a.place else { return () }
+        if d.tokens.other(w.who, said) != id { d.end(i, .NotInvited); return () }
+        d.aim = .Some(Aim { place: .Server { id: w.who, word }, ..a })
+        d.prove(w.who)
+    }
+    d.tokens.hear(w.who, said)
 }
 fn Desk.tell(mut d: Desk, i: u64) {
     d.wires[i].told = true
@@ -772,7 +800,7 @@ fn Desk.answer(mut d: Desk) needs { Client } {
         if !d.up { d.end(i, .Goodbye) }
         else if d.is_banned(w.who) { d.end(i, .Banned) }
         else if d.is_unproven(w.who) { d.end(i, .NotProven) }
-        else if d.wants(w.who) { d.take(i) }
+        else if d.wants(w.who) || d.may_be_ours(w.who) { d.take(i) }
         else if d.now >= w.since + 5 * SECOND { d.end(i, .NotInvited) }
         else if d.wires.count({ o => !o.counts() }) > 16 { d.end(i, .Busy) }
     }
@@ -788,11 +816,16 @@ fn Desk.take(mut d: Desk, i: u64) needs { Client } {
     d.wires[i].taken = true
     let theirs = [o.id for o in d.wires if o.who == w.who && o.counts()]
     if theirs.len() > MOST_LINES && d.wires.find_index({ o => o.id == theirs[0] }) is .Some(oldest) { d.end(oldest, .Silent) }
+    // Each strange server is listened to on one line, so none can hold the places of all.
+    if !d.may_be_ours(w.who) { return () }
+    let strange = [o.id for o in d.wires if o.taken && d.may_be_ours(o.who)]
+    let goes = if theirs.len() > 1 { theirs[0] } else if strange.len() > 16 { strange[0] } else { return () }
+    if d.wires.find_index({ o => o.id == goes }) is .Some(n) { d.end(n, .Busy) }
 }
 /// Somebody who starts again and again gets in each time, although their dead lines are still here. But nobody can heap up more than so many.
 const MOST_LINES: u64 = 8
-/// Calls everybody who is wanted and has no line. Whoever is new has 3 s to call first; where there is no lobby the smaller number does not wait. A call that nobody wants any more
-/// ends without a reason that is about this player: it may stand at the other end already.
+/// Calls everybody who is wanted and has no line. Whoever is new has 3 s to call first, unless this player is the one who has just come in; where there is no lobby the smaller number
+/// does not wait. A call that nobody wants any more ends without a reason that is about this player: it may stand at the other end already.
 fn Desk.call(mut d: Desk) needs { Client } {
     for id in [w.id for w in d.wires if !w.told && w.counts()] {
         let .Some(i) = d.wires.find_index({ w => w.id == id }) else { continue }
@@ -806,7 +839,7 @@ fn Desk.call(mut d: Desk) needs { Client } {
     for who in wanted {
         if d.wires.any({ w => w.who == who && w.counts() }) { continue }
         if !d.tries.any({ t => t.who == who }) {
-            let first = d.lobby == 0 && d.me < who || !is_person(who)
+            let first = d.lobby == 0 && d.me < who || !is_person(who) || d.aim is .Some(a) && a.fresh && a.place == Place.Lobby(d.lobby)
             d.tries.push(Try { who, since: d.now, next: if first { d.now } else { d.now + 3 * SECOND } })
         }
         let due = d.tries.any({ t => t.who == who && d.now >= t.next && (d.has_seat(who) || !t.no && d.now < t.since + LONG) })
@@ -849,9 +882,10 @@ fn Desk.receive(mut d: Desk, mut into: Vec<u8>) -> Option<net.Tiding> needs { Cl
         let w = d.wires[i]
         if into[0] == ASK { if into.len() == 1 { d.prove(w.who) } }
         else if into[0] == TICKET { if into.len() <= MOST_TICKET + 1 { d.takes_ticket(w.who, into[1..]) } }
+        else if into[0] == TOKEN { d.sees_token(i, into[1..]) }
         else if is_own_word(into[0]) || into.len() > net.LINE {}
         else if w.told { return .Some(.Packet(w.line())) }
-        else if !is_person(w.who) { d.tell(i) } // the server speaks to us, so it has let us in. What it says it says again
+        else if !is_person(w.who) && d.wants(w.who) { d.tell(i) } // the server speaks to us, so it has let us in. What it says it says again
         if d.tidings.len() > 0 { return d.tidings.try_remove(0) }
     }
     .None
@@ -859,10 +893,12 @@ fn Desk.receive(mut d: Desk, mut into: Vec<u8>) -> Option<net.Tiding> needs { Cl
 
 // ---- Tickets ----
 
-/// The words of this way on its lines, and what stands behind them: nothing, a ticket, the letters that open a server. No other packet begins with 16 to 31.
+/// The words of this way on its lines, and what stands behind them: nothing, a ticket, the letters that open a server, 16 bytes by which the other one is known again. No other packet
+/// begins with 16 to 31.
 const ASK: u8 = 16
 const TICKET: u8 = 17
 const WORD: u8 = 18
+const TOKEN: u8 = 19
 const MOST_TICKET: u64 = 4_096
 fn is_own_word(first: u8) -> bool { first >= 16 && first < 32 }
 /// They are always sent surely.
@@ -882,10 +918,14 @@ fn Desk.ticket_is_ready(mut d: Desk, number: u32, result: i32) needs { Client } 
     let .Some(i) = d.tickets.find_index({ t => t.number == number }) else { return () }
     if result == steam.valve.k_EResultOK { d.tickets[i].ready = true } else { Client.cancel_ticket(number); let _ = d.tickets.try_remove(i) }
 }
-/// A server gets its word as well, on every line. A line whose queue is full takes them a moment later. The ticket goes over the newest one: an older one may be dead already.
+/// Everybody gets their token on every line, and a server its word. A line whose queue is full takes them a moment later. The ticket goes over the newest one: an older one may be dead
+/// already.
 fn Desk.send_tickets(mut d: Desk) needs { Client } {
-    if d.aim is .Some(a) && a.place is .Server { id, word } {
-        for w in mut d.wires { if w.who == id && w.state == STANDS && !w.said { w.said = says(w.handle, WORD, word) } }
+    let (id, word): (u64, [u8; 10]) = if d.aim is .Some(a) && a.place is .Server { id, word } { (id, word) } else { (0, [0; 10]) }
+    for i in 0..d.wires.len() {
+        let w = d.wires[i]
+        if w.said || w.state != STANDS || !is_person(w.who) && w.who != id { continue }
+        d.wires[i].said = says(w.handle, TOKEN, d.tokens.to(w.who)) && (is_person(w.who) || says(w.handle, WORD, word))
     }
     for i in 0..d.tickets.len() {
         if !d.tickets[i].ready || d.tickets[i].sent { continue }
@@ -953,14 +993,19 @@ fn Desk.end_tickets(mut d: Desk, who: u64) needs { Client } {
 /// Who is at the other end of a line of ours, or who this player is. Steam has proven it, no packet says it.
 fn Desk.proof(mut d: Desk, on: Option<net.Line>) -> Vec<net.Proof> needs { Client } {
     let .Some(line) = on else {
-        return if d.me == 0 { [] } else { [net.Proof { id: "steam:${d.me}", name: d.name.clone(), owner: owner_of(d.me, d.owner) }] }
+        let own: Vec<net.Proof> = []
+        if d.was != 0 { own.push(net.Proof { id: "steam:${d.was}" }) }
+        if d.me != 0 { own.push(net.Proof { id: "steam:${d.me}", name: d.name.clone(), owner: owner_of(d.me, d.owner) }) }
+        return own
     }
     if line.way != WAY { return [] }
     let .Some(i) = d.wires.find_index({ w => w.id == line.id }) else { return [] }
     let who = d.wires[i].who
     let owner = if d.checks.find_index({ c => c.who == who }) is .Some(c) { d.checks[c].owner } else { 0 }
     let place = if d.aim is .Some(a) && a.place is .Server { id, word } && id == who { of_server(id, word) } else { "" }
-    [net.Proof { id: "steam:$who", name: d.name_of(who), owner: owner_of(who, owner), place }]
+    let ids = d.tokens.before(who)
+    ids.push(net.Proof { id: "steam:$who", name: d.name_of(who), owner: owner_of(who, owner), place })
+    ids
 }
 fn owner_of(who: u64, owner: u64) -> str { if owner == 0 || owner == who { "" } else { "steam:$owner" } }
 fn Desk.name_of(mut d: Desk, who: u64) -> str needs { Client } {
@@ -1034,7 +1079,7 @@ fn Desk.moves(mut d: Desk, all: Vec<(u64, net.Found)>) {
         let better = match best { .None => true, .Some(b) => f.taken > b.1 || f.taken == 1 && b.1 == 1 && lobby < b.0 }
         if better { best = .Some((lobby, f.taken)) }
     }
-    if best is .Some(b) { d.wants_to("steam:${b.0}") }
+    if best is .Some(b) { d.wants_to("steam:${b.0}", true) }
 }
 
 // ---- Achievements ----

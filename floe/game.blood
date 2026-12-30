@@ -29,6 +29,7 @@ pub struct Game {
     priv bots: Option<u8>
     priv down: u64 // since when the line is down, or one of the three numbers below
     priv status: net.Status
+    priv own: bool // in the last picture nobody else was in this match
     priv phase: rules.Phase // that of the newest world that is sure
     priv free: bool // the button was let go after the menu closed: from then on it is the animal's
     priv walked: u32 // for so many ticks, and up to which one that is counted
@@ -43,7 +44,7 @@ pub fn Game.new(quits: bool) -> Game needs { net.Shelf } { Game.of(Taste.read(st
 fn Game.of(taste: Taste, quits: bool) -> Game {
     Game {
         picture: screen.Picture.new(), painter: Painter.new(), panel: Panel.new(), mixer: screen.Mixer.new(sounds()), menu: Menu.new(), touch: screen.Touch.new()
-        taste, song: 0, start: false, stop: false, leaves: false, goal: .Some(taste.goal), bots: .Some(taste.bots), down: STANDS, status: .Alone, phase: .Lobby, free: true, walked: 0, tick: 0, quits, unseen: 0, fingers: []
+        taste, song: 0, start: false, stop: false, leaves: false, goal: .Some(taste.goal), bots: .Some(taste.bots), down: STANDS, status: .Alone, own: true, phase: .Lobby, free: true, walked: 0, tick: 0, quits, unseen: 0, fingers: []
     }
 }
 
@@ -158,15 +159,16 @@ fn Game.act(mut g: Game, deed: Deed, f: Facts, mut room: net.Room<rules.World, r
 /// Sees where this player has come to and tells it once, sees a match begin and end, and lets go of what was held down for long enough.
 fn Game.watch(mut g: Game, f: Facts, mut room: net.Room<rules.World, rules.Pad, rules.Cue>, now: u64) needs { net.Net, Prize } {
     let (was, status, phase) = (g.status, room.status(), room.sure().phase)
-    let own = f.alone && f.hosts // a match of their own and nobody else in it, so `stop` takes nobody along
+    let (own, other) = (f.alone, !g.own) // nobody else is in this match, so `stop` takes nobody along; and whether somebody was until now
+    g.own = own
     if status != was {
         g.status = status
         // Nobody is looked for any more: from now on friends can come in, and nobody else. If this is somebody else's match, it says nothing.
         if was is .Seeking { room.admit(.Friends) }
         // In another match: nothing that was meant for the last one is held down there, and the menu that was open is not about this one.
         if status is .Joined && was is (.Joining | .Seeking) && !f.hosts { g.start = false; g.stop = false; g.leaves = false; g.goal = .None; g.bots = .None; g.phase = phase; g.menu.close() }
-        // Sent out of a match: back to the lobby. Not let into one: what this player played before goes on. The no may come at once, before they were seen on the way.
-        if status is .Out(_) { g.menu.tell("$status", now); if was is (.Joined | .Retrying) && own { g.stop = true } }
+        // Sent out of a match, perhaps on the way to another one: back to the lobby. Not let into one: what this player played before goes on.
+        if status is .Out(_) { g.menu.tell("$status", now); if other && own { g.stop = true } }
     }
     if g.leaves && own { g.leaves = false; g.stop = true }
     // A wish is held down until everybody agrees that it has happened, or until somebody else decides.

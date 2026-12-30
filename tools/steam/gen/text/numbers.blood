@@ -1,0 +1,103 @@
+/// `steam/valve/consts.blood`: Valve's numbers.
+namespace steam.gen.text
+
+fn numbers(mut v: Valve, api: Api) -> str {
+    let parts: Vec<str> = []
+    for name in sorted(v.used) {
+        parts.push("// $name")
+        for c in v.choices.lookup(name) ?? [] { parts.push("pub const ${c.name}: i32 = ${c.value}") }
+        parts.push("")
+    }
+    parts.push("// Plain constants")
+    let known: Map<str, u64> = Map.new()
+    for c in api.consts {
+        if c.constname.contains("SteamDatagram") { v.left_out.push("${c.constname}: in none of the headers"); continue }
+        let of = v.plain(c.consttype) ?? "f32"
+        let sum: Option<u64> = if of.starts_with("f") { .None } else { worked_out(c.constval, known) }
+        let .Some(all) = sum else { v.left_out.push("${c.constname}: the constant ${c.constval}"); continue }
+        // What does not fit into the type is cut off, as C does it: ~0 is the largest number.
+        let over = 64 - width(of)
+        let n = all << over
+        if of.starts_with("i") {
+            let small = n.to_i64() >> over.to_i64()
+            known.insert(c.constname.clone(), small.to_u64())
+            parts.push("pub const ${c.constname}: $of = $small")
+        } else {
+            known.insert(c.constname.clone(), n >> over)
+            parts.push("pub const ${c.constname}: $of = ${n >> over}")
+        }
+    }
+    "${std.text.join(parts, "\n")}\n"
+}
+/// 32 of `u32`.
+fn width(plain: str) -> u64 { std.num.parse_u64(plain[1..]) ?? 64 }
+
+/// The number that Valve writes as `100 * 1024`, `( SteamItemInstanceID_t ) ~ 0` or `k_nOne | k_nTwo`. Only whole numbers, | << + - * ~, brackets
+/// and constants already known are worked out; with anything else in it there is no answer.
+fn worked_out(text: str, known: Map<str, u64>) -> Option<u64> {
+    let s = Sum { parts: parts_of(text), known: known.clone() }
+    let n: Option<u64> = try s.either()
+    if s.at == s.parts.len() { n } else { .None }
+}
+/// Something in the sum is no whole number.
+@derive(Copy) struct Strange {}
+
+/// The sum in its parts, and how far it is read. Each function reads what binds tighter than the one before it. Numbers go round at 64 bits,
+/// so -1 is the largest one, and `numbers` cuts them to their type.
+struct Sum { parts: Vec<str>, known: Map<str, u64>, at: u64 = 0 }
+fn Sum.either(mut s: Sum) -> u64 fails { Strange } {
+    let n = s.moved()?
+    while s.takes("|") { n = n | s.moved()? }
+    n
+}
+fn Sum.moved(mut s: Sum) -> u64 fails { Strange } {
+    let n = s.added()?
+    while s.takes("<<") {
+        let by = s.added()?
+        if by > 63 { fail Strange {} }
+        n = n << by
+    }
+    n
+}
+fn Sum.added(mut s: Sum) -> u64 fails { Strange } {
+    let n = s.times()?
+    loop {
+        if s.takes("+") { n = n.wrapping_add(s.times()?) }
+        else if s.takes("-") { n = n.wrapping_sub(s.times()?) }
+        else { return n }
+    }
+}
+fn Sum.times(mut s: Sum) -> u64 fails { Strange } {
+    let n = s.one()?
+    while s.takes("*") { n = n.wrapping_mul(s.one()?) }
+    n
+}
+fn Sum.one(mut s: Sum) -> u64 fails { Strange } {
+    if s.takes("-") { return s.one()?.wrapping_neg() }
+    if s.takes("~") { return ~s.one()? }
+    if s.takes("(") {
+        // `( uint32 )` before a number only says what it is.
+        if s.at + 1 < s.parts.len() && s.parts[s.at + 1] == ")" && words(s.parts[s.at]).len() == 1 { s.at += 2; return s.one()? }
+        let n = s.either()?
+        if !s.takes(")") { fail Strange {} }
+        return n
+    }
+    let .Some(part) = s.parts.get_cloned(s.at) else { fail Strange {} }
+    s.at += 1
+    if s.known.lookup(part) is .Some(n) { return n }
+    // C lets letters stand behind a number that say how large it may be: 0xffffull.
+    let digits = part.trim_matches("uUlL")
+    let (from, base) = if digits.starts_with("0x") { (2u64, 16u8) } else { (0u64, 10u8) }
+    std.num.parse_u64_radix(digits[from..], base) catch { _ => fail Strange {} }
+}
+fn Sum.takes(mut s: Sum, sign: str) -> bool {
+    let there = s.at < s.parts.len() && s.parts[s.at] == sign
+    if there { s.at += 1 }
+    there
+}
+/// `1<<4` becomes `1`, `<<`, `4`.
+fn parts_of(text: str) -> Vec<str> {
+    let spaced = text.replace("<<", " << ")
+    for sign in ["|", "+", "-", "*", "~", "(", ")"] { spaced = spaced.replace(sign, " $sign ") }
+    spaced.split_whitespace()
+}

@@ -142,6 +142,17 @@ test "pick: a word that was given away counts for whoever holds it" {
     assert pick(rule_of(3), [Voice { hears: 0, ..heir }], true, 5, 0) == .Some(1)
 }
 
+// Five. The first has left and the second has crashed. 2 has the word of the first, who knew 12 ticks. Only 3 has them, and 2 can never get them any more.
+test "pick: a word that is only lent counts for whoever knows as much as its owner did" {
+    let heir = Voice { speaks: one(0, 1), less: 1, need: rank(5, 12), ..voice(2, 9) }
+    assert pick(rule_of(5), [heir, voice(3, 12)], true, 5, 0) == .Some(3)
+    // For itself or for anybody else who lacks those ticks it is worth nothing.
+    assert pick(rule_of(5), [heir, voice(3, 11)], true, 5, 0) is .None && pick(rule_of(5), [heir, Voice { fit: 0, ..voice(3, 12) }], true, 5, 0) is .None
+    // The word of the second is like any other one, unless it is lent too.
+    let both = Voice { speaks: one(0, 1) | one(1, 1), ..heir }
+    assert pick(rule_of(5), [both, voice(3, 8)], true, 5, 0) == .Some(2) && pick(rule_of(5), [Voice { less: 3, ..both }, voice(3, 8)], true, 5, 0) is .None
+}
+
 test "rule: at a place that there is not is nobody" {
     for place in 9..200u64 { assert one(place, 127) == 0 && life_of(0xffff_ffff_ffff_ffff, place) == 0 }
     for place in 0..9u64 { assert life_of(0x7fff_ffff_ffff_ffff, place) == 127 && life_of(one(place, 5), place) == 5 }
@@ -215,7 +226,7 @@ fn can_hold(r: Rule, voices: [Voice], c: Voice, lost: bool, num: u64) -> bool {
     for p in 0..PLACES {
         let life = life_of(r.members, p)
         // This place speaks for itself or through somebody else whom the candidate reaches, or is the candidate.
-        let there = voices.any({ v => counts(r, v, lost, num) && (v.place == c.place || ((v.hears >> c.place) & 1 == 1 && (c.hears >> v.place) & 1 == 1)) && (v.place == p || life_of(v.speaks, p) == life) })
+        let there = voices.any({ v => counts(r, v, lost, num) && (v.place == c.place || ((v.hears >> c.place) & 1 == 1 && (c.hears >> v.place) & 1 == 1)) && (v.place == p || (life_of(v.speaks, p) == life && (v.less >> p & 1 == 0 || rank(c.state, c.first) >= v.need))) })
         if life > 0 && there { with |= one(p, life) }
     }
     r.enough(with)
@@ -227,7 +238,9 @@ test "pick: whoever is named can hold the match, and somebody is named whenever 
         for p in 0..PLACES {
             if t.pick(4) == 0 { continue }
             let life = if t.pick(8) == 0 { any_of(7, mut t) } else { life_of(r.members, p) }
-            voices.push(Voice { place: p, life, state: if t.pick(4) == 0 { a_number(mut t) } else { num }, first: t.pick(3), hears: if t.bool() { 511 } else { any_of(9, mut t) }, speaks: if t.bool() { 0 } else { a_group(r, mut t) }, adrift: t.pick(4) > 0, fit: t.pick(4) })
+            let speaks = if t.bool() { 0 } else { a_group(r, mut t) }
+            let (less, need) = some_lent(speaks, num, mut t)
+            voices.push(Voice { place: p, life, less, need: if t.bool() { need } else if less > 0 { rank(num, t.pick(4)) } else { 0 }, state: if t.pick(4) == 0 { a_number(mut t) } else { num }, first: t.pick(3), hears: if t.bool() { 511 } else { any_of(9, mut t) }, speaks, adrift: t.pick(4) > 0, fit: t.pick(4) })
         }
         let able = [v.place for v in voices if can_hold(r, voices, v, lost, num)]
         let back: Vec<Voice> = [voices[voices.len() - 1 - i] for i: u64 in 0..voices.len()]

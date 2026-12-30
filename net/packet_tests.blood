@@ -34,14 +34,22 @@ fn a_pad<P: Pad + Copy + Default>(mut t: std.Tape) -> P {
 }
 fn a_seat<P: Pad + Copy + Default>(mut t: std.Tape) -> Seat<P> { match t.pick(4) { 0 => .Empty, 1 => .Away, _ => .Here(a_pad(mut t)) } }
 fn a_row<P: Pad + Copy + Default>(seats: u64, mut t: std.Tape) -> Vec<Seat<P>> { [a_seat(mut t) for _ in 0..seats] }
+/// Some of these words are only lent, by somebody who had said yes to no more than `num`.
+fn some_lent(speaks: u64, num: u64, mut t: std.Tape) -> (u64, u64) {
+    let (less, other): (u64, u64) = (0, a_number(mut t))
+    for p in 0..PLACES { if life_of(speaks, p) > 0 && t.bool() { less |= 1 << p } }
+    if num == 0 || less == 0 { (0, 0) } else { (less, rank(std.num.min(num, other), any_of(32, mut t))) }
+}
 fn a_said<P: Pad + Copy + Default>(mut t: std.Tape) -> Said<P> {
     let (num, other) = (if t.pick(8) == 0 { 0 } else { a_number(mut t) }, a_number(mut t))
     let what = t.pick(3)
+    let speaks = any_of(63, mut t)
+    let (less, need) = some_lent(speaks, num, mut t)
     let pads: Vec<P> = []
     for i in 0..up_to(63, mut t) { pads.push(if i > 0 && t.bool() { pads[i - 1].clone() } else { a_pad(mut t) }) }
     Said {
         life: 1 + up_to(126, mut t), num, state: match t.pick(3) { 0 => 0, 1 => num, _ => if other < num { other } else { 0 } }, hears: any_of(9, mut t), adrift: t.bool()
-        heir: if t.bool() { .Some((1 + up_to(126, mut t)) << 4 | up_to(HOUSE, mut t)) } else { .None }, speaks: any_of(63, mut t), fit: t.pick(4), listed: t.bool()
+        heir: if t.bool() { .Some((1 + up_to(126, mut t)) << 4 | up_to(HOUSE, mut t)) } else { .None }, speaks, less, need, fit: t.pick(4), listed: t.bool()
         order: if t.bool() { .Some(Order { what, place: up_to(if what == 0 { 3 } else { HOUSE }, mut t), life: any_of(7, mut t) }) } else { .None }
         want: if t.bool() { .Some(Want { at: any_of(32, mut t), tick: any_of(32, mut t), below: any_of(11, mut t), have: any_of(64, mut t) }) } else { .None }
         first: any_of(32, mut t), pads, idle: if t.bool() { up_to(63, mut t) } else { 0 }
@@ -87,7 +95,8 @@ fn a_list(mut t: std.Tape) -> List {
     l.host = host.to_u8()
     l.changes = any_of(8, mut t).to_u8()
     l.out_of = [any_of(32, mut t).to_u32() for _ in 0..up_to(4, mut t)]
-    l.banned = [a_text(80, mut t) for _ in 0..up_to(32, mut t)]
+    l.sent_out = [any_of(64, mut t) for _ in 0..up_to(8, mut t)]
+    l.banned = ["b${a_text(79, mut t)}" for _ in 0..up_to(32, mut t)]
     l
 }
 
@@ -193,16 +202,20 @@ test "packets: their bytes are those of format 1" {
     assert std.enc.hex_str(knock.finish()) == "010000000000efcdab899101"
     let quiet = after_head(PLAYER, 0, 7)
     said.write(mut quiet)
-    assert std.enc.hex_str(quiet.finish()) == "010207000000cd18140080057080c4030000"
+    assert std.enc.hex_str(quiet.finish()) == "010207000000cd1814008005e0008907000000"
     let busy = after_head(PLAYER, 0, 7)
     Said { idle: 5, ..said.clone() }.write(mut busy)
-    assert std.enc.hex_str(busy.finish()) == "010207000000cd18140080057080c403008005"
-    let full = after_head(PLAYER, 0, 7)
-    Said {
+    assert std.enc.hex_str(busy.finish()) == "010207000000cd1814008005e000890700000b"
+    let (full, some) = (after_head(PLAYER, 0, 7), after_head(PLAYER, 0, 7))
+    let loud = Said {
         state: 8_208, adrift: true, heir: .Some(9 << 4 | 2), speaks: one(2, 9), fit: 2, listed: false, order: .Some(Order { what: 2, place: 4, life: 77 })
         want: .Some(Want { at: 1_000, tick: 2_000, below: 26, have: 0x8000_0000_0000_0001 }), pads: [net.lab.Press { x: 4, ..press }, net.lab.Press { x: 4, ..press }, net.lab.Press { x: -1, push: true }], ..said
-    }.write(mut full)
-    assert std.enc.hex_str(full.finish()) == "010207000000cd181400001020000005964400200100000000804acde8030000d00700001a080000000000000004120f001826e0ff01"
+    }
+    loud.write(mut full)
+    assert std.enc.hex_str(full.finish()) == "010207000000cd18140000102000000596440020010000000000959ad1070000a00f000034100000000000000008241e00304cc0ff03"
+    // The word that it has was only lent.
+    Said { less: 1 << 2, need: rank(8_208, 123_460), ..loud }.write(mut some)
+    assert std.enc.hex_str(some.finish()) == "010207000000cd181400001020000005964400200100000000400244e20100102000002a35a30f0000401f000068200000000000000010483c00609880ff07"
     let short = after_head(ROOM, 0, 7)
     word.write([], mut short)
     assert std.enc.hex_str(short.finish()) == "01030700000031280000de9b57d307000000ffffefbeadde"
@@ -225,14 +238,14 @@ test "packets: their bytes are those of format 1" {
 }
 test "packets: the bytes of a list and of a world are those of format 1" {
     let l = List {
-        guests: 2, host: 1, changes: 7, out_of: [0x12345678, 9], banned: ["key:cd"]
+        guests: 2, host: 1, changes: 7, out_of: [0x12345678, 9], sent_out: [0x0A0B], banned: ["key:cd"]
         chairs: [
             Chair { life: 5, taken: true, start: 0x0102_0304_0506_0708, visit: 3, ids: ["steam:7", "key:ab"], name: "Ada" }, Chair { life: 127, taken: false, start: 9, visit: 255, ids: [], name: "" }
             Chair { life: 0, taken: false, start: 0, visit: 0, ids: [], name: "" }
         ]
     }
-    assert std.enc.hex_str(bytes_of(l)) == "0201070200000078563412090000000300000005010807060504030201030200000007000000737465616d3a37060000006b65793a6162030000004164617f000900000000000000ff00000000000000000000000000000000000000000000000000000001000000060000006b65793a6364"
-    assert l.mark() == 0x7_eed1
+    assert std.enc.hex_str(bytes_of(l)) == "020107020000007856341209000000010000000b0a0000000000000300000005010807060504030201030200000007000000737465616d3a37060000006b65793a6162030000004164617f000900000000000000ff00000000000000000000000000000000000000000000000000000001000000060000006b65793a6364"
+    assert l.mark() == 0x7_ebb1
     let term = Term {
         num: 10_289, line: 8_208, from: 0, cut: 900, start: 1_000, rule: Rule { members: one(0, 1) | one(1, 3), chief: 1 }
         before: Rule { members: one(0, 1) | one(1, 3) | one(8, 2), chief: 8 }
@@ -274,6 +287,14 @@ test "packets: a value that nobody can have is refused with its packet" {
     assert !reads_said(said_bytes(Said { state: number_above(num, 0, 1), ..plain(num) }))
     assert !reads_said(said_bytes(Said { life: 0, ..plain(num) })) && reads_said(said_bytes(Said { life: 127, ..plain(num) }))
     for (heir, fine) in [(127u64 << 4 | 8, true), (1u64 << 4 | 9, false), (8u64, false)] { assert reads_said(said_bytes(Said { heir: .Some(heir), ..plain(num) })) == fine }
+    // Only a word that is there can be lent, and only by somebody who had said yes to no more.
+    let lent = Said { speaks: one(3, 5), less: 1 << 3, need: rank(num, 9), ..plain(num) }
+    assert reads_said(said_bytes(lent)) && !reads_said(said_bytes(Said { less: 1 << 2, ..lent.clone() })) && !reads_said(said_bytes(Said { less: 3 << 2, ..lent.clone() }))
+    assert !reads_said(said_bytes(Said { need: 9, ..lent.clone() })) && !reads_said(said_bytes(Said { need: rank(number_above(num, 0, 1), 0), ..lent.clone() }))
+    // It says that there are such words, and then there are none.
+    let none = Bits.new()
+    for (value, bits) in [(1u64, 7u64), (num, 32), (1, 1), (0, 12), (1, 1), (0, 9), (rank(num, 9), 64), (0, 43)] { none.put(value, bits) }
+    assert !reads_said(none.finish())
     let order = Order { what: 1, place: 8, life: 1 }
     assert reads_said(said_bytes(Said { order: .Some(order), ..plain(num) })) && !reads_said(said_bytes(Said { order: .Some(Order { place: 9, ..order }), ..plain(num) }))
     assert !reads_said(said_bytes(Said { order: .Some(Order { what: 3, ..order }), ..plain(num) }))
@@ -392,7 +413,7 @@ test "list: what is written is read back the same, and one that cannot be is ref
     more.push(0)
     assert (try List.of(more)).is_err() && (try List.of(bytes[0..t.pick(bytes.len())])).is_err()
     let (i, n) = (t.pick(l.chairs.len()), l.chairs.len())
-    for wrong in 0..16u64 {
+    for wrong in 0..18u64 {
         let w = World.fresh(l)
         match wrong {
             0 => w.chairs[i].life = 128
@@ -411,6 +432,8 @@ test "list: what is written is read back the same, and one that cannot be is ref
             12 => w.banned = ["x".repeat(81)]
             13 => w.chairs = []
             14 => w.out_of = [1, 2, 3, 4, 5]
+            15 => w.banned = ["a", ""]
+            16 => w.sent_out = Vec.filled(9, 7)
             _ => w.guests = 255
         }
         assert (try List.of(bytes_of(w))).is_err()
@@ -515,7 +538,7 @@ fn hostile_packets<P: Pad + Copy + Default>(mut t: std.Tape) {
         let _ = try Passed.read<P>(bytes, mut at)
         at = from
         let said: Said<P> = Said.read(bytes, mut at) ?? a_said(mut t)
-        let voices: Vec<Voice> = [Voice { place: up_to(15, mut t), life: any_of(7, mut t), state: said.state, first: said.first, hears: said.hears, speaks: said.speaks, adrift: t.bool(), fit: said.fit } for _ in 0..up_to(9, mut t)]
+        let voices: Vec<Voice> = [Voice { place: up_to(15, mut t), life: any_of(7, mut t), state: said.state, first: said.first, hears: said.hears, speaks: said.speaks, less: said.less, need: said.need, adrift: t.bool(), fit: said.fit } for _ in 0..up_to(9, mut t)]
         at = from
         let word: Word<P> = Word.read(bytes, mut at, { _ => .Some(before.clone()) }) ?? a_word(before, mut t)
         assert said.pads.len() < 64 && word.rows.len() < 128 && word.rows.all({ row => row.len() == before.len() })

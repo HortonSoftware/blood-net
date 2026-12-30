@@ -1,4 +1,4 @@
-// Written by gen.ts: where Blood expects every field. The C++ compiler confirms it for each system.
+// Written by tools/steam/gen: where Blood expects every field. The C++ compiler confirms it for each system.
 #include <cstddef>
 #include "steam/steam_api.h"
 #include "steam/isteamgameserver.h"

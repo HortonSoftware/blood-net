@@ -1,0 +1,257 @@
+/// `steam/valve/structs.blood`: Valve's records, and how Blood reads each out of bytes. With them come the two halves of their check, `fill.cpp`
+/// and `expect.blood`, and `positions.cpp`, which says where every field lies.
+///
+/// Where a field lies is not worked out here: Valve's headers go through a C++ compiler for each system.
+namespace steam.gen.text
+
+/// The numbers of the callbacks that belong to the interfaces we use.
+const CALLBACKS: [(i32, i32); 8] = [(100, 199), (200, 299), (300, 399), (500, 599), (700, 799), (1000, 1199), (1200, 1299), (5300, 5399)]
+const SYSTEMS: [str; 5] = ["x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-macos", "aarch64-macos"]
+const OUT: str = "out/records"
+const INCLUDES: str = "#include <cstddef>\n#include \"steam/steam_api.h\"\n#include \"steam/isteamgameserver.h\"\n#include \"steam/steamnetworkingfakeip.h\"\n"
+/// What the readers of the records are made of.
+const READERS: str = """
+    /// Valve packs its structs to 8 bytes on Windows and to 4 on Linux and macOS.
+    @derive(Copy, Eq, Show)
+    pub enum Pack { Large, Small }
+    pub fn Pack.here() -> Pack { if std.os.target() is .Windows { .Large } else { .Small } }
+
+    priv fn u8_at(b: [u8], at: u64) -> u8 { b[at] }
+    priv fn bool_at(b: [u8], at: u64) -> bool { b[at] != 0 }
+    priv fn u16_at(b: [u8], at: u64) -> u16 { std.bytes.load_u16_le(b, at) }
+    priv fn i16_at(b: [u8], at: u64) -> i16 { u16_at(b, at).to_i16() }
+    priv fn u32_at(b: [u8], at: u64) -> u32 { std.bytes.load_u32_le(b, at) }
+    priv fn i32_at(b: [u8], at: u64) -> i32 { u32_at(b, at).to_i32() }
+    priv fn u64_at(b: [u8], at: u64) -> u64 { std.bytes.load_u64_le(b, at) }
+    priv fn i64_at(b: [u8], at: u64) -> i64 { u64_at(b, at).to_i64() }
+    priv fn f32_at(b: [u8], at: u64) -> f32 { std.f32.from_bits(u32_at(b, at)) }
+    priv fn u8s_at(b: [u8], at: u64, n: u64) -> Vec<u8> { std.slice.to_vec(b[at..at + n]) }
+    priv fn u16s_at(b: [u8], at: u64, n: u64) -> Vec<u16> {
+        let v: Vec<u16> = Vec.with_capacity(n)
+        for i in 0..n { v.push(u16_at(b, at + i * 2)) }
+        v
+    }
+    priv fn u32s_at(b: [u8], at: u64, n: u64) -> Vec<u32> {
+        let v: Vec<u32> = Vec.with_capacity(n)
+        for i in 0..n { v.push(u32_at(b, at + i * 4)) }
+        v
+    }
+    priv fn u64s_at(b: [u8], at: u64, n: u64) -> Vec<u64> {
+        let v: Vec<u64> = Vec.with_capacity(n)
+        for i in 0..n { v.push(u64_at(b, at + i * 8)) }
+        v
+    }
+    /// The text up to the first zero byte.
+    priv fn text_at(b: [u8], at: u64, n: u64) -> str {
+        let end = at
+        while end < at + n && b[end] != 0 { end += 1 }
+        std.text.from_utf8_lossy(b[at..end])
+    }
+    /// Valve's name for a Steam account, when that is who it is.
+    pub fn SteamNetworkingIdentity.steam_id(i: SteamNetworkingIdentity) -> Option<u64> { if i.type_ == 16 && i.size == 8 { .Some(u64_at(i.unknown_raw_string, 0)) } else { .None } }
+    """
+
+struct Records { structs: str, fill: str, expect: str, positions: str }
+fn records(mut v: Valve, api: Api, tools: str, sdk: str) -> Records needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Trouble } {
+    let list = wanted(v, api)?
+    let (large, small) = layouts(list, tools, sdk)?
+    let (structs, fill, expect, positions): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
+    for i in 0..list.len() {
+        let (r, name, on, off) = (list[i].clone(), record_name(list[i].name), large[i].clone(), small[i].clone())
+        structs.push(v.structure(r, on, off)?)
+        let (puts, same) = v.samples(r.fields, "x->", "x.")?
+        fill.push("  { Filled<${r.name}> x; $puts }")
+        let read = "steam.valve.$name.read(b, 0, p)"
+        let test_ = if r.fields.is_empty() { "let _ = $read; true" } else { "let x = $read; $same" }
+        expect.push("    t.one(\"${r.name}\", steam.valve.$name.size(t.pack), { b, p => $test_ })")
+        let places = places(r)
+        for k in 0..places.len() { positions.push("static_assert(${places[k]} == AT(${on[k]}, ${off[k]}));") }
+    }
+    Records {
+        structs: "$READERS\n\n${std.text.join(structs, "\n")}"
+        fill: "// Written by tools/steam/gen: a value into every field that Blood reads, by Valve's own names. expect.blood is its other half.\n#include \"fill.h\"\nint main(int, char **argv) {\n  out = fopen(argv[1], \"wb\");\n  for (int round = 0; round < 2; round++) {\n${std.text.join(fill, "\n")}\n  }\n  accounts();\n  return fclose(out);\n}\n"
+        expect: "/// Written by tools/steam/gen: what fill.cpp put into every field.\nnamespace records\n\nfn all(mut t: Reader, round: bool) {\n${std.text.join(expect, "\n")}\n}\n"
+        positions: "// Written by tools/steam/gen: where Blood expects every field. The C++ compiler confirms it for each system.\n$INCLUDES#ifdef VALVE_CALLBACK_PACK_SMALL\n#define AT(large, small) small\n#else\n#define AT(large, small) large\n#endif\n${std.text.join(positions, "\n")}\n"
+    }
+}
+
+/// The callbacks of the interfaces we use, the records that their functions take or give, and those that lie inside of one of these.
+fn wanted(v: Valve, api: Api) -> Vec<Record> fails { Trouble } {
+    let names: Vec<str> = ["CallbackMsg_t"]
+    for r in api.callback_structs {
+        let n = r.callback_id ?? 0
+        // GSStats are the callbacks of an interface we do not use, in the middle of the others.
+        if r.name.starts_with("GSStats") { continue }
+        for (first, last) in CALLBACKS { if n >= first && n <= last { names.push(r.name.clone()) } }
+    }
+    let mentioned: Set<str> = Set.new()
+    for i in chosen(api)? {
+        for m in i.methods {
+            for word in words(m.returntype) { let _ = mentioned.insert(word.clone()) }
+            for p in m.params { for word in words(p.paramtype) { let _ = mentioned.insert(word.clone()) } }
+        }
+    }
+    for r in api.structs { if mentioned.contains(r.name) { names.push(r.name.clone()) } }
+    for i in 0..names.len() {
+        for f in v.record(names[i])?.fields { if v.records.contains(f.fieldtype) && !names.contains(f.fieldtype) { names.push(f.fieldtype.clone()) } }
+    }
+    let out: Vec<Record> = []
+    for name in names { if !closed(name) { out.push(v.record(name)?) } }
+    out
+}
+fn Valve.record(v: Valve, name: str) -> Record fails { Trouble } {
+    let .Some(r) = v.records.lookup(name) else { fail Trouble { what: "Valve has no $name any more" } }
+    r
+}
+
+/// What a C++ compiler is asked about a record: its size, then the place of each field.
+fn places(r: Record) -> Vec<str> {
+    let out = ["sizeof(${r.name})"]
+    for f in r.fields { out.push("offsetof(${r.name}, ${in_cpp(f.fieldname)})") }
+    out
+}
+/// The JSON names this one as if it were a field of its own, but in the header it lies inside of `m_val`.
+fn in_cpp(field: str) -> str { if field == "m_int64" { "m_val.m_int64" } else { field.clone() } }
+
+/// The numbers for `places` of each record, on Windows and elsewhere. The compiler puts them into a list, and they are read out of what it
+/// made of that: so nothing has to run on another system.
+fn layouts(list: Vec<Record>, tools: str, sdk: str) -> (Vec<Vec<u64>>, Vec<Vec<u64>>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Trouble } {
+    std.sys.Fs.make_dir_all(OUT)?
+    let rows: Vec<str> = ["  ${std.text.join(places(r), ", ")}" for r in list]
+    std.sys.write_text("$OUT/offsets.cpp", "${INCLUDES}extern \"C\" const int offsets[] = {\n${std.text.join(rows, ",\n")}\n};\n")?
+    let runs: Vec<std.sys.Command> = []
+    for system in SYSTEMS {
+        let run = std.sys.command("$tools/zig-0.17.0/zig")
+        for a in ["c++", "-target", system.clone(), "-std=c++17", "-w", "-fno-sanitize=all", "-I", sdk.clone(), "-S", "-emit-llvm", "$OUT/offsets.cpp", "-o", "$OUT/offsets-$system.ll"] { std.sys.arg(mut run, a) }
+        std.sys.timeout(mut run, 300_000_000_000)
+        runs.push(run)
+    }
+    let done = std.sys.run_batch(runs, 5)?
+    let found: Vec<Vec<Vec<u64>>> = []
+    for i in 0..SYSTEMS.len() {
+        if done[i].status != (.Code { code: 0 }) { fail Trouble { what: "Valve's headers do not compile for ${SYSTEMS[i]}: ${done[i].stderr.trim()}" } }
+        found.push(numbers_in(std.text.from_utf8_lossy(std.sys.Fs.read("$OUT/offsets-${SYSTEMS[i]}.ll")?), list)?)
+    }
+    for i in 2..SYSTEMS.len() { if found[i] != found[1] { fail Trouble { what: "${SYSTEMS[i]} is laid out differently from ${SYSTEMS[1]}" } } }
+    (found[0].clone(), found[1].clone())
+}
+/// `@offsets = constant [3 x i32] [i32 8, i32 0, i32 4], align 4`, shared out among the records.
+fn numbers_in(made: str, list: Vec<Record>) -> Vec<Vec<u64>> fails { Trouble } {
+    let line = made.lines().find({ l => l.starts_with("@offsets = ") }) ?? ""
+    let from = (std.text.find(line, "[i32 ") ?? 0) + 1
+    let rest = line[from..].clone()
+    let all = rest.split("]")[0].split(", ")
+    let (out, at): (Vec<Vec<u64>>, u64) = ([], 0)
+    for r in list {
+        let mine: Vec<u64> = []
+        for _ in 0..r.fields.len() + 1 {
+            let .Some(entry) = all.get_cloned(at) else { fail Trouble { what: "the compiler has not said where every field lies" } }
+            mine.push(std.num.parse_u64(entry.replace("i32 ", "")) catch { _ => fail Trouble { what: "the compiler says $entry where a number should stand" } })
+            at += 1
+        }
+        out.push(mine)
+    }
+    out
+}
+
+/// The type of a field in Blood, and what stands before and behind its place where it is read.
+struct Reading { kind: str, before: str, behind: str }
+fn Valve.reading(mut v: Valve, type_: str) -> Reading fails { Trouble } {
+    if array(type_) is .Some((of, count)) {
+        if of == "char" { return Reading { kind: "str", before: "text_at(b, ", behind: ", $count)" } }
+        let one = v.kept(of)?
+        return Reading { kind: "Vec<$one>", before: "${one}s_at(b, ", behind: ", $count)" }
+    }
+    if v.records.contains(type_) { let name = record_name(type_); return Reading { kind: name.clone(), before: "$name.read(b, ", behind: ", p)" } }
+    let one = v.kept(type_)?
+    Reading { kind: one.clone(), before: "${one}_at(b, ", behind: ")" }
+}
+/// What Blood keeps of a single value: of a pointer, the number that it is.
+fn Valve.kept(mut v: Valve, type_: str) -> str fails { Trouble } {
+    if type_.contains("*") { return "u64" }
+    let .Some(plain) = v.plain(type_) else { fail v.no_type(type_) }
+    plain
+}
+/// `char [128]` in its parts.
+fn array(type_: str) -> Option<(str, u64)> {
+    let parts = std.text.split(type_, " [")
+    if parts.len() != 2 { return .None }
+    let count: Option<u64> = try std.num.parse_u64(parts[1].replace("]", ""))
+    let .Some(n) = count else { return .None }
+    .Some((parts[0].clone(), n))
+}
+/// Whether Blood may copy the record as it stands: no text and no list in it.
+fn Valve.copies(v: Valve, r: Record) -> bool {
+    for f in r.fields {
+        if f.fieldtype.contains("[") { return false }
+        if v.records.lookup(f.fieldtype) is .Some(inner) && !v.copies(inner) { return false }
+    }
+    true
+}
+
+/// The declaration of one record. `large` and `small` hold its size and its places, as on Windows and as elsewhere.
+fn Valve.structure(mut v: Valve, r: Record, large: Vec<u64>, small: Vec<u64>) -> str fails { Trouble } {
+    let (name, called) = (record_name(r.name), names([f.fieldname.clone() for f in r.fields]))
+    let readings: Vec<Reading> = []
+    for f in r.fields { readings.push(v.reading(f.fieldtype)?) }
+    let fields: Vec<str> = ["pub ${called[i]}: ${readings[i].kind}" for i in 0..called.len()]
+    let (number, callback) = match r.callback_id { .Some(n) => ("pub const $name.NUMBER: i32 = $n\n", ", callback $n"), .None => ("", "") }
+    let (one_size, one_layout) = (large[0] == small[0], large[1..] == small[1..])
+    let (elsewhere, size) = if one_size { (" and elsewhere", "${large[0]}") } else { (", ${small[0]} elsewhere", "if p is .Large { ${large[0]} } else { ${small[0]} }") }
+    let body = if one_layout { "    ${body(name, called, readings, large)}" } else {
+        "    match p {\n        .Large => ${body(name, called, readings, large)}\n        .Small => ${body(name, called, readings, small)}\n    }"
+    }
+    // Blood wants a `_` before what a function does not use.
+    let asks_pack = !one_layout || readings.any({ x => x.behind == ", p)" })
+    let unread = if called.is_empty() { "_" } else { "" }
+    let text = "/// ${r.name}$callback: ${large[0]} bytes on Windows$elsewhere.\n"
+    if v.copies(r) { text.push("@derive(Copy)\n") }
+    text.push("pub struct $name { ${std.text.join(fields, ", ")} }\n$number")
+    text.push("pub fn $name.size(${if one_size { "_p" } else { "p" }}: Pack) -> u64 { $size }\n")
+    text.push("pub fn $name.read(${unread}b: [u8], ${unread}at: u64, ${if asks_pack { "p" } else { "_p" }}: Pack) -> $name {\n$body\n}\n")
+    text
+}
+/// `Name { first: u32_at(b, at), second: u64_at(b, at + 8) }`.
+fn body(name: str, called: Vec<str>, readings: Vec<Reading>, places: Vec<u64>) -> str {
+    let out: Vec<str> = []
+    for i in 0..called.len() {
+        let place = if places[i + 1] == 0 { "at" } else { "at + ${places[i + 1]}" }
+        out.push("${called[i]}: ${readings[i].before}$place${readings[i].behind}")
+    }
+    "$name { ${std.text.join(out, ", ")} }"
+}
+
+/// C++ that fills all fields of a record, and the question in Blood whether they came through. Each field gets another value.
+fn Valve.samples(mut v: Valve, fields: Vec<Field>, cpp: str, blood: str) -> (str, str) fails { Trouble } {
+    let called = names([f.fieldname.clone() for f in fields])
+    let (puts, same): (Vec<str>, Vec<str>) = ([], [])
+    for i in 0..fields.len() {
+        let (put, question) = v.sample(fields[i].fieldtype, "$cpp${in_cpp(fields[i].fieldname)}", "$blood${called[i]}")?
+        puts.push(put)
+        same.push(question)
+    }
+    (std.text.join(puts, " "), std.text.join(same, " && "))
+}
+fn Valve.sample(mut v: Valve, type_: str, cpp: str, blood: str) -> (str, str) fails { Trouble } {
+    v.filled += 1
+    let k = v.filled % 100 + 1
+    if array(type_) is .Some((of, count)) {
+        // A text fills its place to the last letter, so that one read too short shows.
+        if of == "char" { return ("letters($cpp, $k);", "$blood == letters($k, ${count - 1})") }
+        let one = v.kept(of)?
+        let value = if one == "u64" { "$k + i" } else { "($k + i).to_$one()" }
+        return ("for (int i = 0; i < $count; i++) put($cpp[i], ${k}ull + i);", "$blood == [$value for i in 0u64..$count]")
+    }
+    if v.records.lookup(type_) is .Some(inner) { return v.samples(inner.fields, "$cpp.", "$blood.")? }
+    let one = v.kept(type_)?
+    // False the first time round and true the second: the padding around it (0xEE) would read as true.
+    if one == "bool" { return ("put($cpp, round);", "$blood == round") }
+    if one.starts_with("f") { return ("$cpp = $k.5f;", "$blood == $k.5") }
+    // Values that show a wrong sign or a wrong width.
+    if one.starts_with("i") {
+        let n = if one == "i64" { (1u64 << 40) + k } else { k }
+        return ("put($cpp, (unsigned long long)-${n}ll);", "$blood == -$n")
+    }
+    let n = (std.u64.MAX >> (64 - width(one))) - k + 1
+    ("put($cpp, ${n}ull);", "$blood == $n")
+}

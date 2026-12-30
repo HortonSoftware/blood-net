@@ -1,4 +1,4 @@
-// Written by gen.ts: a value into every field that Blood reads, by Valve's own names. expect.blood is its other half.
+// Written by tools/steam/gen: a value into every field that Blood reads, by Valve's own names. expect.blood is its other half.
 #include "fill.h"
 int main(int, char **argv) {
   out = fopen(argv[1], "wb");
