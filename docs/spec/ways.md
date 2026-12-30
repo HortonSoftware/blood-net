@@ -386,6 +386,8 @@ While a `dial` is under way:
 
 **Whoever belongs nowhere is let go.** A peer that has no seat, is not the host and names none of these places for 30 s gets BYE with `NotInvited`, and the room hears `Left(peer, .NotInvited)`. Not while a `dial` is under way. That is for people who were refused and stay at the line.
 
+Silence does not count for these 30 s, they begin anew afterwards: the page of whoever has just set out for this match may stand still before the room has answered. With `NotInvited` they would stay outside when it wakes up. Whoever has not been heard for 60 s has left, `Silent`.
+
 **Back after a crash.** While somebody else has a seat, `net.Lines` writes the time, the places, and the address if one led into this match, into `net-last` on the shelf: at every change, and once a minute. `shut`, leaving, and a match in which nobody else has a seat any more empty it. So a program that finds something there, at most 5 minutes old, was ended without a goodbye the last time, and its seat is still kept. Three seconds after the start it calls `Ways.dial` for the first of them by itself, and tells nobody. When a greeting of somebody there is taken, it gives that place as a wish, and the room's `dial` finds the way made already. `Refused`, or nobody within the 35 s: `Ways.leave`, and the next one. So whoever only started the game never reads a refusal. It tries none if by then the ways had a wish of their own, the player has dialled or opened the door, or `Sign.seated` does not name this player: a server stays where it is.
 
 ### What is kept on a machine
@@ -1671,6 +1673,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | two who are on the way to the same match do not lead each other astray | both dial at the same moment. Bug: places are named during a `dial` |
 | an invitation into a lobby leads to a host who is a page | the greeting of another guest leads into the room of the meeting server |
 | whoever was refused and stays at the line is let go after 30 s | |
+| whoever stands still on the way into a match is not sent away for it | for 33 s, between their `dial` and the answer. **Bug: silence counts as standing there** |
 | a program that ended without a goodbye goes back by itself | with its shelf kept, within 5 minutes. Not after a goodbye, not in a server, and an invitation comes first. If their match has gone, the player reads no refusal: they only started the game. Bug: a goodbye does not empty the entry |
 | sixteen silent lines at the door, and the next one still gets in | also a player with a seat who comes back |
 | a crowd at the door takes nothing from those who play | 40 strangers send all they can, and nobody with a seat loses a packet. **Bug: each line has its own share only** |
