@@ -14,8 +14,8 @@ pub enum Word {
     Cookie { session: u64, cookie: Vec<u8>, badge: Vec<u8> }
     /// 130, version, `session`, `cookie`, badge of the caller (128), `sealed`: 10 bytes that show that they know the word (`knows`), or 10 zeros. 204 bytes.
     Show { session: u64, cookie: Vec<u8>, badge: Vec<u8>, sealed: Vec<u8> }
-    /// 131, `session` of the caller, `mine` of the one who is called, `sealed`: nothing, or one byte with a `Why` if they are not let in. At most 42 bytes.
-    Ok { session: u64, mine: u64, sealed: Vec<u8> }
+    /// 131, `session` of the caller, `sealed`: the session of the one who is called (8), and one byte with a `Why` if they are not let in. 41 or 42 bytes.
+    Ok { session: u64, sealed: Vec<u8> }
     /// 132, the session of the one who gets it, `sealed`: what a line carries, at most `net.LINE` bytes before it was sealed. At most 1,134 bytes.
     Box { session: u64, sealed: Vec<u8> }
 }
@@ -31,7 +31,7 @@ pub fn Word.write(w: Word) -> Vec<u8> {
             out.push_bytes(badge)
             out.push_bytes(sealed)
         }
-        .Ok { session, mine, sealed } => { out.push_byte(131); out.push_u64_le(session); out.push_u64_le(mine); out.push_bytes(sealed) }
+        .Ok { session, sealed } => { out.push_byte(131); out.push_u64_le(session); out.push_bytes(sealed) }
         .Box { session, sealed } => { out.push_byte(132); out.push_u64_le(session); out.push_bytes(sealed) }
     }
     out.into_vec()
@@ -47,7 +47,7 @@ pub fn Word.read(bytes: [u8]) -> Option<Word> {
             let after = 42 + net.BADGE
             .Some(.Show { session: std.bytes.load_u64_le(bytes, 2), cookie: bytes[10..42].to_vec(), badge: bytes[42..after].to_vec(), sealed: bytes[after..].to_vec() })
         }
-        131 if n == 17 + net.SEAL || n == 18 + net.SEAL => .Some(.Ok { session: std.bytes.load_u64_le(bytes, 1), mine: std.bytes.load_u64_le(bytes, 9), sealed: bytes[17..].to_vec() })
+        131 if n == 17 + net.SEAL || n == 18 + net.SEAL => .Some(.Ok { session: std.bytes.load_u64_le(bytes, 1), sealed: bytes[9..].to_vec() })
         132 if n <= 9 + net.SEAL + net.LINE => .Some(.Box { session: std.bytes.load_u64_le(bytes, 1), sealed: bytes[9..].to_vec() })
         _ => .None
     }
@@ -121,6 +121,14 @@ fn knows(word: str, caller: [u8; 32], called: [u8; 32]) -> Vec<u8> {
     out.push_bytes(caller)
     out.push_bytes(called)
     std.crypto.hmac_sha256(std.bytes.of_str(word), out.view_of())[..net.CODE].to_vec()
+}
+
+/// What is sealed in an OK: the session of the one who is called, or 0 and why they do not let the caller in.
+fn in_ok(mine: u64, no: Option<net.Why>) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(9)
+    out.push_u64_le(mine)
+    if no is .Some(why) { out.push_byte(why.number()) }
+    out.into_vec()
 }
 
 /// "203.0.113.7:4433/ABCDEFGHJK" or "[2001:db8::7]:4433/ABCDEFGHJK". The word may be missing: it is only asked of somebody nobody knows.
