@@ -5,8 +5,8 @@ namespace floe.rules
 pub const SEATS: u64 = 4
 pub const PIXEL: i32 = 256
 
-/// What a player holds down. The settings at the end are held down as well, so that a late packet cannot lose one: only
-/// those of the first person at the table count.
+/// What a player holds down. The settings are held down as well, so that a late packet cannot lose one: only those of the
+/// first person at the table count.
 @derive(Copy, Eq, Default, net.Pad)
 pub struct Pad {
     pub stick: u8 // 0 nobody pushes it, 1 to 32 all the way in that direction, 33 to 64 halfway, anything else as 0
@@ -16,6 +16,7 @@ pub struct Pad {
     pub start: bool
     pub stop: bool // back to the lobby
     pub pause: bool // counts only for somebody who plays alone
+    pub host: bool // this player opened the match, so they are the first at the table
 }
 
 /// `Lobby`: the match has not begun and everybody plays about. `Ready`: 3, 2, 1. `Play`: a round. `Over`: it has just been
@@ -48,8 +49,9 @@ pub struct World {
 pub struct Animal {
     pub by: By
     pub state: State
-    @net.World(smooth: 12_288) pub x: i32 // a way of more than 48 pixels is a new place and not a movement
-    @net.World(smooth: 12_288) pub y: i32
+    // A way of up to 96 pixels is shown as a movement: so far is somebody whose dash was heard of a fifth of a second late. More is a new place.
+    @net.World(smooth: 24_576) pub x: i32
+    @net.World(smooth: 24_576) pub y: i32
     pub vx: i32
     pub vy: i32
     pub face: u8 // 0 to 31: 0 looks right, 8 down, 16 left, 24 up
@@ -82,9 +84,9 @@ pub struct Animal {
 @derive(Copy, Eq, Show, net.Cue)
 pub enum Cue { Puff { who: u8 }, Dash { who: u8 }, Bump { who: u8, other: u8 }, Splash { who: u8 }, Throw { who: u8 }, Snow { who: u8 }, Creak { piece: u8 }, Crack { piece: u8 }, Count { left: u8 }, Fish { who: u8 }, Draw, Won { who: u8 } }
 
+/// The lobby. Nobody is on the ice yet: the first tick puts them there.
 pub fn World.new(seed: u64) -> World {
-    let w = World { tick: 0, phase: .Lobby, clock: 0, age: 0, round: 0, ground: seed, dice: seed, goal: 0, bots: 0, paused: false, winner: NOBODY, animals: [Animal.new(i) for i: u64 in 0..SEATS] }
-    w
+    World { tick: 0, phase: .Lobby, clock: 0, age: 0, round: 0, ground: seed, dice: seed, goal: 0, bots: 0, paused: false, winner: NOBODY, animals: [Animal.new(i) for i: u64 in 0..SEATS] }
 }
 pub const NOBODY: u8 = 255
 
@@ -94,10 +96,11 @@ priv fn Animal.new(seat: u64) -> Animal {
         ball: 0, ball_x: 0, ball_y: 0, ball_vx: 0, ball_vy: 0, wait: 0, dashed: 0, bumped: 0, hit: 0, hit_from: 0, fell: 0, threw: 0, plan: 0, press: 0, mark: net.Mark.new()
     }
     a.stand_at(seat, 40)
+    a.state = .Gone
     a
 }
 
-/// 40 pixels from the middle in one of the four corners, looking inwards.
+/// `far` pixels from the middle in one of the four corners, looking inwards, at rest and with nothing left of what it did before.
 fn Animal.stand_at(mut a: Animal, place: u64, far: i32) {
     let way = (4 + 8 * (place % 4)).to_u8()
     a.x = way_x(way) * far
@@ -106,6 +109,7 @@ fn Animal.stand_at(mut a: Animal, place: u64, far: i32) {
     a.vy = 0
     a.face = (way + 16) % 32
     a.puff = 0
+    a.rest = 0
     a.over = 0
     a.ball = 0
     a.state = .Stands

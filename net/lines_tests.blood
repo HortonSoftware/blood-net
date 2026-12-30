@@ -1,0 +1,73 @@
+/// The table of all lines by itself, one step at a time. Whole programs that speak to each other are in `ways/lines_tests.blood`.
+namespace net
+
+/// A way that goes wherever it is sent, if there is a ":" in it.
+layer AnyPlace: Ways needs { Ways } {
+    fn knows(text: str) -> Option<str> { if text.contains(":") { .Some(text.clone()) } else { .None } }
+    fn dial(_place: str) -> u8 { 1 }
+    ..
+}
+bundle OneTable = { Ways.None, Shelf.Forget, std.sys.Clock.Fixed, std.sys.Random.Fixed }
+
+test "a refusal that was read before the last `dial` does not answer it" {
+    provide { OneTable, AnyPlace } {
+        let (t, into): (Table, Vec<u8>) = (Table { game: "floe", rules: 3 }, [])
+        // One thread of the game sets out at 5 ms and once more at 9 ms. The other one asked the ways at 7 ms.
+        assert t.dial("web:1", 5_000_000) && t.dial("web:2", 9_000_000)
+        assert t.take(.Refused(1, .Full), mut into, 7_000_000) is .None && t.asked == 1 && t.news.is_empty()
+        assert t.take(.Refused(1, .Full), mut into, 9_000_000) is .None && t.asked == 0 && t.news == [News.Refused(.Full)]
+        // And before the room has read that, its player sets out again.
+        assert t.dial("web:3", 9_000_000) && t.asked == 1 && t.news.is_empty()
+    }
+}
+
+test "what is no place ends the `dial` before it" {
+    provide { OneTable, AnyPlace } {
+        let t = Table { game: "floe", rules: 3 }
+        assert t.dial("web:1", 5_000_000) && t.asked == 1
+        assert !t.dial("nonsense", 6_000_000) && t.asked == 0 && t.tried.is_empty() && t.news.is_empty()
+    }
+}
+
+test "whoever sends a packet has taken our greeting" {
+    provide { OneTable, AnyPlace } {
+        let (t, line, into): (Table, Line, Vec<u8>) = (Table { game: "floe", rules: 3, age: SECOND }, Line { way: 1, id: 1 }, [])
+        t.open(Sign {})
+        let _ = t.take(.Open(line), mut into, 0)
+        into = Hello { start: 7, game: "floe", rules: 3 }.write()
+        let _ = t.take(.Packet(line), mut into, 0)
+        assert t.news.is_empty()
+        // The word that says so got lost.
+        into = [PACKETS, 1]
+        let _ = t.take(.Packet(line), mut into, 0)
+        assert t.news == [News.Came(Peer { id: 1 })]
+        // The room's other thread has read this one, and nobody was told yet that they are there.
+        assert t.take(.Packet(line), mut into, 0) is .None
+        assert t.look_after(0) == .Some(.Came(Peer { id: 1 })) && t.take(.Packet(line), mut into, 0) == .Some(.Packet(Peer { id: 1 })) && into == [1]
+        // As long as a packet may be, and no longer.
+        for (bytes, comes) in [(1_100u64, true), (1_101, false), (0, false)] {
+            into = Vec.filled(1 + bytes, PACKETS)
+            assert (t.take(.Packet(line), mut into, 0) == .Some(.Packet(Peer { id: 1 }))) == comes
+        }
+    }
+}
+
+test "where the host is when it lets this player in, this one goes at once, and later after 3 s" {
+    provide { OneTable, AnyPlace } {
+        let (t, line, into): (Table, Line, Vec<u8>) = (Table { game: "floe", rules: 3 }, Line { way: 1, id: 1 }, [])
+        assert t.dial("pipe:7", 0)
+        let _ = t.take(.Open(line), mut into, 0)
+        let (mine, theirs): (u8, Vec<str>) = (1, [])
+        for tenth: u64 in 0..100 {
+            // It was on its way itself, and has just come back when it lets this player in. Later it moves.
+            if tenth == 10 { t.open(Sign { host: .Some(Peer { id: 1 }), taken: 2 }) }
+            if tenth == 12 { mine = 2; theirs = ["web:1"] }
+            if tenth == 50 { mine = 3; theirs = ["web:2"] }
+            into = Hello { mine, yours: 1, start: 7, game: "floe", rules: 3, places: theirs.clone() }.write()
+            let _ = t.take(.Packet(line), mut into, 0)
+            let _ = t.look_after(tenth * SECOND / 10)
+            let want: Vec<str> = if tenth < 12 { [] } else if tenth < 79 { ["web:1"] } else { ["web:2"] }
+            assert [s.place.clone() for s in t.places] == want
+        }
+    }
+}

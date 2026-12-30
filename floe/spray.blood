@@ -1,37 +1,61 @@
 /// Snow, drops and foam. Nothing here is remembered: each grain is worked out from when something happened.
 namespace floe
 
+const BY_SNOW: u8 = 30 // how hard the hit of a snowball counts in the rules
+
+/// Snow that a dash throws up behind the animal: 7 balls that rise, fall and get smaller in 18 ticks. White on ice, so each has a dark side. Behind an animal
+/// that comes towards the viewer or goes to a side the snow is hidden by it, so `far` is asked before the animals are painted and once more after them.
+fn dash_snow(mut p: screen.Picture, a: rules.Animal, now: u32, at: (i32, i32), far: bool) {
+    let dashed = since(now, a.dashed)
+    if dashed >= 18 || !(a.state is .Stands) || (rules.way_y(a.face) >= 0) != far { return }
+    for k in 0..7u64 {
+        let h = rules.stir(a.dashed.to_u64() * 8 + k)
+        let way = ((a.face.to_u64() + 16 + h % 9 + 28) % 32).to_u8()
+        let away = 8 + dashed * (2 + (h >> 8) % 4).to_i32() / 3
+        let (px, py) = (at.0 + rules.way_x(way) * away / 256, at.1 - 1 + rules.way_y(way) * away / 256 - dashed * (18 - dashed) * (3 + (h >> 16) % 3).to_i32() / 64)
+        let size = if dashed < 7 { 2 } else if dashed < 13 { 1 } else { 0 }
+        p.disc(px + 1, py + 1, size, screen.ink(SIDE[0]), 180)
+        p.disc(px, py, size, screen.ink(SNOW))
+    }
+}
+
 /// Around one animal: `at` is where it is in the picture.
 fn spray(mut p: screen.Picture, w: rules.World, i: u64, at: (i32, i32)) {
     let a: view rules.Animal = w.animals[i]
     let (x, y) = at
-    let (dashed, bumped, fell) = (since(w.tick, a.dashed), since(w.tick, a.bumped), since(w.tick, a.fell))
-    // Snow that a dash throws up behind the animal, 6 grains for 16 ticks.
-    if dashed < 16 && a.state is .Stands {
-        for k in 0..6u64 {
-            let h = rules.stir(a.dashed.to_u64() * 8 + k)
-            let way = ((a.face.to_u64() + 16 + h % 9 + 28) % 32).to_u8()
-            let far = 8 + dashed * (2 + (h >> 8) % 3).to_i32() / 3
-            p.disc(x + rules.way_x(way) * far / 256, y - 1 + rules.way_y(way) * far / 256 - dashed * (16 - dashed) / 16, if dashed < 8 { 1 } else { 0 }, screen.ink(if k % 2 == 0 { SNOW } else { SHADOW }))
+    let (bumped, fell) = (since(w.tick, a.bumped), since(w.tick, a.fell))
+    // A snowball that hits bursts: eight crumbs that fly on, for 14 ticks.
+    if bumped < 14 && a.state is .Stands && a.hit == BY_SNOW {
+        for k in 0..8u64 {
+            let h = rules.stir(a.bumped.to_u64() * 8 + k)
+            let way = ((a.hit_from.to_u64() + h % 21 + 22) % 32).to_u8()
+            let far = 8 + bumped * (2 + (h >> 8) % 5).to_i32() / 4
+            let (px, py) = (x + rules.way_x(way) * far / 256, y - 7 + rules.way_y(way) * far / 256 + bumped * bumped / 16)
+            p.disc(px + 1, py + 1, if bumped < 8 { 1 } else { 0 }, screen.ink(SIDE[1]))
+            p.disc(px, py, if bumped < 8 { 1 } else { 0 }, screen.ink(SNOW))
         }
     }
     // A star of six short lines where two met, for 6 ticks. The harder, the longer.
-    if bumped < 6 && a.state is .Stands && a.hit >= 8 {
+    if bumped < 6 && a.state is .Stands && a.hit >= 8 && a.hit != BY_SNOW {
         let (cx, cy) = (x + rules.way_x(a.hit_from) * 10 / 256, y - 6 + rules.way_y(a.hit_from) * 10 / 256)
         for k in 0..6u64 {
             let way = ((k * 5 + a.bumped.to_u64()) % 32).to_u8()
             let (from, to) = (3 + bumped, 4 + bumped + std.num.min(a.hit.to_i32() / 16, 6))
-            p.line(cx + rules.way_x(way) * from / 256, cy + rules.way_y(way) * from / 256, cx + rules.way_x(way) * to / 256, cy + rules.way_y(way) * to / 256, screen.ink(0xFFE9A8))
+            let (ax, ay, bx, by) = (cx + rules.way_x(way) * from / 256, cy + rules.way_y(way) * from / 256, cx + rules.way_x(way) * to / 256, cy + rules.way_y(way) * to / 256)
+            // Two lines beside each other: the dark one shows on ice, the light one on fur.
+            p.line(ax + 1, ay + 1, bx + 1, by + 1, screen.ink(0xE07A1F))
+            p.line(ax, ay, bx, by, screen.ink(0xFFD23F))
         }
     }
-    // Water: two rings and eight drops.
-    if fell < 28 && a.state is .Swims {
-        for k in [0i32, 8] { if fell > k { p.ring(x, y + 2, 4 + (fell - k) * 2 / 3, 1, screen.ink(FOAM), (200 - (fell - k) * 7).to_u32()) } }
-        for k in 0..8u64 {
-            let way = (k * 4 + 1).to_u8()
-            let far = 3 + fell * 3 / 4
-            let up = fell * (22 - fell) / 5
-            if up >= 0 { p.disc(x + rules.way_x(way) * far / 256, y + rules.way_y(way) * far / 512 - up, if fell < 9 { 1 } else { 0 }, screen.ink(FOAM)) }
+    // Water: a patch of foam, two rings and twelve drops, each with its own way and speed. In 64ths of a pixel, and 10 less each tick.
+    if fell < 32 && a.state is .Swims {
+        if fell < 16 { p.disc(x, y + 1, 7 - fell / 3, screen.ink(FOAM), (220 - 12 * fell).to_u32()) }
+        for k in [0i32, 9] { if fell > k && fell - k < 26 { p.ring(x, y + 2, 5 + (fell - k) * 2 / 3, 1, screen.ink(FOAM), (200 - (fell - k) * 7).to_u32()) } }
+        for k in 0..12u64 {
+            let h = rules.stir(a.fell.to_u64() * 16 + k)
+            let way = ((k * 32 / 12 + h % 3) % 32).to_u8()
+            let (far, up) = (128 + fell * (30 + (h >> 8) % 50).to_i32(), fell * (100 + (h >> 16) % 90).to_i32() - 5 * fell * fell)
+            if up >= 0 { p.disc(x + rules.way_x(way) * far / 16_384, y + rules.way_y(way) * far / 32_768 - up / 64, if fell < 8 + (h >> 24).to_i32() % 6 { 1 } else { 0 }, screen.ink(if k % 4 == 0 { SIDE[0] } else { FOAM })) }
         }
     }
 }
@@ -42,7 +66,10 @@ fn Floor.foam(f: Floor, mut p: screen.Picture, x: i32, y: i32, age: u32) {
         if f.ends[piece] == rules.NEVER_THERE || age < f.ends[piece] || age >= f.ends[piece] + 40 { continue }
         let t = (age - f.ends[piece]).to_i32()
         let (cx, cy) = (x + f.middles[piece].0, y + f.middles[piece].1 + 3)
-        p.disc(cx, cy, 9 - t / 5, screen.ink(FOAM), (160 - 4 * t).to_u32())
+        for dy in -9..=9i32 { for dx in -9..=9i32 {
+            let grain = (rules.stir(f.ground ^ (piece << 40) ^ ((dy + 9) * 19 + dx + 9).to_u64()) % 40).to_i32()
+            if grain >= t && dx * dx + dy * dy <= 90 - 2 * t { p.tint(cx + dx, cy + dy, 1, 1, screen.ink(FOAM), (200 - 4 * t).to_u32()) }
+        } }
         for k in 0..3u64 {
             let h = rules.stir(f.ground ^ (piece * 4 + k))
             let way = rules.way_of(f.middles[piece].0 * 256, f.middles[piece].1 * 256)

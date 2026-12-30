@@ -1,0 +1,94 @@
+/// The ice: what a number says about it, and what a round makes of it. The grounds are those that a match gets, out of the dice.
+namespace floe.rules
+
+test "every piece says so two seconds before it goes" (seed: u64) {
+    let (w, creaks, cracks): (World, [u32; 121], [u32; 121]) = (World.new(seed), [0; 121], [0; 121])
+    for _ in 0..3 {
+        w.new_ground()
+        for piece in 0..PIECES { creaks[piece] = 0; cracks[piece] = 0 }
+        for age in 1..3_691u32 {
+            let cues: Vec<Cue> = []
+            w.melt(mut cues)
+            assert w.age == age
+            for c in cues {
+                match c {
+                    .Creak { piece } => { assert creaks[piece.to_u64()] == 0; creaks[piece.to_u64()] = age }
+                    .Crack { piece } => {
+                        // Once, 120 ticks after it was told, and from now on it does not carry.
+                        assert cracks[piece.to_u64()] == 0 && creaks[piece.to_u64()] == age - 120
+                        cracks[piece.to_u64()] = age
+                        let (x, y) = piece_at(w.ground, piece.to_u64())
+                        assert carries(w.ground, age - 1, x, y) && !carries(w.ground, age, x, y)
+                    }
+                    _ => assert false
+                }
+            }
+        }
+        for piece in 0..PIECES { assert cracks[piece] == breaks_at(w.ground, piece) }
+    }
+}
+
+test "a piece goes exactly when the ice is as old as it says" {
+    for n: u64 in 0..100 {
+        for piece in 0..PIECES {
+            let ((x, y), end) = (piece_at(stir(n), piece), breaks_at(stir(n), piece))
+            if end == NEVER_THERE { assert !carries(stir(n), 0, x, y) } else { assert carries(stir(n), end - 1, x, y) && !carries(stir(n), end, x, y) }
+        }
+    }
+}
+
+test "no ice is left after 3,690 ticks, and none goes before 495" {
+    let (first, last): (u32, u32) = (9_999, 0)
+    for n: u64 in 0..1_000 {
+        let pieces = 0u32
+        for piece in 0..PIECES {
+            let ((x, y), end) = (piece_at(stir(n), piece), breaks_at(stir(n), piece))
+            // Ice is what has its middle within 67 pixels, and the farther out, the sooner it goes.
+            assert (end == NEVER_THERE) == (far(x, y) > 67 * PIXEL)
+            if end == NEVER_THERE { continue }
+            assert (end.to_i32() - 3_600 + far(x, y) * 45 / PIXEL).abs() <= 90
+            pieces += 1
+            first = std.num.min(first, end)
+            last = std.num.max(last, end)
+        }
+        assert pieces >= 45 && pieces <= 65
+    }
+    assert first >= 495 && first < 560 && last <= 3_690 && last > 3_600
+}
+
+test "a start place carries for fourteen seconds" {
+    for n: u64 in 0..1_000 { for way in [4u8, 12, 20, 28] { assert carries(stir(n), 840, way_x(way) * 40, way_y(way) * 40) } }
+}
+
+test "no piece lies more than 5 pixels beside the middle of its cell" {
+    let (seen, first): ([[u32; 11]; 2], i32) = ([[0; 11]; 2], -ROW / 2)
+    for n: u64 in 0..200 {
+        for piece in 0..PIECES {
+            let (x, y) = piece_at(stir(n), piece)
+            // Cell 0 is the one at the upper left, 1 the one beside it on the right.
+            let (right, down) = (x / PIXEL - (piece.to_i32() % 11 + first) * 16, y / PIXEL - (piece.to_i32() / 11 + first) * 16)
+            seen[0][(right + 5).to_u64()] += 1
+            seen[1][(down + 5).to_u64()] += 1
+        }
+    }
+    // Each of the 11 distances about as often as the others.
+    for way in seen { for n in way { assert n > 1_900 && n < 2_500 } }
+}
+
+test "a spot belongs to the nearest of all pieces, not only of the nine around" {
+    let dice = World.new(1)
+    let edge = (ROW * CELL).to_u64()
+    for n: u64 in 0..100 {
+        let ground = stir(n)
+        let middles = [piece_at(ground, piece) for piece in 0..PIECES]
+        for _ in 0..1_000 {
+            let (x, y) = (dice.roll(edge).to_i32() - ROW * CELL / 2, dice.roll(edge).to_i32() - ROW * CELL / 2)
+            let (best, least): (u64, i64) = (0, std.i64.MAX)
+            for piece in 0..PIECES {
+                let (dx, dy) = ((middles[piece].0 - x).to_i64(), (middles[piece].1 - y).to_i64())
+                if dx * dx + dy * dy < least { best = piece; least = dx * dx + dy * dy }
+            }
+            assert piece_under(ground, x, y) == best
+        }
+    }
+}
