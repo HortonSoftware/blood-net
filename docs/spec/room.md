@@ -1780,6 +1780,29 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | stuck: one of four plays on alone, and nobody opens a match | 6.8, the fifth condition |
 | cue: over a real line each of my own sounds is heard once | 8.4 |
 
+| `net/lab/time_tests.blood` | What it shows |
+|---|---|
+| still: whoever comes back after a little more than a second goes on at once, however much changes | 5.2, 4.8. Eight players with 16 changing bits, three with 48: the picture stands still for a few steps, not for the length of the outage once more |
+| still: nobody waits for a room that lacks more than one packet brings | 6.5, point 7 |
+| agree: nobody names somebody who lacks more than their packets bring | 6.5, point 7 |
+| agree: a piece of a world tells of its number like a word | 6.2 |
+| goodbye: the heir gets the world when it lacks more than one packet brings | 6.6, point 2 |
+| joiner: a world that is on its way outlives a new number | 5.2 |
+| busy: the last press counts for 60 ticks, and then the seat is away | 7.2, 4.3. A guest and the holder, for 20, 90 and 300 steps, to the tick |
+| busy: a slow game looks the same to the others | 7.2. The stand-in and the game take turns |
+| busy: a press for which no tick was due is not lost | 7.2 |
+| busy: what was pressed ahead of a world that has set it back is not pressed again; busy: whoever comes into a match has pressed nothing there yet | 7.2: a press belongs to its match and its tick |
+| away: whoever starts again has pressed nothing yet, also in the first second of a match | 4.3 |
+| away: whoever has no line when the room changes keeps their last press for 60 ticks | 4.3: a new room counts from its first tick |
+| pace: after a stall of its program the room catches up with those who ran on | 4.8. Two and three players, a third of a second to three seconds |
+| pace: a press from before a stall does not live longer because of it | 4.8, 7.2 |
+| pace: a room waits for the silent only in its first steps | 4.7, `low` |
+| pace: after a crash the new room catches up, and its own player waits for it | 4.7, 4.4 |
+| lease: nobody runs more than 127 ticks beyond the last settled one, however many numbers there are | 4.5 |
+| patience: after a yes everybody waits longer, so five far players go on sooner | 4.6, `gone` |
+| begin: the holder crashes before it knows that the third one has its say | 6.3, rule 5: the machine that made the number has its ticks |
+| rule: whoever is heard but takes no tick loses their say; rule: two guests crash one after the other, and the holder goes on | 6.4 |
+
 `net/lab/known_tests.blood` has two more (11.6). Every game has the guard of 9.7 and "rules: no world and no press ends a tick" (random worlds, 1.9): `games/stars` is the pattern.
 
 **More of `net/lab/match_tests.blood`.** Where a name comes from moves, its code is in `F/room-moves/rollback/room_tests.blood` and is moved to the new lab.
@@ -1929,11 +1952,12 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | At the end the members of one match do not agree about the holder, the list or the last settled world | did not come together |
 | At the end two taken chairs belong to one start, or somebody who runs has no chair | the list is wrong |
 
-**What it does not ask for** (new). It asks for what the text promises, no more and no less. It leaves out these four things, computes each from the truth and not from what the machines believe, and for each a test shows that the sentence comes when the case is one step on the other side.
+**What it does not ask for** (new). It asks for what the text promises, no more and no less. It leaves out these five things, computes each from the truth and not from what the machines believe, and for each except the fourth a test shows that the sentence comes when the case is one step on the other side.
 
 - **The pace**, when enough of those with a say, the holder among them, are not within 30 steps there and back of the holder (4.5). It takes the middle of what a packet needs on each way. When such a match gets a nearer holder, a guest may be 60 ticks ahead, less one for every 17 steps since then, but never less than 10.
 - **A word that nobody who is there can use** by 6.6. Nobody there knows as much as the one who left. Or its heir is not there: they crashed, came back as another life, or left without it, and the lowest place with a say that has not left without it as well is not there either. Whoever leaves gives on the words that they have, but only if somebody who is there hears their goodbye.
 - **A goodbye of which fewer than two packets came** to anybody who is there, from the leaver or handed on by somebody else. But if a whole line led to them for 12 steps and lost none of its packets, the leaver said too little, and it counts.
+- **Which tick a press was for**, in three cases: in the step after a machine stood still for 250 ms or more, for the ticks that it had run when a world set it back, and while its own world is wrong. Then a missing press is no fault, and one that is there is none either.
 - **Somebody who was sent out for good** and was not told. A room has done it, and nobody is there whose list lacks them. If somebody is, they have to say so (3.3).
 
 **The program** is `rooms.main` in `tools/rooms`, built as `out/rooms.exe`; what its words do are functions in `net/lab/main.blood`. It is a package of its own because Blood lets no package that others depend on hold a program that provides the PC, and because an `@export` in `net` would force `allow_ffi` on every game (both seen while building).
@@ -2038,6 +2062,12 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever falls asleep right after leaving never says it | 6.6, point 2 | random matches, seed 1971 | goodbye: whoever falls asleep right after leaving says it when they wake up |
 | Whoever sent out all others and hears none of them reads "You are playing alone"; the same with only the rule before | 2.1 | - | alone: whoever sent out all others and hears none of them is asked; alone: whoever was sent out may have the words ... |
 | The fifth condition is left out | 6.8 | - | stuck: one of four plays on alone, and nobody opens a match |
+| Whoever lacks more than one packet brings gets rows all the same; is waited for, or named; or gets no world from somebody who leaves (six rows) | 5.2, 6.5, 6.6 | review of the agreement | still: whoever comes back after a little more than a second ...; still: nobody waits for a room that lacks more ...; agree: nobody names somebody who lacks more ...; goodbye: the heir gets the world ... |
+| A world from before the present number is thrown away; the number of a piece is not looked at | 5.2, 6.2 | review of the agreement | joiner: a world that is on its way outlives a new number; agree: a piece of a world tells of its number like a word |
+| A press goes on while the game is busy, for a guest or for the holder; or one is lost, or belongs to another tick or match (eight rows) | 7.2, 4.3 | review of the agreement; random matches, seed 876 | the five that begin with "busy:"; away: whoever starts again has pressed nothing yet ... |
+| A room does not make up for a stall, leaves the ticks out, or takes a press for the wrong ones (seven rows) | 4.8 | review of the agreement | pace: after a stall of its program ...; pace: a press from before a stall ... |
+| A room that began after a goodbye waits for whoever was heard in the last 90 steps for good | 4.7 | review of the agreement | pace: a room waits for the silent only in its first steps |
+| Nobody had asked for eight rules of 4.3 to 4.7, 6.3 and 6.4 (eight rows) | 4, 6 | review of the agreement: each stayed green | the other tests of `net/lab/time_tests.blood` |
 
 Four more of the breaker's 18 are planted in the ground: half is enough (random matches: seed 24), an old life has a say (seed 594), the same one is named again and again (nobody), a room without a lease (seed 0). One is found by "pack: a world is read back the same ...": a whole world without the presses of the tick before (a small test, seed 0). One is a rule that nothing needs: `least = max(least, n)` at the end of rule 4. Nobody found it missing, nor did the model in 20 million states, and it can do nothing, because rule 4 begins with `n >= term.num`. It stays as a second lock. So does `or least > term.num` in rule 2 (new): without it nothing breaks in 12.2 million cases with three players and a million stories. Whatever counts in between comes from the holder of my own term, who knows it when it asks again. One more cannot happen here: ticks known under another number of the same history (seed 3,300). In the proven code a new number could begin below the last closed tick; here it begins at it.
 
