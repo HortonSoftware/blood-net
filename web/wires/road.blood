@@ -1,89 +1,136 @@
-/// The way to the meeting server: its name, TCP, TLS 1.3 and WebSocket, out of Blood's own packages. None of it waits: `advance` does what can be done now.
+/// The way to the meeting server: its name, TCP, TLS 1.3 and WebSocket, out of Blood's own packages. None of it waits: every step does what can be done now.
 namespace web.wires
 
-/// "wss://play.example.org/meet", taken apart. `safe`: with encryption. Without it only to this PC itself, for tests.
-pub struct Goal { host: str, port: u16, safe: bool, target: str }
-
-pub linear enum Road {
-    Asking { thread: std.sys.Thread<Looked> }
+linear enum Road {
+    Asking { question: Asked }
     /// `left`: the other addresses of this name, tried one after the other. `localhost` has two, and a server listens on one of them. `until`: when the next one is tried.
     Connecting { fd: std.os.Fd, left: Vec<std.sys.SocketAddr>, roots: tls.TrustStore, until: u64 }
     Shaking { hs: tls.io.Handshake }
     /// From here on the WebSocket speaks: first its own handshake, then messages.
     Safe { stream: tls.io.Stream }
+    /// The same without encryption: only to this PC itself, for tests.
     Bare { fd: std.os.Fd }
 }
 
 const ONE_ADDRESS: u64 = 3_000_000_000
+/// How much is read in one step at most. The rest comes with the next one, so that nobody can keep a game busy.
+const ONE_STEP: u64 = 262_144
 
-/// One step. `.None`: this road has ended, and nothing of it is left open. `wall`: for the dates in certificates.
-pub fn Road.advance(move r: Road, goal: Goal, now: u64, wall: std.time.Timestamp) -> Option<Road> needs { std.sys.Net, std.sys.Random } {
+/// "wss://play.example.org/meet", taken apart. Without encryption only to this PC itself, for tests: "ws://127.0.0.1:PORT/meet".
+fn goal_of(address: str) -> Option<http.Url> {
+    let goal: Option<http.Url> = try http.ws_parse_url(address)
+    let url = goal?
+    if url.scheme is .Https || url.host == "127.0.0.1" { .Some(url) } else { .None }
+}
+
+/// One step, as far as it goes without waiting. What the server says goes into `events`. `.None`: this road has ended, and nothing of it is left open. `wall`: for the
+/// dates in certificates.
+fn Road.step(move r: Road, goal: http.Url, mut ws: http.WsClient, mut events: Vec<http.WsEvent>, now: u64, wall: std.time.Timestamp) -> Option<Road> needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     match move r {
-        .Asking { thread } => match move answer(move thread) {
-            .Err(thread) => .Some(.Asking { thread })
+        .Asking { question } => match move (move question).answer() {
+            .Err(question) => .Some(.Asking { question })
             .Ok(looked) => { let Looked { places, roots } = move looked; next_place(places, roots, now) }
         }
-        .Connecting { fd, left, roots, until } => match (try std.sys.Net.connect_finish(fd)) {
-            .Err(e) => if e.kind is .WouldBlock && now < until { .Some(.Connecting { fd, left, roots, until }) } else { std.sys.Net.close_quiet(move fd); next_place(left, roots, now) }
-            .Ok(_) => if !goal.safe { .Some(.Bare { fd }) } else {
-                let name: Option<tls.ServerName> = try tls.ServerName.parse(goal.host)
-                match move name {
-                    .None => { std.sys.Net.close_quiet(move fd); .None }
-                    .Some(server_name) => .Some(.Shaking { hs: tls.io.Handshake.client_manual(tls.ClientConfig { server_name, roots }, move fd, entropy(), wall) })
-                }
-            }
+        .Connecting { fd, left, roots, until } => {
+            let stands = answered(fd)
+            if stands is .None && now < until { return .Some(.Connecting { fd, left, roots, until }) }
+            if !(stands is .Some(true)) { std.sys.Net.close_quiet(move fd); return next_place(left, roots, now) }
+            if !(goal.scheme is .Https) { return (Road.Bare { fd }).step(goal, mut ws, mut events, now, wall) }
+            let name: Option<tls.ServerName> = try tls.ServerName.parse(goal.host)
+            let .Some(server_name) = name else { std.sys.Net.close_quiet(move fd); return .None }
+            let hs = tls.io.Handshake.client_manual(tls.ClientConfig { server_name, roots, alpn: ["http/1.1"] }, move fd, entropy(), wall)
+            (Road.Shaking { hs }).step(goal, mut ws, mut events, now, wall)
         }
         .Shaking { hs } => match move (try (move hs).advance()) {
             .Ok(.Waiting { hs }) => .Some(.Shaking { hs })
-            .Ok(.Open { stream }) => .Some(.Safe { stream })
+            .Ok(.Open { stream }) => (Road.Safe { stream }).step(goal, mut ws, mut events, now, wall)
             .Err(_) => .None
         }
-        .Safe { stream } => .Some(.Safe { stream })
-        .Bare { fd } => .Some(.Bare { fd })
+        open => (move open).talk(mut ws, mut events)
     }
 }
-fn next_place(left: Vec<std.sys.SocketAddr>, roots: tls.TrustStore, now: u64) -> Option<Road> needs { std.sys.Net } {
-    let rest = left.clone()
-    while !rest.is_empty() {
-        let first: Option<std.sys.SocketAddr> = try rest.remove(0)
-        let started: Option<std.os.TcpConnectStart> = try std.sys.Net.connect_start(first?)
+/// The first of these addresses that can be tried at all.
+fn next_place(places: Vec<std.sys.SocketAddr>, roots: tls.TrustStore, now: u64) -> Option<Road> needs { std.sys.Net } {
+    for i in 0..places.len() {
+        let started: Option<std.os.TcpConnectStart> = try std.sys.Net.connect_start(places[i])
         match move started {
-            .Some(.Connected { fd }) => return .Some(.Connecting { fd, left: rest, roots: roots.clone(), until: now + ONE_ADDRESS })
-            .Some(.InProgress { fd }) => return .Some(.Connecting { fd, left: rest, roots: roots.clone(), until: now + ONE_ADDRESS })
+            .Some(.Connected { fd }) | .Some(.InProgress { fd }) => return .Some(.Connecting { fd, left: places.view_of()[i + 1..].to_vec(), roots: roots.clone(), until: now + ONE_ADDRESS })
             .None => {}
         }
     }
     .None
 }
-pub fn Road.close(move r: Road) needs { std.sys.Net } {
+/// Whether the other end takes the call. `.None`: it has not answered yet. Only the poller knows that: asked too early, `connect_finish` says that the call has failed.
+fn answered(fd: std.os.Fd) -> Option<bool> needs { std.sys.Net, std.sys.Poll } {
+    let opened: Option<std.sys.Poller> = try std.sys.Poll.open()
+    let poller = opened?
+    let seen: Vec<std.sys.PollEvent> = []
+    let asked = (try std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable))).is_ok() && (try std.sys.Poll.wait(mut poller, mut seen, .Some(0))).is_ok()
+    let closed = (try std.sys.Poll.close(mut poller)).is_ok()
+    if !asked || !closed || seen.is_empty() { return .None }
+    .Some(!seen[0].error && !seen[0].hangup && (try std.sys.Net.connect_finish(fd)).is_ok())
+}
+
+/// Sends what waits and reads what has come. `.None`: the road has ended. What came before its end is in `events` all the same.
+priv fn Road.talk(move r: Road, mut ws: http.WsClient, mut events: Vec<http.WsEvent>) -> Option<Road> needs { std.sys.Net, std.sys.Random } {
+    let road = move r
+    let (plain, taken, stands): (std.bytes.Bytes, u64, bool) = (std.bytes.Bytes.new(), 0, true)
+    while stands && taken < ONE_STEP {
+        plain.clear()
+        let (next, came) = (move road).read(mut plain)
+        road = move next
+        if came is .Some(0) { break }
+        taken += plain.len()
+        // What the server says after it has said goodbye, or after a mistake, counts no more.
+        stands = came is .Some(_) && (try ws.receive(plain, mut events)).is_ok()
+    }
+    // An answer to a ping waits until there is room for it, and only the newest one does.
+    while ws.has_pending_reply() && ws.tx_view().len() < CHOKED { if !ws.encode_next_reply(mask()) { break } }
+    while stands && ws.has_tx() {
+        let (next, went) = (move road).write(ws.tx_view())
+        road = move next
+        if went is .Some(n) { ws.consume_tx(n) } else { stands = false }
+        if went is .Some(0) { break }
+    }
+    if stands && !(ws.phase() is .Closed) { return .Some(move road) }
+    if move (move road).end() is .Some(q) { (move q).leave() }
+    .None
+}
+/// `.None`: nothing more will come. 0: nothing for now.
+fn Road.read(move r: Road, mut into: std.bytes.Bytes) -> (Road, Option<u64>) needs { std.sys.Net } {
     match move r {
-        .Asking { thread } => { let _ = std.sys.Thread.join(move thread) }
+        .Safe { stream } => { let (next, flow) = (move stream).read(mut into); (.Safe { stream: next }, moved(flow)) }
+        .Bare { fd } => {
+            let came = try std.sys.Net.recv_upto(fd, mut into, 16_384)
+            (.Bare { fd }, if came is .Ok(0) { .None } else { unless_full(came) })
+        }
+        other => (move other, .None)
+    }
+}
+/// `.None`: nothing more will go out. 0: nothing for now, the other end or the network is slow.
+fn Road.write(move r: Road, bytes: [u8]) -> (Road, Option<u64>) needs { std.sys.Net } {
+    match move r {
+        .Safe { stream } => { let (next, flow) = (move stream).write(bytes); (.Safe { stream: next }, moved(flow)) }
+        .Bare { fd } => { let went = try std.sys.Net.send_vectored2(fd, bytes, b""); (.Bare { fd }, unless_full(went)) }
+        other => (move other, .None)
+    }
+}
+priv fn moved(flow: tls.io.Flow) -> Option<u64> { match flow { .Moved { n } => .Some(n), .Blocked => .Some(0), _ => .None } }
+priv fn unless_full(moved: Result<u64, std.sys.IoError>) -> Option<u64> { match moved { .Ok(n) => .Some(n), .Err(e) => if e.kind is .WouldBlock { .Some(0) } else { .None } } }
+
+/// Bytes that have not left this machine yet.
+fn Road.waiting(r: Road) -> u64 { if r is .Safe { stream } { stream.pending_write() } else { 0 } }
+
+/// Ends it at once. `.Some`: a question is still open, and that cannot be ended.
+fn Road.end(move r: Road) -> Option<Asked> needs { std.sys.Net } {
+    match move r {
+        .Asking { question } => return .Some(move question)
         .Connecting { fd, .. } => std.sys.Net.close_quiet(move fd)
         .Shaking { hs } => (move hs).close()
         .Safe { stream } => (move stream).close()
         .Bare { fd } => std.sys.Net.close_quiet(move fd)
     }
+    .None
 }
-/// "wss://HOST/meet", "wss://HOST:PORT/meet" and, for a server on this PC, "ws://127.0.0.1:PORT/meet".
-pub fn goal_of(address: str) -> Option<Goal> {
-    let safe = address.starts_with("wss://")
-    if !safe && !address.starts_with("ws://127.0.0.1:") { return .None }
-    let text: str = address[(if safe { 6u64 } else { 5u64 })..].clone()
-    let rest = text.split("/")
-    let place = rest[0].split(":")
-    let port: Option<u64> = if place.len() == 2 { (try std.num.parse_u64(place[1])).ok() } else { .Some(443) }
-    if rest.len() != 2 || place.len() > 2 || place[0] == "" { return .None }
-    .Some(Goal { host: place[0].clone(), port: port?.to_u16(), safe, target: "/${rest[1]}" })
-}
-/// Everything that came, as messages, and everything that waits to go out. `false`: the road has ended. The same for `Bare` with `Net.recv_upto` and `Net.send_from`.
-pub fn exchange(move stream: tls.io.Stream, mut ws: http.WsClient, mut events: Vec<http.WsEvent>) -> (tls.io.Stream, bool) needs { std.sys.Net, std.sys.Random } {
-    let plain = std.bytes.Bytes.new()
-    let (read, flow) = (move stream).read(mut plain)
-    let stands = !(flow is .Ended || flow is .Failed)
-    let fine: Option<()> = try ws.receive(plain.view_of(), mut events)
-    while ws.has_pending_reply() { if !ws.encode_next_reply(mask()) { break } }
-    let (written, sent) = (move read).write(ws.tx_view())
-    if sent is .Moved(n) { ws.consume_tx(n) }
-    (written, stands && fine is .Some(_))
-}
+/// A new one for every message of a WebSocket.
 fn mask() -> [u8; 4] needs { std.sys.Random } { let m: [u8; 4] = [0; 4]; let _ = std.slice.copy_bytes(mut m, net.draw(4)); m }
