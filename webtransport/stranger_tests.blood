@@ -90,7 +90,8 @@ test "a flood of first packets leaves room for a page, and nothing of it stays" 
         (move caller).wipe()
         if n % 10 == 9 { r.step() }
     }
-    assert r.answered <= 3 * r.asked && r.host.engine.connection_count() <= 64
+    // From half of the 64 handshakes on, whoever calls has to prove their address first, and until then nothing is kept of them.
+    assert r.answered <= 3 * r.asked && r.host.engine.connection_count() == 32
     r.visit("/kiwi")?
     r.run(200)
     assert r.guests[0].is_in && r.host.engine.retry_count() > 200
@@ -132,15 +133,16 @@ test "whoever opens many connections leaves room for others, and those that ask 
     assert r.host.seats.len() == 1 && r.guests[60].is_in
 }
 
-test "however many addresses strangers have, there is an end to their connections" {
-    let r = new_road(8)?
+test "strangers who fill seven addresses leave room for a page, and with more of them there is an end to it" {
+    let r = new_road(32)?
     defer (move r).wipe()
-    // Eight at once from one address after the other, all of which end their handshakes and then ask for nothing.
-    for n in 0..240 {
-        r.visit_from(behind(n / 8, n), "")?
+    // Forty connections are all that an address may have. These end their handshakes, eight at once, and then ask for nothing.
+    for n in 0..360 {
+        if n == 280 { r.visit("/kiwi")? }
+        r.visit_from(behind(n / 40, n), "")?
         if n % 8 == 7 { r.run(50) }
     }
-    assert r.host.seats.len() == 200 && r.host.engine.connection_count() == 200
+    assert r.guests[280].is_in && r.host.engine.connection_count() == 320
 }
 
 test "another path or a wrong word leads nowhere" {
@@ -201,6 +203,91 @@ test "a page that sends too much fills only its own share" {
     r.run(100)
     assert numbers(r.packets(2), 2).len() == 100
     assert r.packets(1).len() <= 256 * 107
+}
+
+test "what a page writes on streams of its own takes 16 KB and no more" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    r.run(100)
+    let .Some(session) = r.guests[0].session else { fail bquic.Closed {} }
+    let (streams, given): (u64, u64) = (0, 0)
+    for _ in 0..10 {
+        let s: Option<bquic.Stream> = try r.guests[0].talk.open_stream(mut r.guests[0].line, session, .Uni)
+        if s is .Some(s) {
+            streams += 1
+            given += r.guests[0].line.write(s, Vec.filled<u8>(100_000, 7))?
+        }
+        r.run(100)
+    }
+    assert streams == 2 && given == 200_000 && given - r.guests[0].line.stats().send_buffered <= 16_384
+    assert r.guests[0].send("me too") && r.host.send(1, "yes")
+    r.run(50)
+    assert r.story() == ["1 came: ", "1: me too"] && r.guests[0].heard() == ["yes"]
+}
+
+/// What no browser does, over a line that is real: streams of every kind with words that fit or do not, ended in every way, and packets for any session.
+fn Guest.misbehave(mut g: Guest, mut t: std.Tape, mut streams: Vec<bquic.Stream>, now: std.time.Instant) {
+    let one: Option<bquic.Stream> = if streams.is_empty() { .None } else { .Some(streams[t.pick(streams.len())]) }
+    match t.pick(9) {
+        0 => { let _: Option<bquic.wt.SessionId> = try g.talk.connect(mut g.line, "127.0.0.1:4433", ["/kiwi", "/kiwi?me=7", "/plum", ""][t.pick(4)], .None, []) }
+        1 | 2 => {
+            let s: Option<bquic.Stream> = try g.line.open([bquic.Dir.Uni, bquic.Dir.Uni, bquic.Dir.Bidi][t.pick(3)])
+            if s is .Some(s) { streams.push(s) }
+        }
+        3 | 4 | 5 => if one is .Some(s) {
+            // Kinds of streams, of frames and of what stands in them are numbers below 64, two aside. Then a length, right or wrong, and anything.
+            let words: Vec<u8> = []
+            for _ in 0..t.pick(4) {
+                let more = t.bytes(100)
+                words.push([0u8, 1, 2, 3, 4, 7, 13, 0x21][t.pick(8)])
+                if t.pick(4) == 0 { for b in [0x40u8, 0x54, 0x41, 0x68, 0x43] { words.push(b) } }
+                words.push(if t.pick(3) > 0 { std.num.min(more.len(), 63).to_u8() } else { t.pick(256).to_u8() })
+                for b in more { words.push(b) }
+            }
+            let _: Option<u64> = try g.line.write(s, words)
+        }
+        6 => if one is .Some(s) { match t.pick(3) { 0 => g.line.finish(s), 1 => g.line.reset(s, t.pick(1000)), _ => g.line.stop(s, t.pick(1000)) } }
+        // The first byte says for which session. 255 begins a number that is longer.
+        7 => for _ in 0..t.pick(20) { let _: Option<bool> = try g.line.send_message_prefixed([if t.pick(200) == 0 { 255 } else { t.pick(3).to_u8() }], t.bytes(60)) }
+        _ => if t.pick(40) == 0 { g.line.disconnect(t.pick(1000), "enough", now) }
+    }
+}
+
+test "whatever a page does with its line, the others notice nothing, and it comes and leaves once" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let r = new_road(3)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    r.run(60)
+    let said: u64 = 0
+    for bad in 1..=5u64 {
+        r.visit(["", "/kiwi?x"][t.pick(2)])?
+        let streams: Vec<bquic.Stream> = []
+        for _ in 0..100 {
+            r.guests[0].send(letter(1, said))
+            said += 1
+            let now = r.now()
+            r.guests[bad].misbehave(mut t, mut streams, now)
+            for who in 1..=6u64 { r.host.send(who, "to all") }
+            if t.pick(300) == 0 && r.host.begun > 1 { r.host.drop(r.host.begun) }
+            r.run(4)
+        }
+        r.guests[bad].line.disconnect(0, "", r.now())
+        r.run(20)
+    }
+    assert r.guests[0].is_in && numbers(r.packets(1), 1).len() == said
+    let inside: Vec<u64> = []
+    for m in r.host.mail {
+        match m {
+            .Came { who, .. } => { assert !inside.contains(who); inside.push(who) }
+            .Packet { who, .. } => assert inside.contains(who)
+            .Left { who } => { assert inside.contains(who); inside.retain({ w => w != who }) }
+        }
+    }
+    r.pace = 20
+    r.run(12_000)
+    assert r.host.open(1) && r.host.seats.len() == 1 && r.host.engine.connection_count() == 1
 }
 
 test "a page without the word sends packets before it hears no, and none reaches the game" {
@@ -275,14 +362,19 @@ test "one address cannot hold all handshakes" {
     assert r.guests[0].is_in
 }
 
-test "strangers at three addresses who call all the time do not keep a page out for long" {
+test "strangers at four addresses who call all the time, also in the names of others, do not keep a page out for long" {
     let r = new_road(8)?
     defer (move r).wipe()
     r.pace = 5
     for turn in 0..45 {
         // By then their first handshakes were given up, and others have the places.
         if turn == 40 { r.visit("/kiwi")? }
-        r.crowd(3, 10, turn)?
+        for n in 0..32 {
+            let caller = new_guest(r, 100_000 + 32 * turn + n, "/kiwi", WALL)?
+            for data in caller.turn(r.now()) { r.host.take(r.now(), home(1000 + 32 * turn + n), data) }
+            (move caller).wipe()
+        }
+        r.crowd(4, 10, turn)?
         r.run(100)
     }
     assert r.guests[0].is_in
