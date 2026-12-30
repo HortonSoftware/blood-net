@@ -1,5 +1,5 @@
 /// `agree.main`: the proof that there are never two matches, for the acceptance run. Every case of five small matches, then ten
-/// million random stories of a larger one.
+/// million random stories of a larger one, and two million sharper ones with five players, in which one leaves after the other.
 namespace agree
 
 /// So many states take 4 GB. With one more the checker makes its table twice as large, and few machines have so much to spare.
@@ -16,6 +16,10 @@ const WALKS: [(Agree, u64); 5] = [
 ]
 const WORKERS: u64 = 10
 const STORIES: u64 = 1_000_000 // for each of them
+/// So few are enough: when whoever knew less could still forget a word that they had only lent, more than twenty of these went wrong each time (6.6, point 6).
+const PARTINGS: u64 = 200_000 // for each of them
+const LARGE: Agree = Agree { players: 4, numbers: 5, ticks: 4, leaves: 3, fold: false }
+const LARGER: Agree = Agree { players: 5, numbers: 5, ticks: 5, leaves: 3, fold: false }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
@@ -29,20 +33,24 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 fn proof() -> str needs { std.tasks.Tasks } fails { Wrong } {
     let cases: Vec<u64> = []
     for (m, _) in WALKS { cases.push(m.every_case(MOST)?) }
-    let rounds = std.tasks.for_n_bounded(WORKERS, WORKERS) { w => try Agree { players: 4, numbers: 5, ticks: 4, leaves: 3, fold: false }.stories(w * STORIES, STORIES) }
-    let told = Told {}
+    let (told, five) = (Told {}, Told {})
+    let rounds = std.tasks.for_n_bounded(WORKERS, WORKERS) { w => try LARGE.stories(w * STORIES, STORIES, false) }
     for round in move rounds { told.add((move round)?) }
-    proven(cases, told)?
+    let partings = std.tasks.for_n_bounded(WORKERS, WORKERS) { w => try LARGER.stories(w * PARTINGS, PARTINGS, true) }
+    for round in move partings { five.add((move round)?) }
+    proven(cases, told, five)?
 }
 
 /// The last line. Whoever has looked at too little has proven nothing, though nothing went wrong.
-fn proven(cases: [u64], told: Told) -> str fails { Wrong } {
+fn proven(cases: [u64], told: Told, five: Told) -> str fails { Wrong } {
     let (three, four): (u64, u64) = (0, 0)
     for i in 0..WALKS.len() {
         let (m, least) = WALKS[i]
         if cases[i] < least { fail Wrong { what: "too little to see: ${cases[i]} cases with ${m.players} players and ${m.numbers} numbers" } }
         if m.players == 3 { three += cases[i] } else { four += cases[i] }
     }
-    if told.lacks() is .Some(what) { fail Wrong { what } }
-    "never two matches in all $three cases with three players, in all $four with four, and in ${told.stories} random stories: the match moved in ${told.moved}; the word of somebody who had left was needed for that in ${told.by_heir}, one that was only lent in ${told.lent}, and it came with the yes of a guest in ${told.by_guest}; such a word at a guest settled a tick in ${told.guest_tick}; somebody else than the heir took a word in ${told.by_other}, a word was used up and forgotten in ${told.forgot}, a yes that had grown old counted in ${told.old_yes}, and the last one left opened a new match in ${told.alone}"
+    if told.lacks(LEAST) is .Some(what) { fail Wrong { what } }
+    if five.lacks(LEAST_OF_FIVE) is .Some(what) { fail Wrong { what: "with five players $what" } }
+    let first = "never two matches in all $three cases with three players, in all $four with four, and in ${told.stories} random stories with four players and ${five.stories} with five"
+    "$first: ${told.line()}. With five: ${five.line()}"
 }
