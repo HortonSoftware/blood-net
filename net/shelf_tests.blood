@@ -29,6 +29,39 @@ test "the key is the same at the next start" {
     }
 }
 
+/// Another program has the file `path` for itself, so often as somebody wants to open it to read, and then no more.
+layer Held(path: str, times: u64): std.sys.Fs needs { std.sys.Fs } {
+    let left: Mutex<u64> = Mutex.new(times)
+    fn open(wanted: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if wanted == path && left.with({ mut n => if n == 0 { false } else { n -= 1; true } }) { fail std.sys.io_of(std.os.EACCES, wanted) }
+        std.sys.Fs.open(wanted, how)?
+    }
+    ..
+}
+test "what cannot be read for a moment is not written over" {
+    provide { std.sys.MemFs, Keys.Dice(1) } {
+        let first = provide { Shelf.Folder("home/floe") } { assert Shelf.put("save", [1]); player() }
+        provide { Held("home/floe/net-key", 1), Shelf.Folder("home/floe") } {
+            let now = player()
+            assert now != first && player() == now // somebody else for this one time, and every way is the same one
+        }
+        provide { Held("home/floe/save", 1), Shelf.Folder("home/floe") } {
+            assert player() == first && Shelf.get("save").is_empty() && !Shelf.put("save", [2]) && Shelf.get("save") == [2]
+        }
+        // Once it was read, it is ours again.
+        provide { Held("home/floe/save", 1), Shelf.Folder("home/floe") } {
+            assert Shelf.get("save").is_empty() && Shelf.get("save") == [1] && Shelf.put("save", [3])
+        }
+        provide { Shelf.Folder("home/floe") } { assert Shelf.get("save") == [3] }
+        // Half a key, or far too much of one, is nobody's.
+        for broken in [Vec.filled<u8>(5, 5), Vec.filled<u8>(70_000, 5)] {
+            std.sys.Fs.write("home/floe/net-key", broken)?
+            let new = provide { Shelf.Folder("home/floe") } { player() }
+            provide { Shelf.Folder("home/floe") } { assert player() == new && new != first }
+        }
+    }
+}
+
 test "a program that is started again says so in its number" {
     provide { std.sys.MemFs, Keys.Dice(1) } {
         let first = provide { Shelf.Folder("home/floe") } {

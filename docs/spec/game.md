@@ -159,18 +159,18 @@ The ice is whole, everybody plays about, whoever fell climbs back. From tick 151
 
 ### 1.8 Bots
 
-Bots are part of the tick. They see only the world and use only its dice, so they are the same on every machine, and nobody sends anything about them. A bot thinks in every 24th, 12th or 6th tick and keeps to its plan (`plan`, `press`) in between. The seats take turns in equal steps, 6 ticks for easy ones and 3 for normal and hard ones, so of the hard ones two think at a time. With unequal steps one seat won 26 of 100 rounds; when all hard ones thought in the same tick they copied each other, and a quarter of their rounds lasted 41 s or more *(measured)*. For 14 ticks after a hit harder than 30 it thinks nothing: people need as long to see what happened to them. The numbers stand in `Skill` in `floe/rules/bots.blood`, tuned by counting rounds.
+Bots are part of the tick. They see only the world and use only its dice, so they are the same on every machine, and nobody sends anything about them. A bot thinks in every 36th, 24th or 12th tick and keeps to its plan (`plan`, `press`) in between. The seats take turns in equal steps, a quarter of that. With unequal steps one seat won 26 of 100 rounds; when all hard ones thought in the same tick they copied each other, and a quarter of their rounds lasted 41 s or more *(measured)*. For 14 ticks after a hit harder than 30, an easy one for 26, it thinks nothing: people need as long to see what happened to them. The numbers stand in `Skill` in `floe/rules/bots.blood`, tuned by counting rounds, and with a model of somebody who plays for the first time: they aim up to 22 degrees beside, see the others 13 ticks late and themselves 7. Alone against three bots they win 40 of 100 rounds against easy ones, 26 against normal and 8 against hard ones *(measured; 25 would be even)*. The game begins with normal ones, and a first game that one always loses is the last one.
 
 | | Easy | Normal | Hard |
 |---|---|---|---|
-| Thinks every | 24 ticks | 12 | 6 |
-| Aims | up to 3 of 32 directions off | up to 2 off | exactly |
+| Thinks every | 36 ticks | 24 | 12 |
+| Aims | up to 5 of 32 directions off | up to 4 off | up to 1 off |
 | Aims at where the other one will be in | 0 ticks | 0 | 7 |
 | Whom | the nearest | the nearest | within 22 px whoever has the most fish, else the nearest |
-| Begins to puff up, once a push would go outwards | at 1 in 8 thoughts | 1 in 4 | 1 in 8 |
+| Begins to puff up, once a push would go outwards | at 1 in 12 thoughts | 1 in 4 | 1 in 5 |
 | Holds the button | 10 to 45 ticks, by chance | as long as the way needs | as long as the way needs |
 | Looks whether a dash that misses ends on ice | never | every other time | always |
-| Saves itself with a dash when it hangs over the water | never | every other time | always |
+| Saves itself with a dash when it hangs over the water | never | never | always |
 | Throws, once it is lined up | 1 in 6 thoughts | 1 in 6 | 1 in 3 |
 
 On the ice, the first that fits:
@@ -200,7 +200,7 @@ A press is seen in the next picture, always, for every player, whichever machine
 | Button down | | It swells from 9 to 11 px in 45 ticks and sways by a pixel when it is full | breathing in, 260 ms |
 | Button up | It is stretched by up to 40/256 in its direction | for 8 ticks; seven balls of snow fly up behind it for 18 | a whoosh |
 | Two meet | Both are squeezed along the line between them, the harder the more | for 8 ticks; a star of six short lines for 6; squeezed eyes for 14 if it was hard | a soft thump, lower the harder |
-| The own animal is hit hard (`hit` 40 or more) | The whole picture jumps by 2 px along that line | then 1 px, for 10 ticks together | |
+| The own animal is hit hard (`hit` 40 or more) | The whole picture jumps by 2 px along that line. Not for whoever has asked their device for less motion | then 1 px, for 10 ticks together | |
 | No ice under it | Wide eyes, feet that run four times as fast, 2 px in the air | for 6 ticks: just long enough to dash back | |
 | A snowball hits | It bursts: eight crumbs fly on | for 14 ticks | a soft pat |
 | It falls | Foam, two rings and twelve drops | for 32 ticks. Its head comes up after 5 | a slap, a wash, three bubbles |
@@ -235,7 +235,7 @@ Painted dot by dot by our own code, in whole numbers: no fraction, no library, n
 
 ### 3.1 Its size
 
-`screen/screen.blood`: `fit(wide, high) -> (View, u64)`, and `View { wide, high, touch }`. `touch`: this player has fingers and no keys, so the game paints a stick and a button.
+`screen/screen.blood`: `fit(wide, high) -> (View, u64)`, and `View { wide, high, touch, calm }`. `touch`: this player has fingers and no keys, so the game paints a stick and a button. `calm`: they have asked their device for less motion.
 
 One dot of the picture fills a square of `times` by `times` dots of the glass. `times` is the largest whole number that leaves at least 320 by 180, or 180 by 320 if the glass is higher than wide. What is left of a division is margin, in the colour of the picture's first dot, the sea.
 
@@ -250,7 +250,7 @@ One dot of the picture fills a square of `times` by `times` dots of the glass. `
 | 1080 by 2400, phone upright | 6 | 180 by 400 |
 | 2400 by 1080, on its side | 6 | 400 by 180 |
 
-*(computed)* The picture is painted new for every frame. It is at most 640 by 400 dots, and the game never asks how large the glass is, only `Screen.view()`.
+*(computed)* The picture is painted new for every frame. It is at most 640 by 400 dots, and the game never asks how large the glass is, only `Screen.view()`. On less glass than 320 by 180 it is as large as the glass, down to 1 by 1: a window that is pulled small, or a page in a frame that is opened later. Then what has no room lies outside, and the match goes on.
 
 **What it may cost.** 1.7 ms for a whole frame at 640 by 360 in Chrome on this PC *(measured: trial)*. A phone is about five times slower *(assumed)* and has a picture of a third of the size: about 3 ms. The limit is 4 ms for painting on a phone.
 
@@ -300,7 +300,7 @@ Cold and bright, with four warm spots: the hats. The ice is almost white, the se
 9. On a touch screen, while no page of the menu is open: the stick, the button and, during a match, the three bars of the menu. In the lobby all rows of the menu stand in the picture anyhow, so the corner belongs to the animal.
 10. The menu.
 
-If the own animal has just been hit hard, 1 to 4 are moved by the shake.
+If the own animal has just been hit hard, 1 to 4 are moved by the shake, but not with `View.calm`.
 
 ### 3.6 Sea
 
@@ -461,6 +461,8 @@ The game asks once a picture how much the machine wants, `Screen.hungry()`, and 
 
 **A page may only sound after the player has done something there** *(read: MDN, autoplay)*. So `page.js` makes the `AudioContext` in the first key press, lifted finger or button of a gamepad, and until then `hungry` is 0. The game asks nobody and explains nothing: the first press is needed anyhow. The lobby is silent until then. With the ring switch of an iPhone on silent the page is silent *(read: WebKit bug 237322)*. That stays so: the player wanted silence.
 
+**A phone that is put away is silent**: some browsers play on in the pocket *(read: the bug lists of the browsers)*. While the page is hidden `page.js` stops the `AudioContext`, if the main pointer of the machine is a finger, and as soon as the page is seen again it goes on, without a press. Behind another tab of a PC and in a minimised window the music plays on.
+
 **No test makes a sound.** `screen.Acted` has no way out. `window.Hidden` never opens the device: `hungry` is 0. Browsers in tests run with `--mute-audio` (`tools/browser`). Sound is heard only by a person who starts the game.
 
 ## 5 The service Screen
@@ -500,8 +502,11 @@ The loop of a game in a window is `while screen.Screen.next() { .. }`. In a page
 - **All gamepads count as one**: every button of each, and the stick that is pushed farthest.
 - **The mouse** is told only when it has moved. A click goes by the last picture that was shown. The wheel gives one row for each call of `hands`; at most ten wait.
 - `by` is what was used last. The game shows its signs.
+- **Another hand than before**: whether the rows are laid out for fingers (`View.touch`) changes only behind the first tap or click. It was meant for the row that stood there when it came down. A finger that moves on is no tap, and a key points at no row: there it changes at once.
 
 `screen/hands.blood` has `Hands.of`, `lean` and `cut_dead_zone`: pure, and the same for a window and a page.
+
+**Less motion** (`View.calm`): a page asks `prefers-reduced-motion`, a window the setting "Animation effects" of Windows (`SPI_GETCLIENTAREAANIMATION`). Both are asked for every picture, so a change counts at once.
 
 ### 5.2 A window
 
@@ -549,7 +554,7 @@ If Windows makes no window or there is no OpenGL, a box says "This PC cannot sho
 
 **No missing DLL.** Every program of Blood asks Windows for `VCRUNTIME140.dll`, which a fresh Windows does not have *(measured: build-window)*. `ffi: Ffi { windows: Link { libs: ["libvcruntime"] } }` puts that piece of Microsoft's into the program. It stands in `window/package.blood`, and in the packages of the programs without a window: `floe.house`, `meeting.server`, `steam.first`. `b run accept.bare.main` looks into the six programs that people get.
 
-**The functions of Windows.** Each signature was compared with learn.microsoft.com on 29 December 2026. The structures are laid out as there: MSG 48 bytes, WNDCLASSEXW 80, WINDOWPLACEMENT 44, MONITORINFO 40, PIXELFORMATDESCRIPTOR 40, WAVEFORMATEX 18, WAVEHDR 48, XINPUT_STATE 16 *(computed)*.
+**The functions of Windows.** Each signature was compared with learn.microsoft.com on 29 and 30 December 2026. The structures are laid out as there: MSG 48 bytes, WNDCLASSEXW 80, WINDOWPLACEMENT 44, MONITORINFO 40, PIXELFORMATDESCRIPTOR 40, WAVEFORMATEX 18, WAVEHDR 48, XINPUT_STATE 16 *(computed)*.
 
 | Library | Functions | What the documentation says that matters here |
 |---|---|---|
@@ -558,6 +563,7 @@ If Windows makes no window or there is no OpenGL, a box says "This PC cannot sho
 | | GetDC, ReleaseDC, GetClientRect, ClientToScreen, GetCursorPos, ShowWindow, SetWindowPos, GetWindowLongPtrW, SetWindowLongPtrW | The first `ShowWindow` may use what the starter of the program asked for. A new style counts after `SetWindowPos` with SWP_FRAMECHANGED |
 | | GetWindowPlacement, SetWindowPlacement, MonitorFromWindow, GetMonitorInfoW, GetDpiForWindow, AdjustWindowRectExForDpi | The size field has to be set. The last two exist since Windows 10 version 1607 |
 | | LoadCursorW, LoadIconW, GetAsyncKeyState, MessageBoxW | The highest bit says that the key is down |
+| | SystemParametersInfoW | With 0x1042 it fills a BOOL: whether animations are switched on. It takes 8 millionths of a second *(measured: mend-page)* |
 | | OpenClipboard, EmptyClipboard, SetClipboardData, GetClipboardData, CloseClipboard | It needs a window. From SetClipboardData on the memory belongs to Windows. What GetClipboardData gives must be copied at once and never freed |
 | imm32 | ImmDisableIME | No window for writing Chinese or Japanese opens over the keys that steer |
 | kernel32 | GetModuleHandleW, GetCurrentThreadId, SetThreadExecutionState, GetTickCount64, Sleep, GlobalAlloc, GlobalLock, GlobalUnlock, GlobalSize, GlobalFree | Memory for the clipboard has to be movable (2) |
@@ -580,22 +586,22 @@ Messages of Windows that the procedure answers itself: WM_DESTROY 0x0002, WM_MOV
 |---|---|
 | for each picture | `frame` |
 | on a key press, a lifted finger or mouse button, a paste | `frame` at once, too: browsers let only a player's own press open a keyboard, a window for sending, or the sound *(read: MDN, user activation)* |
-| while the page is hidden | `frame` on each beat of a worker, every 16 ms, and when something has come in. Behind another tab a page gets no pictures, a worker keeps its beat of 60 a second *(measured: hidden-page)*. `seen` says `false`, so nobody paints |
+| while nobody sees the page: it is hidden, or for 200 ms no picture was due | `frame` on each beat of a worker, every 16 ms, and when something has come in. Behind another tab a page gets no pictures, a worker keeps its beat of 60 a second *(measured: hidden-page)*. In a frame of another page that was scrolled out of sight it gets none either, and does not count as hidden *(measured: look1-page, Chrome 159)*. `seen` says `false`, so nobody paints |
 | on `pagehide` | `leave(game)`: goodbye at once |
-| on `elsewhere`, which `web.js` sends when a newer tab on this phone is the player now (`ways.md`) | `leave(game)`, and "This game goes on in another tab." in place of the picture |
+| on `elsewhere`, which `web.js` sends when a newer tab on this phone is the player now (`ways.md`) | `leave(game)`, and "This game goes on in another tab. Tap to play it here." in place of the picture. A tap loads the page anew: it goes back to its match, and the newer tab is the older one now |
 | on `pageshow` from the browser's store | it loads the page anew, because its match is gone |
 
 - **One canvas**, `getContext('2d', { alpha: false })`, `putImageData` with the picture's own memory, made larger by the style with `image-rendering: pixelated`. The margin gets the colour of the picture's first dot.
 - **Sizes** go through `devicePixelRatio`, so one dot of the picture is always a whole number of dots of the glass. Places are rounded down, not towards zero, so a finger just left of the picture is not in its column 0.
-- **`page_copy`**: with fingers and `navigator.share` the phone's own window for sending: `Asked`. Else the text goes into a field of its own, is marked, and `document.execCommand('copy')` is called inside the same press. It answers at once: `Copied` only if it said yes. If it said no, `clipboard.writeText` is tried as well, nobody waits for it, and the answer is `Failed`: the game shows the code. The browser inside a chat app has no window for sending and may refuse the clipboard *(read: MDN and issues of others; not tried on a phone)*.
-- **`page_typing`** puts the focus into one field that nobody sees, 1 px, and takes it away again. What the phone's keyboard makes of the text comes as so many characters 8 and the new text.
+- **`page_copy`**: with rows for fingers and `navigator.share` the phone's own window for sending: `Asked`. Else the text goes into a field of its own, is marked, and `document.execCommand('copy')` is called inside the same press. It answers at once: `Copied` only if it said yes. If it said no, `clipboard.writeText` is tried as well, nobody waits for it, and the answer is `Failed`: the game shows the code. The browser inside a chat app has no window for sending and may refuse the clipboard *(read: MDN and issues of others; not tried on a phone)*.
+- **`page_typing`** puts the focus into one field that nobody sees, 1 px, and takes it away again. What the phone's keyboard makes of the text comes as so many characters 8 and the new text. Its Enter is no other hand than the finger before: `by` stays.
 - **No page may leave its own keys to the browser**: arrows and the space bar would move the page. `touch-action: none`, no selecting, no menu for a long press.
 - **A gamepad** counts if its mapping is `standard` and the page has the focus: button 0 `button` and `yes`, 1 `back`, 2 `button`, 9 `menu`, 12 to 15 the D-pad, axes 0 and 1 the stick *(read: MDN and W3C, Gamepad)*. A button that goes down turns on the sound, too. Chrome counts it as a press of the player; Firefox and Safari want one key, click or tap for that *(read: Chromium; the HTML standard)*.
 - **The screen stays on**: `navigator.wakeLock?.request('screen')` at the first press, and again at each `visibilitychange` to visible while none is held. If the browser says no, nothing happens. Without it a phone in the lobby would lock itself.
 - **Back does not leave the match.** On Android a thumb that pulls in from the edge means Back, and the left half of the glass is the stick. So at the first press `page.js` puts an entry of its own into the history: `history.pushState(null, '', location.href)`. On `popstate` it puts it there again, with the present code behind the `#`, and tells the game `menu`, as Escape does. Back twice without a press in between leaves: Chrome passes over entries that were made without a press *(read: Chromium)*. On an iPhone a `touchstart` less than 20 px from the left or right edge gets `preventDefault()`.
 - **An error** in the module puts "Something went wrong. Please load the page again." in place of the picture and stops for good.
 
-**`floe/page/index.html`.** One `canvas` in one `main`, one `input` that nobody sees, a style of a few lines, the icon as text, `<!-- Whose work is in here: notices.txt -->`, and one script. `viewport` is `width=device-width, initial-scale=1`. The height is `height: 100%; height: 100dvh`, because an older browser does not know the second. `main` has `touch-action: none; user-select: none` and what Safari wants for the same, the `canvas` `image-rendering: pixelated`. Until the first picture is there, the animal of the icon bobs in the middle.
+**`floe/page/index.html`.** One `canvas` in one `main`, one `input` that nobody sees, a style of a few lines, the icon as text, `<!-- Whose work is in here: notices.txt -->`, and one script. `viewport` is `width=device-width, initial-scale=1`. The height is `height: 100%; height: 100dvh`, because an older browser does not know the second. `main` has `touch-action: none; user-select: none` and what Safari wants for the same, the `canvas` `image-rendering: pixelated`. Until the first picture is there, the animal of the icon bobs in the middle, and after 15 s "The game is still on its way. If nothing comes, load the page again." stands under it. The style alone does both, and takes both away: with its first picture the `canvas` gets a `style`. The page of the small game says "Loading ..." in the same way, from the beginning.
 
 **A page that cannot start says so.** The script loads `page.js` and `web.js` with `await import(..)` inside one `try`, together with `play`. Whatever fails there puts a sentence in place of the picture: "This browser is too old for this game." if it has no `AbortSignal.timeout`, else "The game could not be loaded. Please load the page again." An `import` at the top of a script would leave an empty blue page. The least versions are Chrome and Edge 108, Firefox 101, Safari and iOS 16 *(read: MDN; not tried)*. With `?known` behind the address the page computes the known match and says "The same." or "DIFFERENT.", and how long it took.
 
@@ -607,7 +613,7 @@ The clock, chance and the shelf of a page come from `web.page.Browser` (`ways.md
 
 `screen/stage.blood`: `Stage`, what the player will do and what the game did, and the layer `Acted(stage)`.
 
-A test puts hands in, lets the game run and looks at what came out. The hands are taken one after the other, one for each picture. When none is left, the last one stays as it lies, without its presses, taps and text. Painting is nearly all the work of a picture, and a match on made-up time has about 15,000 of them. With `looks: 60` one in a second is painted.
+A test puts hands in, lets the game run and looks at what came out. The hands are taken one after the other, one for each picture. When none is left, the last one stays as it lies, without its presses, taps and text. Painting is nearly all the work of a picture, and a match on made-up time has about 15,000 of them. With `looks: 60` one in a second is painted. Whoever looks less often is away, and a match that they play alone waits (6.1).
 
 ## 6 Screens and words
 
@@ -626,9 +632,11 @@ In a window `floe.play` calls `Game.frame` until the player quits. In a page `fr
 
 **Wishes are held down.** "Play" and "End match" do not do anything by themselves. The game holds `start` or `stop` in the pad until `room.sure()` shows that it has happened. So nothing is lost on a bad line. Both are let go when this player gets into another match.
 
+**`stop` ends the match for everybody in it.** So where only one player is to go back to the lobby, it is held only in a match of their own with nobody else in it: they have `Player.host`, and no other seat is taken. That is the way back to the lobby after "Leave" and for whoever was sent out. Whoever leaves the room of another machine is still in it until the goodbye is through, a second and a half at most (`room.md`, 6.6), and until then what they hold down counts there.
+
 - `goal` and `bots`: what the world has. This player's own ones only while they are first at the table and have just changed them or started the game (1.1).
 - `host` is held by the player for whom `Player.host` is true. Who is first at the table the screen finds out in the same way as the rules: whoever is here and has `Player.host`, else the lowest seat that is here.
-- `pause` is held while a menu is open, in a match that somebody plays alone.
+- `pause` is held in a match that somebody plays alone: while a menu is open, and once `seen` has said `false` for 60 pictures in a row, about a second. So whoever puts the phone away, looks at another tab or minimises the window finds the round where they left it.
 - While a menu is open the stick and the button belong to the menu, and the animal stands.
 - When a match begins, an open menu closes: hands on the animal.
 
@@ -641,13 +649,14 @@ In a window `floe.play` calls `Game.frame` until the player quits. In a page `fr
 | Home, looking or on the way | **Play** or **Continue**, **Stop**, **Settings** | |
 | Home, while the line is down | in a match **Wait**, **Play on without them**, **Leave**, **Settings**; in the lobby **Leave**, **Settings** | It comes by itself after three seconds (6.6) |
 | Invite | **Steam friends** (with Steam), **Copy link** or on glass **Send link** (if there is a link), the name of everybody who is here, **Back** | Above the rows the code, twice as large: "ABCDE 23456". Without a code the sentence that says why |
-| Steam friends | the names of friends who are online, **Back** | |
-| Join | a field, **Go** (if something stands in it), friends whose match one can join, **Anybody**, **Back** | The field says "Link or code" until something is typed. Upright it stands at the top, because a phone's keyboard covers the foot |
+| Steam friends | the names of friends who are online, **Back** | Without a name in it: "No friend is online.", or as long as nobody can come in over Steam the sentence that says why |
+| Join | a field, **Go** (if something stands in it), friends whose match one can join, **Anybody** (with Steam), **Back** | The field says "Link or code" until something is typed. Upright it stands at the top, because a phone's keyboard covers the foot |
 | Settings | **Sound** and **Music** with four squares, **First to** 3, 5, 7, **Bots** Normal, Easy, Hard, None, **Back** | The last two change only in the lobby, and only for the first at the table |
 | a person | their name above, **Remove**, **Ban** (for whoever opened the match), **Back** | |
 
 - **Keys, gamepad**: one row up or down, round at the ends; left and right change a setting; `yes` takes the row, `back` goes one page back, `menu` closes. A stick that leans over counts as a press as well (5.1), and still moves one row, not two. One that is held moves on after 0.4 s, then every 0.12 s.
 - **Mouse, finger**: a click or tap takes a row, also in the lobby, where the menu is not open. The mouse marks the row that it is moved to; one that lies still leaves the mark to the keys. The wheel moves the mark.
+- **In the lobby a finger or a click closes the menu when it is back on the first page**: the rows stand there anyway, and thumbs, arrows and space bar are the animal's again. The menu of a phone also closes when somebody else ends the match. Whoever came with keys or a gamepad stays in the menu until `back` or `menu`.
 - **The mark stays with its row** when people come and go. If that row goes away, and when the page of a person opens or closes, no row is taken for half a second: a press that was meant for Robin must not send Alex out.
 - **Start, Start**: the button of a gamepad that opens the menu on "Play" also takes it. Only a gamepad's: Back on a phone comes as `menu` too, and twice of it begins nothing.
 - **In the lobby the space bar belongs to the animal**, only Enter begins. The row "Play" shows the sign of the Enter key.
@@ -665,9 +674,9 @@ A sheet lies to the left of the floe, 6 px from the edge, 140 px wide; upright a
 | a friend's name | on Steam friends `invite(id)`, "Invited."; on Join `join(place)` | |
 | Copy link, Send link | `Screen.copy`: "Copied.", or the phone's own window, or "It could not be copied. The code is ABCDE 23456." | |
 | Go, or Enter in the field | `join(what stands there)` | |
-| Anybody | `seek()` | A match that somebody else opened to everybody, or this one, opened to everybody. As soon as somebody has come, the door goes back to `admit(.Friends)`: else the next stranger would be there a moment after one was sent out |
+| Anybody | `seek()` | A match that somebody else opened to everybody, or this one, opened to everybody. Only Steam has a list of them (`ways.md`), so without a way over Steam the row is not there. As soon as somebody has come, the door goes back to `admit(.Friends)`: else the next stranger would be there a moment after one was sent out |
 | End match | holds `stop`: everybody is back in the lobby | |
-| Leave | `leave()` and holds `stop`: alone in the lobby. The others play on, and nobody comes along, also while the line is down | |
+| Leave | `leave()`, and once this player is out, `stop` (6.1): alone in the lobby. The others play on, and nobody comes along, also while the line is down | |
 | Stop | `leave()`: no longer looking, or on the way. This player stays where they are, and their own match goes on | |
 | Wait | closes the menu | |
 | Play on without them | `play_on()`: the same world goes on, bots play for the missing. Whoever stood still as well and hears of it comes along (`room.md`) | If the line is back a moment before the press, nothing happens |
@@ -685,8 +694,10 @@ Every text of the game stands in this part, in 3.11, or comes from the room and 
 | rows | those in bold above |
 | headings | "Invite", "Steam friends", "Join", "Settings", a person's name; in a match "Floe" |
 | told for 4 s | "Copied.", "Invited.", "It could not be copied. The code is ABCDE 23456.", and why this player is out of a match, for example "This match is full." |
+| the page Steam friends | "No friend is online." |
 | the foot | "Kim starts the match." for everybody but the first at the table; "Waiting for the others."; "Again?" with the sign of the button |
-| the page, in place of the picture | "Something went wrong. Please load the page again.", "The game could not be loaded. Please load the page again.", "This browser is too old for this game.", "This game goes on in another tab." |
+| the page, until its first picture | after 15 s "The game is still on its way. If nothing comes, load the page again." |
+| the page, in place of the picture | "Something went wrong. Please load the page again.", "The game could not be loaded. Please load the page again.", "This browser is too old for this game.", "This game goes on in another tab. Tap to play it here." |
 | a window that cannot be made | "This PC cannot show the picture. A newer graphics driver may help." |
 
 ### 6.5 In a match with friends, in the fewest steps
@@ -697,7 +708,7 @@ Every text of the game stands in this part, in 3.11, or comes from the room and 
 | **A PC without Steam** | Invite, Copy link, and paste it into any chat | opens the link: the game is there in the browser, and they are in the match. No name, no account, no download. Or they press Ctrl+V in their own Floe |
 | **A phone** | Invite, Send link: the phone asks where to | opens the link. The first tap also turns on the sound |
 | **Over the phone, by voice** | Invite, and read out the code | Join, type the code, Enter. Small letters, blanks and "-" are fine |
-| **Nobody at hand** | Join, Anybody | the same |
+| **Nobody at hand**, both on Steam | Join, Anybody | the same |
 
 - **A pasted link or code joins from anywhere**, also in mid-match: if a text is pasted that is a code, or has at least 6 characters and no blank in it. The present match goes on until the other one is there, and stays if that fails. Letters that are typed count only in the field, and only after Enter or Go.
 - **The link of a page stays in its address**, so loading it again leads back to the same seat (`ways.md`).
@@ -711,14 +722,15 @@ One line at the foot of the floe, and never more than one: what goes wrong now, 
 | What happens | What the player reads | What they can do |
 |---|---|---|
 | A search, a way to another match | "Looking for other players ...", "On the way to the other match ..." | play on meanwhile; Stop |
+| A search while Steam is not there | what its door says in place of "Looking for other players ...", such as "Steam is not running. Start it and it will be found." The search goes on. Not "Nobody can join just now.": that is Steam's word while this player is on the way to somebody whom the search has found | what the sentence says; Stop |
 | They are not let in, or sent out | for 4 s the sentence of `why.told()`, such as "Nobody is in this match just now, or the code is wrong." (`room.md`) | Whoever was only refused goes on where they were. Whoever was in the match is alone in the lobby |
 | **The line is down** | from the 60th step on "The line is down. Trying to get back in ..." The match stands still. After three seconds the menu comes by itself, with **Wait** marked | wait: the menu goes when the match goes on. Or **Play on without them**, or **Leave** |
 | Somebody else's line is down | their name with "...", a bot plays for them | |
 | Somebody leaves | their name is gone, a bot has their animal. No message: everybody can see it | |
 | The host leaves | nothing. The match goes on | |
 | Their own game crashed, and they start it again | within five minutes of the crash the game goes back to the match by itself, three seconds after the start (`ways.md`, "Back after a crash"). If the match is over by then, nothing is said | nothing to do |
-| They open the link in a new tab of their phone | in the old one "This game goes on in another tab." | play on in the new one, with the same seat |
-| Steam, the meeting server or a port does not work | on the page Invite only: the row is missing, or the sentence of that door stands where the code would be | The game plays on without that way |
+| They open the link in a new tab of their phone | in the old one "This game goes on in another tab. Tap to play it here." | play on in the new one, with the same seat, or tap the old one and play on there |
+| Steam, the meeting server or a port does not work | on the page Invite only: the row is missing, or the sentence of that door stands where the code would be. Steam's stands on the page Steam friends, and at the foot of a search | The game plays on without that way |
 | Two games do not compute the same | "The two games do not compute the same. Are both up to date?" | |
 
 Why the menu comes by itself: the match stands still, and only the player may decide that it goes on without the others (decision 10). They must not have to look for that. "Wait" is marked, so somebody who is just pressing the button gives nothing up.
@@ -859,15 +871,15 @@ The names below are the names in the code, word for word. No name stands twice i
 
 | Test | Shows |
 |---|---|
-| a bot thinks every 24th, 12th or 6th tick, and the seats take turns in equal steps | also from the last seat to the first. **Bug:** seven ticks from each to the next |
+| a bot thinks every 36th, 24th or 12th tick, and the seats take turns in equal steps | also from the last seat to the first. **Bug:** seven ticks from each to the next |
 | a bot goes for the nearest one who stands, a hard one for whoever has the most fish close by | as its name says |
 | a bot pushes only outwards, and else first goes behind the other one | **Bug:** the spot behind them never lies beyond the middle |
-| easy bots aim badly, normal ones less so, and hard ones exactly and ahead | as its name says |
+| easy bots aim badly, normal ones less so, and hard ones well and ahead | as its name says |
 | how long and how often a bot holds the button | as its name says |
 | a hard bot dashes only where a miss ends on ice, a normal one asks every other time, an easy one never | as its name says |
 | a bot that slides off or whose ice goes turns back, and a good one dashes when it hangs over the water | **Bugs:** it looks only every twelfth tick; it dashes while it still has ice under it |
 | what a bot thinks on one side it thinks on every side | 100 scenes for each of 8 seeds and three strengths, four who stand or swim anywhere, turned by one, two and three quarters: the bot goes the same way, turned back. **Bug:** it goes behind the other one only across |
-| a bot thinks nothing for 14 ticks after a hard hit | as its name says |
+| a bot thinks nothing for 14 ticks after a hard hit, an easy one for 26 | as its name says |
 | a bot with nobody to push goes to the middle and stays there | as its name says |
 | a bot in the water lines its ball up and throws at one thought in six, a hard one in three | as its name says. Hard ones go for the nearest as well, and with nobody to throw at it lies still |
 | no bot walks into the water, stands pressed against another one for long, or trembles | **Bug:** it does not look where it slides |
@@ -878,12 +890,13 @@ The names below are the names in the code, word for word. No name stands twice i
 |---|---|
 | rounds between bots are fair to every seat and corner, and none is too short or too long | 250 rounds each of normal, easy and hard bots. Of those decided every seat and every corner won 13 to 37 of 100. At most a tenth are draws. The shortest takes 3 s or more, the middle one 20 to 40 s, 95 of 100 at most 55 s, the longest 62 s. In more than 40 of 100 whole pieces of ten seconds after the first one somebody falls. At least one snowball in twenty hits. **Bug:** bots dash at every thought |
 | hard bots beat normal ones, and normal ones easy ones | Two against two in every order of seats, 200 rounds each: the stronger ones win 60 of 100 or more. Between equal ones it is 43 to 58, by chance *(measured)*. **Bug:** hard ones play like normal ones |
+| somebody who plays for the first time wins about every fourth round against normal bots | The model of 1.8, 400 rounds alone against three of them: 72 to 136 won. In the long run 26 of 100, and chance alone goes up to 8 beside that. **Bug:** normal ones think every 12th tick and aim up to 2 directions off |
 | rounds are counted as they were played | 80 rounds of easy bots and 40 of hard ones, written down one by one and counted in another way: the same numbers. **Bug:** the last piece of a round, which always has a fall, counts as well |
 | whoever counts rounds sees what is wrong with them | Counts made by hand, each with one bound broken: `Rounds.wrong` names that one |
 
 **Thousands:** `out/floe-tools.exe rounds 10000`, in the acceptance: ten thousand rounds each of easy, normal and hard bots with the same bounds, but 23 to 27 of 100 for every seat and every corner and a fall in more than half of the pieces, and 1,000 rounds for each pair of strengths. In 250 rounds chance alone goes farther than that, and a test that is red by chance sends somebody to look for nothing. If a bound does not hold, the numbers of 1.4 and 1.8 are turned, never the bound. The first to turn: too long, `45` in `breaks_at` up; too many draws, the 70 px from which bots push; hard bots too weak, `lead`; too many very short ones, `dashes` up; a seat better than the others, when the seats think (1.8).
 
-*(measured)*: the shortest round takes 3.2 s, the middle one 26 to 28 s, 95 of 100 at most 37 s, the longest 45.5 s. Of 600,000 other rounds between hard bots none was over in less than 3 s, and four in less than 3.25. Every seat and every corner wins 24.4 to 26.0 of 100. Two against two, hard bots win 90 of 100 rounds against easy and 72 against normal ones, normal ones 82 against easy.
+*(measured)*: the shortest round takes 3.2 s, the middle one 29 to 31 s, 95 of 100 at most 41 s, the longest 48.2 s. In 51 to 54 of 100 whole pieces somebody falls. Every seat and every corner wins 24.3 to 26.0 of 100. Two against two, hard bots win 97 of 100 rounds against easy and 90 against normal ones, normal ones 78 against easy.
 
 `floe/whole/guess_tests.blood`:
 
@@ -1031,8 +1044,13 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | | an open menu closes when the match begins | Robin has the menu open while Kim starts: a moment later Robin's stick moves their animal. **Bug:** it stays open |
 | | the menu and the rules agree on who is first at the table | Three people. Kim opened the match, was sent out by a line that broke, and is back on the highest seat: only in Kim's menu do Fish and Bots change something, only Kim's Enter begins. While Kim is away it is the lowest seat |
 | | when the first at the table leaves the lobby, the settings stay | Kim has set "First to 7" and "Hard", Robin's own taste is something else. Kim leaves: it still says so, and Robin's own taste is as it was. **Bug:** Robin's machine holds its own taste as soon as it is first |
-| | as soon as somebody has come the door is for friends only | After Anybody a stranger comes and is sent out: no second one comes, and a friend still can. **Bug:** the door stays open |
+| | as soon as somebody has come the door is for friends only | After Anybody a stranger comes and is sent out: no second one comes, and a friend still can. Until the stranger is in, "Looking for other players ..." stands in their picture. **Bugs:** the door stays open; on the way to Kim they read that nobody can join |
 | | who is not let in plays on, who is sent out is in the lobby | A full match: Robin's own round goes on, "This match is full." stands for 4 s. A removed player: lobby, alone, "You were removed from this match." |
+| | a link over a way that is down is told, and the match goes on | Two play by link, without Steam, and Kim pastes a link to a match on Steam. The no is there in the same picture: Kim reads "There is no connection just now.", and the round goes on for both. **Bug:** it is taken for being sent out |
+| | whoever leaves a match is in the lobby, and the others play on | Four people on Steam. A guest leaves, then Kim, who opened the match, but whose line was down for a while, so that another machine holds it. Each of them stands alone in the lobby, and the round of the others goes on. **Bug:** `stop` is let go before this player is out |
+| | whoever leaves a server's room is in the lobby, and the others play on | The first at the table leaves, whose `stop` counts there as long as they are in. **Bug:** it is held down at once |
+| | whoever was in another tab when a friend came leaves the match, and the others play on | The same in three browsers. The page that opened the match was covered when the second one came, so that one holds it |
+| | a match that somebody else ends leaves the thumbs to the animal, also when the menu was open | The menu is open on Robin's phone when Kim ends the match: a thumb puffs up Robin's animal. **Bug:** only a tap closes the menu |
 | | the achievement comes once, for a match won against another person | Against bots: never. With a second person: `Prize.won()` once, only for whoever won, also when a tick is run again |
 | | a friend is invited from the list and is in the match | Steam without a window of its own (`pretend.Habits { window: pretend.NEVER }`): the page Steam friends, a name, Enter, "Invited."; the friend accepts and is there, and `valve.windows` is empty |
 
@@ -1057,9 +1075,10 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | in a page a gamepad begins, walks and dashes | |
 | in a page Back opens the menu and the match goes on | `history.back()` after the first press: same address with the code behind the `#`, same match, the menu is open |
 | where the browser refuses to copy, the page shows the code | `execCommand` says `false` and `writeText` refuses: "It could not be copied. The code is ..." |
-| a page that cannot start says so | The module is not there: "The game could not be loaded. Please load the page again." Without `AbortSignal.timeout`: "This browser is too old for this game." |
+| a page that cannot start says so | The module is not there: "The game could not be loaded. Please load the page again." Without `AbortSignal.timeout`: "This browser is too old for this game." The words stay 16 points away from the edges of a phone, also in the page of the small game |
 | in Chrome two pages meet by link, and the match goes on when the one that holds it is covered and when it is closed | One copies the link, the other opens it. The first is covered for 10 s: more than 540 ticks. The one that then holds the room is closed: the other goes on, more than 270 ticks in 5 s |
 | in Edge two pages meet by link, and the match goes on when the one that holds it is covered and when it is closed | |
+| in Chrome the page of whoever has sent the link is loaded anew, and their friend still gets in | One copies the link, then its page is loaded anew, as a phone does with a page that it had thrown away, and nobody presses anything there. The other opens the link after that. **Bug:** its door stays shut |
 | in Chrome a page that is covered gives the room to a program, which plays on when the page falls silent | Covered for 60 s: more than 3,540 ticks. Then the page says nothing any more, as if its PC had stopped, and the program goes on for 600 ticks and more. So the room had moved |
 | the small game of the guide meets itself in two pages of Chrome | `out/stars`: Enter in one, the copied link in the other, which walks for half a second. Both canvases show the same 320 by 160 dots with both players on them |
 
@@ -1073,9 +1092,9 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | `whole --prove everybody` | Four players, 600 s from the moment when all four are in: two over the Steam stand-in in one program, a page in Chrome, a program over plain UDP | **ten minutes in one match with two players over Steam, a page in Chrome and a program over plain UDP, 0 worlds differ:** packets over Steam A, a browser's lines B, plain UDP C, W worlds compared |
 | `whole --prove server` | `floe-server` with two rooms, four players by address, a minute | **floe-server held a match in each of 2 rooms, 4 players for a minute, 0 worlds differ:** W worlds compared |
 | `whole --prove webtransport` | A page without WebRTC. Once it is in, the meeting server ends: 60 s over WebTransport alone, in Chrome and in Edge | **a minute over WebTransport alone in Chrome and a minute in Edge, 0 worlds differ:** Chrome: T ticks, W worlds compared; Edge: ... |
-| `whole --prove play` | Window and page, each with keys and gamepad, the page also with fingers; a whole match against bots; a window and a page in one match | **played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ:** 400 pictures in a window with keys, N px and a dash; ... |
-| `whole --prove steamless` | One match three times, with Steam, with Steam missing, in a program that has never heard of it | **one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ:** N s, W worlds compared, seat S won all three |
-| `b run accept.thousand.main` | Eight rooms of `floe-server` and a thousand players; a thousand whole matches in one process (7.7) | **the memory did not grow over 1,000 matches:** eight rooms of floe-server with 1,000 players A KB after 200, B KB after 1,000; 1,000 whole matches in one process ... |
+| `whole --prove play` | Window and page, each with keys and gamepad, the page also with fingers; a whole match against bots with keys, once in the window and once in Chrome, to a winner and into the next one; a window and a page in one match | **played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ:** 400 pictures in a window with keys, N px and a dash; ... |
+| `whole --prove steamless` | One match three times, each time as a program of its own (`whole --alone`): with Steam, with Steam missing, with nothing of Steam in what it is put together from | **one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ:** W worlds of each compared, and in all three seat S won after N s |
+| `b run accept.thousand.main` | Eight rooms of `floe-server` and a thousand players; a thousand whole matches in one process (7.7) | **the memory did not grow over 1,000 matches:** eight rooms of floe-server with 1,000 players, 500 of them over the meeting server, A KB after 200, B KB after 1,000; 1,000 whole matches in one process ... |
 | `b run accept.stranger.main` | The game of somebody who had nothing but the README and the guide (8.6) | **made with this README and this guide; the game builds; two players meet in it:** 1 passed |
 | `floe-tools rounds 10000` | Bots against bots (7.2) | **10000 rounds each of easy, normal and hard bots are fair to every seat and corner, none is too short or too long, and the stronger ones win:** of 100 between two and two hard bots win A against easy and B against normal ones, normal ones C against easy |
 
@@ -1112,8 +1131,10 @@ What `rules.blood`, `look.blood` and `window.blood` plant is named in 7.2 and 7.
 | floe/menu.blood | `if h.yes && !h.button && !f.playing` becomes `if h.yes && !f.playing` | in the lobby the button belongs to the animal and only Enter begins |
 | floe/menu.blood | `if h.mouse != m.pointed {` becomes `if true {` | a mouse that lies still does not take the mark away from the keys |
 | floe/menu.blood | `if key != 0 { m.again = now + 400_000_000; return key }` becomes `if key != 0 { return key }` | a stick moves one row, and again after 0.4 seconds |
-| floe/game.blood | `{ g.start = false; g.stop = false }` becomes `{}` | nothing meant for the last match is held down in the new one |
-| floe/game.blood | `{ g.menu.open = false } // it begins` becomes `{} // it begins` | an open menu closes when the match begins |
+| floe/game.blood | `{ g.start = false; g.stop = false; ... g.menu.close() }` becomes `{}` | nothing meant for the last match is held down in the new one |
+| floe/game.blood | `{ g.menu.close() } // it begins` becomes `{} // it begins` | an open menu closes when the match begins |
+| floe/game.blood | `.Leave => { room.leave(); g.leaves = true }` holds `stop` as well | whoever leaves a server's room is in the lobby, and the others play on |
+| floe/menu.blood | `if f.steam { out.push(.Anybody) }` becomes `out.push(.Anybody)` | the rows of every page are those of the specification |
 | floe/game.blood | whoever is first always holds their own `goal` and `bots` | when the first at the table leaves the lobby, the settings stay |
 | floe/game.blood | the door is never put back to `Friends` | as soon as somebody has come the door is for friends only |
 | games/stars/stars.blood | `if w.runners.len() != SEATS { w = World.new() }` becomes (gone) | rules: no world and no press ends a tick |
@@ -1129,7 +1150,7 @@ What `rules.blood`, `look.blood` and `window.blood` plant is named in 7.2 and 7.
 | 5. A page in real Chrome and in real Edge ... plays ten minutes | `whole --prove minutes` |
 | 6. One ten-minute match with players over the Steam stand-in, a browser and plain UDP at once | `whole --prove everybody` |
 | 7. A room without a player runs as a program of its own | `whole --prove server` |
-| 7. Its memory does not grow over 1,000 matches | `accept.thousand.main`: Windows is asked how much each program holds. Eight rooms of `floe-server` with 1,000 players who come, play and go (`whole --customers`), and 1,000 whole matches to their winners in one process (`whole --thousand`). After 200 every list has the size it keeps; at 1,000 it may be 256 KB more, for all together |
+| 7. Its memory does not grow over 1,000 matches | `accept.thousand.main`: Windows is asked how much each program holds. Eight rooms of `floe-server` with 1,000 players who come, play and go, one half by address and the other half over the meeting server (`whole --customers`), and 1,000 whole matches to their winners in one process (`whole --thousand`). After 200 every list has nearly the size it keeps; at 1,000 it may be 256 KB more, for all together. What Windows itself takes for a minute or two may first go away again |
 | 8. A page in Chrome joins over it | `whole --prove webtransport` |
 | 9. Playable in a window and in a browser with keyboard, gamepad and touch, alone against bots or with friends | `whole --prove play` |
 | 9. The same code runs with and without Steam | `whole --prove steamless` |
@@ -1341,12 +1362,13 @@ Nothing of this can be tried by an agent on this PC. Each is one short look.
 | A PC without a driver for its graphics | start `out\floe.exe` on it. Windows then paints OpenGL itself | the game runs, slower. If it is too slow to play, the README says so |
 | The firewall | start the game without `--port` and join somebody | Windows asks nothing. If it does, that becomes a sentence in the README |
 | A phone, upright and on its side, ring switch on | open the page from a real https address | thumbs find stick and button, nothing lies under the notch or the bar of the browser, the keyboard does not cover the field, sending the link opens the phone's own window, and an hour of play does not empty the battery |
+| A phone that is put away | play alone, lock the screen for half a minute, unlock it; then the same in a match with a friend | no sound comes out of the pocket. The round alone is where it was, the one with the friend has gone on, and the music is back without a tap |
 | A thumb and Android's Back | ten minutes with the phone on its side, in a tab that was opened from a chat | a thumb that comes in from the edge opens the menu at the most, and never ends the match |
 | Copying inside a chat app | open the page in the browser of a chat app, Copy link, paste it there | the link; or the game shows the code and does not say "Copied." |
 | Steam | first `tools\steam\first.cmd`, then the game, then a second account (`ways.md`, "The first real session") | the overlay lies on the picture, the invitation arrives, "Join Game" leads into the match |
 | Two homes, 40, 120 and 200 ms apart, also with 2 of 100 packets lost | some matches each | hardly ever "but I was gone already", and the numbers STALL and REPEAT of `room.md` annoy nobody |
 | Fun | four people who talk to each other while they play | they laugh, and somebody asks for another match |
-| How strong the bots are | somebody who has never played plays ten rounds alone against normal bots, with which the game begins, and ten against easy ones | they win some of each. Whoever plays no better than an easy bot wins 25 of 100 rounds against three easy ones, 5 against normal and 2 against hard ones *(measured)*. If the normal ones nearly always win, the game begins with easy ones: `bots: u8 = 1` in `floe/taste.blood`. Or `every` and `off` of `NORMAL` go up in `floe/rules/bots.blood`, and with them every known picture changes |
+| How strong the bots are | somebody who has never played plays ten rounds alone against normal bots, with which the game begins, and ten against easy ones | they win two or three of ten against normal ones and about four against easy ones, as the model of 1.8 does. If they win hardly any, `every` and `off` of `NORMAL` go up in `floe/rules/bots.blood`, and with them the known pictures change |
 | The guide | somebody who has never seen this repository goes by it | they get to two windows that play with each other without asking (8.6) |
 
 ## A Letters
