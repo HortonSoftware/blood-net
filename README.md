@@ -44,7 +44,7 @@ The last one says where the page is, and runs until you press Ctrl+C. Open the p
 - Blood itself refuses rules that look at the clock, draw chance from the machine, read a file, or lose a change in a copy. And sixty times a second each machine compares a sum of its world with the one that holds the room: if two of them ever compute differently, the game can say when, and in which number of the world.
 - Steam, browsers and plain UDP are layers that the `main` of a game names. The game knows none of them, and a test puts others in their place.
 
-[docs/DECISIONS.md](docs/DECISIONS.md) says what was decided and why. The details are in [the room](docs/spec/room.md), [the ways to other players](docs/spec/ways.md) and [the game](docs/spec/game.md).
+[docs/DECISIONS.md](docs/DECISIONS.md) says what was decided and why. The details are in [the room](docs/spec/room.md), [the ways to other players](docs/spec/ways.md) and [the game](docs/spec/game.md). [Working here](docs/spec/checks.md) has the commands and the tests, and [Blood 0.0.26](docs/blood.md) what that language refuses, and what to write instead.
 
 ## What is in it
 

@@ -1,21 +1,24 @@
 /// The agreement alone: whose machine runs the match. There is no time and no network in here. Any player may name anybody at any
 /// moment, any packet may arrive at any later moment, twice or never, and a player who crashed simply does nothing any more. So what
 /// holds here holds at any timing. The rules are those of part 6 of docs/spec/room.md. None of them may ask for more than a machine in
-/// that place can know: what it did itself, and what the packets said that it got.
+/// that place can know: what it did itself, and what the packets said that it got. A packet says whose it is and whom it means by place and
+/// life (3.5), so a player here is one life at one place, and nobody takes the one for the other. Whoever still knows somebody else at that
+/// place lets the packet go: here that is one that was lost.
 namespace agree
 
 /// `players` machines, 4 at most; at most `numbers` new rooms after the first, 5 at most; at most `ticks` ticks closed; at most `leaves`
-/// who say goodbye. `fold`: states that mean the same count as one, which makes the walk shorter.
+/// who say goodbye. `late`: it begins when all have the first tick and somebody has just left. `fold`: states that mean the same count as
+/// one, which makes the walk shorter.
 @derive(Copy)
-pub struct Agree { players: u8, numbers: u8, ticks: u8, leaves: u8, fold: bool }
+struct Agree { players: u8, numbers: u8, ticks: u8, leaves: u8, late: bool = false, fold: bool }
 
 /// What a packet says of its sender: the room that it stands in, how many ticks it has, and whose words it speaks for besides its own.
 @derive(Copy, Eq, Ord, Hash, Show)
-pub struct Said { term: u8, tick: u8, held: u8 }
+struct Said { term: u8, tick: u8, held: u8 }
 
 /// A room: the tick it took the match over at, and who has a say while it lasts.
 @derive(Copy, Eq, Ord, Hash, Show)
-pub struct Term {
+struct Term {
     /// 0 nobody has used this number, 1 somebody was named with it, 2 it has begun.
     phase: u8, owner: u8, base: u8, start: u8,
     /// Who has a say, and whose vote counts half a vote more. The same for the room before.
@@ -26,16 +29,17 @@ pub struct Term {
     top: u8, has: [u8; 4],
 }
 
-/// `agreed` is the newest number this player said yes to. Words of rooms before `from` count no more. `heir`: 0 for somebody who is
-/// here, else the number of the machine that is to have their word, and one more. `held`: whose words this player speaks for.
+/// `agreed` is the newest number this player said yes to. Words of rooms before `from` count no more, and that is never below `term`.
+/// `heir`: 0 for somebody who is here, else the number of the machine that is to have their word, and one more. `held`: whose words this
+/// player speaks for.
 @derive(Copy, Eq, Ord, Hash, Show)
-pub struct Player { agreed: u8, from: u8, term: u8, tick: u8, heir: u8, held: u8 }
+struct Player { agreed: u8, from: u8, term: u8, tick: u8, heir: u8, held: u8 }
 
 @derive(Copy, Eq, Ord, Hash, Show)
-pub struct State { who: [Player; 4], terms: [Term; 6] }
+struct State { who: [Player; 4], terms: [Term; 6] }
 
 @derive(Copy, Eq, Hash, Show)
-pub enum Act {
+enum Act {
     /// `who` names `owner` under a number that nobody used, and says yes to it.
     Name { who: u8, owner: u8, term: u8 },
     /// `who` says yes to a number, whether its room has begun or not.
@@ -57,7 +61,7 @@ fn bit(i: u8) -> u8 { 1 << i }
 fn chair(i: u8) -> u8 { if i == 1 || i == 3 { bit(1) | bit(3) } else { bit(i) } }
 
 /// More than half of `members`. At a tie the half with the chief wins.
-pub fn enough(members: u8, chief: u8, who: u8) -> bool {
+fn enough(members: u8, chief: u8, who: u8) -> bool {
     let here = who & members
     2 * here.popcount() + ((here >> chief) & 1) > members.popcount()
 }
@@ -76,20 +80,20 @@ priv fn Term.holders(t: Term, tick: u8) -> u8 {
 }
 
 /// The room counts once enough of its own players and enough of those before have its first tick.
-pub fn Term.in_force(t: Term) -> bool {
+fn Term.in_force(t: Term) -> bool {
     let h = t.holders(t.start + 1)
     t.phase == 2 && enough(t.rule, t.chief, h) && enough(t.before, t.old_chief, h)
 }
 
 /// The last tick that can never be taken back.
-pub fn Term.settled(t: Term) -> u8 {
+fn Term.settled(t: Term) -> u8 {
     let k = t.start + 1
     while k < t.top && enough(t.rule, t.chief, t.holders(k + 1)) { k += 1 }
     k
 }
 
 /// How many ticks of room `old` are in the past of room `new`.
-pub fn State.common(s: State, new: u8, old: u8) -> u8 {
+fn State.common(s: State, new: u8, old: u8) -> u8 {
     let k: u8 = 255
     let at = new
     while at > old { k = std.num.min(k, s.terms[at.to_u64()].start); at = s.terms[at.to_u64()].base }
@@ -152,7 +156,7 @@ priv fn State.without(s: State, q: u8, of: u8) -> bool {
 }
 
 /// What the state is after `a`. Nothing, if the rules do not allow it.
-pub fn Agree.next(m: Agree, s: State, a: Act) -> Option<State> {
+fn Agree.next(m: Agree, s: State, a: Act) -> Option<State> {
     let n = s
     match a {
         // Whoever is named may have left already: `who` need not know.
@@ -229,7 +233,8 @@ pub fn Agree.next(m: Agree, s: State, a: Act) -> Option<State> {
             if who == to || gone >= m.leaves || !s.here(who) { return .None }
             n.who[who.to_u64()].heir = to + 1
         },
-        // Only who has promised as much, and knows as much, may speak for whoever left.
+        // Only who has promised as much, and knows as much, may speak for whoever left. Last words never change, so it is all the same from
+        // whom somebody has them, and when.
         .Take { who, of } => {
             let me = s.who[who.to_u64()]
             let old = s.who[of.to_u64()]
@@ -242,11 +247,11 @@ pub fn Agree.next(m: Agree, s: State, a: Act) -> Option<State> {
             n.spoken(who)
         },
     }
-    .Some(if m.fold && n.broken() is .None { n.tidy(m.players).sorted(m.players) } else { n })
+    .Some(if m.fold && n.broken() is .None { n.folded(m) } else { n })
 }
 
 /// What must never happen.
-pub fn State.broken(s: State) -> Option<str> {
+fn State.broken(s: State) -> Option<str> {
     for new: u8 in 1..6 {
         let t = s.terms[new.to_u64()]
         if t.phase != 2 { continue }

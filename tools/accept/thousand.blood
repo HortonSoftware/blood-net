@@ -1,12 +1,16 @@
 /// Line 7 of the plan: "Its memory does not grow over 1,000 matches". Two programs are measured from outside: the rooms of floe-server, while a thousand players come one
-/// after the other, begin a match, play and leave; and one process in which a thousand whole matches are played, each to its winner. What they do stands in
-/// floe/whole/customers.blood and floe/whole/thousand.blood. After the programs are built: `b run accept.thousand.main`.
+/// after the other, half of them by address and half over the meeting server, begin a match, play and leave; and one process in which a thousand whole matches are played, each to
+/// its winner. What they do stands in floe/whole/customers.blood and floe/whole/thousand.blood. After the programs and the page are built: `b run accept.thousand.main`.
 namespace accept.thousand
 
-/// After 200 matches every list has the size that it keeps. From there on this much more at most, for all rooms together or for the one process: 320 bytes for each match.
+/// After 200 matches every list has the size that it keeps, or nearly: a room has seen a dozen players on each way by then, and keeps the seals of the last sixteen and 40 bytes for each
+/// one before them. From there on this much more at most, for all rooms together or for the one process: 320 bytes for each match.
 const MORE: u64 = 256 * 1024
 /// After 100, 200, .. 1,000 matches. What counts is how much more there is at the last look than at the second.
 const LOOKS: u64 = 10
+/// Every five minutes Windows wakes threads of its own in each program and lets them go after a minute or two, 30 to 70 KB for each of the rooms, also if nobody has ever been there. What a program has lost
+/// stays. So a last look that finds too much is repeated once a second, so many times at most. Nothing else moves meanwhile.
+const AGAIN: u64 = 150
 /// For both, which run side by side. The acceptance run gives a check 30 minutes.
 const PATIENCE: u64 = 1_500_000_000_000
 
@@ -15,20 +19,28 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let (rooms, whole) = (start("--customers", 8)?, start("--thousand", 1)?)
         let end = std.sys.Clock.now() + PATIENCE
         while (rooms.goes_on() || whole.goes_on()) && std.sys.Clock.now() < end { rooms.look(); whole.look() }
-        let held = stays(rooms.held) && stays(whole.held)
-        std.sys.Stdio.eprintln("${if held { "the memory did not grow over 1,000 matches" } else { "THE MEMORY GREW" }}: eight rooms of floe-server with 1,000 players ${told(rooms.held)}; 1,000 whole matches in one process ${told(whole.held)}")
+        let (good, says) = verdict(rooms.held, whole.held, rooms.linked)
+        std.sys.Stdio.eprintln(says)
         (move rooms).end()
         (move whole).end()
-        if held { 0 } else { 1 }
+        if good { 0 } else { 1 }
     }
+}
+/// The last line, and whether all of it holds. `linked`: how many players came over the meeting server. Each way keeps lists of its own, so about half of them have to take each.
+fn verdict(rooms: [u64], whole: [u64], linked: u64) -> (bool, str) {
+    let (stay, both) = (stays(rooms) && stays(whole), linked >= 400 && linked <= 600)
+    let first = if !stay { "THE MEMORY GREW" } else if !both { "ONE OF THE TWO WAYS WAS HARDLY TAKEN" } else { "the memory did not grow over 1,000 matches" }
+    (stay && both, "$first: eight rooms of floe-server with 1,000 players, $linked of them over the meeting server, ${told(rooms)}; 1,000 whole matches in one process ${told(whole)}")
 }
 /// Whether something was there at each look, and at the last one not much more than at the second.
 fn stays(held: [u64]) -> bool { held.len() == LOOKS && held.all({ sum => sum > 0 }) && held[LOOKS - 1] <= held[1] + MORE }
+/// Whether the last look comes once more. `times`: how often it has.
+fn looks_again(held: [u64], sum: u64, times: u64) -> bool { held.len() == LOOKS - 1 && sum > held[1] + MORE && times < AGAIN }
 fn told(held: [u64]) -> str { if held.len() == LOOKS { "${held[1] / 1024} KB after 200, ${held[LOOKS - 1] / 1024} KB after 1,000" } else { "ended after ${held.len() * 100}" } }
 
 /// One program that is measured. `programs`: how many it names to be looked at, "room 1 is 12345"; 1: itself. `held`: what all of them held together at each look, in bytes; 0 if one of
-/// them was gone.
-linear struct Run { way: str, programs: u64, child: std.sys.IoChild, said: std.bytes.Bytes, held: Vec<u64>, over: bool }
+/// them was gone. `linked`: how many of its players came over the meeting server up to the last look, "by link 50". `times`: how often the last look was repeated.
+linear struct Run { way: str, programs: u64, child: std.sys.IoChild, said: std.bytes.Bytes, held: Vec<u64>, linked: u64 = 0, times: u64 = 0, over: bool }
 /// Starts `out/whole.exe WAY`.
 fn start(way: str, programs: u64) -> Run needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let run = std.sys.command("out/whole.exe")
@@ -43,7 +55,7 @@ fn without_a_cache() -> Vec<str> needs { std.sys.Env } fails { std.Malformed } {
 }
 fn Run.goes_on(r: Run) -> bool { !r.over && r.held.len() < LOOKS }
 /// Hears what it says for a moment, and looks each time it says that another hundred are over: "100", "200", .. Nothing moves there until it is told to go on.
-fn Run.look(mut r: Run) needs { std.sys.Stdio, accept.Windows } {
+fn Run.look(mut r: Run) needs { std.sys.Clock, std.sys.Stdio, accept.Windows } {
     if !r.goes_on() { return }
     // An error: nothing came. Nothing without an error: the program has ended.
     let over = (try r.child.read_stderr_within(mut r.said, 100_000_000)) is .Ok(0)
@@ -54,9 +66,13 @@ fn Run.look(mut r: Run) needs { std.sys.Stdio, accept.Windows } {
         return
     }
     let who: Vec<u32> = if r.programs == 1 { [r.child.pid()] } else { [] }
-    for l in lines { if l.starts_with("room ") && l.contains(" is ") { who.push((std.num.parse_u64(l.split(" is ")[1].trim()) ?? 0).to_u32()) } }
+    for l in lines {
+        if l.starts_with("room ") && l.contains(" is ") { who.push((std.num.parse_u64(l.split(" is ")[1].trim()) ?? 0).to_u32()) }
+        if l.starts_with("by link ") { r.linked = std.num.parse_u64(l[8..].trim()) ?? 0 }
+    }
     let (sum, all) = (0u64, who.len() == r.programs)
     for pid in who { let one = accept.memory_of(pid) ?? 0; sum += one; all = all && one > 0 }
+    if all && looks_again(r.held, sum, r.times) { r.times += 1; return std.sys.Clock.sleep(std.time.millis(1_000)) }
     r.held.push(if all { sum } else { 0 })
     std.sys.Stdio.eprintln("${r.way} $next: ${sum / 1024} KB")
     let _ = try r.child.write_all(std.bytes.of_str("\n"))
