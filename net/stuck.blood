@@ -3,12 +3,25 @@
 namespace net
 
 /// What it keeps for that: when it came into its match, and when it may knock by itself again. `ended`: lives of this match that are over
-/// for good, one each. Their player sits here again with another start of the game, so nobody will ever speak with the old one's word.
+/// for good, one each. Either they have said their last words, or their player sits here again with another start of the game.
 struct Trail { entered: u64, again: u64, ended: Vec<u64> }
 fn Trail.new(now: u64) -> Trail { Trail { entered: now, again: 0, ended: [] } }
 
 /// Nothing has come forward here for a second, and it is not alone. Its player reads "The line is down. Trying to get back in ...".
 fn Core.stuck<W, P, C>(c: Core<W, P, C>) -> bool { !c.alone() && c.clock > c.moved + TOLD }
+
+/// Whether somebody else is stuck as well, by what they say in every step.
+fn Core.stuck_too<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
+    let o = c.others[p]
+    o.life > 0 && o.said.heir is .None && o.heard + LATELY >= c.clock && o.lost > 0 && c.clock > o.lost + TOLD
+}
+/// So long a machine that is stuck lets somebody knock here before it believes that they have found no room of this match: a room that runs
+/// somewhere else has answered by then. And as long again for each stuck machine with a lower place that it hears, so that one of them goes first.
+fn Core.turn_comes<W, P, C>(c: Core<W, P, C>) -> u64 {
+    let wait = TURN
+    for p in 0..c.place() { if c.stuck_too(p) { wait += TURN } }
+    wait
+}
 
 // Finding back.
 
@@ -19,7 +32,7 @@ fn Core.go_back<W, P, C>(mut c: Core<W, P, C>, goal: u64, own: bool) {
     c.set_out()
     c.visit.goal = goal
     c.visit.own = own
-    for x in mut c.peers { x.knocks = 0; x.knocked = 0; x.no = false }
+    for x in mut c.peers { x.knocks = 0; x.knocked = 0; x.no = .None }
 }
 /// Whether it is on the way back into a match in which its chair is gone.
 fn Core.comes_anew<W, P, C>(c: Core<W, P, C>) -> bool { c.visit.on && c.visit.own }
@@ -46,14 +59,19 @@ fn Core.hear_unknown<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>,
         return true
     }
     let .Some(l) = c.read_list(x, bytes[on / 8..bytes.len()]) else { return true }
-    if !l.speaks_for(x.num, start) { return true }
-    if l.has(c.place(), c.life, c.mine.start) {
-        c.spoken = x.mark
-        c.list = l
-        c.take_list()
-        // This machine does not stand in the history of that room yet.
-        c.strange = true
-    } else if l.seats(c.mine.start) { c.go_back(c.game, true) }
+    if !l.speaks_for(x.num, start) || c.sits_anew(l) || !l.has(c.place(), c.life, c.mine.start) { return true }
+    c.spoken = x.mark
+    c.list = l
+    c.take_list()
+    // This machine does not stand in the history of that room yet.
+    c.strange = true
+    true
+}
+/// Whether a list of this match has this player in another chair, or in theirs with another life: the answer to a knock that this machine had given up.
+/// Then it comes anew. Whatever it said until then would count for somebody who has promised nothing.
+fn Core.sits_anew<W, P, C>(mut c: Core<W, P, C>, l: List) -> bool {
+    if !l.seats(c.mine.start) || l.has(c.place(), c.life, c.mine.start) { return false }
+    c.go_back(c.game, true)
     true
 }
 fn Core.knock<W: World, P: Pad, C>(mut c: Core<W, P, C>, to: Peer, game: u64, visit: u64) {
@@ -84,6 +102,34 @@ fn Core.open_anew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.put_row(c.tick + KEPT - 1, last)
     for o in mut c.others { o.pressed = c.tick; o.seated = c.clock }
     World.become(mut c.sure, c.world)
+}
+/// A new match without a press, when it is certain that this one is over (part 6.8). Whoever had a say in it has started their game again, so their old
+/// program will never speak again, and now they knock here. Without all of those not enough can ever come together. And nobody is missing: everybody
+/// else with a say is here and stuck as well. If somebody were missing, the match might go on with them.
+fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
+    if !c.stuck() || c.outdated() || c.strange || c.visit.on { return () }
+    let (now, wait, over) = (c.clock, c.turn_comes(), 0u64)
+    for x in c.peers {
+        // They still knock, and have done so for long enough.
+        if now > x.asked + 2 * KNOCK_AGAIN || now < x.asks + wait { continue }
+        let .Some(i) = c.list.chair_of(x.who, false) else { continue }
+        let p = c.list.place(i)
+        if i != c.me && c.list.chairs[i].start != x.who.start && c.others[p].heard + SILENT < now { over |= one(p, c.list.chairs[i].life.to_u64()) }
+    }
+    if over == 0 { return () }
+    // Whoever may still say something, and whose word is here or can never be anywhere.
+    let (there, known): (u64, Vec<u64>) = (0, [over])
+    known.append_copy(c.given)
+    known.append_copy(c.trail.ended)
+    for i in 0..c.list.chairs.len() {
+        let p = c.list.place(i)
+        let it = one(p, c.list.chairs[i].life.to_u64())
+        if life_of(over, p) == 0 { there |= it }
+        if i == c.me { known.push(it) } else if c.stuck_too(p) { known.push(it); known.push(c.others[p].said.speaks) }
+    }
+    if !c.term.over(c.settled, there) { return () }
+    for r in [c.term.rule, c.term.before] { for p in 0..PLACES { let life = life_of(r.members, p); if life > 0 && !known.any({ g => life_of(g, p) == life }) { return () } } }
+    c.open_anew()
 }
 /// The list of another match, while this machine is on no way to one. It goes there if that match came out of this one and nothing comes forward
 /// here, or if both came out of the same one a moment ago: then everybody goes to the one with the lower number.

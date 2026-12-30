@@ -145,6 +145,91 @@ test "stranger: a room that is stuck says so to nobody" {
     }
 }
 
+// C sleeps, and D gets its chair. Now every seat is taken. C's player reads that the line is down, which is not the whole truth, but C is still at the
+// door. Twenty seconds later B leaves, and C sits down there by itself.
+test "stranger: whoever finds the match full gets the next seat that is free" {
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(8), 4, net.Setup { seats: 3 }, Line {}, 1)
+    l.machines[0].core.admit(.Everybody)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    let game = l.machines[0].core.game
+    l.machines[2].asleep = l.step + 300
+    l.play(100)
+    l.machines[0].core.list.chairs[2].taken = false
+    l.machines[0].core.changed()
+    l.join(3, 0)
+    l.play(300)
+    for _ in 0..1_200 { l.play(1); assert l.at_place(2).status is .Retrying }
+    l.machines[1].core.leave()
+    l.play(100)
+    l.crash(1)
+    l.play(200)
+    assert l.whole() && l.plays(2, game) && l.at_place(2).me == 1 && l.taken(0) == 3
+}
+
+/// Who sits in the scene, as a line.
+fn Scene.peer(s: Scene, i: u64) -> net.Peer { net.Peer { id: s.lab.machines[s.me].known[i].1 } }
+// B had knocked for a new chair and given up, because no answer came. But A has given it one, and now its words arrive again. Whatever B says would count
+// for the new one, which has promised nothing.
+test "stranger: whoever has another life than they think comes anew" {
+    let s = scene(3, 1)
+    let (m, t, l) = (s.num(), s.first(), net.World.fresh(s.core().list))
+    l.sit(1, s.core().mine, s.core().life + 1, 1)
+    l.changes += 1
+    s.rules(0, net.Word { list: l.mark(), ..s.word(m, t, 1) })
+    s.steps(1)
+    s.lists(s.peer(0), m, l.mark(), l)
+    s.steps(1)
+    assert s.core().visit.on && s.core().visit.own && s.core().list.mark() != l.mark()
+}
+
+/// The list of B is the one from before D came. What is handed back is the right one.
+fn Scene.missed_d(mut s: Scene) -> net.List {
+    let l = net.World.fresh(s.core().list)
+    s.lab.machines[1].core.list.chairs[3] = net.Chair { life: 0, taken: false, start: 0, visit: 0, ids: [], name: "" }
+    s.lab.machines[1].core.others[3] = net.Other.new(0)
+    s.lab.machines[1].core.listed = s.core().list.mark()
+    s.lab.machines[1].core.spoken = s.core().listed
+    l
+}
+// B is stuck, and D speaks as the room of this match. B has never heard of D. It asks for the list, on the visit that it is on, and knows D from then on.
+// It has lost nothing, and has promised nothing new. But nobody can count on it until it stands in D's number.
+test "stranger: the room is with somebody who came while nothing was heard" {
+    for old in [true, false] {
+        let s = scene(4, 1)
+        let (t, life) = (s.first(), s.core().life)
+        let l = s.missed_d()
+        // An old number of D's, or one that is newer than the one that A had.
+        let num = net.number_above(if old { 0 } else { s.core().top }, 3, l.chairs[3].life.to_u64())
+        let knocks = s.sent(net.KNOCK)
+        for _ in 0..net.TOLD - 4 { s.rules(3, s.word(num, t, 0)); s.steps(1) }
+        assert s.sent(net.KNOCK) == knocks
+        // Then a second is over, and it knocks once in 20 steps.
+        for _ in 0..35 { s.rules(3, s.word(num, t, 0)); s.steps(1) }
+        assert s.sent(net.KNOCK) == if old { knocks } else { knocks + 2 }
+        if old { continue }
+        s.lists(s.peer(3), num, l.mark(), l)
+        s.steps(1)
+        assert s.core().list.mark() == l.mark() && !s.core().visit.on && s.core().me == 1 && s.core().life == life && s.first() == t && s.core().fit() == 0
+        let term = net.Term { num, line: num, from: s.core().term.line, cut: t, start: t, rule: s.rule([1, 2, 3], 3), before: s.core().term.rule }
+        s.rules(3, net.Word { term: .Some(term), ..s.word(num, t, 2) })
+        s.steps(1)
+        assert s.num() == num && s.first() == t + 2 && s.core().fit() == 3 && s.core().status is .Joined
+    }
+}
+// The same, but by D's list this player's chair is another one, or theirs with another life.
+test "stranger: whoever has another chair in a match that they do not know comes anew" {
+    let s = scene(4, 1)
+    let l = s.missed_d()
+    let num = net.number_above(s.core().top, 3, l.chairs[3].life.to_u64())
+    l.sit(5, s.core().mine, 9, 1)
+    l.chairs[1].taken = false
+    l.changes += 1
+    s.steps(net.TOLD + 2)
+    s.lists(s.peer(3), num, l.mark(), l)
+    s.steps(1)
+    assert s.core().visit.on && s.core().visit.own && s.core().visit.goal == s.core().game
+}
+
 // ---- going on without the others
 
 // A has crashed. B hears C, but C never hears that B names somebody. The hundredth attempt waits as long as the fourth, and when A is back the match
@@ -208,8 +293,8 @@ test "stuck: one of four plays on alone, and nobody opens a match" {
     assert l.whole() && l.all_in(game) && l.taken(1) == 4
 }
 
-// Two friends, and the line breaks for two minutes. B plays on without A, and A goes on as well. Then B opens A's link once more. The line is long back,
-// so the ways find nobody new there and say so at once.
+// Two friends, and the line breaks, once for two minutes. B plays on without A, and A goes on as well. Then B opens A's link once more. The line is long
+// back, so the ways find nobody new there and say so at once.
 test "door: two halves get together again by the old link" (seed: u64) {
     let l = started(2, Line { way: 1 + seed % 4, more: 1 }, seed)
     let game = l.machines[0].core.game
@@ -218,7 +303,8 @@ test "door: two halves get together again by the old link" (seed: u64) {
     l.play(100)
     l.machines[1].core.play_on()
     l.play(long)
-    assert l.plays(0, game) && !l.plays(1, game) && l.at_place(1).status is .Joined && l.at_place(1).settled + 8 >= l.at_place(1).tick
+    assert l.at_place(0).game == game && l.at_place(1).game != game && l.at_place(1).status is .Joined
+    for i in 0..2 { assert l.at_place(i).settled + 8 >= l.at_place(i).tick }
     l.join(1, 0)
     l.machines[1].news.push(.Refused { why: .NoAnswer })
     l.play(200)
@@ -240,6 +326,20 @@ test "leave: nobody comes along, also when the line is down" {
         assert l.at_place(2).game != game && l.at_place(2).status is .Alone && l.at_place(2).me == 2 && l.taken(2) == 1
         assert l.at_place(1).game == game && l.at_place(1).status is .Retrying
     }
+}
+
+// C has left long ago, as one should. Then A's game crashes, and A comes back. Nobody has to press anything here either.
+test "again: somebody had left before, and the host of the two who stayed starts their game again" {
+    let l = started(3, Line {}, 1)
+    let game = l.machines[0].core.game
+    l.machines[2].core.leave()
+    l.play(200)
+    l.crash(0)
+    l.play(100)
+    l.again(0)
+    l.join(0, 1)
+    l.play(300)
+    assert l.at_place(0).game == l.at_place(1).game && l.at_place(1).game != game && l.at_place(0).me == 0 && l.taken(1) == 2
 }
 
 // B starts its game again and gets its chair, but A alone is still too few. C comes back only ten seconds later. Nobody has to press anything.
