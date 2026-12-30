@@ -18,6 +18,7 @@ shareable extern service Probe {
     fn stands(window: u64) -> i32 = "IsWindow"
     fn around(window: u64, mut into: Rect) -> i32 = "GetWindowRect"
     fn in_front() -> u64 = "GetForegroundWindow"
+    fn find(@ptr class: [u16], @ptr title: [u16]) -> u64 = "FindWindowW"
     fn title(window: u64, @ptr mut into: [u16], most: i32) -> i32 = "GetWindowTextW"
     /// The window in which somebody writes Chinese or Japanese. 0: the thread of this window has none.
     fn writing(window: u64) -> u64 = "ImmGetDefaultIMEWnd"
@@ -48,6 +49,13 @@ fn Desk.resize(d: Desk, wide: i32, high: i32) needs { User32 } {
     let frame = Rect { left: 0, top: 0, right: wide, bottom: high }
     let _ = User32.outside(mut frame, STYLE, 0, 0, User32.dpi(d.window))
     let _ = User32.place(d.window, 0, 0, 0, frame.right - frame.left, frame.bottom - frame.top, QUIETLY | 2)
+}
+/// Gives a window that fills the screen another place and size, and it does not fill the screen again: for this moment it has one bit of a frame, the one for the
+/// menu, which shows nothing by itself.
+fn Desk.pull_away(d: Desk, wide: i32, high: i32) needs { User32 } {
+    let bare = User32.set_long(d.window, -16, User32.get_long(d.window, -16) | 0x0008_0000) // WS_SYSMENU
+    let _ = User32.place(d.window, 0, 10, 10, wide, high, QUIETLY)
+    let _ = User32.set_long(d.window, -16, bare)
 }
 fn Desk.around(d: Desk) -> Rect needs { Probe } {
     let r = Rect { left: 0, top: 0, right: 0, bottom: 0 }
@@ -99,7 +107,7 @@ test "what the window shows is what was painted" {
         for (w, h, below) in [(0i32, 0i32, 0i32), (1_001, 777, 0), (600, 1_000, 0), (655, 401, 2)] {
             if below > 0 {
                 let _ = Probe.send(d.window, KEY_DOWN, 0x7A, 1)
-                let _ = User32.place(d.window, 0, 0, 0, w, h + below, QUIETLY | 2)
+                d.pull_away(w, h + below)
             } else if w > 0 { d.resize(w, h) }
             let (wide, high) = d.size()
             assert w == 0 || (wide, high) == (w, h)
@@ -532,6 +540,12 @@ test "a click lands on the dot that lies under it" {
         let _ = Probe.send(d.window, PRESSED, 1, (87 << 16) | 19)
         assert d.next()
         assert d.hands().taps == [(0, 0), (159, 99), (-1, -1)]
+        // The mouse, whose place Windows gives on the desk, points at the same dot. At the first look nobody knows whether it has moved.
+        let corner = Point { x: 0, y: 0 }
+        assert User32.to_screen(d.window, mut corner) != 0 && corner != (Point { x: 0, y: 0 })
+        assert d.point(Point { x: corner.x + 26, y: corner.y + 100 }) is .None
+        assert d.point(Point { x: corner.x + 979, y: corner.y + 687 }) == .Some((159, 99))
+        assert d.point(Point { x: corner.x + 979, y: corner.y + 687 }) is .None
         d.shut()
         end_window(move thread)
     }
@@ -573,8 +587,12 @@ test "a closed window stands until the game has ended, and then another one can 
         let thread = start_window(TITLE)
         let d = hidden(thread)
         assert d.next()
-        let _ = Probe.send(d.window, CLOSE, 0, 0)
-        assert !d.next()
+        // The cross, and a program that asks for it.
+        for (what, a) in [(COMMAND, 0xF060u64), (CLOSE, 0)] {
+            d.closed = false
+            let _ = Probe.send(d.window, what, a, 0)
+            assert !d.next()
+        }
         assert !d.next()
         assert Probe.stands(d.window) != 0
         d.shut()
@@ -703,12 +721,6 @@ test "a window is shown with its first picture, and only once" {
         end_window(move thread)
     }
 }
-/// Moves a window that fills the screen without its knowledge: with a frame, for this moment, it lets itself be moved.
-fn Desk.pull_away(d: Desk) needs { User32 } {
-    let bare = User32.set_long(d.window, -16, User32.get_long(d.window, -16) | FRAME)
-    let _ = User32.place(d.window, 0, 10, 10, 500, 400, QUIETLY)
-    let _ = User32.set_long(d.window, -16, bare)
-}
 test "F11 fills the screen, and again puts the window back where it was" {
     provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Mute, Own, Probe } {
         let desktop = unseen()
@@ -738,7 +750,7 @@ test "F11 fills the screen, and again puts the window back where it was" {
             assert !has_frame(d.window)
             // It goes on filling the screen when that gets another resolution or another scale.
             for (what, b) in [(NEW_RESOLUTION, 0i64), (NEW_DPI, memory.to_i64())] {
-                d.pull_away()
+                d.pull_away(500, 400)
                 assert d.around() != filled
                 let _ = Probe.send(d.window, what, 0x00C0_00C0, b)
                 assert d.around() == filled
@@ -764,7 +776,7 @@ test "F11 fills the screen, and again puts the window back where it was" {
         assert d.around() == proposed
         // If the screen changes while a window that filled it is small, that stays where small windows are, and later fills the new one.
         let _ = Probe.send(d.window, KEY_DOWN, 0x7A, 1)
-        d.pull_away()
+        d.pull_away(500, 400)
         let _ = User32.show(d.window, 6)
         let _ = Probe.send(d.window, NEW_RESOLUTION, 32, 0)
         assert d.size().0 == 0 && d.around() == small
@@ -798,6 +810,11 @@ test "Alt alone and F10 open no menu in mid-match" {
         assert Probe.send_within(d.window, COMMAND, 0xF100, 32, 0, 500, 0) == 0
         let _ = User32.post(d.window, 0x001F, 0, 0) // WM_CANCELMODE
         assert Probe.send_within(d.window, ERASE, 0, 0, 0, 5_000, 0) != 0
+        // And Alt and F4 end the game.
+        let _ = Probe.send(d.window, ALT_DOWN, 0x73, 0x203E_0001)
+        let turns: u64 = 0
+        while turns < 500 && d.next() { turns += 1 }
+        assert turns < 500
         d.shut()
         end_window(move thread)
     }
@@ -1064,6 +1081,53 @@ test "a device that is gone is given up, and after two seconds another one is tr
         for k in 0u64..600 { assert d.look(tin, now + k * 16_666_667, mut count) == 0 }
         assert tin.with_mutex { mut t => t.opened } == 4
         d.shut_speaker()
+    }
+    Shared.release_mutex(move tin)
+}
+/// `Live` is what a game gets. Its window comes with its first picture, so here it paints none, and nobody sees it. What it does with a picture and with the
+/// clipboard, `Hidden` and the tests on the desktop of their own show.
+test "a game plays through Live, whose window is not there before its first picture" {
+    let tin = Shared.new_mutex(Tin {})
+    provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Made(tin.share()), Own, Probe } {
+        // Without OpenGL a box would come up. A hidden window says so without one.
+        let first = start_window(TITLE)
+        let d = hidden(first)
+        let paints = !d.closed
+        d.shut()
+        end_window(move first)
+        assert paints
+        let title = "blood-net test ${Kernel32.thread()}"
+        tin.with_mutex { mut t => t.tick = std.sys.Clock.now() / 10_000_000 }
+        for _ in 0u64..2 {
+            let given: u64 = 0
+            provide { Live(title) } {
+                let window = Probe.find(wide_text("blood-net"), wide_text(title))
+                assert window != 0
+                assert screen.Screen.view().wide >= 320 && screen.Screen.seen()
+                for turn in 1u64..=60 {
+                    if turn == 5 { let _ = Probe.send(window, KEY_DOWN, 0x97, 0x0020_0001) } // the place of D, with a number that no key has
+                    if turn == 10 { screen.Screen.typing(true); let _ = Probe.send(window, CHARACTER, 0x7A, 1) }
+                    assert screen.Screen.next()
+                    let h = screen.Screen.hands()
+                    // It counts for 25 thousandths of a second and no longer: the real keyboard says that nobody holds it.
+                    assert h.right == (turn == 5) && (h.x == 127 || turn != 5) && (h.x == 0 || turn < 20)
+                    assert h.text == if turn == 10 { "z" } else { "" }
+                    assert h.mouse is .None && h.by is .Keys
+                    tin.with_mutex { mut t => t.go_on(std.sys.Clock.now()) }
+                    let wants = screen.Screen.hungry()
+                    let pairs: Vec<i16> = Vec.filled(wants * 2, 1)
+                    screen.Screen.sound(pairs)
+                    given += wants
+                }
+                assert User32.get_long(window, -16) & VISIBLE == 0
+                let _ = Probe.send(window, CLOSE, 0, 0)
+                assert !screen.Screen.next()
+                assert Probe.stands(window) != 0
+            }
+            assert Probe.find(wide_text("blood-net"), wide_text(title)) == 0
+            assert given > STOCK
+        }
+        assert tin.with_mutex { mut t => t.opened } == 2 // once for each
     }
     Shared.release_mutex(move tin)
 }
