@@ -1095,7 +1095,9 @@ After `close` of the relayed line nothing more is taken from that member, and no
 
 The relayed line stands first and never goes for a direct one. Both carry everything. So when one of them stands still, the other has brought the packet already: with WebRTC alone 15,080 of 93,600 ticks stood still during a cut of 10 s, with both none *(measured: sceptic)*. That holds for two people in one home as well.
 
-1. Of two, the one with the smaller key offers. It begins at once when the relayed line is open: `Pipes.begin(n, true, stun)`.
+**Only for whoever plays along**: their key stands in `Sign.seated` or in `Sign.house`, and the room is that of this machine's own match. A direct line tells both ends where the other one is, and each try costs a page a moment of its time. So whoever has only opened the link gets no offer, no card and no link of a server, and none of theirs is answered, looked at before a turn is counted. Whoever is on the way themselves offers and answers nothing until they are in. Everybody has the relayed line meanwhile. In the moment in which somebody gets their seat the one of the two hears of it a little earlier than the other. A card that comes too early is passed over, because it comes again a second later; a link of a server is kept, because the next one comes only after 100 s.
+
+1. Of two, the one with the smaller key offers. It begins at once when the relayed line stands and both play along: `Pipes.begin(n, true, stun)`.
 2. The browser gathers its addresses for at most a second. `Heard.Card(n)` brings them as a card.
 3. CARD goes over the relayed line, again every second, five times at most, until an answer with the same number comes.
 4. The other side: `begin(m, false, stun)`, `meet(m, card)`, and its own card as CARD with the same number. An old number is ignored, the same one gets the same answer again.
@@ -1152,14 +1154,14 @@ https://203.0.113.7:4434/ABCDEFGHJK?ABCDEFGHJKMNPQRS#FINGERPRINT
 
 **The program:**
 
-1. It says REACH with such a link as soon as a relayed line opens, and again 100 s after the last one, as long as no line of this kind stands to them. When `reachable()` gives another link, or the first one, at once. It looks once a second. It cannot know who is a page, so everybody hears it. AGAIN and `renew` change nothing here.
+1. It says REACH with such a link to everybody who plays along, as soon as their relayed line stands, and again 100 s after the last one, as long as no line of this kind stands to them. When `reachable()` gives another link, or the first one, at once. It looks once a second. It cannot know who is a page, so all of them hear it. AGAIN and `renew` change nothing here.
 2. Each link has a new pass: 16 letters, for this member alone, good for 3 minutes.
 3. When a page comes in, `Heard.Guest(n)` brings its pass. One that is good names the member, and the line is theirs. **An older line of this kind to them is dropped at once**: a page notices a break after 6 s, the program after 8 to 10 *(theirs: webtransport-review)*, so for a moment there are two. With any other pass: `drop(n)`.
 
 **The page:**
 
 1. It looks at the link first. One that leads to a name, into a home or nowhere is thrown away. Otherwise any member could make a browser ask its player for permission, or knock at the router beside them. `web.may_reach(own, link)`, in `web/words.blood`, wants an address and no name, and 64 hex digits behind the `#`. Only a page that came from this PC, as in tests, may call this PC.
-2. Each link is good for one try, `Pipes.reach(n, link)`. One that comes while a line of this kind stands or a try is under way waits until that has ended. Only the newest waits, and after a goodbye none.
+2. Each link is good for one try, `Pipes.reach(n, link)`. One that comes while a line of this kind stands or a try is under way waits until that has ended, and one from somebody who does not play along until they do. Only the newest waits, and after a goodbye none.
 3. Not open after **100 s**, or `Heard.Shut`: `drop`. The next try comes with the next link.
 
 **Why 100 s.** Chrome holds a try back when others have failed, and tells nobody: with n failed ones in the last five minutes for 10 ms · 2^(n-1), at most 60 s, times 0.5 to 1.5 *(read: Chromium, and measured: webtransport-review)*. That can be 90 s. Whoever gives each try up after 10 s and begins the next one makes it longer and longer: a server was away for 200 s, and the page was back 47 s after it. With one try in 100 s there are three in five minutes, and Chrome waits for less than a tenth of a second. Meanwhile the other lines carry the match.
@@ -1469,7 +1471,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept. Newcomers wait in a queue, 16 badges a round. In a full room somebody without a seat goes for the next one | "a connection that sends too much loses only its own messages", "nobody goes because others stand before them in the queue", "sixteen strangers at the door keep no friend out" |
 | UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share. For new lines the same holds once more | "ten thousand first words leave nothing behind", "whoever has a seat gets in while strangers knock without end" |
 | WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Whoever has eight addresses can still keep newcomers out for as long as they go on, with seven they cannot; five are enough for somebody who can also write the addresses of others on packets *(measured: build-webtransport)*. Newcomers play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
-| WebRTC, from somebody with the link | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. Many small pieces of data in one packet still cost one look each for every piece *(before the mend one packet of 1,156 bytes held a program for 65 to 143 ms: look1-harm)* | "one packet about what was given up has every waiting piece looked at a few times, not a hundred", "one packet of news has every chunk under way looked at once, however much news is in it" |
+| WebRTC, from somebody with a seat; nobody else gets such a line | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. Many small pieces of data in one packet still cost one look each for every piece *(before the mend one packet of 1,156 bytes held a program for 65 to 143 ms: look1-harm)* | "one packet about what was given up has every waiting piece looked at a few times, not a hundred", "one packet of news has every chunk under way looked at once, however much news is in it" |
 | Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second, from all strangers together 120. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at | "sixteen silent lines at the door, and the next one still gets in", "a crowd at the door takes nothing from those who play", "a way that floods does not starve the others" |
 
 **What nothing here helps against:**
@@ -1504,7 +1506,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 |---|---|---|
 | UDP, before the address is proven | 1,200 bytes | 170 |
 | WebTransport | as QUIC prescribes, at most three times as much. A megabyte of rubbish drew less than 50 KB *(measured)*. Neither a first packet nor a forged address nor any of 12,000 pieces of rubbish drew more than three times its size *(theirs: webtransport-review)* | |
-| A card for WebRTC, from somebody in the room of the meeting server | up to 12 places, and we knock at each | about 10 small packets for each place within the 8 s of a try *(calculated from the package's pace)*. The next try waits longer each time |
+| A card for WebRTC, from somebody with a seat in the match | up to 12 places, and we knock at each | about 10 small packets for each place within the 8 s of a try *(calculated from the package's pace)*. The next try waits longer each time |
 | MEET, over UDP, from somebody in the match | one address | 4 packets of 1,200 bytes. At most eight such calls at once for each who tells |
 | The meeting server | everything there is TCP and TLS: nobody can write another address on it | |
 
@@ -1531,7 +1533,7 @@ Two things that nothing prevents and that a game should show plainly: a changed 
 - **A member of the meeting room who changed their program** can send others nonsense on their own line, and nothing else. While somebody with a seat or whoever has made the room is there, nobody else becomes the keeper, who can shut the door or throw others out of that room. Direct lines and Steam go on. If they throw out the machine that holds the match, that one makes a new room by itself, and the others follow its greeting there.
 - **A link for WebTransport** is called only if it leads to an address of the internet (`may_reach`). So no member can make a browser ask its player for permission, or knock at the router in their home.
 - **Whoever runs the meeting server** sees which keys play together and when, how much they send, and can cut the relayed line. They cannot read, change or repeat a packet.
-- **Addresses.** Players with a direct line over WebRTC or UDP can find out each other's address. Over Steam only if both have allowed it there. Over the relayed line nobody can.
+- **Addresses.** Players with a direct line over WebRTC or UDP can find out each other's address. Over Steam only if both have allowed it there. Over the relayed line nobody can. A direct line over WebRTC or WebTransport is laid only between two who play in one match, so whoever has nothing but the link learns nobody's address by it.
 - **A dishonest host** can send a world whose sum is right and whose values make the rules of the game overflow. In Blood that ends the guest's program *(seen in the trial of the room with one wrong byte)*, and no way can tell. So this is a rule for every game: a tick begins by bringing every number of its world into its bounds. Floe does it, and its test feeds it random worlds (`game.md`).
 - **A guest who claims to be the host** gets nothing: places and the sign are taken only from the machine that the room has named, and MEET leads only to people whom the room's own list names. Whoever is on the way into a match does take a place from anybody they meet there, but they go nowhere until a room has given them a seat.
 
@@ -1719,12 +1721,14 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | two pages meet by a link | and a third that typed the code |
 | the relayed line carries on when there is no direct one | |
 | the relayed line carries on when the direct one dies without a word | not one packet more than usual is missing. **Bug: the relayed line rests while a direct one stands** |
+| nobody gets a direct line before they have a seat | at the door of a full match, also with a changed program that sends cards and links and asks for them. **Bug: whoever is in the room gets one**, and so learns where everybody is. Bug: what they sent before counts against them once they have a seat |
+| whoever has got a seat has direct lines a few seconds later, also to a server without a player | the world of the match is there at once, after 3 s and after 9 s. Bug: a server without a seat is taken for a stranger. Bug: a link that comes a moment too early is thrown away |
 | a direct line is tried again until it stands, and not too often | at most 40 tries of each kind in an hour, although `renew` is asked every 5 s. Bug: every `renew` begins one |
 | a page is back on its way to a server soon after the road is | over WebTransport, away for half a minute, 2, 8 and 15 minutes: back within 110 s, and within 10 s if the relayed line was away as well. **Bug: a try ends after 10 s and the next one follows at once**, and Chrome's rule keeps the page out |
 | whoever comes back has one line to a server, not two | the page is back before the program has noticed that it was gone. **Bug: the older line stays** |
 | a pass is good for three minutes | an older one and an invented one end the line. Bug: the age is not looked at |
 | a server whose link changed is found again | the old one leads nowhere any more, and the new one came at once |
-| nobody is called any more after a goodbye | while the pause before the next try ran, and while a link was waiting. Bug: the try comes all the same |
+| nobody is called any more after a goodbye | while the pause before the next try ran, and while a link was waiting; nor does the server take the pass in it any more. Bug: the try comes all the same |
 | a try that comes to nothing leaves nothing behind | the numbers of all old lines are dropped |
 | the meeting server stops for half a minute and nobody loses their place | restarted with the same secret. **Bug: the ticket is not shown** |
 | the meeting server reads nothing | none of the names, ids and packets stands in `Web.seen` |

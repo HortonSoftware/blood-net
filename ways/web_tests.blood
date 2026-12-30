@@ -12,8 +12,9 @@ struct Pal {
     starts: Vec<u64> = [], ids: Vec<str> = []
     /// Which match it is in and since when, what its sign says of it now, and the last sign that came from whoever holds it.
     round: u64 = 0, joined: u64 = 0, sign: str = "", last: net.Sign = net.Sign {}
-    /// When its player set out for another one, 0: they did not. When it says goodbye to its last one, 0: it has, and how many ms that takes after the new sign.
-    out: u64 = 0, old: u64 = 0, goodbye: u64 = 0, lingers: u64 = 200
+    /// When its player set out for another one, 0: they did not. When it says goodbye to its last one, 0: it has, and how many ms that takes after the new sign. `late`: so many ms
+    /// after it was let in the world of that match is there, and its own sign says so.
+    out: u64 = 0, old: u64 = 0, goodbye: u64 = 0, lingers: u64 = 200, late: u64 = 0
     /// Whom it knows, everything that its room was told ("2 came", "2 lost", "2 left: Goodbye", "refused: Full", "hidden"), what somebody has said in words, and everything that must
     /// not happen.
     met: Vec<Mate> = [], news: Vec<str> = [], words: Vec<str> = [], wrong: Vec<str> = []
@@ -246,7 +247,9 @@ fn Cafe.sign_of(mut c: Cafe, me: u64) -> Option<net.Sign> {
     }
     let seated: Vec<str> = []
     for x in c.rounds[r].seated { for id in c.pals[x].ids { seated.push(id.clone()) } }
-    c.pals[me].last = net.Sign { guests: c.rounds[r].guests, seats: c.rounds[r].seats, taken: c.rounds[r].seated.len(), seated, banned: c.rounds[r].banned.clone(), host }
+    // Whoever holds the match without a seat is a program without a player.
+    let house = if c.rounds[r].seated.contains(c.rounds[r].host) { [] } else { c.pals[c.rounds[r].host].ids.clone() }
+    c.pals[me].last = net.Sign { guests: c.rounds[r].guests, seats: c.rounds[r].seats, taken: c.rounds[r].seated.len(), seated, house, banned: c.rounds[r].banned.clone(), host }
     .Some(c.pals[me].last.clone())
 }
 /// After every turn: a goodbye that is due, the answer of the match for which this player has set out, and the sign, if it has to say something new.
@@ -254,7 +257,7 @@ fn Cafe.plays(mut c: Cafe, me: u64) needs { Offline } {
     if c.pals[me].goodbye != 0 && c.pals[me].goodbye <= c.now() { c.says_goodbye(me) }
     if c.pals[me].out != 0 { c.knocks(me) }
     if c.pals[me].out != 0 && c.now() > c.pals[me].out + 37_000_000_000 { c.pals[me].news.push("nobody answered"); c.pals[me].out = 0; c.pals[me].sign = "" }
-    if c.pals[me].out == 0 { c.puts_up_sign(me) }
+    if c.pals[me].out == 0 && c.now() >= c.pals[me].joined + c.pals[me].late * 1_000_000 { c.puts_up_sign(me) }
 }
 fn Cafe.puts_up_sign(mut c: Cafe, me: u64) needs { Offline } {
     let .Some(sign) = c.sign_of(me) else { return }
@@ -430,6 +433,8 @@ fn Cafe.throws_out(mut c: Cafe, me: u64, other: u64) needs { Offline } {
 fn Cafe.offers(c: Cafe, me: u64) -> bool { c.pals[me].desk.with_mutex { mut d => d.offers(0) } }
 /// How many tries there were up to now, over WebRTC and over WebTransport.
 fn Cafe.tries(c: Cafe) -> (u64, u64) { c.internet.with_mutex { mut w => (w.tries.len(), w.reaches.len()) } }
+/// How many ends of lines over WebRTC all pages have asked their browsers for, and how many calls over WebTransport.
+fn Cafe.begun(c: Cafe) -> (u64, u64) { let made = c.internet.with_mutex { mut w => [t.made for t in w.tabs] }; let all: u64 = 0; for n in made { all += n }; (all, c.tries().1) }
 
 test "the relayed line carries on when there is no direct one" {
     provide { Offline } {
@@ -470,6 +475,72 @@ test "a page behind another tab says so" {
         c.wait(200)
         assert c.heard(2, ["shown"]) && c.together([1, 2])
         (move c).end()
+    }
+}
+
+test "nobody gets a direct line before they have a seat" {
+    provide { Offline } {
+        // The match is full. A direct line would tell 3 where the others are, and so it would tell everybody else who has the link. Between 3 and the others it is they who offer, and
+        // between 5 and the others it is 5.
+        let c = Cafe.of_two(true)
+        let (round, link) = (c.pals[1].round, c.link(1))
+        let others: Vec<u64> = [1, 2]
+        for me: u64 in [3u64, 5] {
+            c.rounds[round].seats = others.len()
+            c.answers = 1_000_000
+            let begun = c.begun()
+            c.opens(me, link)
+            c.wait(4_000)
+            assert c.sure(c.knows(me) == others && c.begun() == begun, "$me knows ${c.knows(me)}, and there were ${c.begun()} tries and not $begun")
+            // Now their program is a changed one, and sends whatever could bring a direct line about.
+            for n: u32 in 1..100 {
+                let (card, link): (Vec<u8>, Vec<u8>) = ([18], [19])
+                card.push_u32_le(n)
+                card.push_str("card 3 0 of a stranger")
+                link.push_str("https://203.0.113.9:4434/WORD?ABCDEFGHJKMNPQRS#${"ab".repeat(32)}")
+                for word in [card, link, [17]] { let _ = c.does(me, .Forge(word.clone())) }
+                c.wait(100)
+            }
+            c.wait(500)
+            assert c.sure(c.knows(me) == others && c.begun() == begun, "$me knows ${c.knows(me)}, and there were ${c.begun()} tries and not $begun")
+            // Once they have a seat none of that counts against them.
+            c.rounds[round].seats = others.len() + 1
+            c.answers = 100
+            c.wait(5_000)
+            for x in others { assert c.sure(c.direct(x, me) == (1, if x == 1 { 1 } else { 0 }), "$me has ${c.direct(x, me)} direct lines to $x") }
+            others.push(me)
+        }
+        (move c).end()
+    }
+}
+
+test "whoever has got a seat has direct lines a few seconds later, also to a server without a player" {
+    provide { Offline } {
+        // 1 has no seat, and an address of its own. The world of the match takes some time to get to 3, and what comes for a direct line until then comes too early.
+        for late in [0u64, 3_000, 9_000] {
+            let c = Cafe.new(5)
+            let others: Vec<u64> = [1]
+            c.internet.with_mutex { mut w => w.public.push((1, "FIRST")) }
+            c.hosts(1)
+            c.rounds[c.pals[1].round].seated = []
+            c.wait(1_000)
+            for me: u64 in [2u64, 3, 5] {
+                c.pals[me].late = late
+                c.joins([me], 1)
+                if late > 0 {
+                    c.wait(late - 500)
+                    for x in others { assert c.sure(c.direct(x, me) == (0, 0), "$me has ${c.direct(x, me)} direct lines to $x before its sign says that it is in") }
+                    c.wait(500)
+                }
+                c.wait(5_000)
+                for x in others { assert c.sure(c.direct(x, me) == (1, if x == 1 { 1 } else { 0 }), "$me has ${c.direct(x, me)} direct lines to $x, 5 s after its sign, which came $late ms after its seat") }
+                others.push(me)
+            }
+            c.counts_anew()
+            c.wait(2_000)
+            assert c.together(others)
+            (move c).end()
+        }
     }
 }
 
@@ -610,10 +681,11 @@ test "nobody is called any more after a goodbye" {
             while !c.numbers(me).is_empty() { c.wait(17) }
             c.pals[other].awake = awake
             let r = c.pals[me].round
-            c.gives_up_seat(r, other)
+            // For a while the sign still names them.
             for m in c.pals[me].met.clone() { let _ = c.does(me, .Part(m.peer, .Removed)) }
             c.parts(1, 2, false)
             for _ in 0..130 { c.wait(100); assert c.sure(c.numbers(me).is_empty() && c.members(me).is_empty(), "$me has begun another line to $other") }
+            c.gives_up_seat(r, other)
             assert c.heard(me, [])
             c.pals[other].awake = true
             c.leaves(other, false)
@@ -627,11 +699,16 @@ test "nobody is called any more after a goodbye" {
         c.internet.with_mutex { mut w => w.public = [(1, "SECOND")] }
         c.wait(2_000)
         let before = c.tries().1
-        assert c.sure(c.direct(1, 2).1 == 1, "the line stands")
+        let passes = c.pals[1].desk.with_mutex { mut d => [p.text.clone() for p in d.met[0].passes] }
+        assert c.sure(c.direct(1, 2).1 == 1 && passes.len() == 2, "the line stands, and there are ${passes.len()} passes")
         c.leaves(2, true)
         c.wait(120_000)
         assert c.sure(c.tries().1 == before && c.direct(1, 2) == (0, 0), "${c.tries().1} calls and not $before")
         assert c.heard(1, ["2 left: Goodbye"])
+        // Nor does the server take the pass any more that was in it.
+        let n = c.internet.with_mutex { mut w => w.intrudes(1, passes[1]) }
+        c.wait(100)
+        assert c.sure(!c.guests(1).contains(n), "the pass is still good")
         (move c).end()
     }
 }
@@ -1048,34 +1125,32 @@ test "whoever holds the match opens another room when they are thrown out of the
     }
 }
 
-test "whoever got into the match over a direct line gets into its room as well, also through a shut door" {
+test "whoever has a seat and was never in the room of their match gets into it as well, also through a shut door" {
     provide { Offline } {
         let c = Cafe.of_two(false)
-        let (round, link) = (c.pals[1].round, c.link(1))
-        // 3 has come by, but the match was full. For a while their direct line to 1 stays. Between 2 and 3 there is nothing but the server.
+        // 3 has a direct line to 1. Between 2 and 3 there is nothing but the server.
         c.parts(2, 3, true)
-        c.rounds[round].seats = 2
-        c.answers = 5_000
-        c.hosts(3)
-        c.wait(1_000)
-        c.opens(3, link)
-        c.wait(8_000)
-        c.answers = 100
-        assert c.heard(3, ["1 came", "2 came", "no: Full"]) && c.sure(c.direct(1, 3).0 == 1, "between 1 and 3 stand ${c.direct(1, 3)} direct lines")
-        // The server starts again, and as long as 1 and 2 cannot reach it, it knows no such room. 3 has no ticket for it: they were never in a match there. They come once more, and there
-        // is a seat now.
+        c.joins([3], 1)
+        c.door(1, .Nobody)
+        c.wait(5_000)
+        let old = c.link(1)
+        assert c.sure(c.direct(1, 3).0 == 1, "between 1 and 3 stand ${c.direct(1, 3)} direct lines")
+        // 1 is thrown out of the room and opens another one, while 3 cannot reach the server. So they hear of it over the direct line only, and have no ticket for it.
+        c.cuts(3, true)
+        c.throws_out(2, 1)
+        c.wait(3_000)
+        let link = c.link(1)
+        assert c.sure(link != old && c.knows(3) == [1], "1 has the link $link, and 3 knows ${c.knows(3)}")
+        // The server starts again, and as long as 1 and 2 cannot reach it, it knows no such room.
         c.cuts(1, true)
         c.cuts(2, true)
         c.internet.with_mutex { mut w => w.down = true }
         c.wait(1_000)
         c.internet.with_mutex { mut w => w.down = false }
+        c.cuts(3, false)
+        let asked = c.calls(3)
         c.wait(11_000)
-        c.rounds[round].seats = 4
-        c.opens(3, link)
-        c.wait(5_000)
-        assert c.sure(c.pals[3].round == round && c.knows(3) == [1], "3 knows ${c.knows(3)}")
-        c.door(1, .Nobody)
-        c.wait(5_000)
+        assert c.sure(c.knows(3) == [1] && c.calls(3) > asked, "3 knows ${c.knows(3)}, and has called ${c.calls(3)} times and not $asked")
         c.cuts(1, false)
         c.cuts(2, false)
         c.wait(15_000)
