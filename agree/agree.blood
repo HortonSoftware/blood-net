@@ -1,12 +1,17 @@
 /// The agreement alone: whose machine runs the match. There is no time and no network in here. Any player may name anybody at any
 /// moment, any packet may arrive at any later moment, twice or never, and a player who crashed simply does nothing any more. So what
-/// holds here holds at any timing.
+/// holds here holds at any timing. The rules are those of part 6 of docs/spec/room.md. None of them may ask for more than a machine in
+/// that place can know: what it did itself, and what the packets said that it got.
 namespace agree
 
-/// `players` machines, at most `numbers` new rooms after the first, at most `ticks` ticks closed, at most `leaves` who say goodbye.
-/// `fold`: states that mean the same count as one, which makes the walk shorter.
+/// `players` machines, 4 at most; at most `numbers` new rooms after the first, 5 at most; at most `ticks` ticks closed; at most `leaves`
+/// who say goodbye. `fold`: states that mean the same count as one, which makes the walk shorter.
 @derive(Copy)
 pub struct Agree { players: u8, numbers: u8, ticks: u8, leaves: u8, fold: bool }
+
+/// What a packet says of its sender: the room that it stands in, how many ticks it has, and whose words it speaks for besides its own.
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct Said { term: u8, tick: u8, held: u8 }
 
 /// A room: the tick it took the match over at, and who has a say while it lasts.
 @derive(Copy, Eq, Ord, Hash, Show)
@@ -15,41 +20,41 @@ pub struct Term {
     phase: u8, owner: u8, base: u8, start: u8,
     /// Who has a say, and whose vote counts half a vote more. The same for the room before.
     rule: u8, chief: u8, before: u8, old_chief: u8,
-    /// Whose yes its owner knows from their own packet, so it knows what they have; and whose it knows from their heir alone.
-    yes: u8, via: u8,
+    /// Who said yes to it, and what the packet with that yes said. Once it has begun: whose yes it counted.
+    yes: u8, told: [Said; 4],
     /// How many ticks it closed, how many each player told it they have.
     top: u8, has: [u8; 4],
 }
 
 /// `agreed` is the newest number this player said yes to. Words of rooms before `from` count no more. `heir`: 0 for somebody who is
-/// here, else the number of the machine that got their word, and one more. `held`: whose words this player speaks for.
+/// here, else the number of the machine that is to have their word, and one more. `held`: whose words this player speaks for.
 @derive(Copy, Eq, Ord, Hash, Show)
-pub struct Player { agreed: u8, from: u8, term: u8, tick: u8, knows: bool, heir: u8, held: u8 }
+pub struct Player { agreed: u8, from: u8, term: u8, tick: u8, heir: u8, held: u8 }
 
 @derive(Copy, Eq, Ord, Hash, Show)
-pub struct State { who: [Player; 4], terms: [Term; 4] }
+pub struct State { who: [Player; 4], terms: [Term; 6] }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum Act {
     /// `who` names `owner` under a number that nobody used, and says yes to it.
     Name { who: u8, owner: u8, term: u8 },
-    /// `who` says yes. `heard`: the owner of the number learns of it at once.
-    Yes { who: u8, term: u8, heard: bool },
-    /// The newest packet of `who` reaches the owner of the number that it said yes to.
+    /// `who` says yes to a number, whether its room has begun or not.
+    Yes { who: u8, term: u8 },
+    /// A newer packet of `who` reaches the owner of the number that it said yes to.
     Say { who: u8 },
-    /// The owner of the number begins its room, with those in `rule`.
+    /// The owner of the number begins its room, with those in `rule`. 0: it does not know yet whether the room before counts.
     Begin { term: u8, rule: u8 },
     Close { term: u8 },
     /// A word of the room reaches `who`: it goes over to it, or gets its next tick.
     Hear { who: u8, term: u8 },
-    /// `who` learns that the first tick of its room can never be taken back.
-    Learn { who: u8 },
     /// `who` leaves for good and gives its word to `to`. `who` takes the word of `of`.
     Give { who: u8, to: u8 },
     Take { who: u8, of: u8 },
 }
 
 fn bit(i: u8) -> u8 { 1 << i }
+/// Who had the chair of `i`. Player 3 came to that of player 1 later: somebody new, or the same person with a new life.
+fn chair(i: u8) -> u8 { if i == 1 || i == 3 { bit(1) | bit(3) } else { bit(i) } }
 
 /// More than half of `members`. At a tie the half with the chief wins.
 pub fn enough(members: u8, chief: u8, who: u8) -> bool {
@@ -57,6 +62,13 @@ pub fn enough(members: u8, chief: u8, who: u8) -> bool {
     2 * here.popcount() + ((here >> chief) & 1) > members.popcount()
 }
 
+/// A packet has room for one life of each chair.
+fn Player.says(p: Player) -> Said { Said { term: p.term, tick: p.tick, held: if p.held & chair(1) == chair(1) { p.held & (255 - bit(3)) } else { p.held } } }
+/// Whether `a` knows more than `b`: the newer room comes first, then the newer tick.
+fn Said.above(a: Said, b: Said) -> bool { a.term > b.term || (a.term == b.term && a.tick > b.tick) }
+
+/// Everybody whose word counts here.
+fn Term.both(t: Term) -> u8 { t.rule | t.before }
 priv fn Term.holders(t: Term, tick: u8) -> u8 {
     let out: u8 = 0
     for i: u8 in 0..4 { if t.has[i.to_u64()] >= tick { out |= bit(i) } }
@@ -84,8 +96,9 @@ pub fn State.common(s: State, new: u8, old: u8) -> u8 {
     if at == old { k } else { 0 }
 }
 
-/// What `who` is after it said yes to number `term`, which has begun or not.
-priv fn State.said(s: State, who: u8, term: u8, owner: u8) -> Player {
+/// `who` says yes to number `term`, which has begun or not. The owner of the number hears it at once, as `who` stands there now: a yes
+/// that comes late or never only keeps it from beginning, and nothing makes it begin.
+priv fn State.agrees(mut s: State, who: u8, term: u8, owner: u8) {
     let p = s.who[who.to_u64()]
     let from = if owner == who {
         // What it said yes to before may have begun without it knowing from where, unless it was its own number.
@@ -96,68 +109,94 @@ priv fn State.said(s: State, who: u8, term: u8, owner: u8) -> Player {
         let same = p.from <= p.term && s.terms[p.term.to_u64()].owner == owner
         if same { p.from } else { term }
     }
-    Player { agreed: term, from, ..p }
+    s.who[who.to_u64()] = Player { agreed: term, from, ..p }
+    s.tells(who, term)
+}
+/// The owner of number `term` hears what `who` says now, together with its yes.
+priv fn State.tells(mut s: State, who: u8, term: u8) {
+    if s.terms[term.to_u64()].phase == 2 { return () }
+    s.terms[term.to_u64()].yes |= bit(who)
+    s.terms[term.to_u64()].told[who.to_u64()] = s.who[who.to_u64()].says()
 }
 
-/// What everybody whose word `who` holds has now, because `who` has it and stands in the number that it said yes to.
+/// What everybody whose word `who` holds has now, because `who` has it and stands in the number that it said yes to. The owner of the room
+/// counts all the words that it has itself, and what the packets of the others show.
 priv fn State.spoken(mut s: State, who: u8) {
     let p = s.who[who.to_u64()]
-    if p.held == 0 || p.agreed != p.term { return () }
+    let held = if s.terms[p.term.to_u64()].owner == who { p.held } else { p.says().held }
+    if held == 0 || p.agreed != p.term { return () }
     for i: u8 in 0..4 {
-        if p.held & bit(i) != 0 { s.terms[p.term.to_u64()].has[i.to_u64()] = std.num.max(s.terms[p.term.to_u64()].has[i.to_u64()], p.tick) }
+        if held & bit(i) != 0 { s.terms[p.term.to_u64()].has[i.to_u64()] = std.num.max(s.terms[p.term.to_u64()].has[i.to_u64()], p.tick) }
     }
 }
 
 /// Whoever has left does nothing any more.
 priv fn State.here(s: State, i: u8) -> bool { s.who[i.to_u64()].heir == 0 }
 
+/// Whether the word of `of`, who has left, is for `who`: they are the heir. Or the heir left without it, and so did everybody before them
+/// who had a say in the room that `of` stood in.
+priv fn State.meant(s: State, who: u8, of: u8) -> bool {
+    let old = s.who[of.to_u64()]
+    if old.heir == who + 1 { return true }
+    let say = s.terms[old.term.to_u64()].rule
+    if say & bit(who) == 0 || !s.without(old.heir - 1, of) { return false }
+    for q: u8 in 0..who { if q != of && say & bit(q) != 0 && !s.without(q, of) { return false } }
+    true
+}
+/// Whether `q` left without the word of `of`. Its last words show nobody of that chair. But whoever stood in a newer room than `of` may
+/// have used the word and forgotten it. And the word of somebody who had no say there is forgotten at once, though not the words that
+/// came with it.
+priv fn State.without(s: State, q: u8, of: u8) -> bool {
+    let (p, old) = (s.who[q.to_u64()], s.who[of.to_u64()])
+    p.heir != 0 && p.says().held & chair(of) == 0 && p.term <= old.term && s.terms[old.term.to_u64()].both() & bit(of) != 0
+}
+
 /// What the state is after `a`. Nothing, if the rules do not allow it.
 pub fn Agree.next(m: Agree, s: State, a: Act) -> Option<State> {
     let n = s
     match a {
+        // Whoever is named may have left already: `who` need not know.
         .Name { who, owner, term } => {
-            let p = s.who[who.to_u64()]
-            if !s.here(who) || !s.here(owner) || s.terms[term.to_u64()].phase != 0 || term <= p.agreed { return .None }
-            n.who[who.to_u64()] = s.said(who, term, owner)
+            if !s.here(who) || s.terms[term.to_u64()].phase != 0 || term <= s.who[who.to_u64()].agreed { return .None }
             n.terms[term.to_u64()].phase = 1
             n.terms[term.to_u64()].owner = owner
-            if who == owner { n.terms[term.to_u64()].yes = bit(who); n.terms[term.to_u64()].via = p.held }
+            n.agrees(who, term, owner)
         },
-        // The answer may be lost, or say yes to a room that has begun without it: that binds as well.
-        .Yes { who, term, heard } => {
+        .Yes { who, term } => {
             let t = s.terms[term.to_u64()]
-            let p = s.who[who.to_u64()]
-            if !s.here(who) || t.phase == 0 || (heard && t.phase == 2) || (!heard && t.owner == who) || term <= p.agreed { return .None }
-            if heard { n.terms[term.to_u64()].yes |= bit(who); n.terms[term.to_u64()].via |= p.held }
-            n.who[who.to_u64()] = s.said(who, term, t.owner)
+            if !s.here(who) || t.phase == 0 || term <= s.who[who.to_u64()].agreed { return .None }
+            n.agrees(who, term, t.owner)
         },
         .Say { who } => {
             let p = s.who[who.to_u64()]
             let t = s.terms[p.agreed.to_u64()]
-            if t.phase != 1 || (t.yes & bit(who) != 0 && t.via & p.held == p.held) { return .None }
-            n.terms[p.agreed.to_u64()].yes |= bit(who)
-            n.terms[p.agreed.to_u64()].via |= p.held
+            if t.phase != 1 || t.owner == who || t.told[who.to_u64()] == p.says() { return .None }
+            n.tells(who, p.agreed)
         },
         .Begin { term, rule } => {
             let t = s.terms[term.to_u64()]
             let me = s.who[t.owner.to_u64()]
             let old = s.terms[me.term.to_u64()]
-            if !s.here(t.owner) || t.phase != 1 || me.agreed != term || (rule == 0) == me.knows || (me.knows && rule & bit(t.owner) == 0) { return .None }
-            let all = t.yes | t.via
-            let joint = me.knows || enough(old.before, old.old_chief, all)
-            if !joint || !enough(old.rule, old.chief, all) { return .None }
+            if !s.here(t.owner) || t.phase != 1 || me.agreed != term { return .None }
+            let (yes, all) = (bit(t.owner), bit(t.owner) | me.held)
             for i: u8 in 0..m.players {
-                let p = s.who[i.to_u64()]
-                let newer = p.term > me.term || (p.term == me.term && p.tick > me.tick)
-                if t.yes & bit(i) != 0 && newer { return .None }
+                let told = t.told[i.to_u64()]
+                // Whoever knows more sends it what it lacks. If they are silent it does without them.
+                if i == t.owner || t.yes & bit(i) == 0 || told.above(me.says()) { continue }
+                yes |= bit(i)
+                all |= bit(i) | told.held
             }
+            let counts = rule != 0
+            if counts && (!old.in_force() || rule & bit(t.owner) == 0) { return .None }
+            if !enough(old.rule, old.chief, all) || (!counts && !enough(old.before, old.old_chief, all)) { return .None }
             // Until the old room is known to count, its rule is only repeated.
-            let (now, chief) = if me.knows { (rule, t.owner) } else { (old.rule, old.chief) }
-            let (before, old_chief) = if me.knows { (old.rule, old.chief) } else { (old.before, old.old_chief) }
-            let next = Term { phase: 2, base: me.term, start: me.tick, top: me.tick, rule: now, chief, before, old_chief, ..t }
+            let (now, chief) = if counts { (rule, t.owner) } else { (old.rule, old.chief) }
+            let (before, old_chief) = if counts { (old.rule, old.chief) } else { (old.before, old.old_chief) }
+            let next = Term { phase: 2, base: me.term, start: me.tick, top: me.tick, rule: now, chief, before, old_chief, yes, ..t }
             next.has[t.owner.to_u64()] = me.tick
             n.terms[term.to_u64()] = next
-            n.who[t.owner.to_u64()] = Player { agreed: term, from: term, term, tick: me.tick, knows: false, ..me }
+            // A word is forgotten when neither rule has that life any more.
+            n.who[t.owner.to_u64()] = Player { from: term, term, held: me.held & next.both(), ..me }
             n.spoken(t.owner)
         },
         .Close { term } => {
@@ -176,41 +215,39 @@ pub fn Agree.next(m: Agree, s: State, a: Act) -> Option<State> {
             // A newer room, its own room that asked anew, or, for a player who asks, anything that makes it newer.
             let asked = s.terms[me.agreed.to_u64()].owner
             if term < me.agreed && !(term >= me.from && (asked == t.owner || asked == who)) { return .None }
-            if me.term < term { me = Player { agreed: std.num.max(me.agreed, term), from: std.num.max(me.from, term), term, tick: t.start, knows: false, ..me } }
+            if me.term < term { me = Player { agreed: std.num.max(me.agreed, term), from: std.num.max(me.from, term), term, tick: t.start, held: me.held & t.both(), ..me } }
             else if me.tick < t.top { me.tick += 1 }
             else { return .None }
             n.who[who.to_u64()] = me
             n.terms[term.to_u64()].has[who.to_u64()] = me.tick
             n.spoken(who)
         },
-        .Learn { who } => {
-            let me = s.who[who.to_u64()]
-            if !s.here(who) || me.knows || !s.terms[me.term.to_u64()].in_force() { return .None }
-            n.who[who.to_u64()].knows = true
-        },
         .Give { who, to } => {
             let gone: u8 = 0
             for i: u8 in 0..m.players { if s.who[i.to_u64()].heir != 0 { gone += 1 } }
-            if who == to || gone >= m.leaves || s.who[who.to_u64()].heir != 0 || s.who[to.to_u64()].heir != 0 { return .None }
+            // It may be that `to` has left as well: two who go at the same moment do not know of each other.
+            if who == to || gone >= m.leaves || !s.here(who) { return .None }
             n.who[who.to_u64()].heir = to + 1
         },
-        // Only an heir who has promised as much, and knows as much, may speak for whoever left.
+        // Only who has promised as much, and knows as much, may speak for whoever left.
         .Take { who, of } => {
             let me = s.who[who.to_u64()]
             let old = s.who[of.to_u64()]
-            if !s.here(who) || old.heir != who + 1 || me.held & bit(of) != 0 { return .None }
+            if !s.here(who) || old.heir == 0 || !s.meant(who, of) { return .None }
             if me.agreed < old.agreed { return .None }
-            if me.term < old.term || (me.term == old.term && me.tick < old.tick) { return .None }
-            n.who[who.to_u64()].held |= bit(of) | old.held
+            if old.says().above(me.says()) { return .None }
+            let held = (me.held | bit(of) | old.says().held) & s.terms[me.term.to_u64()].both()
+            if held == me.held { return .None }
+            n.who[who.to_u64()].held = held
             n.spoken(who)
         },
     }
-    .Some(if m.fold { n.tidy().sorted(m.players) } else { n })
+    .Some(if m.fold && n.broken() is .None { n.tidy(m.players).sorted(m.players) } else { n })
 }
 
 /// What must never happen.
 pub fn State.broken(s: State) -> Option<str> {
-    for new: u8 in 1..4 {
+    for new: u8 in 1..6 {
         let t = s.terms[new.to_u64()]
         if t.phase != 2 { continue }
         for old: u8 in 0..new {

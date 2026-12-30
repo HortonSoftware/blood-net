@@ -1,0 +1,134 @@
+/// That the judge of the long matches finds what is wrong with one. Each of these matches is made up, and each but the first lacks one thing.
+namespace floe.whole
+
+/// So many seconds as somebody sees them who misses nothing: a round every twenty seconds, the third one decides, and each of the three at the table dashes every two seconds and throws every five. `spoil` gets
+/// each look with its second, and may change it.
+fn a_course(seconds: u64, spoil: (u64, move Glance) -> Glance from { spoil }) -> Course {
+    let w = Watch.new(spoil(0, a_glance(0)))
+    for i in 1..=seconds * 60 { w.look(spoil(i / 60, a_glance(i))) }
+    w.course
+}
+fn a_glance(i: u64) -> Glance {
+    let hands = ((100 + i / 120 * 120).to_u32(), (100 + i / 300 * 300).to_u32())
+    let (round, second) = (i / 1_200, i / 60 % 20)
+    let phase: floe.rules.Phase = if second < 2 { .Ready } else if second < 15 { .Play } else if round % 3 == 2 { .Won } else { .Over }
+    Glance { ms: 5_000 + i * 1_000 / 60, tick: (100 + i).to_u32(), seats: 3, here: 3, phase, did: [hands, hands, hands] }
+}
+/// What a witness of it writes down: the sums of four ticks in every 64. The world of tick t has the sum 1,000 + t.
+fn a_witness(seconds: u64) -> floe.Witness { floe.Witness { seen: [(t.to_u32(), 1_000 + t) for t: u64 in 100..=100 + seconds * 60 if t % 64 < 4] } }
+fn a_match(seconds: u64) -> Vec<Told> {
+    let c = a_course(seconds) { _, move g => g }
+    [Told { who: who.clone(), report: Report { people: 3, trouble: "-", seen: a_witness(seconds) }, course: c.clone() } for who in ["Kim", "Chrome", "Edge"]]
+}
+fn judged(all: Vec<Told>, seconds: u64) -> str { one_match(all, 3, seconds).1 }
+
+test "a match in which nobody was missing and all worlds are the same passes" {
+    for seconds in [60u64, 600] {
+        let (worlds, wrong) = one_match(a_match(seconds), 3, seconds)
+        assert wrong == ""
+        assert worlds == 3 * a_witness(seconds).seen.len()
+        assert told_shortly(a_match(seconds)) == "${seconds * 60} ticks, ${seconds / 20} rounds, ${seconds / 60} matches won, at most 17 ms without a new tick, everybody dashed and threw ${seconds / 2 + seconds / 5} times or more"
+    }
+}
+test "one world that differs by one bit is found, and so is a match that is compared only in the end" {
+    let all = a_match(600)
+    let at = all[2].report.seen.seen[1_700]
+    all[2].report.seen.seen[1_700] = (at.0, at.1 ^ 1)
+    assert judged(all, 600) == "Kim and Edge had different worlds at tick ${at.0}"
+    // Many worlds, but all of them from the last minutes.
+    all = a_match(600)
+    all[1].report.seen.seen = [x for x in all[1].report.seen.seen if x.0 > 20_000]
+    assert all[1].report.seen.seen.len() > 1_000
+    assert judged(all, 600) == "Kim and Chrome looked at no same tick for 19932 ticks"
+    // Or all from the first ones.
+    all = a_match(600)
+    all[1].report.seen.seen = [x for x in all[1].report.seen.seen if x.0 < 20_000]
+    assert judged(all, 600) == "Kim and Chrome looked at no same tick for 16129 ticks"
+    all = a_match(600)
+    all[1].report.seen.seen = [x for x in all[1].report.seen.seen if x.0 % 320 < 4]
+    assert judged(all, 600) == "Kim and Chrome looked at 448 same ticks only"
+    assert judged([a_match(600)[0].clone()], 600) == "no two worlds were compared"
+}
+test "whoever was missing, did nothing or noticed something spoils the match" {
+    let all = a_match(60)
+    all[0].report.trouble = "tick 640: .animals[2].x is 7, and 8 in the room"
+    assert judged(all, 60) == "Kim noticed: tick 640: .animals[2].x is 7, and 8 in the room"
+    all = a_match(60)
+    all[2].report.people = 2
+    assert judged(all, 60) == "Edge had 2 people in the match, not 3"
+    // One of them has their hands in their lap.
+    all = a_match(60)
+    all[0].course = a_course(60) { _, move g => Glance { did: [g.did[0], (100, 100), g.did[2]], ..g } }
+    assert judged(all, 60) == "Kim saw number 2 at the table dash and throw 0 times only"
+    // Their line is down, and a bot plays for them.
+    all[0].course = a_course(60) { _, move g => Glance { did: [g.did[0], (0, 0), g.did[2]], ..g } }
+    assert judged(all, 60) == "Kim saw number 2 at the table dash and throw 0 times only"
+    // Nobody could see what the others did.
+    all = a_match(60)
+    for t in mut all { t.course.did = [] }
+    assert judged(all, 60) == "nobody saw what each of the 3 did"
+}
+test "a match that stands still, ends early or is no match at all does not pass" {
+    let all = a_match(60)
+    all[1].course = a_course(59) { _, move g => g }
+    assert judged(all, 60) == "Chrome looked at it for 59000 ms only"
+    // It goes on, but a sixth too slowly.
+    all[1].course = a_course(60) { _, move g => Glance { tick: 100 + (g.tick - 100) * 5 / 6, ..g } }
+    assert judged(all, 60) == "Chrome saw 3000 ticks only, and the match stood still for up to 33 ms"
+    // The PC held somebody up for two seconds, and the match did not make up for it.
+    all[1].course = a_course(60) { second, move g => Glance { tick: if second >= 32 { g.tick - 120 } else if second >= 30 { 1_900 } else { g.tick }, ..g } }
+    assert judged(all, 60) == "" && all[1].course.stood > 1_900
+    // Somebody goes for a second and comes back. A line that is down for a second is no reason, but it is counted.
+    all[1].course = a_course(60) { second, move g => if second == 20 { Glance { seats: 2, here: 2, ..g } } else { g } }
+    assert judged(all, 60) == "Chrome saw somebody go, 1 times"
+    all[1].course = a_course(60) { second, move g => if second == 20 || second == 40 { Glance { here: 2, ..g } } else { g } }
+    assert judged(all, 60) == "" && all[1].course.away == 2
+    // It never begins; it never goes on after a winner; its round never ends; its rounds and pauses are all as long as can be; nobody ever wins it; its rounds are over as soon as they begin.
+    all[1].course = a_course(60) { _, move g => Glance { phase: .Lobby, ..g } }
+    assert judged(all, 60) == "Chrome saw no round for 3600 ticks"
+    all = a_match(600)
+    all[1].course = a_course(600) { second, move g => if second >= 570 { Glance { phase: .Won, ..g } } else { g } }
+    assert judged(all, 600) == "Chrome saw no round for 1801 ticks"
+    all[1].course = a_course(600) { second, move g => if second >= 30 { Glance { phase: .Play, ..g } } else { g } }
+    assert judged(all, 600) == "Chrome saw a round that ran for 34681 ticks"
+    all[1].course = a_course(600) { second, move g => Glance { phase: if second % 73 < 48 { .Play } else { .Won }, ..g } }
+    assert judged(all, 600) == "Chrome saw 8 rounds begin only"
+    all[1].course = a_course(600) { _, move g => if g.phase is .Won { Glance { phase: .Over, ..g } } else { g } }
+    assert judged(all, 600) == "Chrome saw 0 matches come to their winner only"
+    all[1].course = a_course(600) { second, move g => if g.phase is .Play && second % 20 > 3 { Glance { phase: .Over, ..g } } else { g } }
+    assert judged(all, 600) == "Chrome saw a round run in 3600 of 36000 ticks only"
+    all[1].course = Course { late: 7, ..a_course(600) { _, move g => g } }
+    assert judged(all, 600) == "Chrome had 7 calls into the page's module that took longer than a tenth of a second"
+    // For longer than another PC would ever be busy nothing comes, and then all of it at once.
+    all[1].course = a_course(600) { second, move g => if second >= 300 && second < 306 { Glance { tick: 18_099, ..g } } else { g } }
+    assert judged(all, 600) == "Chrome saw the match stand still for 6017 ms"
+    all[1].course = a_course(600) { second, move g => if second >= 300 && second < 304 { Glance { tick: 18_099, ..g } } else { g } }
+    assert judged(all, 600) == "" && all[1].course.stood > 3_900
+    all = a_match(60)
+    // One round, and it never ends: a minute is enough to see it.
+    all[1].course = a_course(60) { second, move g => if second >= 2 { Glance { phase: .Play, ..g } } else { g } }
+    assert judged(all, 60) == "Chrome saw a round that ran for 3481 ticks" && all[1].course.rounds == 1
+    // This player was thrown out and goes on alone in another world.
+    all[1].course = a_course(60) { second, move g => Glance { tick: if second >= 50 { g.tick - 1_000 } else { g.tick }, ..g } }
+    assert judged(all, 60) == "Chrome saw somebody go, 1 times"
+}
+test "what somebody saw of a match goes into a line of text and comes back" {
+    let c = a_course(600) { _, move g => g }
+    assert (c.begun, c.won, c.rounds, c.round) == (10, 10, 30, 780) && c.did == [420, 420, 420]
+    assert c.written() == "ms 600000 from 100 till 36100 stood 17 gone 0 away 0 begun 10 won 10 rounds 30 played ${c.played} round ${c.round} idle ${c.idle} late 0 did 420 420 420"
+    assert Course.read(c.written()).written() == c.written()
+    for nothing in ["", "it did not begin", "ms -5 did"] { assert Course.read(nothing).wrong(60) == "looked at it for 0 ms only" }
+}
+test "a line that carries nothing is found, also when it did before" {
+    let (relayed, direct) = (net.Line { way: 2, id: 1 }, net.Line { way: 2, id: 2 })
+    let before: Vec<trial.Count> = [trial.Count { line: relayed, came: 3_000, went: 3_100 }]
+    let now: Vec<trial.Count> = [trial.Count { line: relayed, came: 3_000, went: 6_700 }, trial.Count { line: direct, came: 3_580, went: 3_600 }]
+    assert trial.counted(since(before, now)) == "Link 1 came 0 went 3600, Link 2 came 3580 went 3600"
+    assert too_few("WebRTC came 35990 went 36000, WebSocket came 30000 went 36000", ["WebRTC", "WebSocket"], 600) == ""
+    assert too_few("WebRTC came 35990 went 36000, WebSocket came 29999 went 36000", ["WebRTC", "WebSocket"], 600) == "only 29999 packets came over WebSocket, in 600 s"
+    assert too_few("WebSocket came 36000 went 36000", ["WebRTC", "WebSocket"], 600) == "only 0 packets came over WebRTC, in 600 s"
+    // In the program each line is counted for itself: two of them may not add up to what one should have carried.
+    assert lines("Link 1 came 35990 went 36000, Link 2 came 30000 went 30000, Address 1 came 36000 went 36000", "Link", 30_000) == 2
+    for half in ["came 29999 went 36000", "came 36000 went 29999", "came 0 went 36000"] { assert lines("Link 1 $half, Link 2 $half, Link 3 came 36000 went 36000", "Link", 30_000) == 1 }
+    assert lines("", "Link", 30_000) == 0 && lines("Steam 1 came 36000 went 36000", "Link", 30_000) == 0
+}

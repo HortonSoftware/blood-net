@@ -1,4 +1,5 @@
-/// Rounds between bots alone, as fast as a PC can play them: are they fair, and how long do they last? The tests play a few hundred, `floe-tools rounds 10000` ten thousand.
+/// Rounds between bots alone, as fast as a PC can play them: are they fair, how long do they last, and does something happen in them?
+/// The tests play a few hundred, `floe-tools rounds 10000` ten thousand at each strength.
 namespace floe
 
 pub struct Rounds {
@@ -7,6 +8,8 @@ pub struct Rounds {
     pub seats: [u64; 4] = [0, 0, 0, 0] // how many each seat has won
     pub corners: [u64; 4] = [0, 0, 0, 0] // and how many were won from each corner
     pub lengths: Vec<u32> = [] // in ticks, the shortest first
+    pub pieces: u64 = 0 // of ten seconds each: the whole ones, without the first of a round
+    pub busy: u64 = 0 // in so many of them somebody fell
     pub throws: u64 = 0
     pub hits: u64 = 0
 }
@@ -19,13 +22,23 @@ pub fn play_rounds(count: u64, seed: u64, bots: u8) -> Rounds {
         w.bots = bots
         again(mut w, mut cues)
         let corners = [rules.way_of(w.animals[i].x, w.animals[i].y) / 8 for i in 0..rules.SEATS]
+        let last_busy: u32 = 0
         while !(w.phase is .Over) {
             cues.clear()
             w.turn([.Empty, .Empty, .Empty, .Empty], mut cues)
-            for c in cues { if c is .Throw { .. } { r.throws += 1 } else if c is .Snow { .. } { r.hits += 1 } }
+            for c in cues {
+                match c {
+                    .Throw { .. } => r.throws += 1
+                    .Snow { .. } => r.hits += 1
+                    .Splash { .. } => if w.age / 600 > last_busy { last_busy = w.age / 600; r.busy += 1 }
+                    _ => {}
+                }
+            }
         }
         r.played += 1
         r.lengths.push(w.age)
+        // The piece in which a round ends is no whole one, and always has a fall.
+        if last_busy > 0 { r.busy -= 1; r.pieces += last_busy.to_u64() - 1 }
         if w.winner == rules.NOBODY { r.draws += 1; continue }
         r.seats[w.winner.to_u64()] += 1
         r.corners[corners[w.winner.to_u64()].to_u64()] += 1
@@ -64,7 +77,8 @@ priv fn again(mut w: rules.World, mut cues: Vec<rules.Cue>) {
 
 /// The length that `part` of 100 rounds do not exceed.
 fn Rounds.length(r: Rounds, part: u64) -> u32 { r.lengths[(r.lengths.len() - 1) * part / 100] }
-/// What is not as it has to be, "" if all is well. Nobody's share of the decided rounds may be more than `off` of 100 beside a quarter.
+/// What is not as it has to be, "" if all is well. Nobody's share of the decided rounds may be more than `off` of 100 beside a quarter,
+/// and in `52 - off` of 100 pieces somebody has to fall. The fewer the rounds, the more is chance: `off` is 2 for ten thousand, 10 for 400, 12 for 250.
 pub fn Rounds.wrong(r: Rounds, off: u64) -> str {
     let (out, decided): (Vec<str>, u64) = ([], std.num.max(r.played - r.draws, 1))
     for i: u64 in 0..4 {
@@ -77,11 +91,13 @@ pub fn Rounds.wrong(r: Rounds, off: u64) -> str {
     if r.length(50) < 20 * 60 || r.length(50) > 40 * 60 { out.push("the middle one is not between 20 and 40 seconds long") }
     if r.length(95) > 55 * 60 { out.push("more than 5 of 100 are longer than 55 seconds") }
     if r.length(100) > 62 * 60 { out.push("one was longer than 62 seconds") }
+    if r.busy * 100 <= r.pieces * (52 - off) { out.push("in most pieces of ten seconds nobody falls") }
     if r.hits * 20 < r.throws || r.throws == 0 { out.push("less than one snowball in twenty hits") }
     std.text.join(out, "; ")
 }
-/// "1000 rounds: seats won 241 247 251 239, corners 250 240 244 244, draws 22; the shortest 4 s, the middle one 28 s, 95 of 100 within 49 s, the longest 60 s; .."
+/// "1000 rounds: seats won 241 247 251 239, corners 250 240 244 244, draws 22; the shortest 4 s, 5 of 100 within 14 s, the middle one 28 s, .."
 pub fn Rounds.told(r: Rounds) -> str {
     let (s, c) = (r.seats, r.corners)
-    "${r.played} rounds: seats won ${s[0]} ${s[1]} ${s[2]} ${s[3]}, corners ${c[0]} ${c[1]} ${c[2]} ${c[3]}, draws ${r.draws}; the shortest ${r.length(0) / 60} s, the middle one ${r.length(50) / 60} s, 95 of 100 within ${r.length(95) / 60} s, the longest ${r.length(100) / 60} s; ${r.throws} snowballs, ${r.hits} hits"
+    "${r.played} rounds: seats won ${s[0]} ${s[1]} ${s[2]} ${s[3]}, corners ${c[0]} ${c[1]} ${c[2]} ${c[3]}, draws ${r.draws}; the shortest ${tenths(r.length(0))} s, 5 of 100 within ${tenths(r.length(5))} s, the middle one ${tenths(r.length(50))} s, 95 of 100 within ${tenths(r.length(95))} s, the longest ${tenths(r.length(100))} s; somebody falls in ${r.busy * 100 / std.num.max(r.pieces, 1)} of 100 whole pieces of ten seconds after the first; ${r.throws} snowballs, ${r.hits} hits"
 }
+priv fn tenths(ticks: u32) -> str { "${ticks / 60}.${ticks % 60 / 6}" }

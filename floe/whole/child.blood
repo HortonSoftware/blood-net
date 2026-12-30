@@ -4,26 +4,48 @@ namespace floe.whole
 linear struct Child { io: std.sys.IoChild, out: std.bytes.Bytes, err: std.bytes.Bytes }
 
 /// `program`: a name in `out`, built before.
-fn start(program: str, args: [str]) -> Child needs { std.sys.Process } fails { browser.Trouble } {
-    let run = std.sys.command("out/$program.exe")
+fn start(program: str, args: [str]) -> Child needs { std.sys.Process } fails { browser.Trouble } { start_any("out/$program.exe", args)? }
+fn start_any(path: str, args: [str]) -> Child needs { std.sys.Process } fails { browser.Trouble } {
+    let run = std.sys.command(path)
     for a in args { std.sys.arg(mut run, a) }
-    let quiet = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
-    let io = try { std.sys.spawn_io(run, quiet)? } catch { std.sys.IoError { path, kind } => fail browser.Trouble { what: "out/$program.exe did not start: ${kind.message()} ($path). Build it first. If it was just built, Windows Defender may have taken it away: Windows Security, Protection history" } }
+    let quiet = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let io = try { std.sys.spawn_io(run, quiet)? } catch { std.sys.IoError { kind, .. } => fail browser.Trouble { what: "$path did not start: ${kind.message()}. Build it first. If it was just built, Windows Defender may have taken it away: Windows Security, Protection history" } }
     Child { io, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() }
 }
 /// Waits until it has written a line that begins with `name`, on either of its outputs, and gives back what stands behind it.
 fn Child.says(mut c: Child, name: str, ms: u64) -> str needs { std.sys.Clock } fails { browser.Trouble } {
-    let end = std.sys.Clock.now() + ms * 1_000_000
-    while std.sys.Clock.now() < end {
-        for all in [std.text.from_utf8_lossy(c.out.view_of()), std.text.from_utf8_lossy(c.err.view_of())] {
-            let lines = all.split("\n")
-            // The last piece is a line that has not ended yet.
-            for i in 0..lines.len() - 1 { if lines[i].starts_with(name) { return lines[i][name.len()..].trim().clone() } }
-        }
-        let gone = (try c.io.read_stdout_within(mut c.out, 50_000_000)) is .Err(_)
-        if (try c.io.read_stderr_within(mut c.err, 50_000_000)) is .Err(_) && gone { break }
+    let (end, silent) = (std.sys.Clock.now() + ms * 1_000_000, false)
+    while true {
+        if c.said(name) is .Some(text) { return text }
+        if silent || std.sys.Clock.now() >= end { break }
+        silent = c.hear(50_000_000)
     }
-    fail browser.Trouble { what: "no line \"$name\" within $ms ms, only: ${std.text.from_utf8_lossy(c.out.view_of())} ${std.text.from_utf8_lossy(c.err.view_of())}" }
+    fail browser.Trouble { what: "no line \"$name\" within $ms ms, only: ${c.all()}" }
+}
+/// What stands behind `name` in the first line that begins with it, of all that was heard so far.
+fn Child.said(c: Child, name: str) -> Option<str> {
+    for all in [std.text.from_utf8_lossy(c.out.view_of()), std.text.from_utf8_lossy(c.err.view_of())] {
+        let lines = all.split("\n")
+        // The last piece is a line that has not ended yet.
+        for i in 0..lines.len() - 1 { if lines[i].starts_with(name) { return .Some(lines[i][name.len()..].trim().clone()) } }
+    }
+    .None
+}
+/// Hears what comes on both its outputs, for so many billionths of a second each. Whether both have ended.
+fn Child.hear(mut c: Child, ns: u64) -> bool {
+    // An error: nothing came within that time. Nothing without an error: that output has ended.
+    let ended = (try c.io.read_stdout_within(mut c.out, ns)) is .Ok(0)
+    (try c.io.read_stderr_within(mut c.err, ns)) is .Ok(0) && ended
+}
+/// All that was heard, for whoever has to find out what went wrong.
+fn Child.all(c: Child) -> str { "${std.text.from_utf8_lossy(c.out.view_of())} ${std.text.from_utf8_lossy(c.err.view_of())}" }
+/// For a program that waits for a line on standard input.
+fn Child.goes_on(mut c: Child) { let _ = try c.io.write_all(std.bytes.of_str("\n")) }
+/// Says that there will be no more lines, and waits until the program has ended by itself, for so long at most.
+fn Child.leaves(mut c: Child, ms: u64) needs { std.sys.Clock, std.sys.Process } {
+    c.io.close_stdin()
+    let end = std.sys.Clock.now() + ms * 1_000_000
+    while !c.hear(50_000_000) && std.sys.Clock.now() < end {}
 }
 /// The number under which Windows knows the program.
 fn Child.number(c: Child) -> u32 { c.io.pid() }

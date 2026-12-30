@@ -619,7 +619,7 @@ A match for one is ROOM with one seat taken. It closes a tick with the player's 
 
 | From | What triggers it | To | What the player sees |
 |---|---|---|---|
-| start | `play`, `open` | ROOM | "You are playing alone." |
+| start | `play`, `open` | ROOM; the first step puts up a sign, also at a closed door: by it the ways know which game this is and who sits here, for the list of open matches and the way back after a crash | "You are playing alone." |
 | ROOM, alone | `admit`, `invite` | ROOM; the sign goes up | "Others can come in." as soon as a way in is open |
 | ROOM, alone | `seek` | ROOM; the sign says `Everybody` and `seek` | "Looking for other players ..." |
 | ROOM, alone and seeking | `wish()` gives the place of a match that a way has found | KNOCKING beside it | the same. If that match refuses, the search goes on and nothing is said (5.9) |
