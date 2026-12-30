@@ -1,0 +1,375 @@
+namespace webtransport
+
+test "a page comes in, plays and leaves" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi?me=7")?
+    r.run(60)
+    assert r.guests[0].is_in && r.host.open(1) && r.host.count() == 1
+    assert r.guests[0].send("ahoi") && r.host.send(1, "welcome")
+    r.run(20)
+    assert r.guests[0].heard() == ["welcome"]
+    r.guests[0].leave()
+    r.run(50)
+    assert r.story() == ["1 came: me=7", "1: ahoi", "1 left"]
+    assert r.host.count() == 0 && !r.host.open(1) && !r.host.send(1, "still there?")
+    assert r.host.seats.is_empty()
+}
+
+test "a page from any site comes in, and one from a file as well" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    let sites: [Option<str>; 3] = [.Some("https://game.example"), .Some("null"), .None]
+    for n in 0..3 {
+        r.visit("/kiwi")?
+        r.guests[n].origin = sites[n].clone()
+    }
+    r.run(100)
+    assert r.host.count() == 3
+}
+
+test "a page that is dropped sees its line end, and nothing more is told of it" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    for _ in 0..3 { r.visit("/kiwi")? }
+    r.run(100)
+    assert r.story() == ["1 came: ", "2 came: ", "3 came: "]
+    // One packet waits in the mail, and one is still on its way.
+    for _ in 0..2 {
+        for i in 0..3 { r.guests[i].send("${i + 1}") }
+        r.run(4)
+    }
+    assert r.host.mail.len() == 3
+    r.host.drop(1)
+    assert !r.host.open(1) && !r.host.send(1, "one more") && r.host.count() == 2
+    r.run(100)
+    assert !r.guests[0].is_in && r.guests[0].cause is .Some(.Application { .. }) && r.guests[0].came.is_empty()
+    // Another one has left, and is dropped before anybody has read that.
+    r.guests[1].leave()
+    r.run(100)
+    r.host.drop(2)
+    assert r.story() == ["3: 3", "3: 3"]
+    assert r.host.seats.len() == 1 && r.host.open(3)
+}
+
+test "a page that is dropped the moment it comes in hears so at once" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    while r.host.count() == 0 { r.step() }
+    r.host.drop(1)
+    r.run(20)
+    assert !r.guests[0].is_in && r.guests[0].cause is .Some(.Application { .. }) && r.host.seats.is_empty()
+}
+
+test "a page that is dropped notices even if the first word of it gets lost" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    r.run(100)
+    r.host.drop(1)
+    r.cut = .Some(home(0))
+    r.run(3000)
+    assert r.guests[0].is_in && r.host.seats.is_empty()
+    r.cut = .None
+    r.guests[0].send("still there?")
+    r.run(100)
+    assert !r.guests[0].is_in && r.host.mail.is_empty()
+}
+
+test "who falls silent has left within ten seconds, and not within eight" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.pace = 10
+    r.visit("/kiwi")?
+    r.run(500)
+    r.guests[0].send("last")
+    r.run(20)
+    r.cut = .Some(home(0))
+    r.run(7900)
+    assert r.host.open(1)
+    r.run(2100)
+    assert r.story() == ["1 came: ", "1: last", "1 left"] && r.host.seats.is_empty()
+}
+
+test "who has nothing to say for a minute stays in" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.pace = 10
+    r.visit("/kiwi")?
+    r.run(60_000)
+    // To know that costs two packets a second, both ways together.
+    assert r.story() == ["1 came: "] && r.guests[0].is_in && r.launched < 140
+}
+
+test "one page too many is refused, and one comes in as soon as there is room" {
+    let r = new_road(2)?
+    defer (move r).wipe()
+    for _ in 0..3 { r.visit("/kiwi")? }
+    r.run(200)
+    assert r.story() == ["1 came: ", "2 came: "] && r.host.count() == 2
+    assert r.guests[2].refused == .Some(403) && !r.guests[2].is_in
+    r.host.drop(1)
+    r.visit("/kiwi")?
+    r.run(200)
+    assert r.story() == ["4 came: "] && r.guests[3].is_in
+}
+
+test "twelve pages from one house that call at the same moment are all in within two seconds" {
+    let r = new_road(32)?
+    defer (move r).wipe()
+    for n in 0..12 { r.visit_from(behind(1, n), "/kiwi")? }
+    // Eight have their handshake at once. The others get no place, and call again after a second.
+    r.run(200)
+    assert r.host.count() == 8
+    r.run(1800)
+    assert r.host.count() == 12
+}
+
+test "who comes back is in before the old line is given up, which can then be dropped" {
+    let r = new_road(2)?
+    defer (move r).wipe()
+    r.visit("/kiwi?me=7")?
+    r.run(100)
+    // A browser gives up the broken line, and calls anew. The host still holds it for good.
+    r.cut = .Some(home(0))
+    r.run(7000)
+    r.visit("/kiwi?me=7")?
+    r.run(100)
+    assert r.story() == ["1 came: me=7", "2 came: me=7"] && r.guests[1].is_in && r.host.open(1)
+    r.host.drop(1)
+    r.run(12_000)
+    assert r.story().is_empty() && r.guests[1].is_in && r.host.open(2) && r.host.seats.len() == 1
+}
+
+test "a packet of 1,100 bytes fits from the first moment, and one that no road takes is refused" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    while r.host.count() == 0 { r.step() }
+    let longest: Vec<u8> = [n.to_u8() for n in 0..1100]
+    assert r.host.send(1, longest) && !r.host.send(1, [0; 1500])
+    r.run(30)
+    assert r.guests[0].send(longest)
+    r.run(20)
+    assert r.guests[0].came == [longest.clone()]
+    assert r.host.mail.len() == 2 && r.host.mail[1] is .Packet { data, .. } && data == longest
+}
+
+/// A match in which both sides send sixty packets a second, but a `mute` page none, and the road breaks for `cut` ms. Before that it lost `lost` packets on
+/// their way to the page, one by one: each time the engine lets less be on the way at once. Gives how long after the break the page gets a packet, and
+/// how old that one is.
+fn after_a_break(late: u64, lost: u64, mute: bool, cut: u64) -> (u64, u64) fails { BadHost, bquic.BadClientConfig, bquic.h3.BadConfig, tls.BadServerName } {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.pace = 4
+    r.fates = [Fate { late }]
+    r.visit("/kiwi")?
+    r.run(400)
+    // Whoever has sent much may go on sending into a break, as Chrome does.
+    for _ in 0..250 {
+        for _ in 0..8 { r.guests[0].send([0; 1000]) }
+        r.step()
+    }
+    let begin = r.ms + 1000 + 200 * lost
+    let end = begin + cut
+    while r.ms < end + 4000 {
+        r.cut = if r.ms >= begin && r.ms < end { .Some(home(0)) } else { .None }
+        r.deaf = if r.ms < begin && (begin - r.ms) % 200 < 16 && begin - r.ms <= 200 * lost { .Some(home(0)) } else { .None }
+        r.host.send(1, [(r.ms >> (8 * (i % 4))).to_u8() for i in 0..100])
+        if !mute { r.guests[0].send([0; 48]) }
+        for _ in 0..4 {
+            r.step()
+            if r.ms <= end { r.guests[0].came.clear() }
+            if !r.guests[0].came.is_empty() { return (r.ms - end, r.ms - std.bytes.load_u32_le(r.guests[0].came[0], 0).to_u64()) }
+        }
+        r.host.mail.clear()
+    }
+    (r.ms - end, 0)
+}
+
+test "after a break of any length a page gets a fresh packet at once, and no old one before it" {
+    for cut in [200u64, 700, 1500, 2500, 3500, 6000] {
+        for (late, lost) in [(25u64, 0u64), (25, 6), (60, 0)] {
+            // The host has to hear the page first, and then its own packet has to get there. Before either, up to a tick of 16 ms goes by.
+            let (after, age) = after_a_break(late, lost, false, cut)?
+            assert after <= 2 * late + 32 && age <= late + 12
+        }
+        // A page that says nothing by itself has to be asked first, which the host does every second.
+        for lost in [0u64, 3] {
+            let (after, age) = after_a_break(25, lost, true, cut)?
+            assert after <= 1000 + 3 * 25 + 48 && age <= 25 + 12
+        }
+    }
+}
+
+test "after a pause packets go out as before, and long ones as well" {
+    for size in [100u64, 1100] {
+        let r = new_road(8)?
+        defer (move r).wipe()
+        r.fates = [Fate { late: 25 }]
+        r.visit("/kiwi")?
+        r.run(5000)
+        // Until the page can have answered.
+        for _ in 0..3 {
+            assert r.host.send(1, Vec.filled<u8>(size, 0))
+            r.run(16)
+        }
+        r.run(40)
+        assert r.guests[0].came.len() == 3
+        // The server was busy for a while. What it takes in then says that the page is there.
+        r.ms += 100
+        r.guests[0].send("still here")
+        for data in r.guests[0].turn(r.now()) { r.host.take(r.now(), home(0), data) }
+        assert r.host.send(1, Vec.filled<u8>(size, 0))
+    }
+}
+
+test "at most 1,500 bytes wait for a page" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    r.run(100)
+    // Each takes one byte more, for the number of the session.
+    assert [n for n in 0..40u64 if r.host.send(1, Vec.filled<u8>(100, n.to_u8()))] == [n for n in 0..14u64]
+    r.run(20)
+    assert r.guests[0].came.len() == 14 && r.host.send(1, "next")
+}
+
+test "a page whose address changes is the same player" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    r.run(100)
+    r.guests[0].from = home(200)
+    r.guests[0].send("moved")
+    r.run(200)
+    r.host.send(1, "seen")
+    r.run(100)
+    assert r.story() == ["1 came: ", "1: moved"]
+    assert r.guests[0].heard() == ["seen"]
+}
+
+test "a link is good for twelve days, and the certificate for less than fourteen" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    let day: i64 = 86_400_000_000_000
+    for when in [-day + 60_000_000_000, 12 * day - 60_000_000_000, 12 * day + 60_000_000_000] {
+        let g = new_guest(r, r.guests.len(), "/kiwi", std.time.Timestamp { ns: WALL.ns + when })?
+        r.guests.push_linear(move g)
+    }
+    r.run(200)
+    assert r.guests[0].is_in && r.guests[1].is_in && !r.guests[2].is_in
+    assert r.host.link("203.0.113.7:4433") == "https://203.0.113.7:4433/kiwi#${std.enc.hex_32(r.host.print)}"
+}
+
+test "every host has secrets of its own" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    let caller = new_guest(r, 0, "/kiwi", WALL)?
+    let first = caller.turn(r.now())
+    (move caller).wipe()
+    let (keys, names): (Vec<Vec<u8>>, Vec<Vec<u8>>) = ([], [])
+    for secret in [7u8, 8] {
+        let Papers { identity, print } = new_papers([secret; 32], WALL)?
+        let certificate = identity.chain[0].clone()
+        (move identity).wipe()
+        // These bytes stand before the key in every certificate for the curve P-256.
+        let at = std.bytes.rfind(certificate, [3, 66, 0, 4]) ?? 0
+        keys.push(certificate[at..at + 68].to_vec())
+        // Two hosts get the same packet. The name that a host gives the connection comes from the random numbers that also make its keys.
+        let h = Host.new([secret; 32], WALL, "kiwi", 8)?
+        defer (move h).wipe()
+        assert h.print == print
+        for data in first { h.take(r.now(), home(0), data) }
+        let out: Vec<Packet> = []
+        h.flush(r.now(), mut out)
+        let name = 6 + out[0].data[5].to_u64()
+        names.push(out[0].data[name..name + 9].to_vec())
+    }
+    assert keys[0].len() == 68 && keys[0] != keys[1]
+    assert names[0][0] == 8 && names[1][0] == 8 && names[0] != names[1]
+}
+
+test "a word that would break the link makes no host" {
+    for (word, fits) in [("Kiwi-7_x", true), ("", false), ("ki wi", false), ("kiwi/", false), ("kiwi?", false), ("kiwi#", false), ("kiw\u{ef}", false)] {
+        let made = match move (try Host.new([7; 32], WALL, word, 8)) {
+            .Ok(h) => { h.wipe(); true }
+            .Err(_) => false
+        }
+        assert made == fits
+    }
+}
+
+test "the first byte tells whose a packet is" {
+    // WebRTC has everything below 64, QUIC what has the second highest bit, and 128 to 191 is left for a protocol of our own.
+    for b in 0..256u64 { assert is_ours([b.to_u8()]) == ((b >= 64 && b < 128) || b >= 192) }
+    assert !is_ours([])
+}
+
+test "hundreds of packets arrive both ways, a few in each step, and all that the host took go out" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    r.run(100)
+    // Three in each step, and short ones of them travel together. The host refuses those for a page that find no room beside the others.
+    r.pace = 16
+    let took: Vec<u64> = []
+    for n in 0..420 {
+        r.guests[0].send(letter(1, n))
+        if r.host.send(1, letter(2, n)) { took.push(n) }
+        if n % 3 == 2 { r.step() }
+    }
+    r.run(100)
+    assert numbers(r.packets(1), 1).len() == 420
+    assert took.len() > 300 && numbers(r.guests[0].came, 2) == took
+}
+
+test "a clock that jumps ends no match, and after a long sleep pages come in again" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.visit("/kiwi")?
+    r.run(5000)
+    r.ms -= 4000
+    r.run(100)
+    r.ms += 6000
+    r.run(100)
+    r.guests[0].send("to the host")
+    r.host.send(1, "to the page")
+    r.run(100)
+    assert r.story() == ["1 came: ", "1: to the host"] && r.guests[0].heard() == ["to the page"]
+    r.run(12_000)
+    assert r.story().is_empty() && r.host.open(1)
+    r.ms += 3_600_000
+    r.run(100)
+    assert r.story() == ["1 left"] && r.host.seats.is_empty()
+    r.visit("/kiwi")?
+    r.run(200)
+    assert r.story() == ["2 came: "]
+}
+
+test "on a bad road packets arrive whole, once or not at all" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let r = new_road(8)?
+    defer (move r).wipe()
+    for _ in 0..2 { r.visit("/kiwi")? }
+    r.run(100)
+    assert r.story() == ["1 came: ", "2 came: "]
+    r.fates = [Fate { late: 5 + t.pick(60), lost: t.pick(100) < 10, twice: t.pick(100) < 10 } for _ in 0..500]
+    for n in 0..300 {
+        for who in 1..=2u64 {
+            r.host.send(who, letter(10 + who, n))
+            r.guests[who - 1].send(letter(who, n))
+        }
+        r.run(16)
+    }
+    r.run(200)
+    assert r.host.count() == 2
+    for who in 1..=2u64 {
+        for seen in [numbers(r.packets(who), who), numbers(r.guests[who - 1].came, 10 + who)] {
+            // On such a road both ends hold packets back for a while.
+            assert seen.len() > 30 && seen.len() < 300
+            assert [i for i in 1..seen.len() if seen[i] < seen[i - 1]].len() > 5
+        }
+    }
+}
