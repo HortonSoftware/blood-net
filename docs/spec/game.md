@@ -1,12 +1,10 @@
-> Preliminary, 29 December 2026, 7:20 PM: the writer is still at work on parts 8 to 10 and A to C. Until then the letters, the animals and the tune stand only in the stubs (`screen/letters.blood`, `floe/beast.blood`, `floe/looks.blood`, `floe/sounds.blood`, `floe/music.blood`).
-
 # Floe: the game, the screen and the guide
 
 Everything above the room: the game Floe, the service `Screen` with a window, a page and a stand-in for tests, the menus and their words, the sounds, the tests of the whole, and the guide for newcomers. The room is in `room.md`, the ways to other players are in `ways.md`. Written for Blood 0.0.26 on 29 December 2026.
 
 **How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)*, *(computed)* or *(assumed)*. *(measured: lead)* is a trial of the lead with the draft of 4:10 PM, `docs/spec/findings-lead.md`. *(read: Microsoft)* is learn.microsoft.com, *(read: MDN)* is developer.mozilla.org, both on 29 December 2026. Everything without a mark is a decision. Numbers and texts in quotes are exact: code and tests use them as they stand here.
 
-**The stubs are the code.** Blocks of Blood code are taken word for word from the stubs by a script. The stubs are the folder `spec/game` in the folder `from` in the working folder of the build. They are not empty signatures: everything that belongs to this document is written out there, but for one number, `floe.KNOWN`. `blood check` passes on all of it, and none of it has ever run. So take the files over as they are, run the tests of part 7, and correct what they find. Where text and code differ, the text wins. The letters, the animals and the tune cannot be told in words, so they stand at the end of this document as well.
+**The code is written.** Together with this text everything that belongs to it was written out in Blood, not only its signatures, and it has been in `main` since the evening of 29 December 2026. Here that code is called the stubs. `blood check` passes on all of it, next to none of it had run by then, and two things are missing: the number `floe.KNOWN` and the icon. So builders take the files as they are, run the tests of part 7, and correct what they find, in the code and in this text. The blocks of code here were copied from the stubs by a script. Where a block and the code in the repository differ, the code is newer. The drawings of letters and animals and the notes of the tune stand only in the code; parts A, B and C say where, and how to read them.
 
 **Parts.** [0 The whole](#0-the-whole) · [1 The rules](#1-the-rules) · [2 How it feels](#2-how-it-feels) · [3 The picture](#3-the-picture) · [4 Sound](#4-sound) · [5 The service Screen](#5-the-service-screen) · [6 Screens and words](#6-screens-and-words) · [7 Tests](#7-tests) · [8 The guide](#8-the-guide) · [9 Map](#9-map) · [10 Open questions](#10-open-questions) · [A Letters](#a-letters) · [B Animals](#b-animals) · [C The tune](#c-the-tune)
 
@@ -31,7 +29,9 @@ Why this game. It fits every bound: one stick, one button, one to four people, a
 | `screen` | the service `Screen`, a list of dots with a few ways to paint on it, letters, a mixer | nothing |
 | `window` | `Screen` as a window on Windows | `screen` |
 | `page` with `page.js` | `Screen` as a page | `screen` |
-| `games/stars` | the game of the tutorial, 60 lines | `net`, `udp`, `screen`, `window` |
+| `games/stars` | the game of the tutorial, 51 lines, and its tests | `net`, `screen` |
+| `games/stars_pc`, `stars_friends`, `stars_page` | the same game as a program for one PC, 9 lines; as a program with every way in; as a page | `stars`, the ways, `window` or `page` |
+| `games/stars_more` | the same with every change that the guide proposes | `net`, `screen` |
 
 `screen`, `window` and `page` belong to the library: a newcomer's game draws, sounds and listens through them.
 
@@ -1200,7 +1200,7 @@ Called once when a match is won in `room.sure()`, by this player, with at least 
 
 ## 7 Tests
 
-The names below are the names in the code, word for word. No name stands twice in the whole repository, because the hunt for planted bugs calls each test by its name alone. **There** means: its code is in the stubs, passes `blood check` and has never run. **New** means: the builder writes it from the line here. A bold **Bug:** names what is planted (7.6), and that test has to find it. All numbers in this part are *(computed)* from the rules unless they say something else.
+The names below are the names in the code, word for word. No name stands twice in the whole repository, because the hunt for planted bugs calls each test by its name alone. Only the game of the stranger (8.6) may repeat the names of the guide: the hunt wants at least so many passes, so that does no harm. **There** means: its code is in the stubs, passes `blood check` and has never run. **New** means: the builder writes it from the line here. A bold **Bug:** names what is planted (7.6), and that test has to find it. All numbers in this part are *(computed)* from the rules unless they say something else.
 
 ### 7.1 How they run
 
@@ -1221,6 +1221,7 @@ The names below are the names in the code, word for word. No name stands twice i
 ```
 .\b run floe.tools.main -- page
 .\b build --release --target wasm32-unknown-unknown --emit cdylib floe.page -o out/page/floe.wasm
+.\b build --release --target wasm32-unknown-unknown --emit cdylib stars.page -o out/stars/stars.wasm
 .\b build meeting.server.main -o out/meeting.exe
 .\b build floe.house.main -o out/floe-server.exe
 .\b build floe.whole.main -o out/whole.exe
@@ -1317,7 +1318,7 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | the rows of every page are those of the specification | Page by page and state by state the words of 6.2 and 6.4, in order |
 | every row of every page can be reached with keys, a gamepad, a mouse and a finger | In both shapes: each row gets the mark by `down`, by the stick, by a mouse that moves over it, and gives the same deed for Enter, A, a click and a tap |
 | back leads home from everywhere | One to three times `back` close the menu from every page, and never end the game or the match |
-| every text fits where it stands | All words, names of 32 broad letters, a list of 1,000 friends, all 15 reasons of `net.Why`: no line is wider than its sheet, no row is painted over another |
+| every text fits where it stands | All words, names of 32 broad letters, a list of 1,000 friends, every sentence of `net.Why`: no line is wider than its sheet, no row is painted over another |
 | a code that is typed joins only with Go or Enter | Letters that come one by one do nothing by themselves; small letters, blanks and hyphens give the same code |
 | a link that is pasted joins at once, however many blanks are around it, and a sentence does not | A link, a link in blanks and line ends, a code however it is written, `steam:NUMBER/CODE` and `127.0.0.1:4433/CODE` join. Any other text with a blank in it, and one shorter than 6, does nothing. **Bug:** the text goes on as it was pasted |
 | in the lobby the button belongs to the animal and only Enter begins | Space in the lobby: no deed. Enter: Play. With the menu open space is Enter. **Bug:** space begins |
@@ -1389,7 +1390,7 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | | an open menu closes when the match begins | Robin has the menu open while Kim starts: a moment later Robin's stick moves their animal. **Bug:** it stays open |
 | | who is not let in plays on, who is sent out is in the lobby | A full match: Robin's own round goes on, "This match is full." stands for 4 s. A removed player: lobby, alone, "You were removed from this match." |
 | | the achievement comes once, for a match won against another person | Against bots: never. With a second person: `Prize.won()` once, only for whoever won, also when a tick is run again |
-| | a friend is invited from the list and is in the match | The page Friends, a name, Enter, "Invited."; the friend accepts and is there. Steam's own window was asked for once (`valve.windows`), and nothing depended on it |
+| | a friend is invited from the list and is in the match | Steam without a window of its own (`pretend.Habits { window: pretend.NEVER }`): the page Steam friends, a name, Enter, "Invited."; the friend accepts and is there, and `valve.windows` is empty |
 
 **Each in its own program or window.** There:
 
@@ -1398,8 +1399,8 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | address | without Steam the link that one copies brings the other one in | Two games in one program over real UDP on 127.0.0.1, with the menus |
 | window | in a window Enter begins, the arrow walks and the space bar dashes | 400 pictures in a real hidden window, keys posted as Windows posts them: more than 8 px and a dash |
 | | in a window a gamepad begins, walks and dashes | The same with a made-up gamepad: Start, Start, stick, A |
-| programs | two programs meet by the address that one of them shows | `whole.exe` twice, a match of some seconds, more than 20 worlds compared |
-| | floe-server holds a match in each of its rooms for players who come by address | `floe-server --rooms 2` and four players. Each two are in one room and compare more than 50 worlds |
+| programs | two programs meet by the address that one of them shows | `whole.exe` twice, 25 s, at least 20 worlds compared |
+| | floe-server holds a match in each of its rooms for players who come by address | `floe-server --rooms 2` and four players. Each two are in one room for a minute and compare at least 50 worlds |
 
 **In real browsers**, `pages_tests`, tag `browser`, there. The page comes from `out/meeting.exe` on 127.0.0.1. Each ends with `browser.complaints()` empty and `floe.late()` small: at most 1 call into the module over 100 ms alone, 2 with others, 6 in ten minutes.
 
@@ -1413,19 +1414,23 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | in Chrome two pages meet by link, and the match goes on when the one that holds it is covered and when it is closed | One copies the link, the other opens it. The first is covered for 10 s: more than 540 ticks. The one that then holds the room is closed: the other goes on, more than 270 ticks in 5 s |
 | in Edge two pages meet by link, and the match goes on when the one that holds it is covered and when it is closed | |
 | in Chrome a page that is covered gives the room to a program, which plays on when the page falls silent | Covered for 60 s: more than 3,540 ticks. Then the page says nothing any more, as if its PC had stopped, and the program goes on for 600 ticks and more. So the room had moved |
+| the small game of the guide meets itself in two pages of Chrome | `out/stars`: Enter in one, the copied link in the other, which walks for half a second. Both canvases show the same 320 by 160 dots with both players on them |
 
-**The programs of the acceptance.** `whole.exe` is the game without a screen, and each of its proofs stands for a whole piece of the plan. It ends with one line of counts, and with 0 only if everything in it held. `floe/whole/main.blood` lists all its words.
+**The programs of the acceptance.** `whole.exe` is the game without a screen, and each of its proofs stands for a whole piece of the plan. It ends with 0 only if everything in it held. Then its last line begins with fixed words that say what was shown, here in bold, and what was counted follows. The same words stand behind `.Ends` in `tools/accept/floe.blood` (7.7): a check whose last line lacks them fails. So whoever changes them here changes them in all three places. `floe/whole/main.blood` lists all commands.
 
 | Command | What runs | Its last line |
 |---|---|---|
-| `whole --prove known` | The known match in `whole.exe`, `whole-dev.exe`, Chrome and Edge | ten minutes of the known match: release build N, dev build N, Chrome N, Edge N |
-| `whole --tour` | 20 rounds of all that Steam does for a match, on the stand-in and on made-up time. What happens in a round stands in `ways.md`, part 9 | rounds 20: lobby 20, invite 20, join game 20, join game closed 20, achievements 20, steam closed 20, identity 20, kick 20, ban 20, quick match 20, public lobbies 20, tickets 20, worlds compared N, different 0, broken 0 |
-| `whole --prove minutes` | Two matches of 580 s side by side: a program, a page in Chrome and one in Edge that came by its link. In one with WebRTC and WebSocket, in the other with the WebSocket alone. Halfway Chrome is covered for 20 s | over WebRTC and WebSocket together Chrome got A and B packets, Edge C and D, W worlds compared, 0 differ; over the WebSocket alone ... |
-| `whole --prove everybody` | Four players for 600 s and more: two over the Steam stand-in, a page in Chrome, a program over plain UDP | ten minutes with four players, packets over Steam A, a browser's lines B, plain UDP C, W worlds compared, 0 differ |
-| `whole --prove server` | `floe-server` with two rooms, four players by address, a minute | floe-server with 2 rooms held a match in each, 4 players for a minute, W worlds compared, 0 differ |
-| `whole --prove webtransport` | A page without WebRTC. Once it is in, the meeting server ends: 60 s over WebTransport alone, in Chrome and in Edge | Chrome: T ticks over WebTransport alone, W worlds compared, 0 differ; Edge: ... |
-| `whole --prove play` | Window and page, each with keys and gamepad, the page also with fingers; a whole match against bots; a window and a page in one match | 400 pictures in a window with keys, N px and a dash; ... |
-| `whole --prove steamless` | One match three times, with Steam, with Steam missing, in a program that has never heard of it | one match of N s to its end with Steam, with Steam missing and in a program without it: W worlds compared, 0 differ, seat S won all three |
+| `whole --prove known` | The known match in `whole.exe`, `whole-dev.exe`, Chrome and Edge | **ten minutes of the known match are the same in the release build, the dev build, Chrome and Edge:** N; N; N; N |
+| `whole --tour` | 20 rounds of all that Steam does for a match, on the stand-in and on made-up time. What happens in a round stands in `ways.md`, part 9, "The tour". What is missing in a round goes to standard error before | **rounds 20: lobby 20, invite 20, join game 20, join game closed 20, achievements 20, steam closed 20, identity 20, kick 20, ban 20, quick match 20, public lobbies 20, tickets 20, worlds compared** N, different 0, broken 0 |
+| `whole --prove minutes` | Two matches side by side, each a program, a page in Chrome and one in Edge that came by its link, 600 s from the moment when a page is in: 290 s of play, 20 s in which another tab covers Chrome while Edge plays on, 290 s of play. In one match with WebRTC and WebSocket, in the other with the WebSocket alone | **ten minutes in Chrome and in Edge over WebRTC and WebSocket together, and ten minutes over the WebSocket alone, 0 worlds differ:** over WebRTC and WebSocket together Chrome got A and B packets, Edge C and D, W worlds compared; over the WebSocket alone ... |
+| `whole --prove everybody` | Four players, 600 s from the moment when all four are in: two over the Steam stand-in in one program, a page in Chrome, a program over plain UDP | **ten minutes in one match with two players over Steam, a page in Chrome and a program over plain UDP, 0 worlds differ:** packets over Steam A, a browser's lines B, plain UDP C, W worlds compared |
+| `whole --prove server` | `floe-server` with two rooms, four players by address, a minute | **floe-server held a match in each of 2 rooms, 4 players for a minute, 0 worlds differ:** W worlds compared |
+| `whole --prove webtransport` | A page without WebRTC. Once it is in, the meeting server ends: 60 s over WebTransport alone, in Chrome and in Edge | **a minute over WebTransport alone in Chrome and a minute in Edge, 0 worlds differ:** Chrome: T ticks, W worlds compared; Edge: ... |
+| `whole --prove play` | Window and page, each with keys and gamepad, the page also with fingers; a whole match against bots; a window and a page in one match | **played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ:** 400 pictures in a window with keys, N px and a dash; ... |
+| `whole --prove steamless` | One match three times, with Steam, with Steam missing, in a program that has never heard of it | **one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ:** N s, W worlds compared, seat S won all three |
+| `b run accept.thousand.main` | Eight rooms of `floe-server` and a thousand players; a thousand whole matches in one process (7.7) | **the memory did not grow over 1,000 matches:** eight rooms of floe-server with 1,000 players A KB after 200, B KB after 1,000; 1,000 whole matches in one process ... |
+| `b run accept.stranger.main` | The game of somebody who had nothing but the README and the guide (8.6) | **made with this README and this guide; the game builds; two players meet in it:** 1 passed |
+| `floe-tools rounds 10000` | Bots against bots (1.9) | **10000 rounds: seats won** A B C D, corners ... |
 
 How much is enough: 30,000 packets over each named kind of line in ten minutes (36,000 are sent), at least 500 worlds that two players both looked at in ten minutes, 50 in a minute, 20 in half a minute. **How worlds are compared** (`floe/witness.blood`): each game writes down the sums of the worlds that are sure in the first four ticks of every 64. No two games are asked to do anything for each other, and what they wrote is compared afterwards.
 
@@ -1487,42 +1492,834 @@ Nineteen, in `floe_bugs()`. Each text stands exactly once in its file, and the p
 | 8. A page in Chrome joins over it | `whole --prove webtransport` |
 | 9. Playable in a window and in a browser with keyboard, gamepad and touch, alone against bots or with friends | `whole --prove play` |
 | 9. The same code runs with and without Steam | `whole --prove steamless` |
-| 10. An agent that has never seen this repository ... | `accept.stranger.main` (8.4) |
+| 10. An agent that has never seen this repository ... | `accept.stranger.main` (8.6) |
 
-The whole file `tools/accept/floe.blood` is in the stubs (`for-accept/floe.blood`), with its lines for building and its bugs:
+In `tools/accept/floe.blood`:
 
 ```blood
 fn floe_checks() -> Vec<Check> {
     [
-        page(9, [], "the page of Floe", "floe.page -o out/page/floe.wasm")
-        blood(9, [], .Build, "what lies beside the page", "run floe.tools.main -- page", .Ends)
-        blood(9, [], .Build, "Floe for Windows", "build floe.pc.main -o out/floe.exe", .Ends)
-        blood(7, [], .Build, "the program for servers", "build floe.house.main -o out/floe-server.exe", .Ends)
-        blood(9, [], .Build, "the program that proves", "build floe.whole.main -o out/whole.exe", .Ends)
-        blood(2, [], .Build, "the same as a dev build", "build floe.whole.main --dev -o out/whole-dev.exe", .Ends)
-        blood(11, [], .Build, "the tools of Floe", "build floe.tools.main -o out/floe-tools.exe", .Ends)
+        blood(9, [], .Build, "what lies beside the pages", "run floe.tools.main -- page", .Ends("out/page has index.html, page.js and web.js, and so has out/stars"))
+        page(9, "the page of Floe", "floe.page -o out/page/floe.wasm")
+        page(10, "the small game of the guide as a page", "stars.page -o out/stars/stars.wasm")
+        blood(10, [], .Build, "the small game of the guide", "build stars.pc.main -o out/stars.exe", .Ends(BUILT))
+        blood(10, [], .Build, "the same with every way in", "build stars.friends.main -o out/stars-friends.exe", .Ends(BUILT))
+        blood(9, [], .Build, "Floe for Windows", "build floe.pc.main -o out/floe.exe", .Ends(BUILT))
+        blood(7, [], .Build, "the program for servers", "build floe.house.main -o out/floe-server.exe", .Ends(BUILT))
+        blood(9, [], .Build, "the program that proves", "build floe.whole.main -o out/whole.exe", .Ends(BUILT))
+        blood(2, [], .Build, "the same as a dev build", "build floe.whole.main --dev -o out/whole-dev.exe", .Ends(BUILT))
+        blood(11, [], .Build, "the tools of Floe", "build floe.tools.main -o out/floe-tools.exe", .Ends(BUILT))
 
-        program(2, ["The known match gives the same result in the release build, the dev build, Chrome and Edge"], .Think, "ten minutes of Floe, computed four times", "whole --prove known", .Ends)
-        program(4, ["Invite, Join Game with the game running and closed, lobby, identity, kick and ban, public lobbies, quick match, dedicated server tickets, achievements, and Steam closing in mid-match all pass through our real Steam code on a stand-in for Steam"], .Think, "all that Steam does for a match", "whole --tour", .Ends)
-        program(5, ["A page in real Chrome and in real Edge joins by link and plays ten minutes over WebRTC and WebSocket together, and over WebSocket alone"], .Play, "ten minutes in real browsers", "whole --prove minutes", .Ends)
-        program(6, ["One ten-minute match with players over the Steam stand-in, a browser and plain UDP at once, 0 differing worlds"], .Play, "ten minutes with everybody", "whole --prove everybody", .Ends)
-        program(7, ["A room without a player runs as a program of its own"], .Play, "a match on floe-server", "whole --prove server", .Ends)
-        blood(7, ["Its memory does not grow over 1,000 matches"], .Think, "a thousand matches, measured from outside", "run accept.thousand.main", .Ends)
-        program(8, ["A page in Chrome joins over it, or the smallest failing case is written down with its cause"], .Play, "a match over WebTransport alone", "whole --prove webtransport", .Ends)
-        program(9, ["Playable in a window and in a browser with keyboard, gamepad and touch, alone against bots or with friends"], .Play, "Floe in a window and in a browser", "whole --prove play", .Ends)
-        program(9, ["The same code runs with and without Steam"], .Think, "one match with Steam and without", "whole --prove steamless", .Ends)
-        blood(10, ["An agent that has never seen this repository gets from the README to its own working two-player game, using nothing else"], .Think, "the game of a stranger", "run accept.stranger.main", .Ends)
-        program(11, [], .Think, "ten thousand rounds between bots", "floe-tools rounds 10000", .Ends)
+        program(2, ["The known match gives the same result in the release build, the dev build, Chrome and Edge"], .Think, "ten minutes of Floe, computed four times", "whole --prove known", .Ends("ten minutes of the known match are the same in the release build, the dev build, Chrome and Edge: "))
+        program(4, ["Invite, Join Game with the game running and closed, lobby, identity, kick and ban, public lobbies, quick match, dedicated server tickets, achievements, and Steam closing in mid-match all pass through our real Steam code on a stand-in for Steam"], .Think, "all that Steam does for a match", "whole --tour", .Ends("rounds 20: lobby 20, invite 20, join game 20, join game closed 20, achievements 20, steam closed 20, identity 20, kick 20, ban 20, quick match 20, public lobbies 20, tickets 20, worlds compared "))
+        program(5, ["A page in real Chrome and in real Edge joins by link and plays ten minutes over WebRTC and WebSocket together, and over WebSocket alone"], .Play, "ten minutes in real browsers", "whole --prove minutes", .Ends("ten minutes in Chrome and in Edge over WebRTC and WebSocket together, and ten minutes over the WebSocket alone, 0 worlds differ: "))
+        program(6, ["One ten-minute match with players over the Steam stand-in, a browser and plain UDP at once, 0 differing worlds"], .Play, "ten minutes with everybody", "whole --prove everybody", .Ends("ten minutes in one match with two players over Steam, a page in Chrome and a program over plain UDP, 0 worlds differ: "))
+        program(7, ["A room without a player runs as a program of its own"], .Play, "a match on floe-server", "whole --prove server", .Ends("floe-server held a match in each of 2 rooms, 4 players for a minute, 0 worlds differ: "))
+        blood(7, ["Its memory does not grow over 1,000 matches"], .Think, "a thousand matches, measured from outside", "run accept.thousand.main", .Ends("the memory did not grow over 1,000 matches: "))
+        program(8, ["A page in Chrome joins over it, or the smallest failing case is written down with its cause"], .Play, "a match over WebTransport alone", "whole --prove webtransport", .Ends("a minute over WebTransport alone in Chrome and a minute in Edge, 0 worlds differ: "))
+        program(9, ["Playable in a window and in a browser with keyboard, gamepad and touch, alone against bots or with friends"], .Play, "Floe in a window and in a browser", "whole --prove play", .Ends("played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ: "))
+        program(9, ["The same code runs with and without Steam"], .Think, "one match with Steam and without", "whole --prove steamless", .Ends("one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ: "))
+        blood(10, ["An agent that has never seen this repository gets from the README to its own working two-player game, using nothing else"], .Think, "the game of a stranger", "run accept.stranger.main", .Ends("made with this README and this guide; the game builds; two players meet in it: "))
+        program(11, [], .Think, "ten thousand rounds between bots", "floe-tools rounds 10000", .Ends("10000 rounds: seats won "))
     ]
 }
 ```
 
 ### 7.8 Only a person can try
 
-- Steam's real overlay on the window, with a real invitation and a real second account.
-- A real gamepad, on Windows and in a browser.
-- Whether the sounds are pleasant and come in time, with speakers, a headset and a TV.
-- A phone: thumbs, the bar of the browser, the notch, the keyboard over the page Join, the phone's own window for sending the link, its battery.
-- Two homes. How it feels with 40, 120 and 200 ms there and back and 2 of 100 packets lost, and whether the numbers of `room.md` (STALL, REPEAT) annoy anybody.
-- Whether movement by whole dots looks smooth, at 60 and at 144 pictures a second.
-- Whether four people laugh.
+The list is 10.2. Two questions in it matter more than all the others: how the game feels with a friend who is far away, and whether four people laugh.
+
+## 8 The guide
+
+For somebody who has seen neither this repository nor Blood. Three texts, and code that is built and tested. They stand here in full, as they are when their builder begins. The builder goes by them with a fresh head and corrects what is wrong, and from then on the files are newer than this page.
+
+### 8.1 What there is
+
+| | For whom |
+|---|---|
+| `README.md` | whoever comes to this repository: what it is, how to see it run, what it cannot do |
+| `docs/first-game.md` | "Your first game": from an empty folder to two players in one match on one PC |
+| `docs/going-on.md` | whoever has done that: friends elsewhere, a page, Steam, a server, what every machine has to compute alike |
+| `games/stars` | the game of the guide, 51 lines, and its tests, 69 |
+| `games/stars_pc` | the program of the guide, 9 lines. Together with the game: 60 |
+| `games/stars_friends` | the same game with every way to other players in it |
+| `games/stars_page` | the same game as a page |
+| `games/stars_more` | the same game with every change that the guide proposes: a button, a sound, an end, eight players. Nobody builds it. It is there to look things up in, and to keep those lines true |
+
+- **The game and its program are two packages from the start.** Blood lets no package be used by another one if it holds a `main` that takes the whole machine *(checked: "no workspace member lists its package in `deps`")*. A guide with one package would have to take it apart again as soon as a page or Steam comes.
+- **A folder is not a name.** `games/stars_pc` holds the package `stars.pc`, so `"games/*"` in `workspace.blood` finds it. A newcomer never changes that file.
+- **In the guide the game is called `mine`.** The script that puts this document together writes `mine` for `stars` and `Mine` for `Stars`, and the test "the code in the guide is the code that is built" does the same and compares.
+- **Style.** Short sentences. Exact commands for PowerShell. Every message of Blood that a newcomer is likely to meet stands there as Blood says it. Nothing about how the library works inside, but where that explains a rule. No numbers that nobody has measured or computed.
+
+### 8.2 README.md
+
+````markdown
+# blood-net
+
+Multiplayer for games written in [Blood](https://blood-lang.org). Friends join over Steam, from a browser or by address, all in the same match.
+
+You write the rules of a game once, as if everybody sat at one PC. blood-net runs them on every player's machine and carries only what each of them holds down. One of the players' machines holds the room, so there is no server to pay for, and when that player leaves, the others play on.
+
+[Floe](floe) is a whole game made with it: up to four round animals on a floe of ice that breaks away at the edge, one stick, one button, and bots on the empty seats.
+
+## Try Floe
+
+You need a PC with Windows 10 or 11, [Git](https://git-scm.com) and Microsoft's C++ build tools. Put this repository into a folder with a short path and no blanks in it, such as `C:\games\blood-net`, and open PowerShell there:
+
+```
+.\b build floe.pc.main -o out\floe.exe
+start out\floe.exe
+```
+
+`.\b` is Blood, in the one version that this repository is written for. The first call fetches it into the folder `.tools`. It installs nothing; if Git or the build tools are missing, it stops and prints the command that installs them.
+
+The arrows or WASD walk. The space bar, held down and let go, dashes. Enter begins, Escape opens the menu. A gamepad works as well.
+
+The same game as a page:
+
+```
+.\b run floe.tools.main -- page
+.\b build --release --target wasm32-unknown-unknown --emit cdylib floe.page -o out\page\floe.wasm
+.\b build meeting.server.main -o out\meeting.exe
+out\meeting.exe --folder out\page
+```
+
+The last one says where the page is, and runs until you press Ctrl+C. Open the page twice: in one press Escape, take Invite, then Copy link, and open that link in the other. A running `floe.exe` joins it as well: Ctrl+V. [Going on](docs/going-on.md) says how friends elsewhere get there.
+
+## Make your own
+
+1. [Your first game](docs/first-game.md): from an empty folder to two players in one match. The whole game has 60 lines, and they are all there.
+2. [Going on](docs/going-on.md): friends elsewhere, your game as a page, Steam, a server, and what keeps every machine computing the same.
+
+## How it works
+
+- A game is three types and one function: the world, what a player holds down, what is heard once, and the rules that take the world from one sixtieth of a second to the next.
+- Every machine has the whole world and runs the same rules with the same presses, so all of them get the same world. Only the presses travel. With four players who never keep still, each guest sends about 3 KB a second and gets about 7.
+- What you press counts on your own screen at once. What the others press is guessed until it arrives. If a guess was wrong, the world goes back and the last ticks run again, all within one picture.
+- One machine holds the room: it says which presses counted in which tick, and waits for nobody. If it falls silent, the others agree on another one. If too few of them are left to be sure, they stand still, because a match must never become two.
+- In every tick the machines compare a sum of their worlds. So a mistake in the rules is found in the tick in which it happens.
+- Blood itself refuses rules that look at the clock, draw chance from the machine, read a file, or lose a change in a copy.
+- Steam, browsers and plain UDP are layers that the `main` of a game names. The game knows none of them, and a test puts others in their place.
+
+[docs/DECISIONS.md](docs/DECISIONS.md) says what was decided and why. The details are in [the room](docs/spec/room.md), [the ways to other players](docs/spec/ways.md) and [the game](docs/spec/game.md).
+
+## What is in it
+
+| Folder | |
+|---|---|
+| `net` | the room. The only package that a game has to know |
+| `udp`, `web`, `steam` | the ways to other players: by address, browsers and codes, Steam |
+| `screen`, `window`, `page` | picture, sound and presses: for every machine, for Windows, for browsers |
+| `meeting`, `house` | the server where pages and codes meet; what a program needs that holds matches and plays in none |
+| `floe`, `games` | Floe; the small game of the guide, as a program and as a page |
+| `pretend`, `trial`, `agree` | for tests: a made-up network with a made-up Steam and browsers; lines without a game; the proof that a match never becomes two |
+| `webtransport`, `vendor` | QUIC for browsers; WebRTC by somebody else |
+| `tools` | the set-up, real browsers for tests, Valve's declarations, and the run that tries everything: `.\b run accept.main` in a fresh clone |
+
+## What it cannot do
+
+- **At most eight players** in a match, and a world of at most half a megabyte. Up to about a thousand moving things are fine.
+- **Nothing is secret.** Every machine has the whole world. A changed game cannot break the rules for the others, but it can show its player everything, such as the cards in another hand.
+- **A crash of the game that holds the room** does not end the match from three players on, as long as the others reach each other and nobody is farther away than a third of a second there and back. The picture may stand still for about a quarter of a second, seldom for a whole one. Two cases stand still for longer: only two were playing, or somebody else vanished within a second of the crash. Then a game offers "Play on without them". After a goodbye it goes on by itself, also with two.
+- **Windows and browsers**, nothing else. A phone plays in its browser.
+- **Blood is early pre-alpha.** Its makers say that it will change a lot, that its cryptography is unaudited, and that nobody should use that in production. This repository pins version 0.0.26.
+- **A program for Windows needs a processor with AVX2**, which nearly every PC since 2013 has.
+- **Windows is wary of programs that nobody has signed.** Windows Defender has taken freshly built programs for malware here, wrongly. If a program is missing after it was built, build it again; if that happens once more, allow it under Windows Security, Protection history.
+
+## Not tried yet
+
+Two people with the real Steam. A phone. Firefox and Safari. Two homes with a real network between them. The code for all of it is here and passes its tests on stand-ins, and that is all that is known.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). What others have made keeps its own terms: [THIRD_PARTY.md](THIRD_PARTY.md). A game that you give away takes that file along, and Blood's own notices.
+````
+
+Whoever builds the last part strikes from "Not tried yet" what has been tried by then, and compares the sentence about a crash with what `floe.whole` and the storm have measured.
+
+### 8.3 docs/first-game.md
+
+````markdown
+# Your first game
+
+At the end of this page two windows on your PC play one match: each runs a coloured disc after a star, and both show the same field. You need nothing but this repository. You do not have to know Blood: [Blood in short](#blood-in-short) has what this game uses.
+
+## 1. What has to be there
+
+1. A PC with Windows 10 or 11 with 64 bits.
+2. This repository in a folder with a short path and no blanks in it, such as `C:\games\blood-net`.
+3. PowerShell in that folder. All commands on this page are typed there.
+
+```
+.\b check .
+```
+
+`.\b` is Blood. The first call fetches it into the folder `.tools`, about 600 MB. It installs nothing; only Blood's cache lies elsewhere, in your user folder. Then it reads everything in the repository and ends with `ok: check`.
+
+If something is missing, it stops and says what to type. It may ask for [Git](https://git-scm.com) (`winget install Git.Git`, then open a new PowerShell) and for Microsoft's C++ build tools (it prints the command; about 7 GB, and Windows asks for your permission once). Then type `.\b check .` again.
+
+## 2. The game
+
+Make the folder `games\mine` and put three files into it. Every folder in `games` that has a `package.blood` belongs to the repository by itself.
+
+**`games\mine\package.blood`** says what the package is called and which others it uses:
+
+```blood
+/// The game. It knows no machine: the programs beside it bring one.
+Package { name: "mine", version: "0.1.0", deps: [Dep { name: "net" }, Dep { name: "screen" }], test_deps: [Dep { name: "udp" }] }
+```
+
+**`games\mine\mine.blood`** is the whole game:
+
+```blood
+/// Mine: two to four players run after a star.
+namespace mine
+
+/// What one player holds down. Nothing else travels between the machines.
+@derive(Copy, Default, net.Pad) pub struct Pad { x: i8, y: i8 }
+/// The world. Every machine has the same one.
+@derive(net.World) pub struct Runner { @net.World(smooth: 40) x: i32, @net.World(smooth: 40) y: i32, points: u32, mark: net.Mark }
+@derive(net.World) pub struct World { runners: Vec<Runner>, star: u32, rng: std.rand.Rng }
+pub fn World.new() -> World { World { runners: [Runner { x: 70 + i * 60, y: 90, points: 0, mark: net.Mark.new() } for i in 0..4i32], star: 4_340, rng: std.rand.seeded(1) } }
+fn World.star_at(w: World) -> (i32, i32) { (20 + (w.star % 280).to_i32(), 20 + (w.star / 280 % 130).to_i32()) } // any number is a place on the field
+
+/// The rules: what happens in one sixtieth of a second. A world can come from somebody else's machine, so first every number goes into its bounds.
+impl net.Rules<Pad, ()> for World {
+    fn tick(mut w: World, seats: [net.Seat<Pad>], mut _cues: Vec<()>) {
+        if w.runners.len() != 4 { w = World.new() }
+        for r in mut w.runners { r.x = std.num.clamp(r.x, 10, 310); r.y = std.num.clamp(r.y, 10, 170) }
+        for i in 0..4u64 {
+            let .Here(pad) = seats[i] else { continue }
+            w.runners[i].x += pad.x.to_i32() / 50
+            w.runners[i].y += pad.y.to_i32() / 50
+            if (w.runners[i].x - w.star_at().0).abs() + (w.runners[i].y - w.star_at().1).abs() > 12 { continue }
+            w.runners[i].points = std.num.min(w.runners[i].points, 98) + 1
+            w.star = w.rng.below(36_400).to_u32()
+        }
+    }
+}
+/// What lasts from one picture to the next. The game does not know whether it runs in a window, in a page or in a test.
+pub struct Game { pub picture: screen.Picture = screen.Picture.new(), pub inviting: bool = false }
+/// One picture, sixty times a second: the hands go into the room, and its world comes out and is painted.
+pub fn Game.frame(mut g: Game, mut room: net.Room<World, Pad, ()>) needs { net.Net, screen.Screen } {
+    let hands = screen.Screen.hands()
+    room.step(Pad { x: hands.x.to_i8(), y: hands.y.to_i8() })
+    if hands.yes && !hands.button { room.invite(); g.inviting = true } // Enter: the space bar and a gamepad's A are the button and say yes as well
+    for d in room.doors() { if g.inviting && d.link != "" { g.inviting = screen.Screen.copy(d.link) is .Failed } }
+    if hands.text != "" { room.join(hands.text.trim()) }
+    if hands.back { room.leave() } // Escape. While the line to the others is down it means: play on without them
+    let (w, colours): (view World, [u32; 4]) = (room.world(), [0xE4572E, 0x2B7FD4, 0x3FA34D, 0xD25FB0])
+    g.picture.begin(screen.Screen.view(), screen.ink(0xF4F1E8))
+    g.picture.disc(w.star_at().0, w.star_at().1, 4, screen.ink(0xF5B700))
+    for i in room.players().map({ p => p.seat }) {
+        g.picture.disc(w.runners[i].x, w.runners[i].y, 8, screen.ink(colours[i]))
+        g.picture.write_middle("${w.runners[i].points}", w.runners[i].x, w.runners[i].y - 3, screen.ink(0xFFFFFF))
+    }
+    let foot = match room.status() { .Alone => "Enter: invite   Ctrl+V: join", .Retrying => "The line is down. Escape: play on without them", s => "$s" }
+    g.picture.write_middle(foot, 160, 168, screen.ink(0x333333))
+    g.picture.write(room.trouble(), 4, 4, screen.ink(0xE4572E)) // what two machines have computed differently: never anything, if the rules are clean
+    screen.Screen.show(g.picture)
+}
+pub fn play() needs { net.Net, screen.Screen, std.tasks.Tasks } {
+    net.play(World.new()) { mut room => let g = Game {}; while screen.Screen.next() { g.frame(mut room) } }
+}
+```
+
+From the top:
+
+- **`Pad`** is what one player holds down, at most 128 bits. It is all that travels, 60 times a second, so nothing gets lost by a lost packet.
+- **`World`** is everything that the rules read and change. It holds numbers, `bool`s, texts, `Vec`s, `Option`s, and structs and enums of these. Each struct of yours gets `mark: net.Mark`: with it Blood refuses code that changes a copy by mistake. `smooth: 40` makes a number move evenly on every screen; a jump of 40 or more stays a jump.
+- **`tick`** is the rules: one sixtieth of a second, for all players at once. `seats[i]` is `.Here(pad)` for somebody who plays, `.Away` for somebody whose line is down, `.Empty` for nobody.
+- **`Game.frame`** is one picture. `room.step(pad)` takes in what came and runs the ticks that are due. `room.world()` is what you paint. Painting never changes the world.
+- **`room`** is the match. `invite` opens the door to people who were invited, and `doors` then has a link for them. `join` takes a link. `leave` leaves.
+
+**`games\mine\mine_tests.blood`** lets the PC try it. Take it as it is; part 5 says what it does:
+
+```blood
+/// What the PC can try by itself: two players in one program, over real sockets, whom nobody sees or hears, and two tests that every game has about its rules.
+namespace mine
+
+fn player(stage: view Shared<Mutex<screen.Stage>>, port: u16) needs { net.Net, net.Ways, net.Shelf, screen.Screen, std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } {
+    provide { net.Shelf.Forget, net.Ways.None, udp.Live(port, "127.0.0.1"), net.Lines(net.game("mine", 1)), screen.Acted(stage.share()) } { play() }
+}
+/// The next thing that this player does.
+fn does(stage: view Shared<Mutex<screen.Stage>>, move h: screen.Hands) { stage.with_mutex { mut s => s.hands.push(h) } }
+/// What this player has copied, "" before that.
+fn link(stage: view Shared<Mutex<screen.Stage>>) -> str { stage.with_mutex { mut s => if s.copied.len() > 0 { s.copied[0].clone() } else { "" } } }
+/// The picture of this player, without the line at its foot, which says something else to each of them.
+fn field(stage: view Shared<Mutex<screen.Stage>>) -> Vec<u32> { stage.with_mutex { mut s => if s.dots.len() < 160 * 320 { [] } else { s.dots[0..160 * 320].to_vec() } } }
+/// How much there is of the second player's disc.
+fn blue(stage: view Shared<Mutex<screen.Stage>>) -> u64 { [d for d in field(stage) if d == screen.ink(0x2B7FD4)].len() }
+/// Asks for ten seconds, again and again, whether it has come to that.
+fn soon(there: () -> bool from { there }) -> bool needs { std.sys.Clock } {
+    for _ in 0..1_000 { if there() { return true }; std.sys.Clock.sleep(std.time.millis(10)) }
+    false
+}
+
+/// A UDP port that nobody uses now, so that this test can run beside others.
+fn free_port() -> u16 needs { std.sys.Net } {
+    let .Some(s) = move udp.open_socket(0, "127.0.0.1") else { return 0 }
+    let port = s.port()
+    (move s).close()
+    port
+}
+
+@timeout(ms: 60_000)
+test "two players meet, and both see the same" {
+    let (one, two) = (Shared.new_mutex(screen.Stage {}), Shared.new_mutex(screen.Stage {}))
+    defer { Shared.release_mutex(move one); Shared.release_mutex(move two) }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Net.Alone, net.Ways.None, net.Shelf.Forget, screen.Screen.Closed } {
+        let port = free_port()
+        scope {
+            let first = fork { player(one, port) }
+            let second = fork { player(two, 0) }
+            does(one, screen.Hands { yes: true }) // Enter: invite, and copy the link
+            let invited = soon { => link(one) != "" }
+            does(two, screen.Hands { text: link(one) }) // Ctrl+V: join
+            let met = soon { => blue(one) > 50 && blue(two) > 50 }
+            does(two, screen.Hands { x: 127 }) // the arrow to the right, for half a second
+            std.sys.Clock.sleep(std.time.millis(500))
+            does(two, screen.Hands {})
+            let same = met && soon { => field(one) == field(two) }
+            one.with_mutex { mut s => s.open = false }
+            two.with_mutex { mut s => s.open = false }
+            (move first).join_ok()
+            (move second).join_ok()
+            assert invited && met && same
+        }
+    }
+}
+
+// Run it as `.\b test --engine vm --tag rules`: then Blood refuses it if the rules take the time, chance or anything else from outside.
+@tag("rules") test "rules: a tick takes nothing but its world and the presses" {
+    let w = World.new()
+    for _ in 0..600 { w.tick([.Here(Pad { x: 100, y: 100 }), .Here(Pad { x: 0, y: -100 }), .Away, .Empty], mut []) }
+    assert w.runners[0].y > 160 && w.runners[1].y < 20
+}
+// A sum that does not fit into its type would end the game of everybody who gets such a world.
+test "rules: no world and no press ends a tick" (seed: u64, mut t: std.Tape) {
+    for _ in 0..50 {
+        let w = World { runners: [Runner { x: any(mut t), y: any(mut t), points: any(mut t).to_u32(), mark: net.Mark.new() } for _ in 0..t.pick(8)], star: any(mut t).to_u32(), rng: std.rand.seeded(seed) }
+        for _ in 0..20 { w.tick([.Here(Pad { x: any(mut t).to_i8(), y: any(mut t).to_i8() }), .Here(Pad.default()), .Away, .Empty], mut []) }
+    }
+}
+/// Any whole number, the largest and the smallest often.
+fn any(mut t: std.Tape) -> i32 { match t.pick(4) { 0 => std.i32.MAX, 1 => std.i32.MIN, _ => t.pick(1 << 32).to_u32().to_i32() } }
+```
+
+## 3. The program
+
+The game knows no machine. A program brings one. Make the folder `games\mine_pc` with two files:
+
+**`games\mine_pc\package.blood`**
+
+```blood
+/// The game as a program for Windows.
+Package {
+    name: "mine.pc"
+    version: "0.1.0"
+    entry: "mine.pc.main"
+    deps: [Dep { name: "net" }, Dep { name: "udp" }, Dep { name: "window", allow_ffi: true }, Dep { name: "mine" }]
+}
+```
+
+**`games\mine_pc\main.blood`**
+
+```blood
+/// Mine on a PC. What stands under `provide` is all that the game gets from outside: the machine, the ways to other players, the window.
+namespace mine.pc
+
+pub fn main() needs { std.sys.Env } {
+    provide {
+        std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Folder(net.folder("mine")), net.Ways.None
+        udp.Live(4433, "127.0.0.1"), net.Lines(net.game("mine", 1)), window.Windows, window.Live("Mine")
+    } { mine.play() }
+}
+```
+
+What stands under `provide` is all that the game gets from outside. `udp.Live(4433, "127.0.0.1")` is the way for other programs on this PC. `net.game("mine", 1)` is the name of your game and the number of its rules: only games in which both are the same can meet, so raise the number whenever you change a rule.
+
+## 4. Two players
+
+```
+.\b build mine.pc.main -o out\mine.exe
+start out\mine.exe
+start out\mine.exe
+```
+
+1. Two windows open, and each plays alone. The black window beside each belongs to it: leave it open.
+2. Click the **first** window and press Enter. Its foot says "Others can come in.", and the link is in the clipboard. Only the first one can invite: it has the port 4433.
+3. Click the second window and press Ctrl+V. Its foot says "You are in the match.", and both windows show two discs.
+4. Walk with the arrows. Only the window that you clicked last listens to the keys.
+5. Close the first window. The second one plays on, because the first said goodbye.
+
+Close both before you build again: Windows does not replace a program that runs.
+
+If a game ever ends by itself, start it once more as `out\mine.exe`, without `start`: then PowerShell shows what went wrong.
+
+If `out\mine.exe` is missing although the build said nothing, Windows Defender may have taken it away, wrongly. Build it again. If that happens once more, allow it under Windows Security, Virus & threat protection, Protection history.
+
+## 5. Let the PC try it
+
+```
+.\b test games/mine
+```
+
+- **two players meet, and both see the same** plays what you did in part 4, with two players in one program, real packets and no window. Nobody sees or hears it.
+- **rules: a tick takes nothing but its world and the presses** plays ten seconds. Type `.\b test games/mine --engine vm --tag rules` as well: then Blood refuses rules that take the time, chance or anything else from outside, also where the first check cannot see it.
+- **rules: no world and no press ends a tick** throws worlds with wild numbers at the rules. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program.
+
+When your own game has another world, keep all three and change what they build. The first one looks for the blue of the second player: `blue(..) > 50` is "their disc is there".
+
+## 6. When Blood says no
+
+It stops at the first thing it does not like, says where, and mostly how to put it right.
+
+| It says | You wrote | Write |
+|---|---|---|
+| `.clone()` on a type parameter needs `std.Clone` in its bounds | `let r = w.runners[0]`, or `for r in w.runners` | `w.runners[0].points += 1`, `for r in mut w.runners { r.points += 1 }`, or `for i in 0..w.runners.len()` and `w.runners[i]`. A thing with a mark is never copied |
+| this call needs `std.sys.Clock`, which the enclosing definition does not hold | the time in a rule | count ticks in the world, 60 are a second |
+| the same with `std.sys.Random` | chance from outside in a rule | `w.rng.below(6)`: the world has its own chance |
+| Runner: a change to a copy would be lost without a word | a struct in the world without a mark | `mark: net.Mark` in it, and `mark: net.Mark.new()` where you make one |
+| seen: two equal maps can have different orders | a `Map` in the world, here with the name `seen` | a `Vec`, and let things name each other by their number in it |
+| expected `i32`, found `u64` | two kinds of numbers in one sum | `.to_i32()`, `.to_u64()`. Lists count in `u64`, places on the picture are `i32` |
+| untyped_literal | `let points = 0` | `let points: u32 = 0`, or `0u32` |
+
+Some mistakes show only when they happen, and then they end the program of everybody, because everybody runs the same tick: a `u32` or `u64` that goes below zero, a place in a list that is not there, a sum that does not fit into its type, a division by zero. So let every tick begin as this one does: first the right length for every list, then every number into its bounds.
+
+## 7. Make it yours
+
+Change something, raise the number in `net.game("mine", 1)` in both places, `main.blood` and `mine_tests.blood`, and build again. All of these changes together stand in `games\stars_more`, with a test for each rule.
+
+**A button.** Whoever holds the space bar runs twice as fast. In `Pad` another field `run: bool`; in `frame`, where the pad is made, `run: hands.button`; in the tests `run: false`; and in `tick`:
+
+```
+let fast = if pad.run { 2 } else { 1 }
+w.runners[i].x += pad.x.to_i32() / 50 * fast
+w.runners[i].y += pad.y.to_i32() / 50 * fast
+```
+
+**An end.** Whoever has ten begins a new round for all, at the end of the loop in `tick`:
+
+```
+if w.runners[i].points >= 10 { for r in mut w.runners { r.points = 0 } }
+```
+
+**Eight players.** `x: 40 + i * 30` and `0..8i32` in `World.new`, twice 8 instead of 4 in `tick`, eight colours in `frame`, `net.play(World.new(), seats: 8)`, and eight seats in the tests.
+
+**A sound.** What is heard once is a cue. The rules push it, the picture plays it, and it comes once, also when a tick runs again:
+
+```
+@derive(Copy, Eq, net.Cue) pub enum Cue { Caught { who: u8 } }
+/// A tenth of a second that grows quieter: 880 waves and 48,000 numbers a second.
+fn beep() -> Vec<i16> { [(((n * 1_760 / 48_000) % 2 * 2 - 1) * (4_800 - n)).to_i16() for n in 0..4_800i32] }
+```
+
+`Cue` takes the place of `()` in `net.Rules<Pad, ()>`, `Vec<()>` and `net.Room<World, Pad, ()>`, and `_cues` becomes `cues`. In `tick`: `cues.push(.Caught { who: i.to_u8() })`. In `Game` another field, `pub mixer: screen.Mixer = screen.Mixer.new([beep()])`. In `frame`, behind `room.step`, the own star loud and those of the others soft:
+
+```
+for c in room.cues() { match c { .Caught { who } => g.mixer.play(0, if who.to_u64() == room.me() { 256 } else { 90 }) } }
+let silence: Vec<i16> = Vec.filled(screen.Screen.hungry() * 2, 0)
+screen.Screen.sound(g.mixer.mix(silence))
+```
+
+**What else there is.** Each file says above every function what it does.
+
+| | | Where |
+|---|---|---|
+| **The hands** | `x`, `y` from -127 to 127, to the right and down; `button`; pressed since the last picture: `up`, `down`, `left`, `right`, `yes` (Enter, or the button), `back` and `menu` (Escape); `taps`, `mouse`, `fingers`; `text` that was pasted | `screen/screen.blood` |
+| **The picture** | 0, 0 is the top left corner. At least 320 by 180 dots, a little more if the window has another shape: `g.picture.wide`, `high`. `begin`, `dot`, `bar`, `frame`, `disc`, `ring`, `line`, `tint` for shadows, `write`, `write_middle`, `width` of a text, `stamp` for small drawings made of digits | `screen/picture.blood`, `screen/letters.blood` |
+| **The sound** | `Mixer.play(sound, loud, side, pace)`: 256 is as it was made, `side` from -256 to 256 | `screen/mixer.blood` |
+| **The room** | `world`, `cues`, `sure` for what must not be a guess; `me` for the own seat; `players`, `status`, `trouble`; `invite`, `admit`, `seek`, `join`, `leave`, `kick`, `ban`; `doors`, `friends`, `matches` | `net/room.blood` |
+| **A larger example** | bots, menus, music, a shaking picture, corrections that nobody sees | [`floe`](../floe) |
+
+## Blood in short
+
+```
+let points: u32 = 0                  // a name; it may change: points += 1
+let list: Vec<i32> = []              // list.push(3), list.len(), list[0], for n in list { }, for n in mut list { n += 1 }
+[n * 2 for n in 0..10u64 if n != 3]  // a list out of another one; 0..10 ends with 9
+if a > 0 { 1 } else { 2 }            // is a value; so is the last line of a function
+fn far(a: i32, b: i32) -> i32 { (a - b).abs() }
+fn World.move_on(mut w: World) { }   // called as w.move_on(); mut: it changes w
+struct Star { x: i32, y: i32 }       // Star { x: 1, y: 2 }, star.x
+enum Kind { Gold, Bomb { size: u32 } }
+match kind { .Gold => 1, .Bomb { size } => size }
+if seats[i] is .Here(pad) { }        // only if it is that, and pad is what is in it
+let .Here(pad) = seats[i] else { continue }
+"$points points, ${points + 1} next" // a text with values in it
+std.num.min(a, b)                    // also max, clamp(n, least, most)
+dbg(points)                          // prints it while you look for a mistake
+test "a name" { assert far(1, 3) == 2 }
+```
+
+- `pub` is for other packages. Without it a name is for this package. There is no `import`: write `screen.ink(..)`, the package's name in front.
+- A number that is written alone takes the type that is wanted where it stands; if nothing there says which, write `0u32`. Everything else is turned by hand: `.to_i32()`.
+- All of Blood: `.tools\blood-0.0.26\share\blood\skill\SKILL.md`, the folder `references` beside it, and `std.sig`, which has every function of the library.
+
+## A repository of your own
+
+Your game can stay in `games`. To keep it apart, put this repository into a folder of yours:
+
+```
+C:\games\my-game\workspace.blood
+C:\games\my-game\mine\
+C:\games\my-game\mine_pc\
+C:\games\my-game\blood-net\      this repository
+```
+
+`workspace.blood`:
+
+```
+Workspace {
+    toolchain: "0.0.26"
+    members: ["mine", "mine_pc", "blood-net/net", "blood-net/udp", "blood-net/screen", "blood-net/window"]
+}
+```
+
+Then the commands begin with `.\blood-net\b`, in the folder `my-game`: `.\blood-net\b build mine.pc.main -o out\mine.exe`.
+
+How friends elsewhere get into your match, how it becomes a page, and what Steam needs: [Going on](going-on.md).
+````
+
+### 8.4 docs/going-on.md
+
+````markdown
+# Going on
+
+You have a game in `games\mine` and a program in `games\mine_pc`, as [Your first game](first-game.md) made them. The game stays as it is on this whole page. Only what stands around it changes.
+
+## Friends elsewhere
+
+A program names its ways to other players in `main`. This one has all of them. Put both files into `games\mine_pc` in place of the first ones:
+
+```blood
+/// The game for friends elsewhere: over Steam, from a browser, by address. It names `steam.session`, so it holds no test.
+Package {
+    name: "mine.pc"
+    version: "0.1.0"
+    entry: "mine.pc.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "net" }, Dep { name: "steam", allow_ffi: true }, Dep { name: "steam.session", allow_ffi: true }, Dep { name: "udp" }, Dep { name: "web" }
+        Dep { name: "web.wires", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }, Dep { name: "window", allow_ffi: true }, Dep { name: "mine" }
+    ]
+    ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
+}
+```
+
+```blood
+/// Mine on a PC, with every way to other players. The window stands inside of the ways: Steam's session has to be open before the window's
+/// picture is made, or its overlay does not find it.
+namespace mine.pc
+
+/// Where pages lie, and where people with a code find each other: the address of your meeting server. This one is on this PC.
+const MEETING: str = "http://127.0.0.1:8787"
+/// The number that Valve has given your game. 480 is the one that everybody may use for trying things out.
+const APP: u32 = 480
+
+pub fn main() needs { std.sys.Env, std.sys.Stdio } {
+    provide {
+        std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Folder(net.folder("mine")), net.Ways.None
+        udp.Live(udp.asked_port(), ""), web.wires.Live(0, ""), web.Live(web.at(MEETING))
+        steam.session.Real(steam.session.leave()), steam.Valve, steam.Live(APP), net.Lines(net.game("mine", 1))
+    } { provide { window.Windows, window.Live("Mine") } { mine.play() } }
+}
+```
+
+It has no black window beside it any more. If it ends by itself, `start out\mine.exe -RedirectStandardError out\why.txt` writes down what went wrong.
+
+`room.invite()` opens the door on all ways at once, and `room.doors()` has one line for each: its name, whether somebody can come in, a sentence about how it stands, and its link. `room.join(..)` takes any of the links. All ways lead into the same match. A way that does not work says so at its door and disturbs nothing else.
+
+| Way | Who can come | What it takes |
+|---|---|---|
+| **Address** | somebody with the same program | You start with `out\mine.exe --port 4433`. In one home that is all. From elsewhere somebody has to open UDP port 4433 in your router for this PC, and you put your public address in front of the link: `203.0.113.7:4433/ABCDEFGHJK` |
+| **Link** | anybody, in a browser or in the program, with a link or the ten letters | a meeting server that both can reach |
+| **Steam** | friends on Steam | Steam, and Valve's file beside the program |
+
+Windows may ask once whether the program may be reached through its firewall. Whoever only goes to others needs no port.
+
+**The meeting server** introduces people to each other, hands out the page of your game, and carries the packets of those whom nothing else connects. It takes no part in a match.
+
+```
+.\b build meeting.server.main -o out\meeting.exe
+out\meeting.exe --folder out\mine
+```
+
+It listens on `127.0.0.1:8787` and speaks plain http, so for now only this PC reaches it. For friends it runs on a machine with a public name, behind a web server or a tunnel on that same machine which speaks https (TLS 1.3) to the outside and hands everything on to port 8787, WebSockets too. Then that name stands in `MEETING`: `https://play.example.org`. Stop it and start it as you like: links stay good, because it keeps its secret, in `--keep FOLDER` if you give one.
+
+## Your game as a page
+
+1. Copy the folder `games\stars_page` to `games\mine_page`. In its three files write `mine` for `stars` and `Mine` for `Stars`.
+2. If the number of your rules is not 1, change it in `exports.blood` as well.
+3. Build it, put its parts into one folder, and let the meeting server hand them out:
+
+```
+.\b build --release --target wasm32-unknown-unknown --emit cdylib mine.page -o out\mine\mine.wasm
+copy games\mine_page\index.html out\mine
+copy page\page.js out\mine
+copy web\page\web.js out\mine
+out\meeting.exe --folder out\mine
+```
+
+It says where the page is. The server reads the files when it starts, so start it again after a new build. Build only with `.\b`: it sets a switch without which Blood computes some loops differently in a browser.
+
+- **A phone has no keys.** `hands.fingers` says where fingers lie. [`floe/touch.blood`](../floe/touch.blood) makes a stick of the left half of the glass and a button of the right half. Copy it.
+- **Held upright**, a phone's picture is at least 180 wide and 320 high. The small game needs 320 across: turn the phone, or paint for both shapes, by `g.picture.wide` and `high`.
+- **Sound** begins with the first press or tap. Browsers want it so.
+- **A page that nobody sees** goes on playing and gives the room to somebody else.
+
+## Steam
+
+The program above has Steam in it. Without Steam, or without Valve's file, it runs as well, and the door says why nobody can come in that way. For the rest a person has to do some things, in this order:
+
+1. Get Valve's SDK 1.61 with an account for developers, and accept Valve's terms. Put `redistributable_bin\win64\steam_api64.dll` from it beside your program, into `out`. It is not in this repository, and it is not yours to pass on except with a game on Steam.
+2. Try it with the number 480, which Valve lends to everybody. It takes two people on two PCs with two accounts who are friends on Steam. Friends see that they play "Spacewar". On each PC: `tools\steam\first.cmd mine.exe`. It asks before it opens a session.
+3. Get a number for your game. It costs 100 USD. Put it into `APP`.
+4. On Valve's pages for your game switch on "Use launch command line". Without it Steam warns a friend who presses "Join Game" while your game is closed.
+5. Achievements get their names on the same pages. `steam.Own.unlock("NAME")` gives one. The game does not know Steam, so it asks a small service of its own: see `Prize` in [`floe/game.blood`](../floe/game.blood) and [`floe/pc/main.blood`](../floe/pc/main.blood). Give one only for what stands in `room.sure()`, which nobody can take back.
+
+## A room without a player
+
+A program on a machine that is always on can hold matches. [`floe/house/main.blood`](../floe/house/main.blood) is all of it. Copy `floe\house` to `games\mine_house`, and in both files write
+
+| for | |
+|---|---|
+| `floe.house` | `mine.house` |
+| `Dep { name: "floe" }` | `Dep { name: "mine" }` |
+| `floe.rules.World.new(net.Net.now())`, `floe.rules.Pad` | `mine.World.new()`, `mine.Pad` |
+| `net.game("floe", floe.RULES)`, `"Floe"` | `net.game("mine", 1)`, `"Mine"` |
+
+Then:
+
+```
+.\b build mine.house.main -o out\mine-server.exe
+out\mine-server.exe --rooms 4 --port 4433 --address 203.0.113.7 --meeting https://play.example.org
+```
+
+It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that nobody is in begins again with a new world. Ctrl+C says goodbye to everybody, and their matches go on among them.
+
+## Every machine has to compute the same
+
+All machines run your rules, and nothing but the presses goes over the line. So the same world and the same presses have to give the same next world, on every machine. Blood refuses most of what would break that: the clock, chance from outside, files, the network, a `Map` in the world, a change that is made to a copy. What is left for you:
+
+1. **Raise the number in `net.game("mine", 1)` with every change of a rule**, in every place where it stands. Two versions that compute differently cannot meet then.
+2. **Chance** comes out of `rng` in the world. Every match of the small game begins with the same stars. For another one each time, give the first world a number from outside: `net.play(World.new(net.Net.now()))`, and `std.rand.seeded(seed)` in it.
+3. **Fractions are fine**: `f32`, `f64` and `std.math` gave the same to the last bit in twelve million trials on a PC, in both kinds of builds and in WebAssembly. A phone has not been tried. Never look at the bits of a number that is none (`0.0 / 0.0`), and never ask `std.os.target_os()`.
+4. **Keep things in their place in a list.** Whoever is gone gets `alive: false`, or somebody new takes the place. If you take something out of the middle, every later thing has another number, and what named it names somebody else.
+5. **`room.trouble()`** tells you if two machines ever differ: the tick, and which number in the world. Show it while you build.
+6. **Test the rules.** All machines run the same ones, so no match ever finds a wrong rule. A test does.
+
+## When somebody goes
+
+| What happens | What the others see | What your game does |
+|---|---|---|
+| Somebody leaves, or closes the game | they are gone from `players()`, their seat is `.Empty` | what your rules say about an empty seat |
+| Somebody's line is down | `here` is `false`, their seat is `.Away` after a second. They come back to the same seat | the same |
+| The one who held the room leaves | nothing | nothing |
+| The game that held the room crashes, three or more were playing | the picture may stand still for about a quarter of a second, seldom for a whole one | nothing |
+| The same, and no more than half of the players are left: one of two, or two of four when two vanished within a second | the match stands still, and after a second `room.status()` is `.Retrying`: from here nobody can tell whether the others play on without them. If the line comes back, so does the match | offer "Play on without them", and call `room.leave()`. The small game does it with Escape |
+
+## Giving it away
+
+- `.\b build` makes the version for others. Beside the program go `THIRD_PARTY.md` of this repository, `THIRD-PARTY-NOTICES.md` of `.tools\blood-0.0.26`, and for Steam Valve's file.
+- A program with an icon and a name: `windows: Windows { icon: "mine.ico", product: "Mine", description: "Mine", copyright: "Your name" }` in its `package.blood`.
+- It needs a processor with AVX2, which nearly every PC since 2013 has. For all others type `$env:BLOOD_CPU = "generic"` before you build.
+- Nobody has signed it, so Windows warns whoever starts it for the first time.
+- In [a repository of your own](first-game.md#a-repository-of-your-own) all ways need more of this repository. Take the list of `members` and the `grants` from its `workspace.blood`, put `blood-net/` in front of each name, and copy its `package.lock` beside yours.
+````
+
+### 8.5 How they stay true
+
+`games/stars/stars_tests.blood`, there. It is the pattern for everybody's own tests:
+
+| Test | Shows |
+|---|---|
+| two players meet, and both see the same | Two players in one program, over real UDP on 127.0.0.1 on a port that the system picked, without a window. Enter, the copied link pasted, half a second to the right, and within ten seconds both pictures of the field are the same, with the disc of the second player on both |
+| rules: a tick takes nothing but its world and the presses | Tag `rules`: ten seconds of walking, and the runners are where they should be. With `--engine vm` Blood refuses rules that ask anything outside |
+| rules: no world and no press ends a tick | 8 seeds, 50 worlds each with wild numbers and up to seven runners, 20 ticks. **Bug:** the list keeps the wrong length |
+
+`games/stars_more/more_tests.blood`, there. The pattern for a test of a rule of one's own:
+
+| Test | Shows |
+|---|---|
+| whoever holds the button runs twice as fast | 20 ticks: 40 dots without, 80 with |
+| the tenth star is heard and begins a new round for all | One cue, and nobody has a point left |
+| the sound of a star is a tenth of a second, ends in silence and is never too loud | 4,800 numbers, none above 4,800, the last one next to nothing |
+
+`tools/accept/guide_tests.blood`, there:
+
+| Test | Shows |
+|---|---|
+| the code in the guide is the code that is built | Five files of `games/stars` and `games/stars_pc` stand word for word in `first-game.md`, two of `games/stars_friends` in `going-on.md` |
+| the changes that the guide proposes stand in a game that is tested | Each line of code in "7. Make it yours" is a line of `games/stars_more/more.blood` |
+| every link in the README and in the guides leads to a file | All links that are not on the web |
+
+That the small game runs as a page is a test in a real browser (7.4). The lines of "Blood in short", every message in "When Blood says no", and the layouts of `going-on.md` (a repository of one's own with a program for friends, a page and a server in it) were tried with `blood check` *(checked, each in a copy that was thrown away)*. No test repeats that. Whoever changes a name in `net`, `screen` or `house` looks through both guides for it.
+
+**The builder goes by it.** A new folder outside of every clone, a fresh clone in it, nothing but the texts, another small game than Stars. Each place where they had to guess, look elsewhere or read the library is a fault in the text. They correct it and begin anew, until there is none.
+
+### 8.6 The stranger
+
+Line 10 of the plan. At the very end, on the commit that is to be the last, an agent who has seen nothing of all this gets a fresh clone in a folder of its own and this text, and nothing else:
+
+```
+In C:\...\blood-net lies a library for multiplayer games. Begin with README.md and go where it leads you. Make a small game for two players
+of your own, not the one of the guide: other rules, something to do with the button, and an end that somebody can win. Put it into
+games\stranger, and its program into games\stranger_pc. It has to have a test with the name "two players meet, and both see the same".
+You may read README.md, docs\first-game.md, docs\going-on.md, the files of code that they name, and what Blood brings along in .tools.
+Do not read docs\spec, docs\DECISIONS.md or PLAN.md, and do not look anything up on the web. If you get stuck, do not work around it
+silently: write it down.
+Build it, start its tests, and write games\stranger\NOTES.md: first the SHA-256 of README.md and of docs\first-game.md with \n at the end
+of every line, then every place where you had to guess, look elsewhere, or do something in another way than the text says.
+```
+
+- **What counts**: `b run accept.stranger.main`. The checksums are those of the two texts as they are now; `stranger.pc.main` builds; its test passes once. If one of the two texts has changed since, somebody new has to go by it.
+- Every note is read. A place where they had to guess is mended, also if they got through.
+- They start no window: another person may sit at this PC. The test shows that two players meet.
+
+```blood
+/// Line 10 of the plan. At the very end somebody who has seen nothing of all this gets the README and the published way to install, and no more. What they hand in lies in
+/// `games/stranger` and `games/stranger_pc`: their own game for two, a test "two players meet, and both see the same", its program, and NOTES.md, which has the
+/// checksums of the two texts they went by.
+/// This builds the game and lets two players meet in it. If one of the texts has changed since, it is no proof any more.
+namespace accept.stranger
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let notes = std.sys.Fs.read_text("games/stranger/NOTES.md")?
+        for file in ["README.md", "docs/first-game.md"] {
+            if !notes.contains(sum_of(std.sys.Fs.read_text(file)?)) { std.sys.Stdio.eprintln("$file is not the one that games/stranger was made with. Somebody new has to go by it again."); return 1 }
+        }
+        let built = blood(["build", "stranger.pc.main", "-o", "out/stranger.exe"])?
+        if !(built.status is .Code(0)) { std.sys.Stdio.eprintln("games/stranger_pc does not build:\n${built.stderr}"); return 1 }
+        let met = accept.judge(.Passes(1), blood(["test", "games/stranger", "--exact", "-k", "two players meet, and both see the same"])?)
+        std.sys.Stdio.eprintln("made with this README and this guide; the game builds; two players meet in it: ${met.says}")
+        if met.good { 0 } else { 1 }
+    }
+}
+/// The same in every clone, whatever git makes of the ends of lines.
+fn sum_of(text: str) -> str { std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text.replace("\r\n", "\n")))) }
+fn blood(words: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let run = std.sys.command("blood")
+    for w in words { std.sys.arg(mut run, w) }
+    std.sys.timeout(mut run, 900_000_000_000)
+    std.sys.Process.run_status(run)?
+}
+```
+
+## 9 Map
+
+### 9.1 The files
+
+Everything that belongs to this document is new and our own. In the stubs it is written out *(checked)*, and next to nothing of it had run when this was written: the first drafts of the window, of the game alone against bots, and of its page *(measured: lead)*. Lines are those of the stubs, without tests. There are 5,745 in all, 1,326 of them for whole games in tests and proofs, and 523 lines of tests that are there already.
+
+| Folder | Files | Lines | What |
+|---|---|---|---|
+| `screen/` | `screen`, `hands` | 137 | the service, the size of the picture, keys and sticks to `Hands` |
+| | `picture`, `letters` | 260 | painting; the letters, each of them drawn |
+| | `mixer`, `stage` | 93 | twelve voices; `Screen` for tests |
+| `window/` | `window`, `thread`, `show` | 471 | the layers `Live` and `Hidden`; the window's own thread; OpenGL |
+| | `speaker`, `clipboard`, `windows` | 225 | sound, clipboard, what is called of Windows |
+| `page/` | `page.blood`, `page.js` | 251 | the layer for browsers and its half in JavaScript |
+| `floe/rules/` | `world`, `ice`, `tick`, `bots` | 601 | everything that every machine computes |
+| `floe/` | `water`, `scene`, `beast`, `looks`, `spray`, `front`, `panel`, `colours`, `moments` | 995 | the picture |
+| | `sounds`, `music` | 163 | ten sounds and a waltz |
+| | `game`, `menu`, `touch`, `taste` | 546 | one frame, the pages, thumbs, what is kept |
+| | `witness`, `rounds` | 130 | what a game writes down about its worlds; matches between bots |
+| `floe/pc/`, `floe/page/`, `floe/house/` | | 40, 107, 39 | the program, the page, the server |
+| `floe/tools/` | `main`, `files` | 103 | pictures, icon, the files of the pages, rounds |
+| `floe/whole/` | `table`, `player`, `child`, `report`, `alone`, `hidden` | 351 | whole games without a screen |
+| | `pages`, `visitor` | 290 | whole games in real browsers |
+| | `main`, `programs`, `long`, `tour`, `customers`, `thousand` | 670 | the proofs |
+| `games/` | `stars`, `stars_pc`, `stars_friends`, `stars_page`, `stars_more` | 221 | the small game of the guide |
+| `tools/accept/` | `floe`, `thousand`, `stranger`, `guide_tests` | 167 | what the acceptance run asks of all this |
+| `README.md`, `docs/` | `first-game.md`, `going-on.md` | 561 | the guide |
+
+**Notices.** Nothing is added to `THIRD_PARTY.md`. The letters, the animals, the sounds and the tune are ours, written for this game. `rules.stir` mixes a number as SplitMix64 does, a public recipe of three lines whose author gave it to everybody. What `floe.exe` and the page carry of others comes in through the ways, and its notices stand there already: WebRTC (`vendor`), the packages of Blood, and Valve's DLL, which lies in no repository.
+
+**The workspace.** Members: `"screen", "window", "page", "floe", "floe/pc", "floe/page", "floe/house", "floe/tools", "floe/whole", "games/*"`. No new grant. `package.lock` stays as it is, because nothing here needs a package from outside.
+
+### 9.2 Who builds what
+
+Seven parts. Each has files of its own, its tests are the tables named here, and its planted bugs move from `tools/accept/floe.blood` into its own file there.
+
+| Part | Files | Tests | In `tools/accept` | Begins |
+|---|---|---|---|---|
+| **window** | `screen/`, `window/` | `screen/screen_tests`, `window/window_tests` | `window.blood` | at once |
+| **rules** | `floe/rules/`, `floe/rounds`, the command `rounds` of `floe/tools` | `floe/rules/rules_tests`, `tick_tests`, `ice_tests`, `floe/strange_tests`, `floe/rounds_tests` | `rules.blood` | at once |
+| **look** | the picture and the sound, `floe/witness`, the rest of `floe/tools`, `floe/pc/floe.ico` | `floe/moments_tests`, `floe/sound_tests`, `floe/tools/files_tests` | `look.blood` | at once. The known pictures come last, when window and rules are in |
+| **play** | `floe/game`, `menu`, `touch`, `taste`, `floe/pc/`, and in `floe/whole/` `table`, `child`, `report`, `alone`, `hidden` | `floe/menu_tests`, `taste_tests`, `touch_tests`, `floe/whole/alone_tests`, `friends_tests`, `game_tests`, `guess_tests`, `address_tests`, `window_tests` | `play.blood` | when these three are in, and the room, `net.Lines`, the stand-in for Steam, `steam`, `web` and `udp` |
+| **pages** | `page/`, `floe/page/`, `floe/whole/pages`, `visitor` | `floe/whole/pages_tests` | `pages.blood` | with play. Its tests need `out/meeting.exe`, and `out/whole.exe` for the matches with a program |
+| **proofs** | the rest of `floe/whole/`, `floe/house/` | `floe/whole/programs_tests`, and each command of `whole.exe` once | `floe.blood`, `thousand.blood` | when play and pages are in |
+| **guide** | `README.md`, `docs/first-game.md`, `docs/going-on.md`, `games/` | the three tables of 8.5 | `guide_tests.blood`, `stranger.blood` | when play is in |
+
+- **The first program that is built with `net` inside is worth more than all the rest.** Nobody has linked the room, the ways and a game together yet. So `play` begins with `.\b build floe.pc.main -o out/floe.exe` and `.\b build floe.whole.main -o out/whole.exe`, before it mends anything.
+- **Two parts meet in three places.** `floe/tools/main.blood` has commands of rules and of look. `floe/whole/main.blood` belongs to proofs, but play and pages need `whole.exe` as a player: they build it as it stands. `games/stars_page` belongs to guide, and one test of pages needs it: it takes the stub.
+- **A changed rule** changes known pictures, the known match and the number `floe.RULES`. Whoever changes one says so in the first line of their report.
+
+## 10 Open questions
+
+What only a trial can answer. Each has the trial, and what to do if the answer is bad, so that nobody has to stop and ask.
+
+### 10.1 For whoever builds
+
+| Question | The trial | If not |
+|---|---|---|
+| Do the room, the ways and the game link into one program and one page? | the first `.\b build` of `floe.pc.main`, `floe.whole.main` and `floe.page` | the smallest failing piece goes to whoever builds that package. Nothing here is written so that it depends on one way: a line under `provide` can be taken out |
+| Do games in a `fork` run, each with its own `screen.Acted`, `udp.Live` and shelf? Blood accepts it *(checked)*, and has refused other layers there *(read: ways.md)* | "a friend who accepts the invitation is in the match", "without Steam the link that one copies brings the other one in" | the players of `address_tests` become programs of their own (`child.blood`), and the test of the small game plays on `pretend.Browser` with `pretend` in its `test_deps` |
+| Is a round as long as it should be, and as fair? | `floe-tools rounds 10000` | 7.2 says which numbers are turned first |
+| How many of the falls that a guest sees were none? | "of the falls that a guess shows, few are taken back" | `Splash` waits for `room.sure()` |
+| What do a tick and a picture cost? | a release build and Chrome on this PC. Limits: 5 microseconds a tick; 0.8 ms for 320 by 180 dots, which is 4 ms on a phone five times slower *(assumed)* | first the ice: keep a painted floe and paint only pieces that crack or sink |
+| Does a new floe make a picture late? `Floor.new` finds the nearest of all pieces for 25,600 dots | the longest call of `frame` over ten rounds, in Chrome: at most 8 ms | it is made in the 120 ticks before a round, a few rows in each picture |
+| How long does the known match take in a dev build? | "the known match comes to its number", 120 s at most | the test keeps the 3,600 ticks, and the 36,000 stay with `whole --prove known` |
+| Do the tour and the thousand matches end within the 30 minutes that a check has, with two others beside them? | `whole --tour`, `b run accept.thousand.main` | matches with `goal` 0, and in the tour fewer rounds that last to a winner |
+| Do two machines look at the same ticks often enough? A witness looks at 4 of 64, and only at sure ones | the numbers of worlds compared in the last lines (7.4) | the first 8 of 64 |
+| Do our counters see what a browser sends? They stand in front of `onmessage` and `WebTransport` | `whole --prove minutes`: 36,000 packets come over each line in ten minutes, and it wants 30,000 | `web.js` counts for itself and says so to tests |
+| Does a page say goodbye when a test closes it? | "in Chrome two pages meet by link, ...": the other one plays on without standing still | the test sends the page to `about:blank` first |
+| Do all tests with browsers get along beside each other? | `.\b test --tag browser` | `floe/whole/pages.blood` lets only four pages play at once |
+| Does Blood's linter agree? It has not seen this code | `.\b lint` for each package | `unwired_export`: `priv`. `assertless_test`: the helper gives back what it found, and the test asserts it |
+| Does the icon stand on the program? | in PowerShell: `Add-Type -A System.Drawing; [Drawing.Icon]::ExtractAssociatedIcon("$pwd\out\floe.exe").ToBitmap().Save("$pwd\out\icon.png")`, and look at the picture | see that `floe/pc/floe.ico` has the four sizes 16, 32, 48 and 256, and that `package.blood` names it |
+
+### 10.2 For a person
+
+Nothing of this can be tried by an agent on this PC. Each is one short look.
+
+| Question | What to do | What one should see |
+|---|---|---|
+| The window | start `out\floe.exe`, drag it for ten seconds, make it larger, F11, back, minimise it, Alt+Tab | no white flash at the start, music and game go on while it is dragged, sharp square dots at every size |
+| The sound | with speakers, a headset over Bluetooth and a TV | it comes with the picture, nothing crackles, nothing is unpleasant. If it crackles on one of them, the 75 ms of 4.4 go up |
+| The clipboard | Invite, Copy link, paste it into a chat; copy it there, Ctrl+V in the game | the link, whole, both ways |
+| A gamepad | plug it in while the game runs | the signs change to the gamepad's, and it walks, dashes and goes through the menu |
+| Smoothness | a screen with 144 pictures a second | animals glide and do not tremble |
+| The firewall | start the game without `--port` and join somebody | Windows asks nothing. If it does, that becomes a sentence in the README |
+| A phone, upright and on its side | open the page from a real https address | thumbs find stick and button, nothing lies under the notch or the bar of the browser, the keyboard does not cover the field, sending the link opens the phone's own window, and an hour of play does not empty the battery |
+| Steam | first `tools\steam\first.cmd`, then the game, then a second account (`ways.md`, "The first real session") | the overlay lies on the picture, the invitation arrives, "Join Game" leads into the match |
+| Two homes, 40, 120 and 200 ms apart, also with 2 of 100 packets lost | some matches each | hardly ever "but I was gone already", and the numbers STALL and REPEAT of `room.md` annoy nobody |
+| Fun | four people who talk to each other while they play | they laugh, and somebody asks for another match |
+| The guide | somebody who has never seen this repository goes by it | they get to two windows that play with each other without asking (8.6) |
+
+## A Letters
+
+`screen/letters.blood`. Every letter stands there as it is painted: `#` is a dot, seven rows, and two more for what hangs below the line. The first line of a block names its letters, a blank stands between two drawings:
+
+```
+    ABCDEFGHIJ
+    .###. ####. .###. ####. #### #### .###. #...# ### ....#
+    #...# #...# #...# #...# #... #... #...# #...# .#. ....#
+    #...# #...# #.... #...# #... #... #.... #...# .#. ....#
+    ##### ####. #.... #...# ###. ###. #.### ##### .#. ....#
+    #...# #...# #.... #...# #... #... #...# #...# .#. #...#
+    #...# #...# #...# #...# #... #... #...# #...# .#. #...#
+    #...# ####. .###. ####. #### #... .###. #...# ### .###.
+```
+
+A letter is as wide as its drawing. To change one, change the drawing; nothing else knows how it looks.
+
+## B Animals
+
+`floe/looks.blood` has the four animals in numbers and small drawings: patches of colour on the ball, and parts that sit on it, each with its place and the way it moves. `floe/beast.blood` paints them, as 3.8 says. Whoever draws them better changes the first file and looks at `out/pictures`.
+
+## C The tune
+
+`floe/music.blood` has the waltz in three lists: `TUNE`, six eighths for each of the 16 bars, `BASS`, one note for each bar, `CHORD`, a pair of notes for each bar. A number is a key of the piano, 72 the C above the middle one, 0 is silence. `floe/sounds.blood` has the ten sounds: tones with their pitch at the beginning and at the end, their length and loudness, and noise.
