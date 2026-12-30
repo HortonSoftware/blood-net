@@ -117,29 +117,31 @@ fn until(mut hall: Hall, mut told: Vec<str>, wanted: str) -> bool needs { web.Pi
     false
 }
 
-test "the six roots are those of their makers" {
+test "the roots are those of their makers" {
     // SHA-256 of each, as https://letsencrypt.org/certificates/, https://pki.goog/repository/ and https://www.ssl.com/repository/ named and gave them out on 29 December 2026.
-    let prints = [
+    let makers: Vec<str> = [
         "96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6"
         "69729b8e15a86efc177a57afb7171dfc64add28c2fca8cf1507e34453ccb1470"
+        "e14ffcad5b0025731006caa43a121a22d8e9700f4fb9cf852f02a708aa5d5666"
+        "e57b7e6f150c419102e8d5c055729ff967b9d1a829bf00cec89ca604ebf4a86f"
         "d947432abde7b7fa90fc2e6b59101b1280e0e1c7e4e40fa3c6887fff57a7f4cf"
         "349dfa4058c5e263123b398ae795573c4e1313c83fe68f93556cd5e8031b3c7d"
         "c32ffd9f46f936d16c3673990959434b9ad60aafbb9e7cf33654f144cc1ba143"
         "8faf7d2e2cb4709bb8e0b33666bf75a5dd45b5de480f8ea8d4bfe6bebc17f2ed"
     ]
-    for i in 0..6 {
-        let chain = tls.cfg_chain_pem(ROOTS[i])?
-        assert chain.len() == 1
-        assert std.enc.hex_32(std.crypto.sha256(chain[0])) == prints[i]
-    }
+    let ours: Vec<str> = []
+    for pem in ROOTS { for der in tls.cfg_chain_pem(pem)? { ours.push(std.enc.hex_32(std.crypto.sha256(der))) } }
+    assert ours == makers
     // And they count even where the PC itself knows none.
-    provide { std.sys.TlsRoots.Empty, std.sys.Dns.Memory } { assert look("play.example.org", 443).roots.len() == 6 }
+    provide { std.sys.TlsRoots.Empty, std.sys.Dns.Memory } { assert look("play.example.org", 443).roots.len() == makers.len() }
 }
 
 /// The names of the test, and a root that this PC does not know. A thread uses both, so they keep nothing.
 priv layer Names: std.sys.Dns {
     fn resolve(host: str) -> Vec<str> fails { std.sys.DnsError } {
         if host == "slow.example.org" { let _ = std.sync.WaitFlag.new().wait_timeout(300_000_000) }
+        if host == "nobody.example.org" { fail std.sys.DnsError.NotFound { host: host.clone() } }
+        if host == "many.example.org" { return ["::1", "::1", "::1", "::1", "127.0.0.1"] }
         if host == "two.example.org" { ["::1", "127.0.0.1"] } else { ["127.0.0.1"] }
     }
 }
@@ -251,6 +253,36 @@ fn three_seconds() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Threads, st
 }
 test "an address has three seconds to answer before the next one is tried on 127.0.0.1" {
     provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert three_seconds()? == "" } }
+}
+
+/// What a call to this name comes to, and after how many tenths of a second somebody stood at the door of the server. A tenth passes here while the network has about a
+/// millisecond, so that nobody at `::1` says no in time. Once somebody is there, time stands still.
+fn call_to_name(host: str) -> (str, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
+    let hall = open_hall(.Some(lock_of(host, 1)?))?
+    let (d, told, now, tenths): (Desk, Told, u64, u64) = (new_desk(0, "", TODAY), Told {}, 5_000_000_000, 0)
+    provide { Names, Root } { d.call(1, "wss://$host:${hall.port()}/meet", now) }
+    for _ in 0..800 { if !d.is_looking_up() { break }; nap(); told.turn(mut d, now, TODAY) }
+    for _ in 0..800 {
+        if !told.all.is_empty() { break }
+        hall.step()
+        if hall.visitor is .None { tenths += 1 }
+        told.turn(mut d, now + tenths * 100_000_000, TODAY)
+        nap()
+    }
+    (move d).close()
+    (move hall).close()
+    ("${told.all}", tenths)
+}
+fn Desk.is_looking_up(d: Desk) -> bool { d.calls.len() == 1 && d.calls[0].road is .Asking { .. } }
+test "however many addresses over IPv6 say nothing, the one over IPv4 has its turn on 127.0.0.1" {
+    provide { std.sys.Host } {
+        provide { std.sys.Threads.Live } {
+            let (told, tenths) = call_to_name("many.example.org")?
+            assert told == "[up 1]"
+            assert tenths / 10 == 3
+            assert call_to_name("nobody.example.org")?.0 == "[down 1]"
+        }
+    }
 }
 
 /// The longest that anything held us up, in nanoseconds, while a name is looked up that takes 300 ms: the call, the turns after it, and the end of the pipes with
