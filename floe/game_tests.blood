@@ -119,11 +119,18 @@ test "while the menu is open the animal hears nothing, and the press that closes
             assert room.world().animals[0].puff == 0 && room.world().animals[0].face == face
         }
         assert room.world().tick >= tick + 58 && g.menu.at != 0
-        // Back and back with the button still down: it is the animal's only once it was let go.
-        for n in 0..30 { next(mut g, mut room, stage, screen.Hands { back: n < 2, button: true }); assert room.world().animals[0].puff == 0 }
-        assert !g.menu.open
+        // Back and back with the button still down: it is the animal's only once it was let go. The bots of the lobby push it into the water now and then,
+        // and only an animal that stands could puff up.
+        let stood = 0u64
+        for n in 0..900 {
+            if stood == 30 { break }
+            next(mut g, mut room, stage, screen.Hands { back: n < 2, button: true })
+            assert room.world().animals[0].puff == 0
+            if room.world().animals[0].state is .Stands { stood += 1 }
+        }
+        assert !g.menu.open && stood == 30
         keys(mut g, mut room, stage, "-")
-        next(mut g, mut room, stage, screen.Hands { button: true })
+        for _ in 0..900 { if room.world().animals[0].puff > 0 { break }; next(mut g, mut room, stage, screen.Hands { button: true }) }
         assert room.world().animals[0].puff > 0
         // In the match A takes "Continue", and nobody dashes off with it.
         keys(mut g, mut room, stage, "-y")
@@ -187,6 +194,41 @@ test "with fingers one thumb steers, the other one is the button, and in a match
         assert g.menu.open && g.menu.page is .Home
         next(mut g, mut room, stage, touch([], [(380, 10)]))
         assert !g.menu.open
+        room.close()
+    }
+}
+
+test "in the lobby a tap on a row is a row, and everything else plays" {
+    let view = screen.View { wide: 195, high: 422, touch: true }
+    let stage = Shared.new_mutex(screen.Stage { hungry: 0, looks: 60, view })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.new(true)
+        for _ in 0..3 { next(mut g, mut room, stage, touch([], [])) }
+        // "Join" lies under the right thumb. A tap there opens its page, and the animal does not puff itself up for that.
+        let spots = g.menu.spots(g.picture, g.facts(room), view)
+        let (join, invite) = (spots[2], spots[1])
+        assert join.row is .Join && join.x * 2 > 195 && invite.row is .Invite
+        let (x, y) = (join.x + 20, join.y + 9)
+        for _ in 0..12 { next(mut g, mut room, stage, touch([screen.Finger { id: 3, x, y }], [])); assert room.world().animals[0].puff == 0 }
+        next(mut g, mut room, stage, touch([], [(x, y)]))
+        assert g.menu.open && g.menu.page is .Join && room.world().animals[0].dashed == 0
+        // Back again, a finger beside the rows is the button, also when it slides onto one.
+        keys(mut g, mut room, stage, "bb")
+        assert !g.menu.open
+        for n in 0..12u64 { next(mut g, mut room, stage, touch([screen.Finger { id: 4, x, y: if n < 6 { 200 } else { y } }], [])) }
+        assert room.world().animals[0].puff > 9
+        next(mut g, mut room, stage, touch([], []))
+        next(mut g, mut room, stage, touch([], []))
+        assert room.world().animals[0].dashed != 0
+        // On the left half a thumb that comes down on a row and slides away steers.
+        for n: i32 in 0..20 { next(mut g, mut room, stage, touch([screen.Finger { id: 5, x: invite.x + 9, y: invite.y + 9 - n }], [])) }
+        assert room.world().animals[0].face == 24 && !g.menu.open
+        // Where it came down settles what it does, also when it rolls over the middle: from "Join" it steers nothing, and from "Invite" it steers on.
+        let f = g.facts(room)
+        for at in [x, 90, 20] { assert g.thumbs([screen.Finger { id: 6, x: at, y }], f, view).len() == 0 }
+        for at in [invite.x + 9, 90, 140] { assert g.thumbs([screen.Finger { id: 7, x: at, y: invite.y + 9 }], f, view).len() == 1 }
         room.close()
     }
 }

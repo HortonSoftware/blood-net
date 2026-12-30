@@ -53,11 +53,7 @@ fn Seen.written(s: Seen) -> str { "here ${s.people()} phase ${s.phase} tick ${s.
 /// from before. `won`: how often the achievement came.
 struct Place { stage: Shared<Mutex<screen.Stage>>, seen: Shared<Mutex<Seen>>, kept: Shared<Mutex<Map<str, Vec<u8>>>>, won: Shared<Mutex<u64>> }
 fn Place.new() -> Place { Place { stage: Shared.new_mutex(screen.Stage { looks: 60, hungry: 0 }), seen: Shared.new_mutex(Seen {}), kept: Shared.new_mutex(Map.new()), won: Shared.new_mutex(0) } }
-/// Somebody who has played before, with this in their shelf, such as "goal 2 bots 3".
-fn Place.with(taste: str) -> Place { let p = Place.new(); p.kept.with_mutex { mut k => k.insert("taste", std.bytes.of_str(taste).clone()) }; p }
-fn Place.taste(p: Place) -> str { let bytes: Vec<u8> = p.kept.with_mutex { mut k => k.get_cloned("taste") ?? [] }; std.text.from_utf8_lossy(bytes).clone() }
 layer Medals(move won: Shared<Mutex<u64>>): floe.Prize { fn won() { won.with_mutex { mut n => n += 1 } } }
-fn Place.medals(p: Place) -> u64 { p.won.with_mutex { mut n => n + 0 } }
 /// The next thing that this player does with their hands.
 fn Place.does(p: Place, move h: screen.Hands) { p.stage.with_mutex { mut s => s.hands.push(h) } }
 /// Key after key, one in each picture: `m` the menu, `b` back, `u` up, `d` down, `y` Enter, `o` the button, `-` nothing. A button that comes last stays down.
@@ -70,42 +66,15 @@ fn hand(key: str) -> screen.Hands {
         "y" => screen.Hands { yes: true }, "o" => screen.Hands { button: true }, _ => screen.Hands {}
     }
 }
-/// This player closes the game.
-fn Place.leaves(p: Place) { p.stage.with_mutex { mut s => s.open = false } }
 fn Place.end(move p: Place) {
     let Place { stage, seen, kept, won } = move p
     Shared.release_mutex(move stage); Shared.release_mutex(move seen); Shared.release_mutex(move kept); Shared.release_mutex(move won)
 }
-/// Whether the last picture shows `text` in one line: what the player reads, whoever wrote it and in whatever colour. There is a picture every second: a test waits
-/// for it first.
-fn Place.reads(p: Place, text: str) -> bool {
-    let line = screen.Picture.new()
-    line.begin(screen.View { wide: line.width(text).to_u64(), high: 9 }, 0)
-    line.write(text, 0, 0, 1)
-    let first = line.dots.find_index({ dot => dot == 1 }) ?? 0
-    p.stage.with_mutex { mut s =>
-        let found = false
-        if s.high >= line.high && s.wide >= line.wide { for y in 0..=s.high - line.high { for x in 0..=s.wide - line.wide { if !found {
-            // All dots of the letters have one colour, and nothing around them has it.
-            let ink = s.dots[(y + first / line.wide) * s.wide + x + first % line.wide]
-            let same = true
-            for i in 0..line.dots.len() { if (s.dots[(y + i / line.wide) * s.wide + x + i % line.wide] == ink) != (line.dots[i] == 1) { same = false; break } }
-            found = same
-        } } } }
-        found
-    }
-}
 /// What one way says at the door, "" if there is none of that name.
 fn Place.door(p: Place, way: str) -> str { p.seen.with_mutex { mut s => std.text.join([d.state.clone() for d in s.doors if d.way == way], "") } }
-/// What the player has copied last, "" before that.
-fn Place.link(p: Place) -> str { p.stage.with_mutex { mut s => if s.copied.len() == 0 { "" } else { s.copied[s.copied.len() - 1].clone() } } }
-fn Place.people(p: Place) -> u64 { p.seen.with_mutex { mut s => s.people() } }
 fn Place.phase(p: Place) -> floe.rules.Phase { p.seen.with_mutex { mut s => s.phase } }
 fn Place.status(p: Place) -> net.Status { p.seen.with_mutex { mut s => s.status } }
 fn Place.tick(p: Place) -> u32 { p.seen.with_mutex { mut s => s.tick } }
-/// Everything that is known about this player now.
-fn Place.now(p: Place) -> Seen { p.seen.with_mutex { mut s => s.clone() } }
-
 /// Floe as `who` plays it on made-up time, until the town closes the program or the player quits. These are the frames of `floe.play`; only when the next one is due
 /// is said by the town and not by the screen.
 fn sit(town: pretend.Town, who: u64, seed: u64, seen: view Shared<Mutex<Seen>>) needs { net.Net, net.Shelf, screen.Screen, floe.Prize } { sit_in(town, who, floe.rules.World.new(seed), seen) }
@@ -114,13 +83,6 @@ fn sit_in(town: pretend.Town, who: u64, move world: floe.rules.World, seen: view
     let g = floe.Game.new(true)
     while town.turn(who) && g.frame(mut room) { seen.with_mutex { mut s => s.note(room) } }
     room.close()
-}
-/// Floe on a PC with Steam. Without it, too: if `valve` says that somebody's Steam is not there, that is what the game finds.
-fn with_steam(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, who: u64, at: Place) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } {
-    provide {
-        pretend.Clock(town.clock()), pretend.Dice(who), pretend.Drawer(at.kept.share()), net.Ways.None, pretend.Steam(valve.share(), who), steam.Live(480)
-        net.Lines(net.game("floe", floe.RULES)), screen.Acted(at.stage.share()), Medals(at.won.share())
-    } { sit(town, who, who, at.seen) }
 }
 /// Floe in a browser: Steam is not even in the program.
 fn with_link(town: pretend.Town, internet: view Shared<Mutex<pretend.Web>>, who: u64, at: Place) needs { web.Pipes, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } {
@@ -136,52 +98,8 @@ fn serve(town: pretend.Town, who: u64, seed: u64, seen: view Shared<Mutex<Seen>>
     while town.turn(who) { room.step(floe.rules.Pad.default()); seen.with_mutex { mut s => s.note(room) } }
     room.close()
 }
-fn without_a_player(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, who: u64, at: Place) needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random } {
-    provide { pretend.Clock(town.clock()), pretend.Dice(who), net.Shelf.Forget, net.Ways.None, pretend.Steam(valve.share(), who), steam.Serve(480, "Floe"), net.Lines(net.game("floe", floe.RULES)) } { serve(town, who, who, at.seen) }
-}
 /// The link that a server hands out for people with Steam, "" before there is one.
 fn Place.steam_link(p: Place) -> str { p.seen.with_mutex { mut s => std.text.join([d.link.clone() for d in s.doors if d.way == "Steam"], "") } }
-
-/// Friends at their PCs with Steam, all in one town. Kim is number 1, there as well as for Steam, and holds the match. Then come Robin, Sam, Alex and Lou.
-struct Table { town: pretend.Town, valve: Shared<Mutex<pretend.Valve>>, at: Vec<Place>, full: Shared<std.sync.Channel<u64>> }
-fn Table.new(move at: Vec<Place>) -> Table {
-    let names = ["", "Kim", "Robin", "Sam", "Alex", "Lou"]
-    Table { town: pretend.Town.new(at.len()), valve: Shared.new_mutex(pretend.Valve.new([names[i].clone() for i in 0..=at.len()])), at, full: Shared.new(std.sync.Channel.new<u64>(1)) }
-}
-fn Table.end(move t: Table) {
-    let Table { town, valve, at, full } = move t
-    (move town).end(); Shared.release_mutex(move valve); for p in move at { (move p).end() }
-    Shared.release_with(move full) { move c => let _ = std.sync.Channel.into_vec(move c) }
-}
-/// The games of all from `who` on, side by side, each started once the one before stands before its first picture. A test forks it with 1, and says when they sit down
-/// and when they get up. It would be shorter if they ran for as long as a block of the test does; in there Blood refuses `assert`.
-fn Table.games(t: Table, who: u64) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    if who > t.at.len() { let _ = t.full.with { c => c.send(who) }; return }
-    scope {
-        let one = fork { with_steam(t.town, t.valve, who, t.at[who - 1]) }
-        t.town.enter(who)
-        t.games(who + 1)
-        (move one).join_ok()
-    }
-}
-fn Table.sit_down(t: Table) { let _ = t.full.with { c => (try c.recv()).ok() } }
-fn Table.get_up(t: Table) { for who: u64 in 1..=t.at.len() { t.town.close(who) } }
-/// Lets it go on for so long.
-fn Table.wait(t: Table, ms: u64) { t.town.wait(ms) }
-/// Goes on until `holds`, for so long at most. Whether it came to that.
-fn Table.until(t: Table, ms: u64, holds: () -> bool from { holds }) -> bool { until(t.town, ms, holds) }
-/// Kim opens the door in the menu, and `count` of them, Kim too, are in the match soon after. They come one after the other, so everybody has the seat of their place.
-fn Table.meet(t: Table, count: u64) -> bool {
-    t.at[0].keys(OPEN_THE_DOOR)
-    t.wait(3_000)
-    for who: u64 in 2..=count {
-        t.accept(who, 1)
-        let there = t.until(10_000) { => for i in 0..who { if t.at[i].people() != who { return false } }; true }
-        if !there { return false }
-    }
-    true
-}
-fn Table.accept(t: Table, who: u64, host: u64) { t.valve.with_mutex { mut v => v.accept(who, host) } }
 
 /// Lets the town go on until `holds`, for so long at most. Whether it came to that.
 fn until(town: pretend.Town, ms: u64, holds: () -> bool from { holds }) -> bool {
@@ -189,16 +107,23 @@ fn until(town: pretend.Town, ms: u64, holds: () -> bool from { holds }) -> bool 
     holds()
 }
 
-/// The first of `count` UDP ports in a row that nobody uses now. The system picks it, so two that run side by side hardly ever get the same.
+/// The first of `count` UDP ports in a row that nobody uses now. Windows gives them out one after the other and begins again after the last one.
 fn free_port(count: u16) -> u16 needs { std.sys.Net } {
     for _ in 0..50 {
         let .Some(first) = move udp.open_socket(0, "127.0.0.1") else { return 0 }
-        let (port, all) = (first.port(), first.port() < 65_000)
-        if all { for k in 1..count { if move udp.open_socket(port + k, "127.0.0.1") is .Some(s) { (move s).close() } else { all = false } } }
+        let port = first.port()
         (move first).close()
-        if all { return port }
+        if port.to_u32() + count.to_u32() <= 65_536 && all_free(port, count) { return port }
     }
     0
+}
+/// Whether nobody has any of these. While all of them are held, one more is asked for: so whoever asks next, in a test beside this one, gets none of them.
+fn all_free(port: u16, count: u16) -> bool needs { std.sys.Net } {
+    if count == 0 { if move udp.open_socket(0, "127.0.0.1") is .Some(s) { (move s).close() }; return true }
+    let .Some(own) = move udp.open_socket(port, "127.0.0.1") else { return false }
+    let rest = all_free(port + 1, count - 1)
+    (move own).close()
+    rest
 }
 /// Waits in real time until `holds`, and says whether it came to that.
 fn wait_for(ms: u64, holds: () -> bool from { holds }) -> bool needs { std.sys.Clock } {

@@ -33,6 +33,7 @@ pub struct Game {
     priv walked: u32 // for so many ticks, and up to which one that is counted
     priv tick: u32
     priv quits: bool
+    priv fingers: Vec<(u32, bool)> // those on the glass, and whether each came down on a row of the menu where otherwise the button is
 }
 
 /// `quits`: whether the player can end the game from its menu. A page says `false`.
@@ -40,7 +41,7 @@ pub fn Game.new(quits: bool) -> Game needs { net.Shelf } { Game.of(Taste.read(st
 fn Game.of(taste: Taste, quits: bool) -> Game {
     Game {
         picture: screen.Picture.new(), painter: Painter.new(), panel: Panel.new(), mixer: screen.Mixer.new(sounds()), menu: Menu.new(), touch: screen.Touch.new()
-        taste, song: 0, start: false, stop: false, goal: .Some(taste.goal), bots: .Some(taste.bots), down: STANDS, status: .Alone, phase: .Lobby, free: true, walked: 0, tick: 0, quits
+        taste, song: 0, start: false, stop: false, goal: .Some(taste.goal), bots: .Some(taste.bots), down: STANDS, status: .Alone, phase: .Lobby, free: true, walked: 0, tick: 0, quits, fingers: []
     }
 }
 
@@ -57,7 +58,7 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.
     let (view, hands, now) = (screen.Screen.view(), screen.Screen.hands(), net.Net.now())
     let facts = g.facts(room)
     // Only during a match the corner belongs to the menu.
-    let thumbs = g.touch.read(hands.fingers, view, if facts.playing { CORNER } else { 0 })
+    let thumbs = g.touch.read(g.thumbs(hands.fingers, facts, view), view, if facts.playing { CORNER } else { 0 })
     let stick = if hands.by is .Fingers { (thumbs.0, thumbs.1) } else { (hands.x, hands.y) }
     // 1. The menu takes the presses it wants.
     let stays = true
@@ -85,6 +86,18 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.
         screen.Screen.show(g.picture)
     }
     stays
+}
+
+/// The fingers that play. In the lobby the rows of the menu lie under the thumbs: one that comes down on a row on the right half is not the button, wherever it slides
+/// from there, or the animal would dash off whenever somebody taps. One that comes down on a row on the left half steers as it does beside them.
+fn Game.thumbs(mut g: Game, fingers: [screen.Finger], f: Facts, view: screen.View) -> Vec<screen.Finger> {
+    let (spots, before, out) = (g.menu.spots(g.picture, f, view), std.mem.take(mut g.fingers), Vec<screen.Finger>.new())
+    for x in fingers {
+        let taps = if before.find_index({ old => old.0 == x.id }) is .Some(i) { before[i].1 } else { x.x * 2 >= view.wide.to_i32() && spots.any({ s => s.holds((x.x, x.y)) }) }
+        g.fingers.push((x.id, taps))
+        if !taps { out.push(x) }
+    }
+    out
 }
 
 fn Game.pad(g: Game, f: Facts, stick: (i32, i32), button: bool, room: net.Room<rules.World, rules.Pad, rules.Cue>) -> rules.Pad {
@@ -169,6 +182,7 @@ fn Game.learn(mut g: Game, pad: rules.Pad, room: net.Room<rules.World, rules.Pad
     if g.taste.knows != before { g.keep() }
 }
 /// While the line is down the match stands still. After three seconds the menu comes by itself, because it holds the way out, and it goes when the match goes on.
+/// Whoever is pressing the button all the time has to see it first: for a second none of its rows is taken. On an upright phone "Leave" stands under that thumb.
 /// In the lobby its rows are there anyway, and "Leave" is the first: marked, it would be pressed by whoever is just dashing.
 fn Game.mind_the_line(mut g: Game, now: u64) {
     if !(g.status is .Retrying) {
@@ -176,7 +190,7 @@ fn Game.mind_the_line(mut g: Game, now: u64) {
         g.down = STANDS
     } else if g.down == STANDS { g.down = now } else if g.down > OPEN_ANYWAY && now > g.down + 3_000_000_000 {
         g.down = if g.menu.open || g.phase is .Lobby { OPEN_ANYWAY } else { SHOWN }
-        if g.down == SHOWN { g.menu.turn_to(.Home) }
+        if g.down == SHOWN { g.menu.turn_to(.Home); g.menu.hush(now + 500_000_000) }
     }
 }
 const STANDS: u64 = 0
@@ -236,17 +250,21 @@ fn Game.paint(mut g: Game, w: rules.World, sight: Sight, all: [str], f: Facts, v
     g.picture.begin(view, screen.ink(DEEP))
     let (wide, high) = (view.wide.to_i32(), view.high.to_i32())
     let hint: Option<Hint> = .None
-    if g.taste.knows != 3 && !g.menu.open && sight.me < SEATS {
+    // Whoever has fallen throws with the same button, once they swim on their ring. The sign for it stands there until they have thrown.
+    let throws = sight.me < SEATS && w.animals[sight.me].state is .Swims && w.animals[sight.me].threw == 0 && w.phase is .Play && since(w.tick, w.animals[sight.me].fell) >= rules.TO_RING.to_i32()
+    if g.taste.knows != 3 && !g.menu.open && sight.me < SEATS && (throws || w.animals[sight.me].state is .Stands) {
         let taken: Vec<(i32, i32, i32, i32)> = [(s.x, s.y, s.wide, s.high) for s in g.menu.spots(g.picture, f, view)]
         if f.playing { for seat in 0..SEATS { let (x, y, wide) = block(g.picture, seat, view.touch); taken.push((x, y, wide, 32)) } }
         let (mx, my) = middle(g.picture)
         let (x, y) = place(w, sight.me, mx, my)
-        hint = .Some(Hint.new(g.picture, g.taste.knows, by, x, y, taken))
+        hint = .Some(Hint.new(g.picture, if throws { 1 } else { g.taste.knows }, by, x, y, taken))
     }
     g.painter.scene(mut g.picture, w, sight, hint)
     if w.phase is .Lobby {
-        let times = if wide >= high { 4 } else { 5 }
-        paint_title(mut g.picture, if wide >= high { 8 } else { (wide - g.picture.width("Floe") * times) / 2 }, 8, times, w.tick)
+        let lying = wide >= high
+        let times = if lying { 4 } else { 5 }
+        // Where a sheet lies over it, it would only shine through.
+        if !g.menu.open || g.menu.page is .Home || !(lying || g.menu.page is .Join) { paint_title(mut g.picture, if lying { 8 } else { (wide - g.picture.width("Floe") * times) / 2 }, 8, times, w.tick) }
     } else { g.panel.paint(mut g.picture, g.painter, w, sight, view.touch) }
     paint_big(mut g.picture, w, sight, all)
     paint_foot(mut g.picture, g.menu, f, view, by, w.tick)
