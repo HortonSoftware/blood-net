@@ -708,7 +708,7 @@ What this protects: no packet ends a program, makes memory grow, gives away a se
 | `ROOM`, `PIECE` of a world | Only from the machine that is named in `num`. One exception: while I hold no room and wait to begin one, somebody who said yes to my number may send me the ticks I lack, under an older number that I still take | Ignored, but see below |
 | `PIECE` of a list | From the holder. The list that a holder who is gone named last: from whoever has it | From somebody at whom I knock and who is `there` (5.1), and see below |
 | `PASSED`, somebody else's last words | Like the same packet from whoever said them, but it is no sign of life of theirs (6.6, point 2) | Ignored |
-| `STRANGER` | From the machine that my term or `agreed` names: I knock there | From a machine of the match whose list I have on my way: I knock there anew. Else ignored, but see below |
+| `STRANGER` | From the machine that my term or `agreed` names: I knock there. While I am stuck from anybody in this match, see below, but not from somebody who has said yes to a number of mine in the last 8 steps (new) | From a machine of the match whose list I have on my way: I knock there anew. Else ignored, but see below |
 
 A late `NO` with `Full` does nothing to somebody who has a seat by now, because a member believes only the three reasons above.
 
@@ -725,6 +725,7 @@ A late `NO` with `Full` does nothing to somebody who has a seat by now, because 
 - A `ROOM` of my own number, or of an owner who has a chair in my list, is not the room itself when it comes from somebody else with a chair here: they hand on ticks, and I take or leave them as always. I knock at nobody for it (new).
 - After any other `ROOM` or list I knock with my present visit. The answer is the list (5.1, line 4). With my match's number, my start and my visit in it, it is mine from then on. My world, my place, my life and what I said yes to stay as they are, and nobody parts from anything. Until I stand in that room's number 5.8 holds: I count nobody and begin no room.
 - After a `STRANGER`, from there or from the machine that my term or `agreed` names, my chair is gone. I knock with my next visit and come like anybody else, with a new life. I say goodbye to nobody.
+- Whoever has just said yes to a number of mine knows me. A `STRANGER` of theirs is one that they sent before that, and it came late (new). Without this a machine that had held the room for 12 steps, and was stuck until enough of the others spoke, believed what somebody had said before they had its list. It gave its chair away, and heard nobody any more *(measured: random matches, seed 16932)*.
 - A list counts also from the holder that I know, under a number of theirs that I may take no word of by rule 4 (new): I have said yes to their next number, and they began this one without me and gave me my chair once more. By their list I have another life, so I come anew. I would wait for good for a number that never comes *(random matches, seed 12414)*.
 - The player has not asked for this. When it is refused no `Out` is shown, and it is tried again after 120 steps.
 
@@ -2041,7 +2042,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | Somebody who has said their last words closes a tick or says yes | went on after a goodbye |
 | A machine opens a new match by itself, and a tick of the old one is settled afterwards | a match was opened although the old one went on |
 | A press that was in time is not in its row, of a guest or of the room's own player | a press was lost |
-| A seat is `Away` in a tick although a press for it, or for one of the 60 ticks before, was in time | a seat was away too early |
+| A seat is `Away` in a tick although a press for it, or for one of the 60 ticks before, was in time, and less than 128 ticks ahead of what the machine had when it began to read (3.5) | a seat was away too early |
 | A seat is `Here` in a tick although no press for it, and none for the 60 ticks before, can have been there | a press went on for too long |
 | A machine whose game is busy closes no tick for 8 steps although it may, or says nothing for 40 | a busy game held up the others |
 | A cue of the player's own presses in a settled tick was heard twice, or never although it was known in time | a cue was heard N times |
@@ -2128,6 +2129,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever is stuck knocks at everybody who sends it a `ROOM` of somebody else | 3.3 | nobody goes on (random matches, seeds 756, 1214, 1780, 1954) | stuck: whoever is stuck takes the ticks that somebody else hands on |
 | Only the room says why somebody is out; or a guest says it without the present list, or to somebody who is not adrift; while it is adrift to nobody, or also to somebody whom it never knew | 3.3 | random matches, seeds 402, 455, 1806, 3752 | stranger: a guest tells somebody who is out why, like the room; stranger: whoever was banned and did not hear it learns it ... |
 | The room sends its list only to somebody with another life who says that they miss it; or also after last words; or whoever is stuck leaves the list of a holder whose number they passed over; or takes it before they are stuck | 3.1, 3.3 | the match goes on, and one of them stands still for good (random matches, seed 12414) | list: whoever speaks with the life that they had before gets it, also when they do not say that they miss it; stranger: a list under a number that counts no more tells whoever is stuck that they have another life |
+| Whoever is stuck believes a late `STRANGER` of somebody who has said yes to them since then; or none of theirs any more, however long they are silent | 3.3 | random matches, seed 16932 | stranger: a late one of somebody who has said yes to this machine changes nothing |
 | Whoever is stuck believes only those on their list that they are out | 3.3 | random matches, seeds 9856, 13459, 17961 | stranger: whoever is stuck believes anybody in the match that they are out |
 | A room that is adrift carries out an order, says it in its packets, or keeps it when somebody else holds the room | 5.7 | random matches, seeds 492, 1899 | the three tests host: whoever is cut off carries out no order ..., a room that is adrift keeps the order ..., whoever turns to somebody else ... |
 | A machine keeps silent towards strangers in a match that it had left once | 5.4 | random matches, seed 1913 | stranger: whoever has left a match and is in it again answers like anybody else |
