@@ -116,8 +116,8 @@ struct Call {
     cookie: Vec<u8> = [], met: Option<u64> = .None
 }
 /// A place that this player dialled and got into. Whoever is there belongs here, also without a seat: a server without a player has none, and nobody's list of seats names
-/// it. `lost`: since when there is no line to them.
-struct Home { address: std.sys.SocketAddr, word: str, key: str, lost: Option<u64> = .None }
+/// it. `start`: of which start of their program the last line was. A server that fell over and stands again has the same key. `lost`: since when there is no line to them.
+struct Home { address: std.sys.SocketAddr, word: str, key: str, start: [u8; 32], lost: Option<u64> = .None }
 /// Somebody in the match has told where another one is. They are called as soon as the room says that they have a seat, and no line to them stands.
 struct Told { key: str, address: std.sys.SocketAddr, by: str, until: u64 }
 
@@ -151,11 +151,17 @@ fn Desk.dial(mut d: Desk, address: std.sys.SocketAddr, word: str, now: u64) need
     d.visiting = true
     if d.calls.any({ c => c.goal == .Dial && c.word == word && same(c.address, address) }) { return }
     d.calls.retain({ c => c.goal != .Dial })
-    if d.ends.any({ e => same(e.address, address) && d.now - e.heard < QUIET }) { return }
+    if d.ends.find_index({ e => same(e.address, address) && d.now - e.heard < QUIET }) is .Some(i) { d.at_home(address, word, d.ends[i].met); return }
     if d.sockets.is_empty() { if move open_socket(0, d.shown) is .Some(s) { d.sockets.push(move s) } }
     if d.sockets.is_empty() { d.tidings.push(.Refused(WAY, .WayDown)); return }
     d.calls.push(Call { goal: .Dial, address, word: word.clone(), key: "", session: net.draw_number(), since: d.now, next: d.now })
     d.due = 0
+}
+/// Whoever is there belongs here from now on.
+priv fn Desk.at_home(mut d: Desk, address: std.sys.SocketAddr, word: str, met: u64) {
+    let home = Home { address, word: word.clone(), key: d.met[met].key.clone(), start: d.met[met].badge.start }
+    d.homes.retain({ h => h.key != home.key })
+    d.homes.push(move home)
 }
 /// Lines that stand stay.
 fn Desk.leave(mut d: Desk, address: std.sys.SocketAddr, word: str) {
@@ -340,11 +346,7 @@ priv fn Desk.take_ok(mut d: Desk, from: std.sys.SocketAddr, session: u64, theirs
     if !d.met[met].seal.unwrap(sealed, mut said) { return }
     let dialled = d.calls[i].goal == .Dial
     if said.is_empty() {
-        if dialled {
-            let home = Home { address: from, word: d.calls[i].word.clone(), key: d.met[met].key.clone() }
-            d.homes.retain({ h => h.key != home.key })
-            d.homes.push(move home)
-        }
+        if dialled { let word = d.calls[i].word.clone(); d.at_home(from, word, met) }
         let _ = try d.calls.swap_remove(i)
         d.stand(met, from, session, theirs)
     } else if dialled {
@@ -400,6 +402,7 @@ fn Desk.stand(mut d: Desk, met: u64, address: std.sys.SocketAddr, mine: u64, the
     d.given += 1
     d.ends.push(End { id: d.given, met, address, mine, theirs, heard: d.now })
     d.met[met].used = d.now
+    for h in mut d.homes { if h.key == d.met[met].key { h.start = d.met[met].badge.start } }
     d.tidings.push(.Open(net.Line { way: WAY, id: d.given }))
     if d.sign.seated.contains(d.met[met].key) { d.newcomer = true }
     d.due = 0
@@ -415,7 +418,7 @@ priv fn Desk.gone(mut d: Desk, line: End, why: net.Why) needs { std.sys.Random }
     let key = d.met[line.met].key.clone()
     if why == .Silent || why == .WayDown || why == .Busy {
         if d.belongs(key) { d.again(line, d.now + GAPS[0], 1) }
-    } else {
+    } else if !d.homes.any({ h => h.key == key && h.start != d.met[line.met].badge.start }) { // the end of their old start says nothing about the one that is there now
         d.homes.retain({ h => h.key != key })
         d.calls.retain({ c => c.key != key })
     }

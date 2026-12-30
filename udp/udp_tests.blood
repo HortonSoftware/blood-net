@@ -313,6 +313,19 @@ fn Program.dial(mut p: Program, place: str) needs { std.sys.Net, std.sys.Random,
     let .Some((address, word)) = place_in(place) else { assert false; return }
     p.desk.dial(address, word, std.sim.Env.now_ns())
 }
+fn Program.leave(mut p: Program, place: str) { if place_in(place) is .Some((address, word)) { p.desk.leave(address, word) } }
+/// The program falls over without a word and is there again at once: the same key and the same socket, and everything else is new. `who` as in `begin`.
+fn Program.starts_again(mut p: Program, who: u8) needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl } {
+    let fresh = provide { Kept(Vec.filled(32, who)) } { new_desk(0, "", std.sim.Env.now_ns()) }
+    fresh.port = p.desk.port
+    fresh.shown = p.desk.shown.clone()
+    let old: Desk = std.mem.replace(mut p.desk, move fresh)
+    let kept: Option<Socket> = try old.sockets.pop()
+    if move kept is .Some(s) { p.desk.sockets.push(move s) }
+    old.ends = []
+    end_desk(move old)
+    p.talks = []
+}
 /// One turn, in the order of `net.Lines`: it looks after its lines, and only then it takes what has come. It reads its clock once for both, and the way a moment later.
 fn Program.step(mut p: Program, now: u64) needs { std.sys.Net, std.sys.Random } {
     if !p.idle { p.mind_lines(now) }
@@ -790,8 +803,7 @@ test "whoever belongs here is called again after 1, 2, 4 and then every 5 second
         let later = std.sim.Env.now_ns()
         w.run(6_000)
         assert w.road.hellos(later).len() == 4
-        let place = place_in(w.by_road())
-        if place is .Some((address, word)) { w.ben.desk.leave(address, word) }
+        w.ben.leave(w.by_road())
         let left = std.sim.Env.now_ns()
         w.run(10_000)
         assert w.road.hellos(left).is_empty() && w.ben.desk.calls.is_empty()
@@ -853,6 +865,79 @@ test "somebody whom this player dialled is called for five minutes without a sea
         (move w).end()
     }
 }
+/// A match on a server without a player: nobody's list of seats names it. Ben has a seat there.
+fn World.on_a_server(mut w: World) {
+    let sign = net.Sign { guests: .Nobody, seats: 3, taken: 1, seated: [w.ben.id()] }
+    w.ann.desk.open(sign)
+    sign.host = .Some(net.Peer { id: 1 })
+    w.ben.desk.open(sign)
+}
+/// Ben's network is away for so long, and then his router has another address. Whether the two hear each other a moment later.
+fn World.is_back_after(mut w: World, ms: u64) -> bool needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl, std.sim.NetCtrl } {
+    w.road.cut = true
+    w.run(ms)
+    w.new_address("10.0.5.3:6002")
+    w.road.cut = false
+    w.run(5_500)
+    w.ann.hears() && w.ben.hears()
+}
+test "a goodbye to the old start of a server leaves the new one its place" {
+    provide { Pretend } {
+        // Said by the room when he has gone there once more with the new link. And by `net.Lines`, which lets everybody go who belongs nowhere, when his program has found
+        // the new start by itself.
+        for (why, dials) in [(net.Why.Goodbye, true), (.NotInvited, false)] {
+            let w = new_world()
+            w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+            w.ben.dial(w.by_road())
+            w.run(500)
+            w.on_a_server()
+            w.run(2_000)
+            w.ann.starts_again(1)
+            w.ann.desk.open(net.Sign { guests: if dials { .Invited } else { .Everybody }, seats: 3 })
+            w.run(5_000)
+            if dials { w.ben.dial(w.by_road()); w.run(500) }
+            w.on_a_server()
+            let .Some(old) = w.ben.talks.find_index({ t => t.id == 1 }) else { assert false; return }
+            w.ben.close(old, why)
+            w.run(2_000)
+            assert w.ann.hears() && w.ben.hears()
+            assert w.is_back_after(70_000)
+            (move w).end()
+        }
+    }
+}
+test "whoever got in only with the second try is back after 90 s too" {
+    provide { Pretend } {
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+        w.ben.dial(w.by_road())
+        w.run(500)
+        // The room there is full. So he leaves the place, and a moment later he tries again. The line of the first time still stands.
+        w.ben.leave(w.by_road())
+        w.ben.desk.open(net.Sign { guests: .Nobody, seats: 3, taken: 1, seated: [w.ben.id()] })
+        w.run(1_500)
+        w.ben.dial(w.by_road())
+        w.run(500)
+        assert w.ben.opened == 1 && w.ben.refused.is_empty()
+        w.on_a_server()
+        w.run(2_000)
+        assert w.ann.hears() && w.ben.hears()
+        assert w.is_back_after(90_000)
+        (move w).end()
+    }
+}
+test "a line that stands outlives the place that led to it" {
+    provide { Pretend } {
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+        w.ben.dial(w.by_road())
+        w.run(500)
+        w.ben.leave(w.by_road())
+        w.run(5_000)
+        assert w.ann.hears() && w.ben.hears() && w.ann.opened == 1 && w.ben.opened == 1 && w.ann.shut.is_empty() && w.ben.shut.is_empty()
+        (move w).end()
+    }
+}
 test "a call that nobody answers ends after five seconds, and a new one or a goodbye ends it before" {
     provide { Pretend } {
         let w = new_world()
@@ -878,7 +963,7 @@ test "a call that nobody answers ends after five seconds, and a new one or a goo
         // Whoever leaves the place on the way there hears nothing more of it.
         w.ben.dial("10.0.7.7:7000")
         w.run(1_000)
-        if place_in("10.0.7.7:7000") is .Some((address, word)) { w.ben.desk.leave(address, word) }
+        w.ben.leave("10.0.7.7:7000")
         w.run(10_000)
         assert w.ben.refused == [.NoAnswer, .NoAnswer]
         // Nobody is at home in one's own house.
@@ -1632,7 +1717,7 @@ fn Program.act(mut p: Program, ids: [str], places: [str], mut t: std.Tape) needs
     match t.pick(7) {
         0 => p.desk.open(some_sign(ids, mut t))
         1 | 2 => p.dial(places[t.pick(places.len())])
-        3 => if place_in(places[t.pick(places.len())]) is .Some((address, word)) { p.desk.leave(address, word) }
+        3 => p.leave(places[t.pick(places.len())])
         4 => if !p.talks.is_empty() { p.desk.renew(p.talks[t.pick(p.talks.len())].id, std.sim.Env.now_ns()) }
         5 => if !p.talks.is_empty() { p.close(t.pick(p.talks.len()), net.Why.from(t.pick(18).to_u8())) }
         _ => if t.pick(3) == 0 { p.desk.shut(.Goodbye); p.talks = [] } else { p.desk.close(p.desk.given + t.pick(2) + 1, .Silent); p.desk.renew(0, std.sim.Env.now_ns()) } // lines that never were
