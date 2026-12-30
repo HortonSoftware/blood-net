@@ -314,7 +314,11 @@ fn Desk.leave(mut d: Desk, place: Place) needs { Client } {
 }
 /// Forgets where this machine was going. If it never got as far as leaving its lobby, that is where it is.
 fn Desk.give_up_aim(mut d: Desk) {
-    if d.aim is .Some(a) && a.place is .Lobby(lobby) && lobby != d.lobby { d.never_again(lobby) }
+    if d.aim is .Some(a) {
+        if a.place is .Lobby(lobby) && lobby != d.lobby { d.never_again(lobby) }
+        // Whoever wants to go there once more means it, unless it is still the same click, told in Steam's other way.
+        if place_in(d.wished) == .Some(a.place) { d.wished_at = d.wished_at.saturating_sub(4 * SECOND) }
+    }
     d.aim = if d.lobby != 0 { .Some(Aim { place: .Lobby(d.lobby), since: d.now }) } else { .None }
 }
 fn Desk.never_again(mut d: Desk, lobby: u64) {
@@ -391,7 +395,7 @@ fn Desk.refuse(mut d: Desk, why: net.Why) needs { Client } {
         d.refused.push((lobby, d.now))
         if d.lobby == lobby { d.go_out() }
     }
-    d.wished_at = std.num.min(d.wished_at, d.now.saturating_sub(4 * SECOND)) // whoever clicks on it once more a second later means it
+
     d.give_up_aim()
     d.tidings.push(.Refused(WAY, why))
 }
@@ -771,13 +775,14 @@ fn Desk.take(mut d: Desk, i: u64) needs { Client } {
 }
 /// Somebody who starts again and again gets in each time, although their dead lines are still here. But nobody can heap up more than so many.
 const MOST_LINES: u64 = 8
-/// Calls everybody who is wanted and has no line. Whoever is new has 3 s to call first; where there is no lobby the smaller number does not wait.
+/// Calls everybody who is wanted and has no line. Whoever is new has 3 s to call first; where there is no lobby the smaller number does not wait. A call that nobody wants any more
+/// ends without a reason that is about this player: it may stand at the other end already.
 fn Desk.call(mut d: Desk) needs { Client } {
     for id in [w.id for w in d.wires if !w.told && w.counts()] {
         let .Some(i) = d.wires.find_index({ w => w.id == id }) else { continue }
         let w = d.wires[i]
         let alone = !d.wires.any({ o => o.who == w.who && o.told }) // else it is one that takes the place of another
-        if w.ours && alone && !d.wants(w.who) { d.end(i, .Goodbye) } else if d.now >= w.since + 11 * SECOND { d.end(i, .Silent) }
+        if w.ours && alone && !d.wants(w.who) || d.now >= w.since + 11 * SECOND { d.end(i, .Silent) }
     }
     let wanted = d.wanted()
     d.tries.retain({ t => wanted.contains(t.who) })
