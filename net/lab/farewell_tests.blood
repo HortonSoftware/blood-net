@@ -1,0 +1,94 @@
+/// The end of a program, as `net.play` says it, in the middle of a match with machines of the lab.
+namespace net.lab
+
+/// For the program at machine `i` that ends. What it sends goes over the lines of the lab, and the others there take their steps as time passes.
+layer InLab(move lab: Shared<Mutex<Lab<Toy, Press, Heard>>>, i: u64, start: u64): net.Net needs { std.sys.Clock } {
+    fn now() -> u64 { start + std.sys.Clock.now() }
+    fn open(_sign: net.Sign) {}
+    fn dial(_place: str) -> bool { false }
+    fn wish() -> Option<str> { .None }
+    fn shut(_why: net.Why) {}
+    fn send(to: net.Peer, bytes: [u8]) -> bool { Shared.with_mutex(lab) { mut l => if l.whom(i, to) is .Some(k) { l.send(i, k, bytes.to_vec()); true } else { false } } }
+    fn next(mut into: Vec<u8>) -> Option<net.News> {
+        let now = start + std.sys.Clock.now()
+        let come: Option<(net.Peer, Flight)> = Shared.with_mutex(lab) { mut l =>
+            while (l.step + 1) * net.TICK <= now { l.play(1) }
+            if l.flying.find_index({ f => f.to == i && f.due <= l.step }) is .Some(k) {
+                let f = l.flying[k].clone()
+                let _ = try l.flying.remove(k)
+                if f.over is .Some(_) { l.machines[i].reach ^= l.machines[i].reach & 1 << f.from }
+                .Some((net.Peer { id: if f.by == 0 { l.machines[i].known[f.from].1 } else { f.by } }, f))
+            } else { .None }
+        }
+        into.clear()
+        let .Some((peer, f)) = come else { return .None }
+        if f.over is .Some(why) { return .Some(.Left(peer, why)) }
+        into.append_copy(f.bytes)
+        .Some(.Packet(peer))
+    }
+    fn part(peer: net.Peer, why: net.Why) { Shared.with_mutex(lab) { mut l => if l.whom(i, peer) is .Some(k) { l.part(i, k, why) } } }
+    fn who(_peer: Option<net.Peer>) -> net.Who { net.Who {} }
+    fn doors() -> Vec<net.Door> { [] }
+    fn invite(_friend: str) {}
+    fn friends() -> Vec<net.Friend> { [] }
+    fn rooms() -> Vec<net.Found> { [] }
+}
+/// `n` machines in one match, as soon as everybody has a say: a test whose clock jumps takes a hundred times as long as others. From then on packets are lost.
+fn gathered(n: u64, line: Line, seed: u64) -> Lab<Toy, Press, Heard> {
+    let l = apart(n, Line { lost: 0, ..line }, seed)
+    for i in 1..n { l.join(i, 0); l.play(4) }
+    while !l.whole() || [p for p: u64 in 0..n if l.machines[n - 1].core.term.rule.members >> p * 7 & 127 > 0].len() < n { l.play(1); assert l.step < 300 }
+    for x in mut l.lines { x.lost = line.lost }
+    l
+}
+/// The program at machine `i` ends. How long that takes, and the match after it.
+fn Lab.closes(move l: Lab<Toy, Press, Heard>, i: u64) -> (Lab<Toy, Press, Heard>, u64) needs { std.sys.Clock, std.tasks.Tasks } {
+    let core = std.mem.replace(mut l.machines[i].core, net.Core.new(Toy.new(8), net.Setup { seats: 8 }, net.Who { start: 99 }, 0))
+    l.crash(i)
+    let (start, before) = (l.step * net.TICK, std.sys.Clock.now())
+    let (core, lab): (Shared<Mutex<net.Core<Toy, Press, Heard>>>, Shared<Mutex<Lab<Toy, Press, Heard>>>) = (Shared.new_mutex(core), Shared.new_mutex(l))
+    provide { InLab(lab.share(), i, start - before) } { net.farewell(core) }
+    let took = std.sys.Clock.now() - before
+    Shared.release_mutex(move core)
+    let after = Shared.with_mutex(lab) { mut l => std.mem.replace(mut l, apart(1, Line {}, 1)) }
+    Shared.release_mutex(move lab)
+    (after, took)
+}
+
+// The holder of the room or its guest closes the game. Once the other one has its word the program is over, and when it hears nothing any more
+// after half a second. Nobody waits for the silence of a machine that has said goodbye.
+test "goodbye: a program that ends says it until the heir has its word, and no longer than half a second" (seed: u64) {
+    let (i, deaf) = (seed % 2, seed / 2 % 2 == 1)
+    let l = gathered(2, Line { way: 2 + seed % 3, more: 1, lost: 5 }, seed)
+    if deaf { l.lines[(1 - i) * 2 + i].lost = 100 }
+    provide { std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let (l, took) = l.closes(i)
+        assert if deaf { took == 504_000_000 } else { took < 250_000_000 }
+        l.play(20)
+        assert l.whole() && l.taken(1 - i) == 1
+    }
+}
+// Three. A has crashed a moment ago, and B's game is closed. C alone is one of three: it needs B's word, and the last yes of B went to A. So B's program goes on
+// until there is another room, and says goodbye only then.
+test "goodbye: a program that ends just after the holder crashed waits until it is known who takes its word" (seed: u64) {
+    let l = gathered(3, Line { way: 2 + seed % 3, more: 1, lost: 2 }, seed)
+    l.crash(0)
+    l.play(1 + seed / 3 % 8)
+    provide { std.tasks.SimClock, std.tasks.Tasks.Deterministic } {
+        let (l, took) = l.closes(1)
+        let settled = l.machines[2].core.settled
+        l.play(30)
+        assert took <= 2_008_000_000 && l.whole() && l.taken(2) == 2 && l.machines[2].core.settled > settled + 15
+    }
+}
+// The same without the end of a program, in the step after the last one has got a say. Guests say something to each other only now and then, so B has heard neither C
+// nor D yet. That does not mean that nobody is there who needs its word.
+test "goodbye: whoever was never heard may need the word as well" (seed: u64) {
+    let l = gathered(4, Line { way: 1 + seed % 4, more: 1 }, seed)
+    l.crash(0)
+    l.play(1 + seed / 4 % 4)
+    l.machines[1].core.leave()
+    assert l.still(200) <= 10 && l.taken(1) == 1
+    l.crash(1)
+    assert l.whole() && l.taken(2) == 3
+}
