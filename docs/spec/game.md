@@ -250,7 +250,7 @@ One dot of the picture fills a square of `times` by `times` dots of the glass. `
 | 1080 by 2400, phone upright | 6 | 180 by 400 |
 | 2400 by 1080, on its side | 6 | 400 by 180 |
 
-*(computed)* The picture is painted new for every frame. It is at most 640 by 400 dots, and the game never asks how large the glass is, only `Screen.view()`.
+*(computed)* The picture is painted new for every frame. It is at most 640 by 400 dots, and the game never asks how large the glass is, only `Screen.view()`. On less glass than 320 by 180 it is as large as the glass, down to 1 by 1: a window that is pulled small, or a page in a frame that is opened later. Then what has no room lies outside, and the match goes on.
 
 **What it may cost.** 1.7 ms for a whole frame at 640 by 360 in Chrome on this PC *(measured: trial)*. A phone is about five times slower *(assumed)* and has a picture of a third of the size: about 3 ms. The limit is 4 ms for painting on a phone.
 
