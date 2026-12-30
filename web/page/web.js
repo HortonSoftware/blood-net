@@ -2,7 +2,7 @@
 // Nothing is decided here. Blood calls, and what happens waits in one list until Blood takes it with web_next.
 //
 //   play('floe.wasm', lines)      page.js puts lines({ memory, soon }) among the module's imports
-//   memory()  the module's memory as it is now          soon()  something has come: a hidden page runs a frame
+//   memory()  the module's memory as it is now          soon()  something has come: a page that nobody sees runs a frame
 
 const [UP, DOWN, TOLD, CARD, OPEN, PACKET, SHUT, LINK, HIDDEN, SHOWN] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 const FROM = 5 // the first byte of what the meeting server passes on from another player

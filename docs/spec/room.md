@@ -1336,7 +1336,7 @@ So nobody else stands still at all, with two players or with eight. The stand-in
 
 A page has one thread: `Tasks.width()` is 1, and a task made by `fork` runs at once in its place (read, `std/tasks.blood:2054-2056`). So nobody can stand in for it, and `stand_in` returns at once there, or it would run in front of the game and never end. Instead:
 
-1. **The beat comes from a worker.** `requestAnimationFrame` stops behind another tab, `setInterval` falls to once a second and after five minutes to once a minute; a dedicated worker keeps 56 to 62 a second for seven minutes, in Chrome 159 and Edge (measured, `F/reports/hidden-page.md`). The script (`page/page.js`) calls `frame` once for each picture, and while the page is hidden for each beat and each packet that comes in. Calls that find nothing due return at once.
+1. **The beat comes from a worker.** `requestAnimationFrame` stops behind another tab, and in a frame that was scrolled out of sight; `setInterval` falls to once a second and after five minutes to once a minute; a dedicated worker keeps 56 to 62 a second for seven minutes, in Chrome 159 and Edge (measured, `F/reports/hidden-page.md`). The script (`page/page.js`) calls `frame` once for each picture, and while nobody sees the page for each beat and each packet that comes in. Calls that find nothing due return at once.
 2. **`Hidden(true)`** comes when the page goes behind another tab. If it holds the room, it gives it away to somebody better at once (6.5). If nobody is better, it goes on: the worker's beat is enough for that.
 3. **No call may take longer than 100 ms.** Whatever loads does so in slices and calls `frame` in between. That is a rule for the game, and one of its tests measures it.
 4. **On `pagehide` the script calls the page's `leave`, which is `Room.close`.** The goodbye goes out three times at once, with the page's word for its heir (6.6). Whether a browser still sends what a page hands over in `pagehide` is assumed.
@@ -1930,7 +1930,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | The list of the new match is not followed | 6.8 | - | stuck: one press takes along whoever is left |
 | The fifth condition is left out | 6.8 | - | stuck: one of four plays on alone, and nobody opens a match |
 
-Four more of the breaker's 18 are planted in the ground: half is enough (random matches: seed 24), an old life has a say (seed 594), the same one is named again and again (nobody), a room without a lease (seed 0). One is found by "pack: a world is read back the same ...": a whole world without the presses of the tick before (a small test, seed 0). One is a rule that nothing needs: `least = max(least, n)` at the end of rule 4. Nobody found it missing, nor did the model in 20 million states, and it can do nothing, because rule 4 begins with `n >= term.num`. It stays as a second lock. One more cannot happen here: ticks known under another number of the same history (seed 3,300). In the proven code a new number could begin below the last closed tick; here it begins at it.
+Four more of the breaker's 18 are planted in the ground: half is enough (random matches: seed 24), an old life has a say (seed 594), the same one is named again and again (nobody), a room without a lease (seed 0). One is found by "pack: a world is read back the same ...": a whole world without the presses of the tick before (a small test, seed 0). One is a rule that nothing needs: `least = max(least, n)` at the end of rule 4. Nobody found it missing, nor did the model in 20 million states, and it can do nothing, because rule 4 begins with `n >= term.num`. It stays as a second lock. So does `or least > term.num` in rule 2 (new): without it nothing breaks in 12.2 million cases with three players and a million stories. Whatever counts in between comes from the holder of my own term, who knows it when it asks again. One more cannot happen here: ticks known under another number of the same history (seed 3,300). In the proven code a new number could begin below the last closed tick; here it begins at it.
 
 **What the breaker found in the proven code, and what answers it.** A to H are the cases in section 2 of its report: all bytes whole, and nobody means harm. The two with spoiled bytes are from the end of that section.
 
@@ -1949,24 +1949,29 @@ Four more of the breaker's 18 are planted in the ground: half is enough (random 
 
 ## 11.5 The model of the agreement
 
-The package `agree` is in the repository. It proves the rules of part 6, not the code. There is no time and no network in it: anybody may name anybody at any moment, any packet may arrive at any later moment, twice or never, and whoever crashed does nothing any more. So what holds in it holds at any timing. It looks for two things that must never be: two halves go on; somebody who said yes has to go back.
+The package `agree` is in the repository. It proves the rules of part 6, not the code. There is no time and no network in it: anybody may name anybody at any moment, any packet may arrive at any later moment, twice or never, and whoever crashed does nothing any more. So what holds in it holds at any timing. A player in it is a life at a place, as in every packet: somebody new at a place is somebody else, and last words say for whom they are by both (new). None of its rules asks for more than a machine in that place can know (new). It looks for two things that must never be: two halves go on; somebody who said yes has to go back. The stories look for a third (new): the last one left has opened a new match, and the old one goes on.
 
-`agree.main` walks every case with three players, two numbers, one tick and two who leave, and every case with four players, one number, one tick and one who leaves. Then it tells ten million random stories of four players with three numbers, three ticks and two who leave. After 3 minutes and 20 seconds (measured, as it stands on `main`):
+`agree.main` walks every case of five small matches (measured). The first one already sees a word that is used twice, because a tick of the old room is settled with it:
 
-    never two matches in all 7722360 cases with three players, in all 1776478 with four, and in 10000000 random stories: the match moved in 4050754, with the word of somebody who had left in 1491588
+| Players | Numbers | Ticks | Who leave | Cases | What it adds to the first one |
+|---|---|---|---|---|---|
+| 3 | 2 | 2 | 2 | 6,507,702 | |
+| 3 | 3 | 1 | nobody | 3,119,198 | a machine that names itself and forgets its older yes |
+| 3 | 3 | 2 | 2, the first of them at once | 2,555,794 | whoever takes a word that was used begins a room of their own with it |
+| 4 | 1 | 2 | 1 | 881,279 | |
+| 4 | 1 | 1 | 2 | 5,128,518 | two who want the word of the same one; somebody new at a place who is taken for the one before |
 
-The first model, without goodbyes, also held with 3 players, 3 numbers and with 4 players, 2 numbers: 12.5 and 25.1 million cases (measured, moves). Nine mistakes planted in the new one are all found; its bugs and its checks are in `tools/accept/agree.blood`.
+Then it tells ten million random stories of four players with five numbers, four ticks and three who leave. After 12 minutes beside other work, and with 3.9 GB at most (measured):
 
-**It has to be brought to the text** (new). The branch of the core has the rule for an heir that has left too, with the test "agree: the word of somebody whose heir has left too is for one alone" (measured there: 10,748,227 cases with three players). Three things are missing:
+    never two matches in all 12182694 cases with three players, in all 6009797 with four, and in 10000000 random stories: the match moved in 6173163; the word of somebody who had left was needed for that in 2544556, and it came with the yes of a guest in 431018; such a word at a guest settled a tick in 346243; somebody else than the heir took a word in 3503668, a word was used up and forgotten in 526729, a yes that had grown old counted in 15924, and the last one left opened a new match in 1547366
 
-1. `.Take` may ask only what last words show: `state`, and whether `speaks` has the life. Now it looks into every machine, and no machine can do that.
-2. A machine forgets in `.Begin` and in `.Hear` each word whose life is in neither rule any more (6.6, point 6). Now nothing is ever forgotten there. With 1 and 2, three players, three numbers and two who leave are enough to see a word used twice (reckoned).
-3. With each yes the model remembers the term and the tick that the voter had when it said it, and `.Begin` compares those. Now it reads what the voter has at the moment of beginning, so it does not know a yes that has grown old. In the stories at least; in the walk only if that stays below 13 million cases.
+Each of these numbers has a smallest one, and below it the program fails: a proof in which nothing happened is none.
 
-Then new numbers stand in the last line, and `tools/accept/agree.blood` gets them.
+The first model, without goodbyes, also held with 3 players, 3 numbers and with 4 players, 2 numbers: 12.5 and 25.1 million cases (measured, moves). 38 mistakes planted in the new one are all found; its bugs and its checks are in `tools/accept/agree.blood`.
 
-- **It knows** rules 1 to 8 of 6.3 and the given words of 6.6.
-- **It does not know** times and patience, who is named (6.5), when to ask again (6.4), and a new match (6.8): the first four only forbid or delay, or look like lost packets, so they cannot make two matches out of one; for the last there are the scenes and the referee. And it takes for granted what 5.8 has to see to, that whoever starts again is somebody new. The small tests and the random matches are for all that.
+- **It knows** rules 1 to 8 of 6.3, the given words of 6.6, and whoever is the last one left (6.8). `.Take` asks only that somebody has said their last words, not which way they came or when. So words that others hand on are in it already, and those of somebody whose chair has somebody else by now.
+- **No walk reaches** two mistakes: to take the word of somebody without a say, and one that `speaks` hides behind another life of the same place. For them three of four have to leave, and that is more than the 7.3 million cases for which 4 GB are enough. A scene looks for each.
+- **It does not know** times and patience, who is named (6.5), when to ask again (6.4), and lists (5.8): they only forbid or delay, or look like lost packets, so they cannot make two matches out of one. Nor does it know that somebody started their game again (6.8): their old life counts as gone then, and a new match may open. That rests on times, and for it there are the scenes and the referee. And it takes for granted what 5.8 has to see to, that whoever starts again is somebody new. The small tests and the random matches are for all that.
 - **Whoever wants to change a rule** changes it in `agree/agree.blood` first and lets `agree.main` run. Then comes the code.
 
 The scenes of 11.2 tie the two together: each asks the real core for one of the rules.
