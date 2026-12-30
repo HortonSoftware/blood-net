@@ -817,7 +817,7 @@ A **tick** is due every 16,666,667 nanoseconds of `Net.now()`. A **step** is `(N
 1. `Net.wish()`; if there is one, `join` it.
 2. Fetch at most 256 news, without the lock, and once a second `Net.who` for everybody with a line. Take the lock.
 3. If more than 24 steps passed since the last step, or `Hidden(false)` lies in the queue, what lies there is old: it is taken in, but does not count as "something came forward".
-4. Take in the news: `Came`, `Lost`, `Left`, `Refused`, `Hidden`, players' packets, pieces, and last the room's words, the newest first.
+4. Take in the news: `Came`, `Lost`, `Refused`, `Hidden`, players' packets, pieces, then the room's words, the newest first, and last of all who has gone, `Left` (new). A page that is closed says its last words and ends its line in the same moment: with `Left` first the ticks that the heir lacks counted for nothing, and of two players the other one stood still for good *(measured, on real browsers: pages)*.
 5. If this machine waits to be the holder: begin, if it can (part 6.3).
 6. Decide whether to name somebody (6.4 and 6.5), and whether a new match has to be opened (6.8). Then point 5 once more.
 7. If it is the holder: close the ticks that are due (4.3).
