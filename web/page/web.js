@@ -100,11 +100,12 @@ export function lines({ memory, soon }) {
   }
 
   // What the game has put there itself is no news, also when its player goes back to it.
-  const link = () => { if (location.hash.length > 1 && location.hash !== shown) push(LINK, 0, new TextEncoder().encode(location.hash.slice(1))) }
+  const link = address => { const { hash } = new URL(address); if (hash.length > 1 && hash !== shown) push(LINK, 0, new TextEncoder().encode(hash.slice(1))) }
   const seen = () => push(document.hidden ? HIDDEN : SHOWN)
-  addEventListener('hashchange', link)
+  // By now the game may have written its own code over it.
+  addEventListener('hashchange', event => link(event.newURL))
   document.addEventListener('visibilitychange', seen)
-  link()
+  link(location.href)
   if (document.hidden) seen()
   // The first WebRTC line since a browser was started holds its page up for most of a second. That time is spent now, while the game is still being loaded, and
   // not when a friend comes into a game that is running.
@@ -184,9 +185,11 @@ export function lines({ memory, soon }) {
       return 0
     },
     web_drop: drop,
+    // The room says its code at every step. After 200 changes of its address in ten seconds Chrome takes no notice of any more, not even of its player's.
     web_show(at, count) {
-      shown = '#' + text(at, count)
-      try { history.replaceState(history.state, '', shown === '#' ? location.pathname + location.search : shown) } catch {}
+      shown = count ? '#' + text(at, count) : ''
+      if (location.hash === shown) return
+      try { history.replaceState(history.state, '', shown || location.pathname + location.search) } catch {}
     },
     web_now: () => BigInt(Math.round(performance.now() * 1e6)),
     web_wall: () => BigInt(Date.now()),
