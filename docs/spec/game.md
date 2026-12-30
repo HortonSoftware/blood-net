@@ -970,7 +970,7 @@ They stand in `tools/accept`, one file for each part: `rules.blood`, `look.blood
 
 ## 8 The guide
 
-For somebody who has seen neither this repository nor Blood: three texts, and code that is built and tested. **The files count.** Here stands what each of them has to hold, for whoever builds or changes it.
+For somebody who has seen neither this repository nor Blood: three texts, and code that is built and tested. **The files count.** Here stands what each of them has to hold, for whoever changes it.
 
 ### 8.1 What there is
 
@@ -979,13 +979,13 @@ For somebody who has seen neither this repository nor Blood: three texts, and co
 | `README.md` | whoever comes to this repository: what it is, how to see it run, what it cannot do |
 | `docs/first-game.md` | "Your first game": from an empty folder to two players in one match on one PC |
 | `docs/going-on.md` | whoever has done that: friends elsewhere, a page, Steam, a server, what every machine has to compute alike |
-| `games/stars` | the game of the guide, 68 lines, and its tests, 77 |
-| `games/stars_pc` | the program of the guide, 9 lines. Together with the game: 77 |
+| `games/stars` | the game of the guide, 69 lines, and its tests |
+| `games/stars_pc` | the program of the guide, 9 lines. Together with the game: 78 |
 | `games/stars_friends` | the same game with every way to other players in it |
 | `games/stars_page` | the same game as a page |
 | `games/stars_more` | the same game with every change that the guide proposes: a button, an end, eight players, a sound, a click that counts once, a save. Nobody builds it. It is there to look things up in, and to keep those lines true |
 
-- **The game and its program are two packages from the start.** Blood lets no package be used by another one if it holds a `main` that takes the whole machine *(checked: "no workspace member lists its package in `deps`")*. A guide with one package would have to take it apart again as soon as a page or Steam comes.
+- **The game and its program are two packages from the start.** Blood lets no package be used by another one if it holds a `main` that takes the whole machine: "no workspace member lists its package in `deps`". A guide with one package would have to take it apart again as soon as a page or Steam comes.
 - **A folder is not a name.** `games/stars_pc` holds the package `stars.pc`, so `"games/*"` in `workspace.blood` finds it. A newcomer never changes that file.
 - **In the guide the game is called `mine`.** The texts show the files of `games` word for word, with `mine` for `stars`, `Mine` for `Stars` and `mine.pc` for `stars.friends`. The test "the code in the guide is the code that is built" does the same and compares.
 - **Style.** Short sentences. Exact commands for PowerShell. Every message of Blood that a newcomer is likely to meet stands there as Blood says it. Nothing about how the library works inside, but where that explains a rule. No number that nobody has measured or computed.
@@ -994,13 +994,14 @@ What the small game does, and why. An author copies it, so each of these is a pa
 
 | It does | Because |
 |---|---|
-| `SEATS` and `RULES` stand once, at the top of the game. The window, the page, the server and the tests take them from there | With another number in one of the programs that one ends in its first tick, or meets nobody *(checked)* |
+| `SEATS` and `RULES` stand once, at the top of the game. The window, the page, the server and the tests take them from there | With another number in one of the programs that one ends in its first tick, or meets nobody |
 | A seat that is `.Empty` loses its points | Between two people a seat is `.Empty` for at least one tick. Else a newcomer has the points of whoever left |
 | `hands` is asked once per picture | What was pressed is told once |
 | Enter invites, and copies the first link that is not Steam's as soon as there is one. Until then the foot shows the sentence of that door | Steam's link helps only somebody with Steam and the same program. A door that is shut says why: "The port 4433 is not free. Try another one." |
-| If copying fails, the foot says "Press a key: it copies the link", and the next picture tries again | In a page only a key that goes down lets it copy (5.3) |
-| Enter goes on without the others while the line is down, Escape leaves | `play_on` and `leave` are two things (`room.md` 1.6) |
+| If copying fails, the foot says "Press a key: it copies the link", and the next picture tries again. Escape, and going to somebody else, end the inviting | In a page only a key that goes down lets it copy (5.3) |
+| Enter goes on without the others while the line is down, Escape leaves | `play_on` and `leave` are two things (`room.md`, part 1.6) |
 | The left thumb is the stick, on every page | Without `screen.Touch` nobody could steer on a phone |
+| It always paints 320 by 180 dots, whatever the screen is like | Every player sees the same field, and nobody has to think about sizes |
 | The mark stands in the struct with its value, `mark: net.Mark = net.Mark.new()` | Then no place that makes a thing has to name it |
 
 ### 8.2 README.md
@@ -1010,7 +1011,7 @@ What the small game does, and why. An author copies it, so each of these is a pa
 | The beginning | What it is, in two paragraphs: one match over Steam, browsers and addresses; every machine runs the same rules, one of the players' machines holds the room, and when that player leaves the others play on. Then Floe |
 | Try Floe | What a PC has to have. Two commands to a window, the keys, four commands to a page, and that a running `floe.exe` joins it with Ctrl+V |
 | Make your own | The two guides. How many lines the game has is counted: `wc -l games/stars/stars.blood games/stars_pc/main.blood` |
-| How it works | Seven points for a programmer who has never read about such a thing. The numbers for the line are those of `room.md` 3.9 for four players |
+| How it works | Seven points for a programmer who has never read about such a thing. The numbers for the line are those of `room.md`, part 3.9, for four players |
 | What is in it | One line for each folder, and `.\b run accept.main` |
 | What it cannot do | At most eight players and half a megabyte of world. Nothing is secret. What a crash looks like. Windows and browsers with their least versions (5.3). Blood is early and pinned. AVX2. Programs that nobody has signed |
 | Not tried yet | What no test here can show: two people with the real Steam, a phone, Firefox and Safari, two homes |
@@ -1025,9 +1026,9 @@ What the small game does, and why. An author copies it, so each of these is a pa
 | 3. The program | Two files, whole |
 | 4. Two players | Build, start twice, five steps, each with the words that the foot shows. What to do if a game ends by itself or the program is gone |
 | 5. Let the PC try it | One command, what each test shows, `--engine vm --tag rules` |
-| 6. When Blood says no | Fourteen rows: what it says, what one wrote, what to write. The words are the beginning of Blood's own; for what `net` refuses they stand in `tools/refused/messages.txt`. Behind them what only shows when it happens |
-| 7. Make it yours | A button, an end, eight players, a sound, a press that happens once, a save. Each line of code stands in `games/stars_more/more.blood`. Then what else there is, with the file of each |
-| Blood in short | Fifteen lines of the language, and where the rest stands |
+| 6. When Blood says no | Fifteen rows: what it says, what one wrote, what to write. The words are the beginning of Blood's own; for what `net` refuses they stand in `tools/refused/messages.txt`. Behind them what only shows when it happens |
+| 7. Make it yours | A button, an end, eight players, a sound, a press that happens once, a save, which begins with a number that says what its world is made of. Each line of code stands in `games/stars_more/more.blood`. Then what else there is, with the file of each |
+| Blood in short | The language in a few lines, and where the rest stands |
 | A repository of your own | The folders and `workspace.blood` |
 
 **A press that happens once** needs its own place, because the wrong way compiles and works nearly always: between two ticks `step` keeps only the last pad, so on a screen with 144 pictures a second 84 of 144 presses are lost *(computed)*. It is held down until `sure` shows it, with a number that the rules compare, and let go on the way into another match.
@@ -1037,48 +1038,26 @@ What the small game does, and why. An author copies it, so each of these is a pa
 | Chapter | What it has to say |
 |---|---|
 | Friends elsewhere | The program with all ways, whole. A row for each way: who can come and what it takes. Which link Enter copies. Windows' question about the firewall, and how whoever said no gets it back. The meeting server: two commands, https in front of it, and whose certificates a PC knows |
-| Your game as a page | Copy a folder, seven commands, `notices.txt` among them. What is different in a browser: opening the link, copying, thumbs, a phone held upright, sound, a page that nobody sees, the least versions |
+| Your game as a page | Copy a folder, the commands, `notices.txt` among them. What is different in a browser: opening the link, copying, thumbs, a phone held upright, sound, a page that nobody sees, the least versions |
 | Steam | Five steps for a person, in their order, from Valve's file to the first achievement. The one that costs money says so |
 | A room without a player | Copy `floe/house`, five things to replace, two commands |
-| Every machine has to compute the same | What Blood refuses, and six rules for what it cannot see |
+| Every machine has to compute the same | What Blood refuses, and five rules for what it cannot see |
 | When somebody goes | Five rows: what happens, what the others see, what the game does |
 | Giving it away | The four texts that go along, icon and name, AVX2, no signature, all ways in a repository of one's own |
 
 ### 8.5 How they stay true
 
-`games/stars/stars_tests.blood`. It is the pattern for everybody's own tests:
-
-| Test | Shows |
+| File | Shows |
 |---|---|
-| two players meet, and both see the same | Two players in one program, over real UDP on 127.0.0.1 on a port that the system picked, without a window. Enter, the copied link pasted, half a second to the right, and within ten seconds both pictures of the field are the same, with the disc of the second player on both. **Bug:** the link is never copied |
-| rules: a tick takes nothing but its world and the presses | Tag `rules`: ten seconds of walking, and the runners are where they should be. With `--engine vm` Blood refuses rules that ask anything outside |
-| rules: no world and no press ends a tick | 8 seeds, 50 worlds each with wild numbers and up to eight runners, 20 ticks. **Bug:** the list keeps the wrong length |
+| `games/stars/stars_tests.blood` | the pattern for everybody's own tests. "two players meet, and both see the same": two players in one program, over real UDP on 127.0.0.1 on a port that the system picked, without a window; Enter, the copied link pasted, the arrow to the right until the other one sees it, and then both have shown the same field. One test of the rules with the tag `rules`. One that writes wild numbers over the bytes of a running match: it knows no field, so it fits every game as it is, and it also fails when a world is larger than 524,288 bytes |
+| `games/stars_more/more_tests.blood` | the pattern for a test of a rule of one's own: a button, an end, a click that counts once, a save, a sound, the end of inviting, and what the foot says while there is no link |
+| `tools/accept/guide_tests.blood` | five files of `games/stars` and `games/stars_pc` stand word for word in `first-game.md`, two of `games/stars_friends` in `going-on.md`. Each line of code in "7. Make it yours" is a line of `games/stars_more/more.blood`. Every link in the README and the guides that is not on the web leads to a file |
 
-`games/stars_more/more_tests.blood`. The pattern for a test of a rule of one's own:
-
-| Test | Shows |
-|---|---|
-| whoever holds the button runs twice as fast | 20 ticks: 40 dots without, 80 with |
-| the tenth star is heard and begins a new round for all | One cue, and nobody has a point left |
-| a click that is held down counts once | 61 ticks with the same pad: the star moves once. **Bug:** the number is not compared |
-| a match that was kept goes on | `save`, then `load` on a shelf that remembers: the points and the star are there |
-| the sound of a star is a tenth of a second, ends in silence and is never too loud | 4,800 numbers, none above 4,800, the last one next to nothing |
-
-`tools/accept/guide_tests.blood`:
-
-| Test | Shows |
-|---|---|
-| the code in the guide is the code that is built | Five files of `games/stars` and `games/stars_pc` stand word for word in `first-game.md`, two of `games/stars_friends` in `going-on.md` |
-| the changes that the guide proposes stand in a game that is tested | Each line of code in "7. Make it yours" is a line of `games/stars_more/more.blood` |
-| every link in the README and in the guides leads to a file | All links that are not on the web |
-
-That the small game runs as a page is a test in a real browser (7.4). The lines of "Blood in short", every message in "When Blood says no", and the layouts of `going-on.md` (a repository of one's own with a program for friends, a page and a server in it) were tried with `blood check` *(checked, each in a copy that was thrown away)*. No test repeats that. Whoever changes a name in `net`, `screen` or `house` looks through both guides for it.
-
-**The builder goes by it.** A new folder outside of every clone, a fresh clone in it, nothing but the texts, another small game than Stars. Each place where they had to guess, look elsewhere or read the library is a fault in the text. They correct it and begin anew, until there is none.
+That the small game runs as a page, and on a phone upright and across, are tests in a real browser (7.4). The lines of "Blood in short", every message in "When Blood says no", and the layouts of `going-on.md` (a repository of one's own with a program for friends, a page and a server in it) were tried by hand with `blood check`. No test repeats that. Whoever changes a name in `net`, `screen` or `house` looks through both guides for it.
 
 ### 8.6 The stranger
 
-Line 10 of the plan. At the very end, on the commit that is to be the last, an agent who has seen nothing of all this gets a fresh clone in a folder of its own and this text, and nothing else:
+Line 10 of the plan. An agent who has seen nothing of all this gets a fresh clone in a folder of its own and this text, and nothing else:
 
 ```
 In C:\...\blood-net lies a library for multiplayer games. Begin with README.md and go where it leads you. Make a small game for two players
@@ -1091,13 +1070,11 @@ Build it, start its tests, and write games\stranger\NOTES.md: first the SHA-256 
 of every line, then every place where you had to guess, look elsewhere, or do something in another way than the text says.
 ```
 
-- **What counts**: `b run accept.stranger.main` (`tools/accept/stranger.blood`). The checksums are those of the two texts as they are now; `stranger.pc.main` builds; its test passes once. If one of the two texts has changed since, somebody new has to go by it.
+- **What counts**: `b run accept.stranger.main` (`tools/accept/stranger.blood`). The checksums in `NOTES.md` are those of the two texts as they are now, in small letters or capitals; `stranger.pc.main` builds; its test passes once. If one of the two texts has changed since, somebody new has to go by it.
 - Every note is read. A place where they had to guess is mended, also if they got through.
 - They start no window: another person may sit at this PC. The test shows that two players meet.
 
 ## 9 Map
-
-### 9.1 The files
 
 | Folder | Files | What |
 |---|---|---|
@@ -1114,11 +1091,11 @@ of every line, then every place where you had to guess, look elsewhere, or do so
 | | `witness`, `rounds` | what a game writes down about its worlds; matches between bots |
 | `floe/pc/`, `floe/page/`, `floe/house/` | | the program, the page, the server |
 | `floe/tools/` | `main`, `files` | pictures, icon, the files of the pages, rounds |
-| `floe/whole/` | `table`, `player`, `child`, `report`, `alone`, `hidden` | whole games without a screen |
+| `floe/whole/` | `table`, `player`, `child`, `report`, `alone`, `hidden`, `course` | whole games without a screen; the judge of the long matches |
 | | `pages`, `visitor` | whole games in real browsers |
 | | `main`, `programs`, `long`, `tour`, `customers`, `thousand` | the proofs |
 | `games/` | `stars`, `stars_pc`, `stars_friends`, `stars_page`, `stars_more` | the small game of the guide |
-| `tools/accept/` | `window`, `rules`, `look`, `play`, `pages`, `floe`, `thousand`, `guide`, `guide_tests`, `stranger` | what the acceptance run asks of all this |
+| `tools/accept/` | `window`, `rules`, `look`, `play`, `pages`, `floe`, `thousand`, `guide`, `stranger` | what the acceptance run asks of all this |
 | `README.md`, `docs/` | `first-game.md`, `going-on.md` | the guide |
 
 **Notices.** The letters, the animals, the sounds and the tune are ours, written for this game. `rules.stir` mixes a number as SplitMix64 does, a public recipe of three lines whose author gave it to everybody. What goes out with others' work in it:
@@ -1126,55 +1103,51 @@ of every line, then every place where you had to guess, look elsewhere, or do so
 - **`floe.exe` and the other programs**: WebRTC, P-256, `bquic`, the root certificates and Blood come in through the ways and stand in `THIRD_PARTY.md`. The piece of Microsoft's C runtime that `libvcruntime` puts in (5.2) has a line there, which names the programs that hold it. Valve's DLL lies in no repository.
 - **A page** holds Blood's library and runtime, and pieces of musl and FDLIBM with them. So `floe.tools.main -- page` puts `notices.txt` into `out/page` and `out/stars`: `LICENSE` and `THIRD_PARTY.md` of this repository, then `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` of `.tools/blood-0.0.26`, one after the other. The meeting server hands it out, and `index.html` names it.
 
-**The workspace.** Members: `"screen", "window", "page", "floe", "floe/pc", "floe/page", "floe/house", "floe/tools", "floe/whole", "games/*"`. No grant and no package from outside is needed for them.
-
-### 9.2 Who builds what
-
-Stands in `docs/spec/parts.md`. **A changed rule** changes the known pictures, the known match and the number `floe.RULES`. Whoever changes one says so in the first line of their report.
+No grant and no package from outside is needed for any of this in `workspace.blood`.
 
 ## 10 Open questions
 
-What only a trial can answer. Each has the trial, and what to do if the answer is bad, so that nobody has to stop and ask.
+What no test here can answer: it needs a person, a phone, the real Steam, two homes or another system. Each is one short look.
 
-### 10.1 For whoever builds
-
-| Question | The trial | If not |
-|---|---|---|
-| Do games in a `fork` run, each with its own `screen.Acted`, `udp.Live` and shelf? Blood accepts it *(checked)*, and has refused other layers there *(read: ways.md)* | "a friend who accepts the invitation is in the match", "without Steam the link that one copies brings the other one in" | the players of `address_tests` become programs of their own (`child.blood`), and the test of the small game plays on `pretend.Browser` with `pretend` in its `test_deps` |
-| How many of the falls that a guest sees were none? | "of the falls that a guess shows, few are taken back" | `Splash` waits for `room.sure()` |
-| What do a tick and a picture cost? | a release build and Chrome on this PC. Limits: 5 microseconds a tick; 0.8 ms for 320 by 180 dots, which is 4 ms on a phone five times slower *(assumed)* | first the ice: keep a painted floe and paint only pieces that crack or sink |
-| Does a new floe make a picture late? `Floor.new` finds the nearest of all pieces for 25,600 dots | the longest call of `frame` over ten rounds, in Chrome: at most 8 ms | it is made in the 120 ticks before a round, a few rows in each picture |
-| How long does the known match take in a dev build? | "the known match comes to its number", 120 s at most | the test keeps the 3,600 ticks, and the 36,000 stay with `whole --prove known` |
-| Do the tour and the thousand matches end within the 30 minutes that a check has, with two others beside them? | `whole --tour`, `b run accept.thousand.main` | matches with `goal` 0, and in the tour fewer rounds that last to a winner |
-| Do two machines look at the same ticks often enough? A witness looks at 4 of 64, and only at sure ones | the numbers of worlds compared in the last lines (7.4) | the first 8 of 64 |
-| Do our counters see what a browser sends? They stand in front of `onmessage` and `WebTransport` | `whole --prove minutes`: 36,000 packets come over each line in ten minutes, and it wants 30,000 | `web.js` counts for itself and says so to tests |
-| Does a page say goodbye when a test closes it? | "in Chrome two pages meet by link, ...": the other one plays on without standing still | the test sends the page to `about:blank` first |
-| Do all tests with browsers get along beside each other? | `.\b test --tag browser` | `floe/whole/pages.blood` lets only four pages play at once |
-| Does the icon stand on the program? | in PowerShell: `Add-Type -A System.Drawing; [Drawing.Icon]::ExtractAssociatedIcon("$pwd\out\floe.exe").ToBitmap().Save("$pwd\out\icon.png")`, and look at the picture | see that `floe/pc/floe.ico` has the four sizes 16, 32, 48 and 256, and that `package.blood` names it |
-| Do pieces of Zig's own C runtime lie inside `floe.exe`? `THIRD_PARTY.md` says that Zig is not in a game | one build with `"-Wl,/MAP:out/floe.map"` beside the other flag in `floe/pc/package.blood`: names out of Zig's `compiler_rt` in that file | its notice, MIT, goes along |
-
-### 10.2 For a person
-
-Nothing of this can be tried by an agent on this PC. Each is one short look.
+### On a PC with Windows
 
 | Question | What to do | What one should see |
 |---|---|---|
 | The window | start `out\floe.exe`, drag it for ten seconds, make it larger, F11, back, minimise it, Alt+Tab | no white flash at the start, music and game go on while it is dragged, sharp square dots at every size |
 | F11 on other PCs | the same on a PC with NVIDIA, one with AMD and one with Intel | the picture never goes dark, and the volume display lies on it |
-| The sound | with speakers, a headset over Bluetooth and a TV | it comes with the picture, nothing crackles, nothing is unpleasant. If it crackles on one of them, the 75 ms of 4.4 go up |
-| The clipboard | Invite, Copy link, paste it into a chat; copy it there, Ctrl+V in the game | the link, whole, both ways |
-| A gamepad | plug it in while the game runs | the signs change to the gamepad's, and it walks, dashes and goes through the menu |
+| Two screens with two scales | drag the window from one to the other, then F11 on each | size and place stay sensible, and F11 fills the screen it is on |
 | Smoothness | a screen with 144 pictures a second | animals glide and do not tremble |
+| The sound | with speakers, a headset over Bluetooth and a TV | it comes with the picture, nothing crackles, all ten sounds and the waltz are pleasant. If it crackles on one of them, the 75 ms of 4.4 go up |
+| A headset that is silent for a second | take one that goes to sleep, or switch it off and on | the sound comes back by itself after about 2 s (4.4) |
+| The clipboard | Invite, Copy link, paste it into a chat; copy it there, Ctrl+V in the game | the link, whole, both ways |
+| Other keyboards | a French one, and one with Japanese input switched on | W A S D are a cross by their place, and no window for writing opens over them |
+| A gamepad | plug it in while the game runs; then a second one | the signs change to the gamepad's, and it walks, dashes and goes through the menu. Both count |
+| Less motion | switch "Animation effects" off in Windows | the picture does not shake any more, at once |
+| The PC shuts down | with a friend in the match | the friend plays on without standing still |
 | A PC without a driver for its graphics | start `out\floe.exe` on it. Windows then paints OpenGL itself | the game runs, slower. If it is too slow to play, the README says so |
 | The firewall | start the game without `--port` and join somebody | Windows asks nothing. If it does, that becomes a sentence in the README |
+
+### In a browser
+
+| Question | What to do | What one should see |
+|---|---|---|
 | A phone, upright and on its side, ring switch on | open the page from a real https address | thumbs find stick and button, nothing lies under the notch or the bar of the browser, the keyboard does not cover the field, sending the link opens the phone's own window, and an hour of play does not empty the battery |
+| How fast a phone is | open the page with `?known` | "The same.", and how long it took: a third of a second on the PC *(measured)*. Whether painting stays below 4 ms, and whether a picture comes late when a new floe is made (3.1) |
 | A phone that is put away | play alone, lock the screen for half a minute, unlock it; then the same in a match with a friend | no sound comes out of the pocket. The round alone is where it was, the one with the friend has gone on, and the music is back without a tap |
+| Two tabs on a phone | open the link of the match in a second tab | the old one says so (6.4), and a tap there takes the game back |
 | A thumb and Android's Back | ten minutes with the phone on its side, in a tab that was opened from a chat | a thumb that comes in from the edge opens the menu at the most, and never ends the match |
 | Copying inside a chat app | open the page in the browser of a chat app, Copy link, paste it there | the link; or the game shows the code and does not say "Copied." |
-| Steam | first `tools\steam\first.cmd`, then the game, then a second account (`ways.md`, "The first real session") | the overlay lies on the picture, the invitation arrives, "Join Game" leads into the match |
-| Two homes, 40, 120 and 200 ms apart, also with 2 of 100 packets lost | some matches each | hardly ever "but I was gone already", and the numbers STALL and REPEAT of `room.md` annoy nobody |
-| Fun | four people who talk to each other while they play | they laugh, and somebody asks for another match |
+| Firefox and Safari, and the least versions of 5.3 | a match with a friend in each | picture, sound, keys, gamepad and the link work. A gamepad alone may not turn on the sound there |
+| A covered page that holds the match, on a PC whose processor is full | another tab over it, and something heavy beside it | Windows gives a covered page the lowest priority: such a match stood still for up to 6.4 s *(measured)*. The tests do not show it, because `tools/browser` starts browsers with `--disable-renderer-backgrounding`. The others take over when it falls silent (`room.md`, part 6). If it annoys anybody, a page that is covered hands the room on before |
+
+### With others
+
+| Question | What to do | What one should see |
+|---|---|---|
+| Steam | first `tools\steam\first.cmd`, then the game, then a second account (`ways.md`, "The first real session") | the overlay lies on the picture, the invitation arrives, "Join Game" leads into the match, and a match won against a person brings the achievement (6.9) |
+| Two homes, 40, 120 and 200 ms apart, also with 2 of 100 packets lost | some matches each | hardly ever "but I was gone already", and nothing stands still or repeats so that it annoys |
 | How strong the bots are | somebody who has never played plays ten rounds alone against normal bots, with which the game begins, and ten against easy ones | they win two or three of ten against normal ones and about four against easy ones, as the model of 1.8 does. If they win hardly any, `every` and `off` of `NORMAL` go up in `floe/rules/bots.blood`, and with them the known pictures change |
+| Fun | four people who talk to each other while they play | they laugh, and somebody asks for another match |
 | The guide | somebody who has never seen this repository goes by it | they get to two windows that play with each other without asking (8.6) |
 
 ## A Letters
