@@ -333,17 +333,19 @@ fn Core.sit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, vis
 fn Core.changed<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
     c.porter.changed = c.confirmed
     c.list.changes = ((c.list.changes.to_u64() + 1) & 255).to_u8()
-    c.take_list()
+    c.take_list(c.term.num, false)
     // Whoever got the one before just now does not wait all of the 20 steps for it: the lines may be gone by then.
     for o in mut c.others { o.told = std.num.min(o.told, (c.clock + NEWER).saturating_sub(PIECE_AGAIN)) }
 }
-/// A list is new here: whoever has another life than before is somebody of whom nothing is known. In a list of another history somebody else can
-/// have the same life.
-fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
+/// A list is new here, handed on under number `num`: whoever has another life than before is somebody of whom nothing is known. In a list of another history
+/// somebody else can have the same life. `far`: this machine does not know that history.
+fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, num: u64, far: bool) {
     let strange = c.strange
     c.listed = c.list.mark()
     if c.room { c.spoken = c.listed }
-    if c.listed == c.spoken { c.strange = false }
+    c.strange = far
+    // One that is not the last may be from the history right before this one.
+    c.root = if far || num & WHO != c.term.num & WHO || c.listed != c.spoken { ELSEWHERE } else { c.term.line }
     for i in 0..c.list.chairs.len() {
         let (p, life, start) = (c.list.place(i), c.list.chairs[i].life.to_u64(), c.list.chairs[i].start)
         if i == c.me { continue }
@@ -373,17 +375,19 @@ fn Core.hear_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, start: u64, x: 
     if x.what != 1 || x.num & WHO != c.agreed & WHO { return () }
     let .Some(l) = c.read_list(x, bytes) else { return () }
     if !l.has(c.place(), c.life, c.mine.start) || !l.has(owner(x.num), owner_life(x.num), start) { return () }
-    // Somebody else has a life there that this machine knows: it is the list of another history, and it goes over into that one with nobody's word
-    // (part 5.8). A chair that has been free for long has nobody's start.
-    let other = false
-    for i in 0..l.chairs.len() {
-        let (life, start) = (l.chairs[i].life.to_u64(), l.chairs[i].start)
-        if i != c.me && life > 0 && c.others[l.place(i)].life == life && start != 0 && start != c.others[l.place(i)].start { other = true }
-    }
+    // It goes over into another history with nobody's word (part 5.8).
+    let other = c.is_from_another(l)
     c.spoken = x.mark
     c.list = l
-    c.take_list()
-    if other { c.strange = true }
+    c.take_list(x.num, other)
+}
+/// Whether somebody else has a life in this list that this machine knows: then it is from another history. A chair that has been free for long has nobody's start.
+fn Core.is_from_another<W, P, C>(c: Core<W, P, C>, l: List) -> bool {
+    for i in 0..l.chairs.len() {
+        let (life, start) = (l.chairs[i].life.to_u64(), l.chairs[i].start)
+        if i != c.me && life > 0 && c.others[l.place(i)].life == life && start != 0 && start != c.others[l.place(i)].start { return true }
+    }
+    false
 }
 /// Whether the person with this start sits at this place, with this life.
 fn List.has(l: List, place: u64, life: u64, start: u64) -> bool {
@@ -531,7 +535,7 @@ fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
     if x.what == 1 {
         // Only the list that the room spoke of last, in a word that counts.
         if x.mark != c.spoken || c.spoken == c.listed { return () }
-        if c.read_list(x, bytes) is .Some(l) && !c.sits_anew(l) { c.list = l; c.take_list() }
+        if c.read_list(x, bytes) is .Some(l) && !c.sits_anew(l) { c.list = l; c.take_list(x.num, false) }
         return ()
     }
     // In its own number nobody goes back behind what they have said that they have (rule 7): such a world is an old one that comes once more.
@@ -548,10 +552,10 @@ fn Core.adopt<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C:
     // Never back into an older number, except into a tick of the same history.
     let term = if got.term.num >= c.term.num { got.term } else { c.term }
     if got.term.line != term.line || term.start > got.tick { return () }
-    let (at, was, same) = (got.tick, c.tick, term.line == c.term.line)
+    let (at, was, line) = (got.tick, c.tick, c.term.line)
     if c.compare(at, got.world) { c.quit(); c.turn_away(.Differs); return () }
     c.term = term
-    c.goes_over(same)
+    c.goes_over(line)
     for t in was..std.num.min(at, was + RING) { c.heard[t % RING].clear() }
     c.put_row(at + KEPT - 1, got.last)
     World.become(mut c.world, got.world)
@@ -779,7 +783,7 @@ fn Core.begin_anew<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, game: u6
     c.lean = 0
     c.strange = false
     c.porter.wants = []; c.porter.quiet = 0; c.porter.changed = 0
-    c.take_list()
+    c.take_list(num, false)
     c.mark = c.forward()
     c.since = c.clock; c.moved = c.clock
     c.adrift = false
