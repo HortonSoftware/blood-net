@@ -1,5 +1,79 @@
 # blood-net
 
-Multiplayer for games written in [Blood](https://blood-lang.org). Friends join over Steam, from a browser or over plain UDP, all in the same match.
+Multiplayer for games written in [Blood](https://blood-lang.org). Friends join over Steam, from a browser or by address, all in the same match.
 
-Not usable yet. What it will be: [docs/DECISIONS.md](docs/DECISIONS.md). When it is done, and how far it is: [PLAN.md](PLAN.md).
+You write the rules of a game once, as if everybody sat at one PC. blood-net runs them on every player's machine and carries only what each of them holds down. One of the players' machines holds the room, so there is no server to pay for, and when that player leaves, the others play on.
+
+[Floe](floe) is a whole game made with it: up to four round animals on a floe of ice that breaks away at the edge, one stick, one button, and bots on the empty seats.
+
+## Try Floe
+
+You need a PC with Windows 10 or 11, [Git](https://git-scm.com) and Microsoft's C++ build tools. Put this repository into a folder with a short path and no blanks in it, such as `C:\games\blood-net`, and open PowerShell there:
+
+```
+.\b build floe.pc.main -o out\floe.exe
+start out\floe.exe
+```
+
+`.\b` is Blood, in the one version that this repository is written for. The first call fetches it into the folder `.tools`. It installs nothing; if Git or the build tools are missing, it stops and prints the command that installs them.
+
+The arrows or WASD walk. The space bar, held down and let go, dashes. Enter begins, Escape opens the menu. An Xbox gamepad works as well. In a browser, and when Steam starts the game, so do most others.
+
+The same game as a page:
+
+```
+.\b run floe.tools.main -- page
+.\b build --release --target wasm32-unknown-unknown --emit cdylib floe.page -o out\page\floe.wasm
+.\b build meeting.server.main -o out\meeting.exe
+out\meeting.exe --folder out\page
+```
+
+The last one says where the page is, and runs until you press Ctrl+C. Open the page twice: in one press Escape, take Invite, then Copy link, and open that link in the other. A running `floe.exe` joins it as well: Ctrl+V. [Going on](docs/going-on.md) says how friends elsewhere get there.
+
+## Make your own
+
+1. [Your first game](docs/first-game.md): from an empty folder to two players in one match. The whole game with its program has 77 lines, and they are all there.
+2. [Going on](docs/going-on.md): friends elsewhere, your game as a page, Steam, a server, and what keeps every machine computing the same.
+
+## How it works
+
+- A game is three types and one function: the world, what a player holds down, what is heard once, and the rules that take the world from one sixtieth of a second to the next.
+- Every machine has the whole world and runs the same rules with the same presses, so all of them get the same world. Only the presses travel. With four players who never keep still, each guest sends about 3 KB a second and gets about 7.
+- What you press counts on your own screen at once. What the others press is guessed until it arrives. If a guess was wrong, the world goes back and the last ticks run again, all within one picture.
+- One machine holds the room: it says which presses counted in which tick, and waits for nobody. If it falls silent, the others agree on another one. If too few of them are left to be sure, they stand still, because a match must never become two.
+- In every tick the machines compare a sum of their worlds. So a mistake in the rules is found in the tick in which it happens.
+- Blood itself refuses rules that look at the clock, draw chance from the machine, read a file, or lose a change in a copy.
+- Steam, browsers and plain UDP are layers that the `main` of a game names. The game knows none of them, and a test puts others in their place.
+
+[docs/DECISIONS.md](docs/DECISIONS.md) says what was decided and why. The details are in [the room](docs/spec/room.md), [the ways to other players](docs/spec/ways.md) and [the game](docs/spec/game.md).
+
+## What is in it
+
+| Folder | |
+|---|---|
+| `net` | the room. The only package that a game has to know |
+| `udp`, `web`, `steam` | the ways to other players: by address, browsers and codes, Steam |
+| `screen`, `window`, `page` | picture, sound and presses: for every machine, for Windows, for browsers |
+| `meeting`, `house` | the server where pages and codes meet; what a program needs that holds matches and plays in none |
+| `floe`, `games` | Floe; the small game of the guide, as a program and as a page |
+| `pretend`, `trial`, `agree` | for tests: a made-up network with a made-up Steam and browsers; lines without a game; the proof that a match never becomes two |
+| `webtransport`, `vendor` | QUIC for browsers; WebRTC by somebody else |
+| `tools` | the set-up, real browsers for tests, Valve's declarations, and the run that tries everything: `.\b run accept.main` in a fresh clone |
+
+## What it cannot do
+
+- **At most eight players** in a match, and a world of at most half a megabyte. Up to about a thousand moving things are fine.
+- **Nothing is secret.** Every machine has the whole world. A changed game cannot break the rules for the others, but it can show its player everything, such as the cards in another hand.
+- **A crash of the game that holds the room** does not end the match from three players on, as long as the others reach each other and nobody is farther away than a third of a second there and back. The picture may stand still for about a quarter of a second, seldom for a whole one. Two cases stand still for longer: only two were playing, or somebody else vanished within a second of the crash. Then a game offers "Play on without them". After a goodbye it goes on by itself, also with two.
+- **Windows and browsers**, nothing else: Chrome and Edge from 108 on, Firefox from 101 on, Safari and iOS from 16 on. A phone plays in its browser.
+- **Blood is early pre-alpha.** Its makers say that it will change a lot, that its cryptography is unaudited, and that nobody should use that in production. This repository pins version 0.0.26.
+- **A program for Windows needs a processor with AVX2**, which nearly every PC since 2013 has.
+- **Windows is wary of programs that nobody has signed.** Windows Defender has taken freshly built programs for malware here, wrongly. If a program is missing after it was built, build it again; if that happens once more, allow it under Windows Security, Protection history.
+
+## Not tried yet
+
+Two people with the real Steam. A phone. Firefox and Safari. Two homes with a real network between them. The code for all of it is here and passes its tests on stand-ins and in Chrome and Edge, and that is all that is known.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). What others have made keeps its own terms: [THIRD_PARTY.md](THIRD_PARTY.md). A game that you give away takes both files along, and Blood's own notices. A page takes `notices.txt`, which has all of them. The last part of [Going on](docs/going-on.md#giving-it-away) names each file.
