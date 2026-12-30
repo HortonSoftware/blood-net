@@ -32,6 +32,21 @@ test "door: each refusal says its reason" (seed: u64) {
     }
 }
 
+// B has its chair and waits for the world. What it says arrives damaged once, and looks like the packet of a newer game.
+test "door: a damaged packet of somebody who has a chair is not taken for another game" {
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(3_000), 2, net.Setup {}, Line {}, 1)
+    l.machines[0].core.admit(.Everybody)
+    l.join(1, 0)
+    let steps: u64 = 0
+    while l.machines[1].core.visit.game == 0 { l.play(1); steps += 1; assert steps < 60 }
+    l.play(1)
+    let damaged: u64 = 0
+    for f in mut l.flying { if f.from == 1 && f.over is .None { f.bytes[0] = 2; damaged += 1 } }
+    assert damaged > 0 && l.machines[1].core.visit.game != 0
+    l.play(100)
+    assert l.machines[1].core.status is .Joined && l.taken(0) == 2
+}
+
 // Nothing of what A says gets through to C, who knocks, nor to B, who is sent out. After two seconds A closes both lines.
 test "door: whoever hears no refusal reads the reason when the line is closed" {
     let l = apart(3, Line {}, 1)
@@ -238,18 +253,18 @@ test "door: the same person at a second machine gets the chair, and the first on
     let l = apart(3, Line {}, 1)
     l.join(1, 0)
     l.play(200)
-    l.gives(2, 1)
+    l.sits_down(2, 1)
     l.join(2, 0)
     l.play(200)
     assert l.machines[2].core.me == 1 && l.taken(2) == 2 && l.taken(0) == 2
     assert l.machines[1].core.status is .Out(.Elsewhere) && l.taken(1) == 1
-    l.gives(1, 0)
+    l.sits_down(1, 0)
     l.join(1, 0)
     l.play(200)
     assert l.machines[1].core.me == 0 && l.taken(1) == 2 && l.taken(2) == 2 && l.machines[1].core.game == l.machines[2].core.game
     assert l.machines[0].core.status is .Out(.Elsewhere) && l.taken(0) == 1
     l.machines[0].core.admit(.Everybody)
-    l.gives(2, 0)
+    l.sits_down(2, 0)
     l.join(2, 0)
     l.play(60)
     assert l.machines[2].core.status is .Out(.Elsewhere) && l.taken(0) == 1
@@ -260,7 +275,7 @@ test "door: a machine that wakes up does not throw its own player out at the oth
     let l = apart(3, Line {}, 1)
     l.join(1, 0)
     l.play(200)
-    l.gives(2, 1)
+    l.sits_down(2, 1)
     l.machines[1].asleep = l.step + 600
     for k in [1u64, 3, 5, 7] { l.lines[k].dead = l.step + 600 }
     l.join(2, 0)
@@ -425,7 +440,10 @@ test "host: a guest who is the host sends somebody out, and a crash of the holde
     l.play(200)
     assert l.holder() == .Some(2) && l.machines[4].core.status is .Out(.Removed) && l.taken(4) == 1
     l.machines[0].core.kick(2, true)
-    l.play(200)
+    // C holds the room, and hands it on when it goes: nobody waits.
+    l.play(20)
+    assert l.machines[3].core.room && l.machines[2].core.status is .Out(.Banned)
+    l.play(180)
     assert l.machines[3].core.room && l.taken(3) == 3 && l.machines[2].core.status is .Out(.Banned) && l.taken(2) == 1
     for i in [2u64, 4] { l.join(i, 3) }
     l.play(200)
@@ -645,6 +663,193 @@ test "door: a stranger's words change nothing" {
     for i in 0..3 { assert ends[i] == ends[i + 3] }
 }
 
+// C is on its way into the match of A and B and already speaks of it, also to B. Then A sends it out. All that B has ever heard from C over their line was
+// about B's own match. Later B wants to play with C.
+test "door: somebody who was sent out before they were in can be joined" {
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(3_000), 3, net.Setup {}, Line {}, 1)
+    l.machines[0].core.admit(.Everybody)
+    l.join(1, 0)
+    l.play(100)
+    l.join(2, 0)
+    let steps: u64 = 0
+    while l.machines[2].core.visit.game == 0 { l.play(1); steps += 1; assert steps < 60 }
+    l.machines[0].core.kick(2, false)
+    l.play(20)
+    assert l.machines[2].core.status is .Out(.Removed)
+    l.machines[2].core.admit(.Everybody)
+    l.play(200)
+    l.join(1, 2)
+    l.play(100)
+    assert l.taken(2) == 2 && l.machines[1].core.status is .Joined && l.machines[2].core.status is .Joined
+}
+
+// Four games call whatever comes to their mind, also for seats that are not there, for their own, and on the way to somebody else. Nothing of it ends a
+// machine, and afterwards all four play together like anybody else.
+test "door: a game may call everything in any order" (seed: u64) {
+    let l = apart(4, Line { way: 1, more: 4, lost: 5 }, seed)
+    for _ in 0..200 {
+        let (i, k, what) = (l.rng.below(4), l.rng.below(12), l.rng.below(12))
+        if what == 0 { l.machines[i].core.admit([net.Guests.Nobody, .Invited, .Friends, .Everybody][k % 4]) }
+        if what == 1 { l.machines[i].core.invite() }
+        if what == 2 { l.machines[i].core.look_for() }
+        if what == 3 { l.machines[i].core.leave() }
+        if what == 4 { l.machines[i].core.play_on() }
+        if what == 5 || what == 6 { l.machines[i].core.kick(k, what == 6 && k % 4 == 0) }
+        if what > 6 && k % 4 != i { l.join(i, k % 4) }
+        l.play(l.rng.below(40))
+    }
+    // The first call may end only a search or a way.
+    for _ in 0..2 { for i in 0..4 { l.machines[i].core.leave() }; l.play(150) }
+    // A may be the last one in a match from which it has banned somebody. They stay out of that one.
+    if l.machines[0].core.list.banned.len() > 0 { l.again(0) }
+    // A line that has been for nothing for half a minute is closed by the ways. Until then it may lead back to somebody who plays there alone.
+    for i in 0..4 {
+        for x in l.machines[i].core.peers { l.machines[i].news.push(.Left { peer: x.peer, why: .Silent }) }
+        l.machines[i].reach = 0
+    }
+    l.machines[0].core.admit(.Everybody)
+    l.play(150)
+    for i in 1..4 { l.join(i, 0); l.play(150) }
+    l.play(100)
+    assert l.taken(0) == 4 && l.whole()
+}
+
+// ---- what the player reads
+
+fn Lab.reads(l: Lab<Toy, Press, Heard>, i: u64) -> str { "${l.machines[i].core.status}" }
+
+// A lets friends in, but none of its ways is open. B searches, joins A, is cut off for three seconds, comes back and is sent out. After that C refuses it
+// again and again, and each time something else puts an end to that word. At last B is the only player on a server, which falls silent and begins again.
+test "status: each line of 2.1 at its moment" {
+    let l = apart(3, Line {}, 1)
+    l.machines[0].core.admit(.Friends)
+    l.play(70)
+    assert l.reads(0) == "Others can come in." && l.reads(1) == "You are playing alone."
+    l.machines[0].open = false
+    l.play(70)
+    assert l.reads(0) == "You are playing alone."
+    l.machines[0].open = true
+    l.play(70)
+    assert l.reads(0) == "Others can come in."
+    l.machines[0].core.admit(.Nobody)
+    assert l.reads(0) == "You are playing alone."
+    l.machines[0].core.admit(.Everybody)
+
+    l.machines[1].core.look_for()
+    assert l.reads(1) == "Looking for other players ..."
+    l.machines[1].core.admit(.Nobody)
+    assert l.reads(1) == "You are playing alone."
+    l.join(1, 0)
+    assert l.reads(1) == "On the way to the other match ..."
+    l.play(100)
+    assert l.reads(0) == "You are in the match." && l.reads(1) == "You are in the match."
+    for k in [1u64, 3] { l.lines[k].dead = l.step + 180 }
+    for k in 0..180u64 {
+        l.play(1)
+        assert l.reads(0) == "You are in the match."
+        if k < 60 { assert l.reads(1) == "You are in the match." }
+        if k > 70 { assert l.reads(1) == "The line is down. Trying to get back in ..." }
+    }
+    l.play(60)
+    assert l.reads(1) == "You are in the match."
+    l.machines[0].core.kick(1, false)
+    while l.reads(1) == "You are in the match." { l.play(1) }
+    let steps: u64 = 1
+    while l.reads(1) == "You were removed from this match." { l.play(1); steps += 1 }
+    assert steps == 300 && l.reads(1) == "You are playing alone." && l.reads(0) == "Others can come in."
+
+    for k in 0..6 {
+        l.join(1, 2)
+        l.play(100)
+        assert l.reads(1) == "This match lets nobody in."
+        if k == 0 { l.machines[1].core.admit(.Everybody); assert l.reads(1) == "You are playing alone."; l.play(70) }
+        if k == 1 { l.machines[1].core.invite() }
+        if k == 2 { l.machines[1].core.look_for() }
+        if k == 3 { l.join(1, 2) }
+        // That closes the door too.
+        if k == 4 { l.machines[1].core.leave() }
+        if k == 5 { l.machines[1].core.admit(.Everybody); l.join(1, 2); l.play(100); l.join(0, 1); l.play(40) }
+        assert l.reads(1) == ["Others can come in.", "Others can come in.", "Looking for other players ...", "On the way to the other match ...", "You are playing alone.", "You are in the match."][k]
+        if k == 2 || k == 3 { l.machines[1].core.leave() }
+    }
+
+    let l = served(2, Line {}, 1)
+    l.join(1, 0)
+    l.play(100)
+    assert l.taken(0) == 2 && l.reads(1) == "You are in the match."
+    for k in [1u64, 2] { l.lines[k].dead = l.step + 800 }
+    l.play(100)
+    for _ in 0..700 { assert l.reads(1) == "The line is down. Trying to get back in ..."; l.play(1) }
+    assert l.machines[0].core.opened == 2
+    while l.reads(1) != "You are in the match." { assert l.reads(1) == "The line is down. Trying to get back in ..."; l.play(1) }
+    assert l.taken(0) == 2
+}
+
+// ---- what the author reads
+
+/// As much as a pad may hold, and a world that a press makes too large to be sent, or small again.
+@derive(Copy, Default, Eq, Show, net.Pad)
+struct Wide { a: u32, b: u16, c: u16, d: u32, e: u32 }
+@derive(net.World)
+struct Bag { sum: u64, @net.World(value: true) much: Vec<u64>, mark: net.Mark }
+impl net.Rules<Wide, Heard> for Bag {
+    fn tick(mut w: Bag, seats: [net.Seat<Wide>], mut _cues: Vec<Heard>) {
+        for i in 0..seats.len() { if seats[i] is .Here(p) { w.sum = w.sum * 31 % 1_000_003 + p.a.to_u64() } }
+        if seats[0] is .Here(p) {
+            if p.a == 1 { w.much = Vec.filled(70_000, 5) }
+            if p.a == 2 { w.much = [] }
+        }
+    }
+}
+fn bags(n: u64, way: u64) -> Lab<Bag, Wide, Heard> {
+    let l: Lab<Bag, Wide, Heard> = Lab.new(Bag { sum: 0, much: [], mark: net.Mark.new() }, n, net.Setup { seats: 8 }, Line { way }, 1)
+    l.machines[0].core.admit(.Everybody)
+    l
+}
+fn Lab.hold(mut l: Lab<Bag, Wide, Heard>, steps: u64, a: u32) { for _ in 0..steps { l.turn([Wide { a, ..Wide.default() } for _ in 0..l.n]) } }
+
+// A and B play when the world grows. C is not let in and gets no chair when it asks again, and B sleeps until it would need a world. Then the world is small
+// again. After that eight play. Their pads change in every tick, all of them or 48 bits, and the way is short or a tenth of a second. Only when all changes
+// for longer than a moment do the rows not fit any more.
+test "trouble: a world that is too large, and pads that are too large" {
+    let l = bags(3, 2)
+    l.join(1, 0)
+    l.hold(100, 0)
+    let life = l.machines[1].core.life
+    assert l.machines[1].core.status is .Joined && l.machines[0].core.trouble == ""
+    l.hold(10, 1)
+    l.join(2, 0)
+    l.hold(30, 0)
+    let changes = l.machines[0].core.list.changes
+    for wait in [30u64, 100] {
+        assert l.machines[2].core.status is .Out(.Closed)
+        l.join(2, 0)
+        l.hold(wait, 0)
+        assert wait > 30 || l.machines[0].core.list.changes == changes
+        l.hold(70, 0)
+        assert l.machines[2].core.status is .Out(.Closed) && !l.machines[0].core.list.chairs[2].taken
+        assert l.machines[0].core.trouble == "the world has 560012 bytes, and at most 524288 can be sent: nobody can join"
+    }
+    l.machines[1].asleep = l.step + 700
+    let tick = l.machines[0].core.tick
+    l.hold(1_000, 0)
+    assert l.machines[0].core.tick > tick + 600 && l.machines[1].core.status is .Retrying
+    l.hold(100, 2)
+    l.join(2, 0)
+    l.hold(100, 0)
+    assert l.machines[1].core.status is .Joined && l.machines[1].core.life == life && l.machines[2].core.status is .Joined && l.whole()
+
+    for kind in 0..4 {
+        let (l, moves): (Lab<Bag, Wide, Heard>, u32) = (bags(8, if kind == 0 { 1 } else { 6 }), if kind == 1 { 0 } else if kind == 2 { 40 } else { 225 })
+        for i in 1..8 { l.join(i, 0); l.hold(60, 0) }
+        for k in 0..900u32 {
+            let much: u32 = if k % 225 < moves { k } else { 0 }
+            l.turn([Wide { a: k * 7 + 3, b: k.to_u16() + i, c: much.to_u16(), d: much * 3, e: much + i.to_u32() } for i: u16 in 0..8])
+        }
+        assert l.machines[0].core.trouble == (if kind == 3 { "what the players hold down changes too fast for one packet: the match falls behind" } else { "" })
+    }
+}
+
 // ---- two whole rooms
 
 /// Two rooms in one program and a wire between them: what one sends lies in the mail of the other at once. `found` is what the ways find for the second
@@ -734,6 +939,32 @@ test "search: a found match is tried at once, and a refusal lets the search go o
     assert a.status() is .Joined && b.status() is .Joined
     let said = told(wire)
     assert said.contains("1 opens to Guests.Everybody seeking false") && !said.contains("1 opens to Guests.Everybody seeking true")
+    put_away(move wire, a, b)
+}
+
+// A asks for the link of its own door: alone, and with B in its match. Then B has left, and A has asked B, who lets nobody in. Now somebody with a line is in
+// another match, so the same link may lead there.
+test "door: the link of an own door leads nobody away" {
+    let wire = Shared.new_mutex(Wire {})
+    let (a, b) = (on_wire(wire, 0, net.Setup {}), on_wire(wire, 1, net.Setup {}))
+    provide { OnWire(wire.share(), 0) } { a.admit(.Everybody) }
+    for with_b in [false, true] {
+        if with_b { provide { OnWire(wire.share(), 1) } { b.join("wire:0") } }
+        both(wire, mut a, mut b, 100)
+        let _ = told(wire)
+        provide { OnWire(wire.share(), 0) } { a.join("wire:0") }
+        for _ in 0..30 { both(wire, mut a, mut b, 1); assert if with_b { a.status() is .Joined && b.status() is .Joined } else { a.status() is .Open } }
+        assert told(wire) == []
+    }
+    provide { OnWire(wire.share(), 1) } { b.leave() }
+    both(wire, mut a, mut b, 200)
+    provide { OnWire(wire.share(), 0) } { a.join("wire:1") }
+    both(wire, mut a, mut b, 80)
+    assert a.status() is .Out(.Closed)
+    let _ = told(wire)
+    provide { OnWire(wire.share(), 0) } { a.join("wire:0") }
+    both(wire, mut a, mut b, 1)
+    assert told(wire) == ["0 goes to wire:0"]
     put_away(move wire, a, b)
 }
 

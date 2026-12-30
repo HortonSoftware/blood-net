@@ -2,7 +2,7 @@
 namespace agree
 
 /// A story that ends as it never may: what is wrong, and everything that happened before.
-pub struct Wrong { pub what: str }
+struct Wrong { what: str }
 fn wrong(why: str, acts: Vec<Act>) -> Wrong {
     let what = "$why after ${acts.len()} steps:"
     for a in acts { what.push("\n    ${std.text.show(a)}") }
@@ -10,13 +10,30 @@ fn wrong(why: str, acts: Vec<Act>) -> Wrong {
 }
 
 /// Player 0 has the room. The others may have a say from the start or not.
-fn Agree.starts(m: Agree) -> Vec<State> {
+fn Agree.first(m: Agree) -> Vec<State> {
     let out: Vec<State> = []
     for others: u8 in 0..1 << (m.players - 1) {
         let rule = others << 1 | 1
         let first = Term { phase: 2, rule, before: rule, ..UNUSED }
         let p = Player { agreed: 0, from: 0, term: 0, tick: 0, heir: 0, held: 0 }
         out.push(State { who: [p, p, p, p], terms: [first, UNUSED, UNUSED, UNUSED, UNUSED, UNUSED] })
+    }
+    out
+}
+/// The same match once all have the first tick.
+fn Agree.under_way(m: Agree, start: State) -> State {
+    // A state that was folded may call the players by other numbers.
+    let plain = Agree { fold: false, ..m }
+    let s = plain.next(start, .Close { term: 0 }) ?? start
+    for who: u8 in 1..m.players { s = plain.next(s, .Hear { who, term: 0 }) ?? s }
+    s
+}
+fn Agree.starts(m: Agree) -> Vec<State> {
+    if !m.late { return m.first() }
+    let out: Vec<State> = []
+    for start in m.first() {
+        let s = m.under_way(start)
+        for who: u8 in 0..m.players { for to: u8 in 0..m.players { if m.next(s, .Give { who, to }) is .Some(gone) { out.push(gone) } } }
     }
     out
 }
@@ -45,9 +62,8 @@ impl verify.Model<State, Act> for Agree {
     }
 }
 
-/// How many states there are, once each of them was looked at and none is wrong. One takes about 600 bytes, so there is a limit, `most`. With two
-/// of four gone it matters which of the others has the lower place (6.6), and then players cannot be put in one order.
-pub fn Agree.every_case(m: Agree, most: u64) -> u64 fails { Wrong } requires m.players < 4 || m.leaves < 2 {
+/// How many states there are, once each of them was looked at and none is wrong. One takes about 600 bytes, so there is a limit, `most`.
+fn Agree.every_case(m: Agree, most: u64) -> u64 fails { Wrong } {
     let found = verify.spec<Agree, State, Act>(m).try_explore(.{ name: "agree", max_states: .Some(most) })
     match found.verdict {
         .Proved { stats: .Graph { states, .. } } => states
