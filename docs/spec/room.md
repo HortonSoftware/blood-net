@@ -1732,6 +1732,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | goodbye: whoever has left says yes to nobody any more | 6.6, point 3 |
 | goodbye: whoever has gone is not named | 6.5. With `fit` 0 and with `fit` 3: with 0 alone another rule keeps them from being named |
 | goodbye: the word of somebody whose heir has left too is for the lowest place that is left | 6.6, point 4 |
+| goodbye: the word of somebody whose heir had no say and has left too is for the lowest place that is left | 6.6, point 4: the heir needs no say for that; but nobody takes it when the one who has the say at a lower place is not known here |
 | goodbye: a word for somebody new is for nobody else | 6.6, point 4. And the other way round: somebody new takes no word that was meant for the one before |
 | goodbye: whoever is back at once says yes for nobody else | 3.1: a machine with an old list does not give their yes to the life before |
 | list: somebody with another life than in the room's list comes anew | 3.1, 3.3: the holder's list tells them |
@@ -2086,6 +2087,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever left with a word that was only lent counts as one who never had it | 6.6, point 4 | the model | lent: the word goes on to the next heir and to nobody else |
 | "I have your word" is said while it is only lent | 6.6, point 4 | - | lent: the heir takes the word at once and says how much its owner knew |
 | A new match is opened with a word that is only lent | 6.8, the fifth condition | - | lent: whoever is stuck opens no new match with the word of somebody who knew more |
+| An heir without a say counts as one who had the word | 6.6, point 4 | seed 11065 | goodbye: the word of somebody whose heir had no say and has left too is for the lowest place that is left |
 | The heir waits for the last ticks for good | 6.6, point 4 | seed 483 | goodbye: the heir waits for the last ticks only as long as it hears whoever left |
 | Whoever reads that they are out gives their word to whoever speaks most | 6.6, point 1 | seed 483 | goodbye: whoever hears that they are out gives their word to the one who says so |
 | The heir takes it although it has said yes to less | 6.6, point 4 | the model after 6 | goodbye: the heir counts the word only when it has said yes to as much |
