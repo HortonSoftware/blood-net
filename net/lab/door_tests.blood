@@ -32,7 +32,8 @@ test "door: each refusal says its reason" (seed: u64) {
     }
 }
 
-// Nothing of what A says gets through to C, who knocks, nor to B, who is sent out. After two seconds A closes both lines.
+// Nothing of what A says gets through to C, who knocks, nor to B, who is sent out. After two seconds A closes both lines. Nor does C hear B, who plays alone
+// then and would say no as well.
 test "door: whoever hears no refusal reads the reason when the line is closed" {
     let l = apart(3, Line {}, 1)
     l.join(1, 0)
@@ -40,11 +41,42 @@ test "door: whoever hears no refusal reads the reason when the line is closed" {
     l.machines[0].core.admit(.Nobody)
     l.machines[0].core.kick(1, false)
     l.join(2, 0)
-    for _ in 0..200 { l.play(1); l.flying.retain { f => f.from != 0 || f.over is .Some(_) } }
+    for _ in 0..200 { l.play(1); l.flying.retain { f => f.from == 2 || f.over is .Some(_) } }
     assert l.machines[2].core.status is .Out(.Closed) && l.machines[1].core.status is .Out(.Removed)
 }
 
-// A and B set out for each other's match before either of them can hear of the other one.
+// They set out as in the next test. The ways tell A nothing of B, so A waits before it answers. Shortly before that time is over three of B's knocks are lost.
+// After ten seconds B gives up.
+test "door: knocks that are lost do not begin the wait of two who knock at each other anew" {
+    let l = apart(2, Line { way: 5 }, 1)
+    l.machines[1].core.admit(.Everybody)
+    l.join(1, 0)
+    l.play(3)
+    l.join(0, 1)
+    for k in 0..600 {
+        l.play(1)
+        if k > 240 && k < 310 { l.flying.retain { f => f.from != 1 || f.over is .Some(_) } }
+        for i in 0..2 { assert !(l.machines[i].core.status is .Out(_)) }
+    }
+    assert l.machines[0].core.game == l.machines[1].core.game && l.taken(0) == 2 && l.taken(1) == 2
+}
+// The ways tell both of them that the other one is where they want to go. Both have knocked for a second at nearly the same time. If both answered, each would
+// sit down in the other one's match.
+test "door: of two who knock at each other, and know it, only one answers" {
+    for later in 0..12 {
+        let l = apart(2, Line { way: 12 }, 1)
+        l.machines[1].core.admit(.Everybody)
+        l.join(0, 1)
+        l.play(later)
+        l.join(1, 0)
+        l.finds(0, 1)
+        l.finds(1, 0)
+        for _ in 0..600 { l.play(1); for i in 0..2 { assert !(l.machines[i].core.status is .Out(_)) } }
+        assert l.machines[0].core.game == l.machines[1].core.game && l.taken(0) == 2 && l.taken(1) == 2
+    }
+}
+// A and B set out for each other's match before either of them can hear of the other one. With some seeds the ways tell both that the other one is there: then
+// both could answer in the same moment, and each would sit down in the other one's match.
 test "door: two who knock at each other end in one match" (seed: u64) {
     let way = 2 + seed % 20
     let l = apart(2, Line { way, lost: 20 }, seed)
@@ -53,6 +85,7 @@ test "door: two who knock at each other end in one match" (seed: u64) {
     l.join(first, 1 - first)
     l.play(seed % way)
     l.join(1 - first, first)
+    if seed / 2 % 2 == 1 { l.finds(first, 1 - first); l.finds(1 - first, first) }
     for _ in 0..600 { l.play(1); for i in 0..2 { assert !(l.machines[i].core.status is .Out(_)) } }
     assert l.machines[0].core.game == l.machines[1].core.game && l.taken(0) == 2 && l.taken(1) == 2
     for i in 0..2 { assert l.machines[i].core.status is .Joined }
@@ -502,20 +535,23 @@ test "host: a guest who is the host sends somebody out, and a crash of the holde
 }
 
 // A's machine sleeps, and after a minute B has the say and closes the door. A wakes up and B leaves: A has the say again. That it wanted the door
-// open was before.
+// open was before. In the second match A had given the room to B already when it fell asleep.
 test "host: the say passes on" {
-    let l = started(3, Line {}, 1)
-    l.machines[0].asleep = l.step + 3_800
-    l.play(3_600)
-    assert l.machines[1].core.room && l.machines[2].core.list.host == 0
-    l.play(200)
-    assert l.machines[2].core.list.host == 1
-    l.machines[1].core.admit(.Nobody)
-    l.play(100)
-    assert l.taken(0) == 3 && l.machines[0].core.list.guests == 0
-    l.machines[1].core.leave()
-    l.play(60)
-    assert l.taken(2) == 2 && l.machines[2].core.list.host == 0 && l.machines[2].core.list.guests == 0
+    for guest in [false, true] {
+        let l = started(3, Line {}, 1)
+        if guest { l.machines[0].core.hidden = true; l.play(60); assert l.machines[1].core.room }
+        l.machines[0].asleep = l.step + 3_800
+        l.play(3_600)
+        assert l.machines[1].core.room && l.machines[2].core.list.host == 0
+        l.play(200)
+        assert l.machines[2].core.list.host == 1
+        l.machines[1].core.admit(.Nobody)
+        l.play(100)
+        assert l.taken(0) == 3 && l.machines[0].core.list.guests == 0
+        l.machines[1].core.leave()
+        l.play(60)
+        assert l.taken(2) == 2 && l.machines[2].core.list.host == 0 && l.machines[2].core.list.guests == 0
+    }
 }
 
 // C's game has been changed: it takes itself for the host and asks for all that a host can. A is the host, and holds the room or has given it to B.
@@ -553,8 +589,8 @@ test "home: a page that is hidden gives the room away, and one beside a program 
     let l = apart(4, Line { way: 8, more: 1 }, 1)
     for i in 0..2 { l.machines[i].core.page = true }
     l.join(1, 0)
-    l.play(500)
-    assert l.machines[0].core.room
+    // B is no better than A. The room does not go to and fro between them.
+    for _ in 0..500 { l.play(1); assert l.machines[0].core.room }
     l.lines[4].dead = l.step + 20
     l.play(100)
     assert l.machines[0].core.room
