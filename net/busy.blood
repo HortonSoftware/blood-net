@@ -6,8 +6,8 @@ const BUSY: u64 = 50_000_000
 /// What is more than this in one go waits for the next one, so that a flood cannot hold a game up.
 const FETCH: u64 = 256
 
-/// What came in, fetched before the lock is taken.
-enum Mail { Came { peer: Peer, who: Who }, Packet { from: Peer, bytes: Vec<u8> }, Lost { peer: Peer }, Left { peer: Peer, why: Why }, Refused { why: Why }, Hidden { on: bool } }
+/// What came in, fetched before the lock is taken. `Here`: who this machine is by now, and whether others can come in over one of its ways.
+enum Mail { Here { who: Who, open: bool }, Came { peer: Peer, who: Who }, Packet { from: Peer, bytes: Vec<u8> }, Lost { peer: Peer }, Left { peer: Peer, why: Why }, Refused { why: Why }, Hidden { on: bool } }
 /// What the room wants from the service, done after the lock is let go.
 enum Errand { Send { to: Peer, bytes: Vec<u8> }, Open { sign: Sign }, Part { peer: Peer, why: Why } }
 
@@ -17,10 +17,15 @@ enum Errand { Send { to: Peer, bytes: Vec<u8> }, Open { sign: Sign }, Part { pee
 struct Doorway { taken: bool = false, place: Option<str> = .None, sign: bool = false, refused: Option<Why> = .None }
 enum Tell { Dial { place: str }, Open { sign: Sign } }
 
-/// What came in. First who `unsure` are by now, as if they had just come. Whoever is nobody any more has left, and that news is on its way.
-fn fetch(unsure: Vec<Peer>) -> Vec<Mail> needs { Net } {
-    let out: Vec<Mail> = [.Came { peer, who: Net.who(.Some(peer)) } for peer in unsure]
-    out.retain { m => !(m is .Came { who, .. } && who.start == 0) }
+/// What came in. Once a second first who this machine and those `unsure` are by now, as if they had just come. Whoever is nobody any more has
+/// left, and that news is on its way.
+fn fetch(unsure: Option<Vec<Peer>>) -> Vec<Mail> needs { Net } {
+    let out: Vec<Mail> = []
+    if unsure is .Some(peers) {
+        out.push(.Here { who: Net.who(.None), open: Net.doors().any({ d => d.open }) })
+        for peer in peers { out.push(.Came { peer, who: Net.who(.Some(peer)) }) }
+        out.retain { m => !(m is .Came { who, .. } && who.start == 0) }
+    }
     let bytes: Vec<u8> = []
     for _ in 0..FETCH {
         match Net.next(mut bytes) {
@@ -84,9 +89,9 @@ fn stand_in<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy 
     if std.os.target() is .Wasm { return () }
     while (try std.tasks.sleep(std.time.millis(8))).is_ok() {
         let now = Net.now()
-        let (busy, unsure): (bool, Vec<Peer>) = Shared.with_mutex(core) { mut c =>
+        let (busy, unsure): (bool, Option<Vec<Peer>>) = Shared.with_mutex(core) { mut c =>
             let busy = now > c.called + BUSY
-            (busy, if busy { c.unsure(now) } else { [] })
+            (busy, if busy { c.unsure(now) } else { .None })
         }
         if !busy { continue }
         let mail = fetch(unsure)
@@ -100,7 +105,7 @@ fn stand_in<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy 
 /// The goodbye of a program that ends: again and again, until somebody else speaks for this machine.
 fn farewell<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: Cue + Copy + Eq + std.Portable + std.Storable>(core: Shared<Mutex<Core<W, P, C>>>) needs { Net, std.tasks.Tasks } {
     half_a_second() {
-        let mail = fetch([])
+        let mail = fetch(.None)
         let now = Net.now()
         let (errands, heard) = Shared.with_mutex(core) { mut c =>
             c.go()
