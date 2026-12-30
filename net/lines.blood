@@ -34,8 +34,8 @@ pub struct Table {
     asked: u8 = 0, dialled: u64 = 0, tried: Vec<Spot> = [], before: u64 = 0
     /// Why the first machine at that place was none for this player, and since when that is known. The others there have 3 s more. With no reason it is 33 s after the `dial`.
     reason: Option<Why> = .None, known: u64 = 0
-    /// Since the last `open` this player has said goodbye to their match, or was sent out of it.
-    parted: bool = false
+    /// Since the last `open` this player has said goodbye to their match, or was sent out of it. The host of the sign that stands, if this machine has given them up: 0, or their number.
+    parted: bool = false, silent: u64 = 0
     /// "Back after a crash": whether the shelf was read, which places are left to try, which one was given as a wish, what stands on the shelf now, and since when.
     read: bool = false, back: Vec<str> = [], home: str = "", kept: str = "", wrote: u64 = 0
 }
@@ -404,14 +404,16 @@ fn Table.rise(mut t: Table, id: u64) {
     t.peers[n].came = t.age
     t.news.push(.Came(Peer { id }))
 }
-/// Whoever cannot be reached any more, is banned, or has no business here.
+/// Whoever cannot be reached any more, is banned, or has no business here. Of strangers without a line only so many are kept in mind that a crowd cannot fill this table.
 fn Table.mind_peers(mut t: Table) needs { Ways } {
     let (age, i): (u64, u64) = (t.age, 0)
     while i < t.peers.len() {
         let id = t.peers[i].peer.id
-        let over: Option<Why> = if age - t.peers[i].heard >= 60 * SECOND { .Some(.Silent) } else if age - t.peers[i].fine >= MUTE { .Some(.Banned) }
+        let crowd = t.peers.len() > 128 && !t.sits(id) && !t.lines.any({ k => k.peer == id })
+        let over: Option<Why> = if crowd || age - t.peers[i].heard >= 60 * SECOND { .Some(.Silent) } else if age - t.peers[i].fine >= MUTE { .Some(.Banned) }
             else if age - t.peers[i].idle >= 30 * SECOND { .Some(.NotInvited) } else { .None }
         if over is .Some(why) {
+            if why is .Silent && t.sign.host is .Some(h) && h.id == id { t.silent = id }
             if t.forget(id, why, !(why is .Silent)) { t.news.push(.Left(Peer { id }, why)) }
             continue
         }
@@ -528,10 +530,12 @@ fn Table.speak(mut t: Table) needs { Ways, std.sys.Random } {
 fn Table.open(mut t: Table, sign: Sign) needs { Ways, std.sys.Random } {
     let led_in = t.asked != 0 && t.leads_in(sign)
     if led_in && sign.host is .Some(h) && t.index(h.id) is .Some(n) {
-        for s in t.tried { if !t.is_theirs(s.place, n, sign) { Ways.leave(s.place) } }
-        t.tried = [s.clone() for s in t.tried if t.is_theirs(s.place, n, sign)]
+        for s in t.tried { if !t.is_theirs(s.place, n) { Ways.leave(s.place) } }
+        t.tried = [s.clone() for s in t.tried if t.is_theirs(s.place, n)]
     }
     t.news.retain({ n => !(n is .Refused(_)) })
+    // A guest who is alone all at once has left. If the line to the host has been down for long, there was nobody to whom the room could say goodbye.
+    if t.sign.host is .Some(h) && h.id == t.silent && sign.host is .None && sign.taken <= 1 { t.parted = true }
     t.up = true
     t.sign = sign.clone()
     if led_in { t.move_over() } else { t.quit_if_left(); if t.asked != 0 { t.go_back() } }
@@ -539,12 +543,10 @@ fn Table.open(mut t: Table, sign: Sign) needs { Ways, std.sys.Random } {
     t.speak()
     Ways.open(t.tag(), t.sign)
 }
-/// Whether a place that was tried is one of the match that has let this player in, which need not be the one they asked for. Whoever holds it knows best. If their machine has no such
-/// way, it is not one where somebody is who has no seat with them.
-fn Table.is_theirs(t: Table, place: str, host: u64, sign: Sign) -> bool {
+/// Whether a place that was tried can be one of the match that has let this player in, which need not be the one they asked for. Whoever holds it knows best.
+fn Table.is_theirs(t: Table, place: str, host: u64) -> bool {
     let named = t.peers[host].hello.places
-    if named.contains(place) || named.any({ p => Spot.kind(p) == Spot.kind(place) }) || !t.may_be_there(host) { return named.contains(place) }
-    !t.peers.any({ r => r.hello.places.contains(place) && !r.who.ids.any({ x => sign.seated.contains(x) }) })
+    named.contains(place) || t.may_be_there(host) && !named.any({ p => Spot.kind(p) == Spot.kind(place) })
 }
 /// Whether this is the sign of the match for which this player has set out. The places of whoever holds it tell it best. Without any, it is whoever was not in the
 /// present match.
@@ -673,6 +675,18 @@ fn Table.follow_host(mut t: Table) needs { Ways } {
         moved = true
     }
     if moved { Ways.open(t.tag(), t.sign) }
+    // Where only people are who have no seat here is not where this match is: this player came by on the way to somebody else.
+    for s in t.places { if t.is_strange(s.place) { Ways.leave(s.place) } }
+    t.places = [s.clone() for s in t.places if !t.is_strange(s.place)]
+}
+fn Table.is_strange(t: Table, place: str) -> bool {
+    let named = false
+    for r in t.peers {
+        if !r.hello.places.contains(place) { continue }
+        if t.sits(r.peer.id) { return false }
+        if t.age - r.named >= MUTE { named = true }
+    }
+    named
 }
 /// The first place of this kind in their greeting, if a way knows it.
 fn Table.named_place(t: Table, n: u64, kind: u64) -> Option<str> needs { Ways } {
