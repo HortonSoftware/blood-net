@@ -57,6 +57,8 @@ struct Referee {
     ears: Vec<Hearing>
     /// The last words of each machine: the match, the number, the term, and the first tick that they lack. Match 0 for none.
     last: Vec<(u64, u64, u64, u64)>
+    /// The match that each machine was in when its step began.
+    was: Vec<u64>
     /// Its program ends: there may be no other step, so it says them three times more.
     closes: Vec<bool>
     /// How far each machine was as the room, for how many steps of a busy game it has not come further, and for how many it has told nobody anything.
@@ -90,7 +92,7 @@ fn Referee.new(n: u64, seats: u64) -> Referee {
     let nothing = InTime { tick: 0, start: 0, life: 0, press: Press { x: 0, push: false } }
     Referee {
         step: 0, seats, histories: [], matches: [], seen: Vec.filled(n, Seen { start: 0, game: 0, word: 0, at: 0, line: 0, num: 0, floor: 0, confirmed: 0, settled: 0, odd: 0 }),
-        in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), closes: Vec.filled(n, false),
+        in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
         height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
     }
 }
@@ -161,6 +163,7 @@ fn Referee.look(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong
     r.step = l.step
     let old = r.seen[i]
     let stays = old.start == l.machines[i].start && old.game == l.machines[i].core.game && old.word == word_of(l.machines[i].core)
+    r.was[i] = if old.start == l.machines[i].start { old.game } else { 0 }
     if !stays { r.moved(l, i) }
     r.follow(l, i)?
     r.compare(l.machines[i].core, i, stays)?
@@ -278,8 +281,8 @@ fn Referee.compare(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, stays
             while r.matches[m].sure[tick - base] == r.closed_by(at, tick) { tick += 1 }
             fail r.wrong(i, "two halves went on, tick $tick")
         }
-        // Whoever has just taken a world shows that one until the next tick is settled.
-        if c.settled >= c.floor {
+        // Whoever has just taken a world shows that one until the next tick is settled. And whose world was spoiled shows that one too.
+        if c.settled >= c.floor && c.settled >= r.seen[i].odd {
             let sum = r.sum(c.sure)
             if !r.is_right(at, c.settled, sum) { fail r.wrong(i, "confirmed a wrong world, tick ${c.settled}, the settled one") }
         }
@@ -420,6 +423,8 @@ fn Referee.last_words(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails {
             let read: Result<net.Said<Press>, std.Malformed> = try net.Said.read(f.bytes, mut at)
             let .Ok(said) = read else { continue }
             if said.num == 0 && said.state == 0 { continue }
+            // What it said there in the same step, before it left.
+            if said.heir is .None && r.last[i].0 != head.game && r.was[i] == head.game { continue }
             let words = (head.game, said.num, said.state, said.first)
             if said.heir is .None || (r.last[i].0 == head.game && r.last[i] != words) { fail r.wrong(i, "went on after a goodbye") }
             r.last[i] = words
