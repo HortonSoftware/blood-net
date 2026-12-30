@@ -111,7 +111,7 @@ Then:
 out\mine-server.exe --rooms 4 --port 4433 --address 203.0.113.7 --meeting https://play.example.org
 ```
 
-It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that nobody is in begins again with a new world. Ctrl+C says goodbye to everybody, and their matches go on among them. With `--steam`, and Valve's file beside the program, people come in over Steam as well; it asks once before it opens a session.
+It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. Ctrl+C says goodbye to everybody, and their matches go on among them. With `--steam`, and Valve's file beside the program, people come in over Steam as well; it asks once before it opens a session.
 
 ## Every machine has to compute the same
 
@@ -137,6 +137,6 @@ All machines run your rules, and nothing but the presses goes over the line. So 
 
 - `.\b build` makes the version for others. Beside the program go `LICENSE` and `THIRD_PARTY.md` of this repository, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` of `.tools\blood-0.0.26`, and for Steam Valve's file.
 - A program with an icon and a name: `windows: Windows { icon: "mine.ico", product: "Mine", description: "Mine", copyright: "Your name" }` in its `package.blood`.
-- It needs a processor with AVX2, which nearly every PC since 2013 has. For all others type `$env:BLOOD_CPU = "generic"` before you build.
+- It needs a processor with AVX2. For PCs without it type `$env:BLOOD_CPU = "generic"` before you build.
 - Nobody has signed it, so Windows warns whoever starts it for the first time.
 - In [a repository of your own](first-game.md#a-repository-of-your-own) all ways need more of this repository. Take the list of `members` and the `grants` from its `workspace.blood`, put `blood-net/` in front of each member, and copy its `package.lock` beside yours.

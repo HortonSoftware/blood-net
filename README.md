@@ -66,7 +66,7 @@ The last one says where the page is, and runs until you press Ctrl+C. Open the p
 - **A crash of the game that holds the room** does not end the match while more than half of the players are left and reach each other. If nobody is farther away than a fifth of a second there and back, hardly anybody sees it; at a third of a second the picture can stand still for some seconds. If only half of them or fewer are left, such as one of two, the match stands still, and the game can offer "Play on without them". After a goodbye it always goes on, also with two.
 - **Windows and browsers**, nothing else: Chrome and Edge from 108 on, Firefox from 101 on, Safari and iOS from 16 on. A phone plays in its browser.
 - **Blood is early pre-alpha.** Its makers say that it will change a lot, that its cryptography is unaudited, and that nobody should use that in production. This repository pins version 0.0.26.
-- **A program for Windows needs a processor with AVX2**, which nearly every PC since 2013 has.
+- **A program for Windows needs a processor with AVX2**, unless you build it [for all others](docs/going-on.md#giving-it-away).
 - **Windows is wary of programs that nobody has signed.** Windows Defender has taken freshly built programs for malware here, wrongly. If a program is missing after it was built, build it again; if that happens once more, allow it under Windows Security, Protection history.
 
 ## Not tried yet
