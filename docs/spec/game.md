@@ -583,7 +583,7 @@ Messages of Windows that the procedure answers itself: WM_DESTROY 0x0002, WM_MOV
 |---|---|
 | for each picture | `frame` |
 | on a key press, a lifted finger or mouse button, a paste | `frame` at once, too: browsers let only a player's own press open a keyboard, a window for sending, or the sound *(read: MDN, user activation)* |
-| while the page is hidden | `frame` on each beat of a worker, every 16 ms, and when something has come in. Behind another tab a page gets no pictures, a worker keeps its beat of 60 a second *(measured: hidden-page)*. `seen` says `false`, so nobody paints |
+| while nobody sees the page: it is hidden, or for 200 ms no picture was due | `frame` on each beat of a worker, every 16 ms, and when something has come in. Behind another tab a page gets no pictures, a worker keeps its beat of 60 a second *(measured: hidden-page)*. In a frame of another page that was scrolled out of sight it gets none either, and does not count as hidden *(measured: look1-page, Chrome 159)*. `seen` says `false`, so nobody paints |
 | on `pagehide` | `leave(game)`: goodbye at once |
 | on `elsewhere`, which `web.js` sends when a newer tab on this phone is the player now (`ways.md`) | `leave(game)`, and "This game goes on in another tab." in place of the picture |
 | on `pageshow` from the browser's store | it loads the page anew, because its match is gone |

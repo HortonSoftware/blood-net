@@ -1202,9 +1202,9 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 
 ### Hidden pages
 
-*(measured: hidden-page, Chrome 159 and Edge)* Behind another tab a page gets no pictures any more, and its timers come once a second, after five minutes once a minute. A worker keeps its beat of 60 a second. A phone may stop all of it.
+*(measured: hidden-page, Chrome 159 and Edge)* Behind another tab a page gets no pictures any more, and its timers come once a second, after five minutes once a minute. A worker keeps its beat of 60 a second. A phone may stop all of it. A page in a frame of another one that was scrolled out of sight gets no pictures either, and its `document.hidden` stays `false` *(measured: look1-page, Chrome 159)*.
 
-So the page's own script starts a worker that posts every 16 ms, and runs a frame on each beat while `document.hidden`. `soon()` runs one as well when something comes in. The way tells the room `Hidden(true)`. What the room makes of that is in `room.md`; the ways go on as before. Two tests hold this down: "a page behind another tab keeps its place in the match in Chrome" and "a page that holds the room behind another tab keeps the match going in Chrome".
+So the page's own script starts a worker that posts every 16 ms, and runs a frame on each beat while nobody sees it: while `document.hidden`, or once no picture was due for 200 ms. `soon()` runs one as well when something comes in. Of a hidden page, which the browser may stop, the way tells the room `Hidden(true)`. What the room makes of that is in `room.md`; the ways go on as before. Two tests hold this down: "a page behind another tab keeps its place in the match in Chrome" and "a page that holds the room behind another tab keeps the match going in Chrome".
 
 ### A game on a PC reaches the meeting server
 

@@ -2,7 +2,7 @@
 /// built before.
 namespace floe.whole
 
-@derive(Copy) enum Act { Keys, Mouse, Fingers, Other, Dots, Sound, Away, Gamepads, Typing, Sending, Light, Back, Covered, Again, Elsewhere, Coming, Unable, Broken }
+@derive(Copy) enum Act { Keys, Mouse, Fingers, Other, Dots, Sound, Away, Gamepads, Typing, Sending, Light, Back, Covered, Scrolled, Again, Elsewhere, Coming, Unable, Broken }
 
 /// Starts a browser and hands out the page beside it. What went wrong, "" if nothing.
 fn bare(act: Act) -> str needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Net, std.tasks.Tasks } {
@@ -20,7 +20,7 @@ priv fn Act.run(act: Act, desk: view Shared<Mutex<Desk>>) needs { browser.Browse
     let home = address_of(desk)?
     match act {
         .Keys => keys(home)?, .Mouse => a_mouse(home)?, .Fingers => some_fingers(home)?, .Other => other_hand(home)?, .Dots => whole_dots(home)?, .Sound => sounds(home)?, .Away => put_away(home)?, .Gamepads => some_gamepads(home)?
-        .Typing => typed(home)?, .Sending => sending(home)?, .Light => light(home)?, .Back => back(home)?, .Covered => covered(home)?, .Again => again(home)?
+        .Typing => typed(home)?, .Sending => sending(home)?, .Light => light(home)?, .Back => back(home)?, .Covered => covered(home)?, .Scrolled => scrolled(home)?, .Again => again(home)?
         .Elsewhere => elsewhere(home)?, .Coming => coming(home)?, .Unable => { unable(home, desk)?; return }, .Broken => { broken(home)?; return }
     }
     let nothing: Vec<str> = []
@@ -523,6 +523,32 @@ priv fn covered(home: str) needs { browser.Browser, std.sys.Clock } fails { brow
     (move p).close()?
 }
 
+/// How a browser treats a page that stands in a frame of another one, when its player has scrolled on: it gets no pictures any more, and does not count as hidden.
+const FRAMED: str = r#"
+  {
+    const { requestAnimationFrame } = globalThis, waiting = []
+    globalThis.requestAnimationFrame = call => globalThis.away ? waiting.push(call) : requestAnimationFrame(call)
+    globalThis.scrolls = away => { globalThis.away = away; if (!away) for (const call of waiting.splice(0)) requestAnimationFrame(call) }
+  }
+"#
+priv fn scrolled(home: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let p = open_on(DESK, home, "$FRAMED\n$HEARD\n$MADE_UP")?
+    p.until("!!globalThis.floe && seen.frames > 3", 20_000)?
+    pictures(p, 10)?
+    says(p, "seen.flags", "0")?
+    does(p, "scrolls(true)")?
+    p.until("seen.flags === 2", 2_000)?
+    // Whoever is in a match with them plays on as if nothing had happened, and what comes in is heard at once.
+    let before = std.num.parse_u64(p.run("seen.frames")?) ?? 0
+    p.until("seen.frames > ${before + 150}", 10_000)?
+    does(p, "seen.causes = {}; location.hash = '#ABCDE23456'")?
+    p.until("seen.causes.hashchange > 0", 2_000)?
+    says(p, "document.hidden + ' ' + seen.flags", "false 2")?
+    does(p, "scrolls(false)")?
+    p.until("seen.flags === 0", 2_000)?
+    (move p).close()?
+}
+
 priv fn again(home: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
     let p = open_bare(DESK, home)?
     let _ = p.ask("Page.reload", "{}")?
@@ -603,6 +629,7 @@ priv fn broken(home: str) needs { browser.Browser, std.sys.Clock } fails { brows
 @tag("browser") @timeout(ms: 90_000) test "from the first press on a page keeps the screen on" { provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, browser.Browser.Live(.Chrome) } { assert bare(.Light) == "" } }
 @tag("browser") @timeout(ms: 90_000) test "Back stays in the page and is the button for the menu" { provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, browser.Browser.Live(.Chrome) } { assert bare(.Back) == "" } }
 @tag("browser") @timeout(ms: 90_000) test "behind another tab a page goes on, and knows that nobody sees it" { provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, browser.Browser.Live(.Chrome) } { assert bare(.Covered) == "" } }
+@tag("browser") @timeout(ms: 90_000) test "in a frame that is scrolled out of sight a page goes on, and knows that nobody sees it" { provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, browser.Browser.Live(.Chrome) } { assert bare(.Scrolled) == "" } }
 @tag("browser") @timeout(ms: 90_000) test "a page that is loaded again says goodbye first, and one that the browser had put away begins anew" { provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, browser.Browser.Live(.Chrome) } { assert bare(.Again) == "" } }
 @tag("browser") @timeout(ms: 90_000) test "on a phone the newer tab is the player, and the older one says so" { provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, browser.Browser.Live(.Chrome) } { assert bare(.Elsewhere) == "" } }
 @tag("browser") @timeout(ms: 90_000) test "a page whose game is still on its way shows its animal and no empty picture" { provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup, browser.Browser.Live(.Chrome) } { assert bare(.Coming) == "" } }

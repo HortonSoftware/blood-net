@@ -20,11 +20,13 @@ const [BELOW, HERE] = ['below', 'here'] // our two entries in the history: Back 
 export async function play(address, ...parts) {
   const main = document.querySelector('main'), canvas = document.querySelector('canvas'), field = document.querySelector('input')
   const down = new Map(), fingers = new Map(), phone = matchMedia('(pointer: coarse)') // or a tablet
-  let e = null, game = 0n, busy = false, over = false, late = 0
+  let e = null, game = 0n, busy = false, over = false, late = 0, last = 0
   let struck = 0, held = 0, leant = 0, pressed = -TAP, by = phone.matches ? 2 : 0, laid = by
   let mouse = null, moved = false, turned = 0, rows = 0, taps = [], text = '', typing = false, sent = 0
   let paint = null, glass = [0, 0], times = 1, sea = -1, audio = null, ends = 0, lit = null, begun = false, here = '', shares = true
 
+  // Behind another tab, or for a fifth of a second without a picture: a page in a frame that was scrolled out of sight gets none, and does not count as hidden.
+  const unseen = () => document.hidden || performance.now() - last > 200
   const ratio = () => devicePixelRatio || 1
   const bytes = (at, count) => new Uint8Array(e.memory.buffer, at >>> 0, count >>> 0)
   const words = (at, count) => new TextDecoder().decode(bytes(at, count).slice())
@@ -67,7 +69,7 @@ export async function play(address, ...parts) {
       view.setUint32(high >>> 0, glass[1], true)
       // The rows of a menu stand higher for fingers. A tap was meant for the row that stood there: for another hand they are laid out anew only behind it.
       if (!taps.length && ![...fingers.values()].some(f => f.still)) laid = by
-      return (laid === 2 ? 1 : 0) | (document.hidden ? 2 : 0)
+      return (laid === 2 ? 1 : 0) | (unseen() ? 2 : 0)
     },
     page_hands(at, room) {
       const now = performance.now(), pad = gamepad(), box = canvas.getBoundingClientRect(), fresh = pad.bits & ~held
@@ -149,7 +151,7 @@ export async function play(address, ...parts) {
     },
     page_address: (at, room) => put(location.origin, at, room),
   }
-  for (const part of parts) Object.assign(env, part({ memory: () => e.memory.buffer, soon: () => { if (document.hidden) frame() } }))
+  for (const part of parts) Object.assign(env, part({ memory: () => e.memory.buffer, soon: () => { if (unseen()) frame() } }))
 
   const { instance } = await WebAssembly.instantiateStreaming(fetch(address), { env })
   e = instance.exports
@@ -172,11 +174,12 @@ export async function play(address, ...parts) {
     busy = true
     try { timed(() => e.frame(game)); here = location.href } catch (error) { stop('Something went wrong. Please load the page again.'); throw error } finally { busy = false }
   }
-  const each = () => { frame(); if (!over) requestAnimationFrame(each) }
+  // Twice, because on a slow phone a picture itself may take that long.
+  const each = () => { last = performance.now(); frame(); last = performance.now(); if (!over) requestAnimationFrame(each) }
   requestAnimationFrame(each)
-  // Nobody sees a hidden page, and it is not painted, but its match goes on.
+  // A page that nobody sees is not painted, but its match goes on.
   const clock = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16)'])))
-  clock.onmessage = () => { if (document.hidden) frame() }
+  clock.onmessage = () => { if (unseen()) frame() }
   const let_go = () => { down.clear(); fingers.clear() }
   // A phone that is put away is silent: some browsers play on in the pocket. On a PC the music goes on behind another tab.
   document.addEventListener('visibilitychange', () => { if (document.hidden) { let_go(); if (phone.matches) audio?.suspend().catch(() => {}) } else if (begun) wake() })
