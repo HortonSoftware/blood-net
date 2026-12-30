@@ -1,0 +1,98 @@
+/// Line 2 of the plan: the known match as a release build, a dev build, Chrome and Edge compute it. The four numbers stand in the output, and
+/// each has to be the one that was written down before there was this repository. The browsers get their page from this program itself, from a
+/// server on 127.0.0.1 on its second thread.
+namespace accept.known
+
+/// A match whose number is known. The two programs write it as their last line, and the module offers it to a page as `known()`. All three lie in `out`.
+struct Known { name: str, release: str, dev: str, module: str, right: str }
+
+fn matches() -> Vec<Known> {
+    [Known { name: "the match of seed 7", release: "rooms known", dev: "rooms-dev known", module: "known.wasm", right: "14074086621384593480" }]
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.LiteralLookup } { four_times(matches())? }
+}
+
+fn four_times(all: Vec<Known>) -> u8 needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.tasks.Tasks, http.HostLookup
+} fails { std.sys.IoError } {
+    let got: Vec<(str, Vec<str>)> = [("release build", [of_program(m.release) for m in all]), ("dev build", [of_program(m.dev) for m in all])]
+    let files: Vec<(str, Vec<u8>)> = [("/", std.bytes.of_str(PAGE))]
+    for m in all { files.push(("/${m.module}", std.sys.Fs.read("out/${m.module}")?)) }
+    let listener = http.listen(0)?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)? // or the server waits for the next visitor and never sees `stop`
+    let address = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}/"
+    let stop = std.sync.Atomic.new<bool>(false)
+    scope {
+        let server = fork { http.serve_sharded_until<Pages>([listener.borrow()], stop, 20, { _ => Pages { files: files.clone() } }, { move _p => () })? }
+        got.push(("Chrome", of_browser(.Chrome, address, all)))
+        got.push(("Edge", of_browser(.Edge, address, all)))
+        stop.store(true, .Release)
+        (move server).join()?
+    }
+    let right = true
+    let lines: Vec<str> = []
+    for i in 0..all.len() {
+        for (_, numbers) in got { right = right && numbers[i] == all[i].right }
+        lines.push("${all[i].name}: ${std.text.join(["$by ${numbers[i]}" for (by, numbers) in got], ", ")}")
+    }
+    std.sys.Stdio.write_out("${if right { "" } else { "NOT four times the number that is known. " }}${std.text.join(lines, "; ")}\n")?
+    if right { 0 } else { 1 }
+}
+
+/// The last line that a program writes, or what is wrong with it.
+fn of_program(line: str) -> str needs { std.sys.Process } {
+    let words = line.split(" ")
+    let run = std.sys.command("out/${words[0]}.exe")
+    for i in 1..words.len() { std.sys.arg(mut run, words[i]) }
+    std.sys.timeout(mut run, 600_000_000_000)
+    match try std.sys.Process.run_status(run) {
+        .Ok(out) => { let v = accept.judge(.Ends, out); if v.good { v.says } else { "failed (${v.says})" } }
+        .Err(e) => "did not start ($e)"
+    }
+}
+
+/// What each module comes to in a page of this browser, or what is wrong with it.
+fn of_browser(which: browser.Which, address: str, all: Vec<Known>) -> Vec<str> needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.TlsRoots, http.HostLookup
+} {
+    match try { provide { browser.Browser.Live(which) } { [of_page(address, m.module) for m in all] } } {
+        .Ok(numbers) => numbers
+        .Err(t) => ["failed (${t.what})" for _ in all]
+    }
+}
+/// `instantiateStreaming` takes a module only with the type `application/wasm`, and `{}` says that it needs nothing from the page.
+fn of_page(address: str, module: str) -> str needs { browser.Browser, std.sys.Clock } {
+    let got = try {
+        let page = browser.open(address, "")?
+        page.until("document.title == 'known'", 10_000)?
+        let number = page.run("WebAssembly.instantiateStreaming(fetch('$module'), {}).then(m => String(BigInt.asUintN(64, m.instance.exports.known())))")?
+        (move page).close()?
+        number
+    }
+    let wrong = browser.Browser.complaints()
+    match got {
+        .Ok(number) => if wrong.is_empty() { number } else { "failed (${wrong[0]})" }
+        .Err(t) => "failed (${t.what})"
+    }
+}
+
+const PAGE: str = "<!doctype html><title>known</title><link rel=\"icon\" href=\"data:,\">"
+
+/// Hands out these files and nothing else. A browser keeps none of them, so that it never takes an older module for the one just built.
+struct Pages { files: Vec<(str, Vec<u8>)> }
+impl http.Handler for Pages {
+    fn check_head(mut _h: Pages, _head: http.RequestHead, _rx: [u8], _date: [u8], mut _tx: std.bytes.Bytes) -> bool { true }
+    fn handle(mut h: Pages, req: http.WireRequest, rx: [u8], date: [u8], close: bool, mut tx: std.bytes.Bytes) {
+        let from = req.head.target.off.to_u64()
+        let path = std.bytes.to_str(rx[from..from + req.head.path_len.to_u64()]) ?? ""
+        let answer = http.Response.empty(404)
+        for (name, bytes) in h.files {
+            if name != path { continue }
+            answer = http.Response.bytes(200, bytes.clone()).with_content_type(if name.ends_with(".wasm") { "application/wasm" } else { "text/html; charset=utf-8" }).with_header("cache-control", "no-store")
+        }
+        http.write_response(mut tx, move answer, date, close, .Full)
+    }
+}
