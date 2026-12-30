@@ -1,0 +1,161 @@
+/// The door: who comes in, who goes out, and what they read.
+namespace net.lab
+
+// C plays with D and wants into A's match, where B is. Each time something else is in the way: C's build speaks an older or a newer format, its world
+// has another field, it has another number of seats, it is banned, or whoever lent it the game is, the door is closed, and both seats are taken.
+test "door: each refusal says its reason" (seed: u64) {
+    for (what, why) in [(0u8, net.Why.OlderGame), (2, .NewerGame), (3, .Differs), (4, .Differs), (5, .Banned), (6, .Closed), (7, .Full), (8, .Banned)] {
+        let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(8), 4, net.Setup { seats: 2 }, Line { lost: 30 }, seed)
+        if what == 4 { l.setup.seats = 3; l.again(2); l.again(3) }
+        for i in [0u64, 2] { l.machines[i].core.admit(.Everybody); l.join(i + 1, i) }
+        l.play(300)
+        assert l.taken(0) == 2 && l.taken(2) == 2
+        if what == 5 || what == 8 { l.machines[0].core.list.ban(if what == 5 { "key:2" } else { "copy:2" }); l.machines[0].core.changed() }
+        if what == 6 { l.machines[0].core.admit(.Nobody) }
+        let game = l.machines[2].core.game
+        l.join(2, 0)
+        for _ in 0..500 {
+            l.play(1)
+            for f in mut l.flying {
+                if f.over is .Some(_) || f.due != l.step + 2 || (f.from < 2) == (f.to < 2) { continue }
+                if what == 0 || what == 2 { f.bytes[0] = what }
+                if what == 3 && f.from == 2 { f.bytes[6] = f.bytes[6] ^ 1 }
+            }
+            if !(l.machines[2].core.status is .Joining) { break }
+        }
+        assert l.machines[2].core.status is .Out(x) && x == why
+        // Their match has not noticed anything. And whoever was refused does not stand at the door for good.
+        let end = l.machines[3].core.settled
+        l.play(200)
+        assert l.taken(0) == 2 && l.taken(2) == 2 && l.machines[2].core.game == game && l.machines[3].core.game == game && l.machines[3].core.settled > end + 150
+        assert l.machines[0].core.peers.len() == 1 && l.machines[0].sent[net.NO] <= 7
+    }
+}
+
+// Nothing of what A says gets through to C, who knocks, nor to B, who is sent out. After two seconds A closes both lines.
+test "door: whoever hears no refusal reads the reason when the line is closed" {
+    let l = apart(3, Line {}, 1)
+    l.join(1, 0)
+    l.play(100)
+    l.machines[0].core.admit(.Nobody)
+    l.join(2, 0)
+    l.machines[0].core.kick(1, false)
+    for _ in 0..200 { l.play(1); l.flying.retain { f => f.from != 0 || f.over is .Some(_) } }
+    assert l.machines[2].core.status is .Out(.Closed) && l.machines[1].core.status is .Out(.Removed)
+}
+
+// Place 8 is the best home for a room, and nobody can check what a program says of itself.
+test "door: nobody gets the place of the house by saying so" {
+    let l = apart(2, Line {}, 1)
+    l.setup.player = false
+    l.again(1)
+    l.join(1, 0)
+    l.play(60)
+    assert l.machines[1].core.status is .Out(.Closed) && l.taken(0) == 1 && l.machines[0].core.list.chairs[8].life == 0
+}
+
+// C is a second machine of B's player, then B one of A's, who holds the room. In the end nobody else is left whom A could give it to.
+test "door: the same person at a second machine gets the chair, and the first one is told" {
+    let l = apart(3, Line {}, 1)
+    l.join(1, 0)
+    l.play(200)
+    l.gives(2, 1)
+    l.join(2, 0)
+    l.play(200)
+    assert l.machines[2].core.me == 1 && l.taken(2) == 2 && l.taken(0) == 2
+    assert l.machines[1].core.status is .Out(.Elsewhere) && l.taken(1) == 1
+    l.gives(1, 0)
+    l.join(1, 0)
+    l.play(200)
+    assert l.machines[1].core.me == 0 && l.taken(1) == 2 && l.taken(2) == 2 && l.machines[1].core.game == l.machines[2].core.game
+    assert l.machines[0].core.status is .Out(.Elsewhere) && l.taken(0) == 1
+    l.machines[0].core.admit(.Everybody)
+    l.gives(2, 0)
+    l.join(2, 0)
+    l.play(60)
+    assert l.machines[2].core.status is .Out(.Elsewhere) && l.taken(0) == 1
+}
+
+// B sleeps, and its lines are gone. Meanwhile its player sits down at C. A closes the old line, so B has to be told anew when it wakes up.
+test "door: a machine that wakes up does not throw its own player out at the other one" {
+    let l = apart(3, Line {}, 1)
+    l.join(1, 0)
+    l.play(200)
+    l.gives(2, 1)
+    l.machines[1].asleep = l.step + 600
+    for k in [1u64, 3, 5, 7] { l.lines[k].dead = l.step + 600 }
+    l.join(2, 0)
+    l.play(600)
+    for i in [0u64, 2] { l.meet(i, 1) }
+    l.play(100)
+    assert l.machines[1].core.status is .Out(.Elsewhere) && l.machines[0].sent[net.STRANGER] == 0
+    assert l.machines[2].core.me == 1 && l.taken(0) == 2 && l.taken(2) == 2
+}
+
+// C knocks and then changes its mind, before the list has come or after it. The seat is free again at once, not after 20 seconds.
+test "door: whoever thinks better of it leaves no seat behind" {
+    for steps in [1u64, 2, 3, 4, 5] {
+        let l = apart(3, Line { way: 2 }, 1)
+        l.join(1, 0)
+        l.play(100)
+        l.join(2, 0)
+        l.play(steps)
+        l.machines[2].core.leave()
+        l.play(20)
+        assert l.taken(0) == 2 && l.taken(2) == 1 && l.machines[2].core.peers.len() == 0 && l.machines[2].core.status is .Alone
+    }
+}
+
+/// A list as a room with the number `num` would send it.
+fn pieces(game: u64, num: u64, l: net.List) -> Vec<Vec<u8>> {
+    let bytes: Vec<u8> = []
+    net.World.write(l, mut bytes)
+    let total = (bytes.len() + net.PART - 1) / net.PART
+    let out: Vec<Vec<u8>> = []
+    for index in 0..total {
+        let w = net.Bits.new()
+        net.Head { kind: net.PIECE, why: 0, game }.write(mut w)
+        net.Piece { what: 1, num, mark: l.mark(), index, total }.write(mut w)
+        let piece = w.finish()
+        piece.append_copy(bytes[index * net.PART..std.num.min((index + 1) * net.PART, bytes.len())].to_vec())
+        out.push(piece)
+    }
+    out
+}
+// D has a line to all three and no chair. In the second run it says to everybody whatever a member may say: that they are out, that nobody knows
+// them, what the room said last, a list in which A's chair is its own, and what B said last. And B, who does not hold the room, tells C that it is out.
+test "door: a stranger's words change nothing" {
+    let ends: Vec<(u64, u64, u64)> = []
+    for speaks in [false, true] {
+        let l = apart(4, Line { more: 2 }, 1)
+        for i in 1..3 { l.join(i, 0); l.play(100) }
+        for i in 0..3 { l.meet(3, i); l.lines[i * 4 + 3].dead = 1 << 40 }
+        l.crash(3)
+        for _ in 0..300 {
+            l.play(1)
+            if !speaks { continue }
+            let (game, num) = (l.machines[0].core.game, l.machines[0].core.term.num)
+            let list = net.World.fresh(l.machines[0].core.list)
+            list.sit(0, who(3, l.machines[3].start), 1, 1)
+            list.chairs[2].taken = false
+            let words = pieces(game, num, list)
+            words.push(l.machines[0].ruled[1].clone())
+            words.push(l.machines[1].said[0].clone())
+            for (kind, why) in [(net.NO, 0u64), (net.NO, 5), (net.NO, 6), (net.NO, 14), (net.STRANGER, 0)] {
+                let w = net.Bits.new()
+                net.Head { kind, why, game }.write(mut w)
+                words.push(w.finish())
+            }
+            for to in 0..3 { for bytes in words { l.flying.push(Flight { from: 3, to, start: l.machines[to].start, due: l.step + 1, bytes: bytes.clone() }) } }
+            for k in words.len() - 5..words.len() { l.flying.push(Flight { from: 1, to: 2, start: l.machines[2].start, due: l.step + 1, bytes: words[k].clone() }) }
+        }
+        // Three packets a step, and an answer for every twentieth step.
+        assert l.machines[0].sent[net.STRANGER] == if speaks { 15 } else { 0 }
+        for i in 0..3 {
+            let bytes: Vec<u8> = []
+            net.World.write(l.machines[i].core.world, mut bytes)
+            ends.push((l.machines[i].core.tick, net.sum(bytes), l.machines[i].core.list.mark()))
+        }
+    }
+    for i in 0..3 { assert ends[i] == ends[i + 3] }
+}
