@@ -93,6 +93,15 @@ test "referee: a settled tick that is taken back" {
     s.l.machines[1].core.settled -= 1
     assert s.until(3) == "a settled tick was taken back"
 }
+// B is as far as before, but its last settled tick was closed by somebody else in the history where it stands now.
+test "referee: a settled tick that another history takes back" {
+    let s = calm(3)
+    let (line, at) = (s.r.seen[1].line, s.r.histories.len())
+    s.r.histories.push(History { game: s.l.machines[1].core.game, line: line + 1, cut: 0, up: .None, rows: [], sums: [0], world: Toy.new(8), kept: [], lives: [] })
+    s.r.seen[1].line = line + 1
+    s.r.seen[1].at = at
+    assert (try s.r.compare(s.l.machines[1].core, 1, true)) is .Err(w) && w.what == "a settled tick was taken back"
+}
 /// Three machines, and the first one has crashed. In the next step one of the others would hold the room: which one.
 fn heir() -> (Storm, u64) {
     let (a, steps) = (calm(3), 0u64)
@@ -163,6 +172,17 @@ test "referee: a cue that is heard twice, and one that is not heard" {
         assert what == "a cue was heard"
     }
 }
+// A holds the room and leaves. What it would have closed later goes out in place of its last words.
+test "referee: a room that closes ticks after its goodbye" {
+    let (s, later) = (calm(3), calm(3))
+    s.leave(0)
+    for _ in 0..30 { if s.l.machines[0].core.parting.len() == 0 { assert s.until(1) == "" } }
+    assert s.until(3) == "" && later.until(60) == "" && s.l.machines[0].core.parting.len() > 0
+    let words = later.l.machines[0].ruled[1].clone()
+    assert words.len() > 0
+    for x in mut s.l.machines[0].core.parting { if x.1[1] & 7 == words[1] & 7 { x.1 = words.clone() } }
+    assert s.until(3) == "went on after a goodbye"
+}
 test "referee: trouble that nobody made" {
     let s = calm(2)
     s.l.machines[1].core.trouble = "x"
@@ -175,6 +195,17 @@ test "referee: a packet that is too long, and one that is sent twice" {
     let t = calm(2)
     t.l.machines[1].core.errands.push(.Send { to: net.Peer { id: t.l.machines[1].known[0].1 }, bytes: t.l.machines[1].said[0].clone() })
     assert t.until(3) == "too much was sent"
+    // Of the pieces of a list and a world 15 are right in one step, and of everything else 60.
+    for (kind, most) in [(net.PIECE, 15u64), (net.NO, 60)] {
+        for more in 0..2u64 {
+            let u = calm(2)
+            let w = net.Bits.new()
+            net.Head { kind, why: 7, game: 1 }.write(mut w)
+            let bytes = w.finish()
+            for _ in 0..most + more { u.l.machines[1].core.errands.push(.Send { to: net.Peer { id: u.l.machines[1].known[0].1 }, bytes: bytes.clone() }) }
+            assert u.until(1) == (if more == 0 { "" } else { "too much was sent" })
+        }
+    }
 }
 test "referee: a match that never goes on" {
     let s = calm(3)
@@ -226,6 +257,10 @@ fn end(change: |mut Storm| -> ()) -> str {
 test "referee: a guest that is still far ahead" {
     assert end(|mut s: Storm| -> () { s.l.machines[1].core.margin = .Some(10) }) == ""
     assert end(|mut s: Storm| -> () { s.l.machines[1].core.margin = .Some(11) }) == "still ahead of the room"
+}
+test "referee: two who hold the room, and a guest under another number" {
+    assert end(|mut s: Storm| -> () { s.l.machines[1].core.room = true }) == "did not come together"
+    assert end(|mut s: Storm| -> () { s.l.machines[1].core.term.num += 1 << 11 }) == "did not come together"
 }
 test "referee: a guest that has another list, and one that is long behind" {
     assert end(|mut s: Storm| -> () { s.l.machines[1].core.list.changes += 1 }) == "did not come together"
