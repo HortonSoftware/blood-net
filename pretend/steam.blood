@@ -102,6 +102,11 @@ const SECOND: u64 = 1_000_000_000
 const HANGS: u64 = 250 * MS
 const SLEPT: u64 = 2 * SECOND
 
+/// When a program calls, and how many turns it has had until then.
+@derive(Copy)
+struct Moment { at: u64 = 0, turns: Option<u64> = .None }
+fn moment(me: u64) -> Moment needs { std.sys.Clock, Turns } { Moment { at: std.sys.Clock.now(), turns: Turns.had(me) } }
+
 /// The Steam of one player, and what their program has of it.
 struct Own {
     role: steam.Role = .Player, app: u32 = 0
@@ -111,7 +116,7 @@ struct Own {
     gone: bool = false, told: bool = false
     online: bool = false, relay: bool = false, server: u64 = 0
     /// When the program last called anything, last asked for news, and since when nobody reaches its computer.
-    called: u64 = 0, asked: u64 = 0, away: Option<u64> = .None
+    called: u64 = 0, asked: Moment = Moment {}, away: Option<u64> = .None
     news: Vec<steam.Word> = [], post: Vec<(u32, Vec<u8>)> = []
     status: Vec<(str, str)> = []
     /// Steam's own command line for this program, and the text that waits for the next one.
@@ -276,24 +281,25 @@ fn Valve.looks_after(mut v: Valve, who: u64) {
 
 // ---- the session ----
 
-fn Valve.starts(mut v: Valve, me: u64, role: steam.Role, app: u32, now: u64) -> Option<steam.NoSteam> {
-    v.goes_on(now)
+fn Valve.starts(mut v: Valve, me: u64, role: steam.Role, app: u32, now: Moment) -> Option<steam.NoSteam> {
+    v.goes_on(now.at)
     if v.steams[me].session != 0 { v.blames(me, "calls start twice"); return .None }
     if v.no_file.contains(me) { return .Some(.NoFile) }
     if v.wrong_file.contains(me) { return .Some(.WrongFile) }
     if v.closed.contains(me) { return .Some(.NotRunning) }
     if v.by_hand.contains(me) { return .Some(.ByHand) }
     if of(v.says_no, me) is .Some(no) { return .Some(no) }
-    let own = Own { role, app, session: v.number(), since: v.now, online: role is .Player && !v.offline.contains(me), called: v.now, asked: v.now }
+    let own = Own { role, app, session: v.number(), since: v.now, online: role is .Player && !v.offline.contains(me), called: v.now, asked: now }
     own.text = v.steams[me].text.clone(); own.next = v.steams[me].next.clone(); own.made = v.steams[me].made.clone(); own.left = v.steams[me].left
     v.steams[me] = own
     v.tells(me, .Relay { state: steam.valve.k_ESteamNetworkingAvailability_Attempting })
     if v.habits.relay == NEVER { v.later(5_000, me, false, .Tell(.Relay { state: steam.valve.k_ESteamNetworkingAvailability_Retrying })) } else { v.later(v.habits.relay, me, true, .Relay) }
     .None
 }
-fn Valve.stops(mut v: Valve, me: u64, now: u64) {
-    v.goes_on(now)
+fn Valve.stops(mut v: Valve, me: u64, now: Moment) {
+    v.goes_on(now.at)
     if v.steams[me].session == 0 { v.blames(me, "calls stop without a session"); return }
+    v.is_patient(me, now)
     for what in v.still_has(me, true) { v.blames(me, what); v.steams[me].left = true }
     v.wipes(me)
     v.steams[me].session = 0
@@ -318,23 +324,31 @@ fn Valve.wipes(mut v: Valve, who: u64) {
 }
 
 /// Every function of Valve's begins here. `false`: nothing is behind it any more, and the answer is an empty one.
-fn Valve.calls(mut v: Valve, me: u64, now: u64, what: str) -> bool {
-    v.goes_on(now)
+fn Valve.calls(mut v: Valve, me: u64, now: Moment, what: str) -> bool {
+    v.goes_on(now.at)
     if v.steams[me].session == 0 { v.blames(me, "calls $what without a session"); return false }
     if v.steams[me].told { v.blames(me, "calls $what after Steam was closed"); return false }
-    if v.now - v.steams[me].called >= SLEPT { let _ = try v.steams[me].news.insert(0, .Woke); v.steams[me].asked = v.now }
-    if v.now - v.steams[me].asked > v.habits.patience * MS { v.blames(me, "asks for no news for longer than ${v.habits.patience} ms"); v.steams[me].asked = v.now }
+    if v.now - v.steams[me].called >= SLEPT { let _ = try v.steams[me].news.insert(0, .Woke) }
     v.steams[me].called = v.now
+    v.is_patient(me, now)
     !v.steams[me].gone
 }
+/// Whoever has turns asks for news. A computer that stands still has none, so nothing is wrong with its silence.
+fn Valve.is_patient(mut v: Valve, me: u64, now: Moment) {
+    let last = v.steams[me].asked
+    let ms = if now.turns is .Some(n) && last.turns is .Some(l) { (n - l) * 1_000 / 60 } else { (now.at - last.at) / MS }
+    if v.steams[me].told || ms <= v.habits.patience { return }
+    v.blames(me, "asks for no news for longer than ${v.habits.patience} ms")
+    v.steams[me].asked = now
+}
 /// The same for what only a player's Steam has.
-fn Valve.plays(mut v: Valve, me: u64, now: u64, what: str) -> bool {
+fn Valve.plays(mut v: Valve, me: u64, now: Moment, what: str) -> bool {
     if v.steams[me].session != 0 && v.steams[me].role is .Server { v.blames(me, "is a server and calls $what"); return false }
     v.calls(me, now, what)
 }
-fn Valve.word(mut v: Valve, me: u64, now: u64) -> Option<steam.Word> {
+fn Valve.word(mut v: Valve, me: u64, now: Moment) -> Option<steam.Word> {
     if !v.calls(me, now, "word") && (v.steams[me].session == 0 || v.steams[me].told) { return .None }
-    v.steams[me].asked = v.now
+    v.steams[me].asked = now
     if v.steams[me].gone { v.steams[me].told = true }
     let word = v.steams[me].news.try_remove(0)?
     // From here on the program knows what it has to give back.
@@ -731,7 +745,7 @@ fn begins(valve: Shared<Mutex<Valve>>, me: u64) -> Mutex<str> {
     Mutex.new("\"C:\\Games\\+join us\\floe.exe\"$own")
 }
 fn ends(valve: Shared<Mutex<Valve>>, me: u64) {
-    valve.with_mutex { mut v => if v.steams[me].session != 0 { v.blames(me, "ends without stop"); let now = v.now; v.stops(me, now) } }
+    valve.with_mutex { mut v => if v.steams[me].session != 0 { v.blames(me, "ends without stop"); let now = Moment { at: v.now, turns: v.steams[me].asked.turns }; v.stops(me, now) } }
 }
 fn hold_up(valve: Shared<Mutex<Valve>>) needs { std.sys.Clock } {
     let turns = valve.with_mutex { mut v => v.habits.start }
@@ -739,57 +753,57 @@ fn hold_up(valve: Shared<Mutex<Valve>>) needs { std.sys.Clock } {
 }
 
 /// The Steam of player `me`, in place of `steam.Valve`. It opens no session: `steam.Opener` is not even known here.
-pub layer Steam(move valve: Shared<Mutex<Valve>>, me: u64): steam.Client needs { std.sys.Clock } {
+pub layer Steam(move valve: Shared<Mutex<Valve>>, me: u64): steam.Client needs { std.sys.Clock, Turns } {
     let typed: Mutex<str> = begins(valve, me)
     defer ends(valve, me)
-    fn start(role: steam.Role, app: u32) -> Option<steam.NoSteam> { hold_up(valve); let now = std.sys.Clock.now(); valve.with_mutex { mut v => v.starts(me, role, app, now) } }
-    fn stop() { let now = std.sys.Clock.now(); valve.with_mutex { mut v => v.stops(me, now) } }
+    fn start(role: steam.Role, app: u32) -> Option<steam.NoSteam> { hold_up(valve); let now = moment(me); valve.with_mutex { mut v => v.starts(me, role, app, now) } }
+    fn stop() { let now = moment(me); valve.with_mutex { mut v => v.stops(me, now) } }
     fn is_running() -> bool { valve.with_mutex { mut v => !v.closed.contains(me) && !v.no_file.contains(me) && !v.wrong_file.contains(me) } }
-    fn word() -> Option<steam.Word> { let now = std.sys.Clock.now(); valve.with_mutex { mut v => v.word(me, now) } }
-    fn launch_text() -> str { let now = std.sys.Clock.now(); let own = typed.with { mut t => std.mem.take(mut t) }; valve.with_mutex { mut v => if v.calls(me, now, "launch_text") && v.steams[me].role is .Player { "${v.steams[me].text} $own" } else { "" } } }
-    fn sign_in(_title: str) { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.calls(me, now, "sign_in") { v.signs_in(me) } } }
+    fn word() -> Option<steam.Word> { let now = moment(me); valve.with_mutex { mut v => v.word(me, now) } }
+    fn launch_text() -> str { let now = moment(me); let own = typed.with { mut t => std.mem.take(mut t) }; valve.with_mutex { mut v => if v.calls(me, now, "launch_text") && v.steams[me].role is .Player { "${v.steams[me].text} $own" } else { "" } } }
+    fn sign_in(_title: str) { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "sign_in") { v.signs_in(me) } } }
 
-    fn me() -> u64 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.calls(me, now, "me") { v.number_of(me) } else { 0 } } }
-    fn is_online() -> bool { let now = std.sys.Clock.now(); valve.with_mutex { mut v => v.calls(me, now, "is_online") && v.steams[me].online } }
-    fn owner() -> u64 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "owner") { person(of(v.borrowed, me) ?? me) } else { 0 } } }
-    fn name(who: u64) -> str { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "name") { v.name(me, who) } else { "" } } }
-    fn friends() -> Vec<u64> { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "friends") { [person(w) for w in 1..v.names.len() if v.are_friends(me, w)] } else { [] } } }
-    fn friend_state(who: u64) -> i32 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "friend_state") && !v.offline.contains(me) && v.friend(me, who) is .Some(w) && !v.closed.contains(w) && !v.offline.contains(w) { 1 } else { 0 } } }
-    fn friend_lobby(who: u64) -> u64 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "friend_lobby") { v.friend_lobby(me, who) } else { 0 } } }
-    fn friend_text(who: u64) -> str { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "friend_text") && v.friend(me, who) is .Some(w) { v.shows(w, "connect") } else { "" } } }
-    fn set_presence(key: str, value: str) -> bool { let now = std.sys.Clock.now(); valve.with_mutex { mut v => v.plays(me, now, "set_presence") && v.set_status(me, key, value) } }
-    fn clear_presence() { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "clear_presence") { v.steams[me].status = [] } } }
+    fn me() -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "me") { v.number_of(me) } else { 0 } } }
+    fn is_online() -> bool { let now = moment(me); valve.with_mutex { mut v => v.calls(me, now, "is_online") && v.steams[me].online } }
+    fn owner() -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "owner") { person(of(v.borrowed, me) ?? me) } else { 0 } } }
+    fn name(who: u64) -> str { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "name") { v.name(me, who) } else { "" } } }
+    fn friends() -> Vec<u64> { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friends") { [person(w) for w in 1..v.names.len() if v.are_friends(me, w)] } else { [] } } }
+    fn friend_state(who: u64) -> i32 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friend_state") && !v.offline.contains(me) && v.friend(me, who) is .Some(w) && !v.closed.contains(w) && !v.offline.contains(w) { 1 } else { 0 } } }
+    fn friend_lobby(who: u64) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friend_lobby") { v.friend_lobby(me, who) } else { 0 } } }
+    fn friend_text(who: u64) -> str { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friend_text") && v.friend(me, who) is .Some(w) { v.shows(w, "connect") } else { "" } } }
+    fn set_presence(key: str, value: str) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "set_presence") && v.set_status(me, key, value) } }
+    fn clear_presence() { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "clear_presence") { v.steams[me].status = [] } } }
 
-    fn overlay() -> bool { let now = std.sys.Clock.now(); valve.with_mutex { mut v => v.plays(me, now, "overlay") && v.window(me) } }
-    fn invite_window(lobby: u64, text: str) { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "invite_window") { v.open_window(me, lobby, text) } } }
-    fn invite(who: u64, lobby: u64, text: str) -> bool { let now = std.sys.Clock.now(); valve.with_mutex { mut v => v.plays(me, now, "invite") && v.invite(me, who, lobby, text) } }
+    fn overlay() -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "overlay") && v.window(me) } }
+    fn invite_window(lobby: u64, text: str) { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "invite_window") { v.open_window(me, lobby, text) } } }
+    fn invite(who: u64, lobby: u64, text: str) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "invite") && v.invite(me, who, lobby, text) } }
 
-    fn create_lobby(kind: i32, places: u32) -> u64 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "create_lobby") { v.create(me, kind, places) } else { 0 } } }
-    fn join_lobby(lobby: u64) -> u64 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "join_lobby") { v.join(me, lobby) } else { 0 } } }
-    fn leave_lobby(lobby: u64) { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "leave_lobby") && v.room(lobby) is .Some(r) { v.leaves(r, me) } } }
-    fn members(lobby: u64) -> Vec<u64> { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "members") && v.seat(me, lobby) is .Some((r, s)) { [person(m) for m in v.rooms[r].seats[s].knows.members] } else { [] } } }
-    fn lobby_owner(lobby: u64) -> u64 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "lobby_owner") && v.seat(me, lobby) is .Some((r, s)) { person(v.rooms[r].seats[s].knows.owner) } else { 0 } } }
-    fn set_kind(lobby: u64, kind: i32) -> bool { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "set_kind") && v.own(me, lobby, "kind") is .Some(r) { v.rooms[r].is.kind = kind; v.noted(r); true } else { false } } }
-    fn set_places(lobby: u64, places: u32) -> bool { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "set_places") && v.own(me, lobby, "places") is .Some(r) && places <= MOST { v.rooms[r].is.places = places; v.noted(r); true } else { false } } }
-    fn set_joinable(lobby: u64, joinable: bool) -> bool { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "set_joinable") && v.own(me, lobby, "doors") is .Some(r) { v.rooms[r].is.joinable = joinable; v.noted(r); true } else { false } } }
-    fn set_data(lobby: u64, key: str, value: str) -> bool { let now = std.sys.Clock.now(); valve.with_mutex { mut v => v.plays(me, now, "set_data") && v.set_data(me, lobby, key, value) } }
-    fn data(lobby: u64, key: str) -> str { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "data") { v.data(me, lobby, key) } else { "" } } }
-    fn search(tag: str, _reach: i32, most: u32) -> u64 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "search") { v.search(me, tag, most) } else { 0 } } }
-    fn found(i: u32) -> u64 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "found") && i.to_u64() < v.steams[me].found.len() { v.steams[me].found[i.to_u64()].0 } else { 0 } } }
+    fn create_lobby(kind: i32, places: u32) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "create_lobby") { v.create(me, kind, places) } else { 0 } } }
+    fn join_lobby(lobby: u64) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "join_lobby") { v.join(me, lobby) } else { 0 } } }
+    fn leave_lobby(lobby: u64) { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "leave_lobby") && v.room(lobby) is .Some(r) { v.leaves(r, me) } } }
+    fn members(lobby: u64) -> Vec<u64> { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "members") && v.seat(me, lobby) is .Some((r, s)) { [person(m) for m in v.rooms[r].seats[s].knows.members] } else { [] } } }
+    fn lobby_owner(lobby: u64) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "lobby_owner") && v.seat(me, lobby) is .Some((r, s)) { person(v.rooms[r].seats[s].knows.owner) } else { 0 } } }
+    fn set_kind(lobby: u64, kind: i32) -> bool { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "set_kind") && v.own(me, lobby, "kind") is .Some(r) { v.rooms[r].is.kind = kind; v.noted(r); true } else { false } } }
+    fn set_places(lobby: u64, places: u32) -> bool { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "set_places") && v.own(me, lobby, "places") is .Some(r) && places <= MOST { v.rooms[r].is.places = places; v.noted(r); true } else { false } } }
+    fn set_joinable(lobby: u64, joinable: bool) -> bool { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "set_joinable") && v.own(me, lobby, "doors") is .Some(r) { v.rooms[r].is.joinable = joinable; v.noted(r); true } else { false } } }
+    fn set_data(lobby: u64, key: str, value: str) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "set_data") && v.set_data(me, lobby, key, value) } }
+    fn data(lobby: u64, key: str) -> str { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "data") { v.data(me, lobby, key) } else { "" } } }
+    fn search(tag: str, _reach: i32, most: u32) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "search") { v.search(me, tag, most) } else { 0 } } }
+    fn found(i: u32) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "found") && i.to_u64() < v.steams[me].found.len() { v.steams[me].found[i.to_u64()].0 } else { 0 } } }
 
-    fn connect(who: u64) -> u32 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.calls(me, now, "connect") { v.connect(me, who) } else { 0 } } }
-    fn accept(line: u32) -> i32 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.calls(me, now, "accept") { v.take(me, line) } else { steam.valve.k_EResultNoConnection } } }
-    fn close(line: u32, reason: i32, linger: bool) { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.calls(me, now, "close") { v.close(me, line, reason, linger) } } }
-    fn send(line: u32, bytes: [u8], surely: bool) -> i32 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.calls(me, now, "send") { v.send(me, line, bytes, surely) } else { steam.valve.k_EResultNoConnection } } }
-    fn waiting(line: u32) -> u64 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.calls(me, now, "waiting") && v.mine(me, line, "looks at") is .Some((i, side)) { v.waiting(i, side) } else { 0 } } }
-    fn receive(mut into: Vec<u8>) -> Option<u32> { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.calls(me, now, "receive") && v.steams[me].post.try_remove(0) is .Some(mail) { into = mail.1; .Some(mail.0) } else { .None } } }
+    fn connect(who: u64) -> u32 { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "connect") { v.connect(me, who) } else { 0 } } }
+    fn accept(line: u32) -> i32 { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "accept") { v.take(me, line) } else { steam.valve.k_EResultNoConnection } } }
+    fn close(line: u32, reason: i32, linger: bool) { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "close") { v.close(me, line, reason, linger) } } }
+    fn send(line: u32, bytes: [u8], surely: bool) -> i32 { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "send") { v.send(me, line, bytes, surely) } else { steam.valve.k_EResultNoConnection } } }
+    fn waiting(line: u32) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "waiting") && v.mine(me, line, "looks at") is .Some((i, side)) { v.waiting(i, side) } else { 0 } } }
+    fn receive(mut into: Vec<u8>) -> Option<u32> { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "receive") && v.steams[me].post.try_remove(0) is .Some(mail) { into = mail.1; .Some(mail.0) } else { .None } } }
 
-    fn make_ticket(whom: u64, mut ticket: Vec<u8>) -> u32 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "make_ticket") { v.make_ticket(me, whom, mut ticket) } else { 0 } } }
-    fn cancel_ticket(ticket: u32) { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "cancel_ticket") { v.cancel_ticket(me, ticket) } } }
-    fn check_ticket(who: u64, ticket: [u8]) -> i32 { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.calls(me, now, "check_ticket") { v.check_ticket(me, who, ticket) } else { steam.valve.k_EBeginAuthSessionResultInvalidTicket } } }
-    fn end_check(who: u64) { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.calls(me, now, "end_check") { for l in mut v.looks { if l.by == me && l.who == who { l.open = false } } } } }
+    fn make_ticket(whom: u64, mut ticket: Vec<u8>) -> u32 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "make_ticket") { v.make_ticket(me, whom, mut ticket) } else { 0 } } }
+    fn cancel_ticket(ticket: u32) { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "cancel_ticket") { v.cancel_ticket(me, ticket) } } }
+    fn check_ticket(who: u64, ticket: [u8]) -> i32 { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "check_ticket") { v.check_ticket(me, who, ticket) } else { steam.valve.k_EBeginAuthSessionResultInvalidTicket } } }
+    fn end_check(who: u64) { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "end_check") { for l in mut v.looks { if l.by == me && l.who == who { l.open = false } } } } }
 
-    fn unlock(achievement: str) -> bool { let now = std.sys.Clock.now(); valve.with_mutex { mut v => if v.plays(me, now, "unlock") && v.now >= v.steams[me].since + v.habits.list * MS { v.unlocked.push("$me $achievement"); true } else { false } } }
+    fn unlock(achievement: str) -> bool { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "unlock") && v.now >= v.steams[me].since + v.habits.list * MS { v.unlocked.push("$me $achievement"); true } else { false } } }
 }
 fn Valve.signs_in(mut v: Valve, me: u64) { if v.steams[me].role is .Server { v.later(SIGN_IN, me, true, .SignedIn) } else { v.blames(me, "is a player and signs in as a server") } }
 const SIGN_IN: u64 = 500
