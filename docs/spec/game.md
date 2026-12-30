@@ -1,6 +1,6 @@
 # Floe: the game, the screen and the guide
 
-Everything above the room: the game Floe, the service `Screen` with a window, a page and a stand-in for tests, the menus and their words, the sounds, the tests of the whole, and the guide for newcomers. The room is in `room.md`, the ways to other players are in `ways.md`, who builds what in `parts.md`. Written for Blood 0.0.26.
+Everything above the room: the game Floe, the service `Screen` with a window, a page and a stand-in for tests, the menus and their words, the sounds, the tests of the whole, and the guide for newcomers. The room is in `room.md`, the ways to other players are in `ways.md`, how one works here and what proves what in `checks.md`. Written for Blood 0.0.26.
 
 **How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)*, *(computed)* or *(assumed)*. *(measured: trial)* is a trial of the first draft of this game on this PC. *(read: Microsoft)* is learn.microsoft.com, *(read: MDN)* is developer.mozilla.org. All of it is from 29 December 2026. A name that begins with `build-` or `review-` is a report in the folder `reports` of the working folder, `C:/Users/Stephen/AppData/Local/blood-net`. Everything without a mark is a decision. Numbers and texts in quotes are exact: code and tests use them as they stand here.
 
@@ -769,7 +769,7 @@ Called once when a match is won in `room.sure()`, by this player, with at least 
 
 ## 7 Tests
 
-The names below are the names in the code, word for word. No name stands twice in the whole repository, because the hunt for planted bugs calls each test by its name alone. Only the game of the stranger (8.6) may repeat the names of the guide: the hunt wants at least so many passes, so that does no harm. These tests have to be there; what a builder adds beyond them needs no line here. Where a test is written, its file counts for the numbers in it. A name that stands in no file yet is written from its line here; `parts.md` says by whom. A bold **Bug:** names what is planted (7.6), and that test has to find it. All numbers in this part are *(computed)* from the rules unless they say something else.
+The names below are the names in the code, word for word. No name stands twice in the whole repository, because the hunt for planted bugs calls each test by its name alone. Only the game of the stranger (8.6) may repeat the names of the guide: the hunt wants at least so many passes, so that does no harm. These tests have to be there; what a builder adds beyond them needs no line here. Where a test is written, its file counts for the numbers in it. How one of them is run stands in `checks.md`, part 1. A bold **Bug:** names what is planted (7.6), and that test has to find it. All numbers in this part are *(computed)* from the rules unless they say something else.
 
 ### 7.1 How they run
 
@@ -1322,9 +1322,9 @@ of every line, then every place where you had to guess, look elsewhere, or do so
 
 **The workspace.** Members: `"screen", "window", "page", "floe", "floe/pc", "floe/page", "floe/house", "floe/tools", "floe/whole", "games/*"`. No grant and no package from outside is needed for them.
 
-### 9.2 Who builds what
+### 9.2 A changed rule
 
-Stands in `docs/spec/parts.md`. **A changed rule** changes the known pictures, the known match and the number `floe.RULES`. Whoever changes one says so in the first line of their report.
+**A changed rule** changes the known pictures, the known match and the number `floe.RULES`. Whoever changes one says so in the first line of their report.
 
 ## 10 Open questions
 

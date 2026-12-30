@@ -133,7 +133,7 @@ And for a test:
 - The numbers of the rules stand written out in it, not by their name from `net/numbers.blood`. Else a wrong number is right in both places.
 - Random tests: find with many seeds in a release build, then make the case small and write it down as a test without chance. Look at what the inputs reach. Random bytes nearly never get past the first length.
 - Starts that a test gives to several programs lie at least 1,000 apart. With 1, 2 and 3 two matches can get the same number.
-- No name of a test stands twice in the repository: a planted bug finds its test by the name.
+- No name of a test stands twice in the repository: a planted bug finds its test by the name. Only the game of the stranger may repeat those of the guide.
 
 ## 6 Planted bugs
 
