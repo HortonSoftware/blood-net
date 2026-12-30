@@ -292,6 +292,17 @@ test "stranger: whoever held the room may be in another match by now" {
     }
 }
 
+// A holds the room, leaves, and gives its word to D, whom B does not know. In that moment B is not adrift. It speaks to D at once.
+test "list: whoever hears that somebody unknown is to hold the room speaks to them at once" {
+    let s = scene(4, 1)
+    let (m, t, d) = (s.num(), s.first(), s.names(s.num(), 3))
+    let _ = s.missed_d()
+    s.steps(1)
+    let said = s.sent(net.PLAYER)
+    for _ in 0..3 { s.says(0, net.Said { heir: .Some(3), ..farewell(d, m, t) }); s.steps(1) }
+    assert !s.core().adrift && s.core().agreed == d && s.sent(net.PLAYER) >= said + 8
+}
+
 // A leaves the match, comes back into it, and later holds the room. C's player sits down at another PC, D, and gets C's chair. C is told so, also by A, who
 // has left this very match before.
 test "stranger: whoever has left a match and is in it again answers like anybody else" {
@@ -868,6 +879,90 @@ test "again: three of five start their games again, and one of the others opens 
         l.play(400)
         assert l.whole() && l.taken(0) == 5 && l.at_place(0).opened == 2 && l.at_place(1).opened == 1
     }
+}
+
+// A bit falls over in the world of B, and in the next steps A, who holds the room, closes the program. B can never have the tick that its word is about. But
+// it knows that nobody else is there, and so its own world is the right one. In the second case C crashed before that: nobody knows whether it comes back.
+test "alone: whoever is the last one left goes on by themselves, also with a world that is wrong" (seed: u64) {
+    for n in 2..4u64 {
+        let l = started(n, Line { way: 1 + seed % 6, more: 1 }, seed)
+        let game = l.at_place(0).game
+        if n == 3 { l.crash(2); l.play(20) }
+        l.spoils(1)
+        l.play(1 + seed % 3)
+        l.machines[0].core.leave()
+        l.play(400)
+        assert l.at_place(1).opened == (if n == 2 { 2 } else { 1 })
+        if n == 3 { assert l.at_place(1).status is .Retrying; l.machines[1].core.play_on(); l.play(20) }
+        assert l.at_place(1).room && !(l.at_place(1).status is .Retrying) && l.at_place(1).game != game && l.at_place(0).game != l.at_place(1).game
+    }
+}
+// B is a guest and lacks the last ticks. A holds the room, leaves and names B, and so does C. B can use neither word. In each case but the first ones there
+// is somebody who may still hold the match, or hold it later.
+test "alone: nobody goes on by themselves while anybody else may still hold the match" {
+    let goes = ["both have left", "the last yes of one was for the other", "one has left, one was sent out", "a newer number whose room told who is in it"].to_vec()
+    let all = goes.clone()
+    all.append_move(["both were sent out", "one is silent", "one packet", "a yes for a stranger", "a word for a stranger", "a newer number", "a newer number with a stranger in it",
+        "a newer list", "an unknown room"].to_vec())
+    for case in all {
+        let s = scene(3, 1)
+        let (m, t, newer, list) = (s.num(), s.first() + 5, s.names(s.num(), 0), net.World.fresh(s.core().list))
+        if case == "one has left, one was sent out" || case == "both were sent out" { list.chairs[2].taken = false }
+        if case == "both were sent out" { list.chairs[0].taken = false }
+        list.changes += 1
+        let told = case.starts_with("a newer number w")
+        for k in 0..20 {
+            s.lists(s.peer(0), m, list.mark(), list)
+            let word = net.Word { list: if case == "a newer list" && k > 5 { list.mark() ^ 1 } else { list.mark() }, ..s.word(m, s.first(), 0) }
+            if told && k > 5 {
+                // B lacks what comes before this word, so it stays in its number.
+                let rule = s.rule([0, 1, 2], 0)
+                if case.ends_with("stranger in it") { rule.members |= net.one(5, 9) }
+                word = net.Word { num: newer, first: t, term: .Some(net.Term { num: newer, start: t, rule, before: s.core().term.rule, ..s.core().term }), ..word }
+            }
+            s.rules(0, word)
+            s.steps(1)
+        }
+        if case == "an unknown room" {
+            let w = s.head(net.ROOM)
+            s.word(newer, s.first(), 0).write(s.row(s.first()), mut w)
+            s.lab.machines[1].news.push(.Came { peer: net.Peer { id: 1_005 }, who: who(9, 77) })
+            s.lab.machines[1].news.push(.Packet { from: net.Peer { id: 1_005 }, bytes: w.finish() })
+        }
+        for k in 0..10 {
+            let yes = s.names(newer, 1)
+            let state = if case.starts_with("a newer number") { newer } else { m }
+            if case != "both were sent out" { s.says(0, farewell(yes, state, t)) }
+            let last = match case {
+                "the last yes of one was for the other" => farewell(newer, m, t)
+                "a yes for a stranger" => farewell(net.number_above(newer, 5, 9), m, t)
+                "a word for a stranger" => net.Said { heir: .Some(5), ..farewell(yes, m, t) }
+                _ => farewell(yes, m, t)
+            }
+            if !(case == "both were sent out" || case == "one has left, one was sent out" || case == "one is silent" || (case == "one packet" && k > 0)) { s.says(2, last) }
+            s.steps(1)
+        }
+        // In this second the list of a match that one of them has opened may still come.
+        s.steps(net.TURN - 5)
+        assert s.core().opened == 1 && s.num() == m && s.core().given.is_empty()
+        s.steps(200)
+        assert "$case: ${s.core().opened}" == "$case: ${if goes.contains(case) { 2u64 } else { 1 }}"
+        assert s.core().status is .Retrying == !goes.contains(case)
+    }
+}
+
+// A holds the room and sends B and C out. Neither hears it, so they may go on without A, and it needs one of them for every tick. Its list is empty, but it is
+// not alone. The game can offer the press, and nothing happens without it.
+test "alone: whoever sent out all others and hears none of them is asked" {
+    let s = scene(3, 0)
+    for i in 1..3u64 { s.lab.machines[0].core.kick(i, false); s.steps(1) }
+    assert s.taken() == 1
+    s.steps(400)
+    assert s.core().opened == 1 && s.core().status is .Retrying
+    s.lab.machines[0].core.play_on()
+    assert s.core().opened == 2 && s.core().room
+    s.steps(100)
+    assert s.core().status is .Alone | .Open && s.core().settled + 2 > s.core().tick
 }
 
 /// The player of machine `x` sits down at machine `i`, another PC. The upper half of a start stays with a PC, and all the others here have 0.
