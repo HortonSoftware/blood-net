@@ -200,7 +200,7 @@ A press is seen in the next picture, always, for every player, whichever machine
 | Button down | | It swells from 9 to 11 px in 45 ticks and sways by a pixel when it is full | breathing in, 260 ms |
 | Button up | It is stretched by up to 40/256 in its direction | for 8 ticks; seven balls of snow fly up behind it for 18 | a whoosh |
 | Two meet | Both are squeezed along the line between them, the harder the more | for 8 ticks; a star of six short lines for 6; squeezed eyes for 14 if it was hard | a soft thump, lower the harder |
-| The own animal is hit hard (`hit` 40 or more) | The whole picture jumps by 2 px along that line | then 1 px, for 10 ticks together | |
+| The own animal is hit hard (`hit` 40 or more) | The whole picture jumps by 2 px along that line. Not for whoever has asked their device for less motion | then 1 px, for 10 ticks together | |
 | No ice under it | Wide eyes, feet that run four times as fast, 2 px in the air | for 6 ticks: just long enough to dash back | |
 | A snowball hits | It bursts: eight crumbs fly on | for 14 ticks | a soft pat |
 | It falls | Foam, two rings and twelve drops | for 32 ticks. Its head comes up after 5 | a slap, a wash, three bubbles |
@@ -235,7 +235,7 @@ Painted dot by dot by our own code, in whole numbers: no fraction, no library, n
 
 ### 3.1 Its size
 
-`screen/screen.blood`: `fit(wide, high) -> (View, u64)`, and `View { wide, high, touch }`. `touch`: this player has fingers and no keys, so the game paints a stick and a button.
+`screen/screen.blood`: `fit(wide, high) -> (View, u64)`, and `View { wide, high, touch, calm }`. `touch`: this player has fingers and no keys, so the game paints a stick and a button. `calm`: they have asked their device for less motion.
 
 One dot of the picture fills a square of `times` by `times` dots of the glass. `times` is the largest whole number that leaves at least 320 by 180, or 180 by 320 if the glass is higher than wide. What is left of a division is margin, in the colour of the picture's first dot, the sea.
 
@@ -300,7 +300,7 @@ Cold and bright, with four warm spots: the hats. The ice is almost white, the se
 9. On a touch screen, while no page of the menu is open: the stick, the button and, during a match, the three bars of the menu. In the lobby all rows of the menu stand in the picture anyhow, so the corner belongs to the animal.
 10. The menu.
 
-If the own animal has just been hit hard, 1 to 4 are moved by the shake.
+If the own animal has just been hit hard, 1 to 4 are moved by the shake, but not with `View.calm`.
 
 ### 3.6 Sea
 
@@ -506,6 +506,8 @@ The loop of a game in a window is `while screen.Screen.next() { .. }`. In a page
 
 `screen/hands.blood` has `Hands.of`, `lean` and `cut_dead_zone`: pure, and the same for a window and a page.
 
+**Less motion** (`View.calm`): a page asks `prefers-reduced-motion`, a window the setting "Animation effects" of Windows (`SPI_GETCLIENTAREAANIMATION`). Both are asked for every picture, so a change counts at once.
+
 ### 5.2 A window
 
 `window/window.blood`: the layer `Live(title)`, and for tests `Hidden(title, strokes, leans)`: a real window with a real picture that nobody ever sees. It makes no sound, leaves the clipboard alone and looks neither at the real keyboard nor at real gamepads: `strokes` are posted to the window as Windows posts keys, `leans` stand in for what XInput would say.
@@ -552,7 +554,7 @@ If Windows makes no window or there is no OpenGL, a box says "This PC cannot sho
 
 **No missing DLL.** Every program of Blood asks Windows for `VCRUNTIME140.dll`, which a fresh Windows does not have *(measured: build-window)*. `ffi: Ffi { windows: Link { libs: ["libvcruntime"] } }` puts that piece of Microsoft's into the program. It stands in `window/package.blood`, and in the packages of the programs without a window: `floe.house`, `meeting.server`, `steam.first`. `b run accept.bare.main` looks into the six programs that people get.
 
-**The functions of Windows.** Each signature was compared with learn.microsoft.com on 29 December 2026. The structures are laid out as there: MSG 48 bytes, WNDCLASSEXW 80, WINDOWPLACEMENT 44, MONITORINFO 40, PIXELFORMATDESCRIPTOR 40, WAVEFORMATEX 18, WAVEHDR 48, XINPUT_STATE 16 *(computed)*.
+**The functions of Windows.** Each signature was compared with learn.microsoft.com on 29 and 30 December 2026. The structures are laid out as there: MSG 48 bytes, WNDCLASSEXW 80, WINDOWPLACEMENT 44, MONITORINFO 40, PIXELFORMATDESCRIPTOR 40, WAVEFORMATEX 18, WAVEHDR 48, XINPUT_STATE 16 *(computed)*.
 
 | Library | Functions | What the documentation says that matters here |
 |---|---|---|
@@ -561,6 +563,7 @@ If Windows makes no window or there is no OpenGL, a box says "This PC cannot sho
 | | GetDC, ReleaseDC, GetClientRect, ClientToScreen, GetCursorPos, ShowWindow, SetWindowPos, GetWindowLongPtrW, SetWindowLongPtrW | The first `ShowWindow` may use what the starter of the program asked for. A new style counts after `SetWindowPos` with SWP_FRAMECHANGED |
 | | GetWindowPlacement, SetWindowPlacement, MonitorFromWindow, GetMonitorInfoW, GetDpiForWindow, AdjustWindowRectExForDpi | The size field has to be set. The last two exist since Windows 10 version 1607 |
 | | LoadCursorW, LoadIconW, GetAsyncKeyState, MessageBoxW | The highest bit says that the key is down |
+| | SystemParametersInfoW | With 0x1042 it fills a BOOL: whether animations are switched on. It takes 8 millionths of a second *(measured: mend-page)* |
 | | OpenClipboard, EmptyClipboard, SetClipboardData, GetClipboardData, CloseClipboard | It needs a window. From SetClipboardData on the memory belongs to Windows. What GetClipboardData gives must be copied at once and never freed |
 | imm32 | ImmDisableIME | No window for writing Chinese or Japanese opens over the keys that steer |
 | kernel32 | GetModuleHandleW, GetCurrentThreadId, SetThreadExecutionState, GetTickCount64, Sleep, GlobalAlloc, GlobalLock, GlobalUnlock, GlobalSize, GlobalFree | Memory for the clipboard has to be movable (2) |

@@ -20,6 +20,7 @@ const [BELOW, HERE] = ['below', 'here'] // our two entries in the history: Back 
 export async function play(address, ...parts) {
   const main = document.querySelector('main'), canvas = document.querySelector('canvas'), field = document.querySelector('input')
   const down = new Map(), fingers = new Map(), phone = matchMedia('(pointer: coarse)') // or a tablet
+  const calm = matchMedia('(prefers-reduced-motion: reduce)') // what somebody can ask of their device
   let e = null, game = 0n, busy = false, over = false, late = 0, last = 0
   let struck = 0, held = 0, leant = 0, pressed = -TAP, by = phone.matches ? 2 : 0, laid = by
   let mouse = null, moved = false, turned = 0, rows = 0, taps = [], text = '', typing = false, sent = 0
@@ -69,7 +70,7 @@ export async function play(address, ...parts) {
       view.setUint32(high >>> 0, glass[1], true)
       // The rows of a menu stand higher for fingers. A tap was meant for the row that stood there: for another hand they are laid out anew only behind it.
       if (!taps.length && ![...fingers.values()].some(f => f.still)) laid = by
-      return (laid === 2 ? 1 : 0) | (unseen() ? 2 : 0)
+      return (laid === 2 ? 1 : 0) | (unseen() ? 2 : 0) | (calm.matches ? 4 : 0)
     },
     page_hands(at, room) {
       const now = performance.now(), pad = gamepad(), box = canvas.getBoundingClientRect(), fresh = pad.bits & ~held
