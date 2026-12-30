@@ -1,0 +1,263 @@
+/// Valve's library behind `Client`: one call of Valve's per function, or a loop around one.
+/// TYPE-CHECKED ONLY: nobody has run it against Steam.
+namespace steam
+
+pub bundle C = {
+    Kernel, steam.valve.Accessors, steam.valve.Apps, steam.valve.Dispatch, steam.valve.Friends, steam.valve.GameServer, steam.valve.Matchmaking, steam.valve.Memory
+    steam.valve.NetworkingSockets, steam.valve.NetworkingUtils, steam.valve.SteamNetworkingIdentityFns, steam.valve.SteamNetworkingMessageFns, steam.valve.User
+    steam.valve.UserStats, steam.valve.Utils
+}
+
+/// Windows looks for Valve's file beside the program only, and says no instead of ending the program.
+pub shareable extern service Kernel {
+    fn load_library(name: std.ffi.CStr, reserved: u64, flags: u32) -> u64 = "LoadLibraryExA"
+    fn proc_address(module: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn is_steam_running() -> bool = "SteamAPI_IsSteamRunning"
+    /// The whole command line of this program, as Windows has it.
+    fn command_line() -> Option<std.ffi.CStr> = "GetCommandLineA"
+}
+/// The names that carry a version. If one is missing, the file belongs to another SDK.
+const NAMES: [str; 10] = [
+    "SteamAPI_SteamNetworkingSockets_SteamAPI_v012", "SteamAPI_SteamGameServerNetworkingSockets_SteamAPI_v012", "SteamAPI_SteamNetworkingUtils_SteamAPI_v004"
+    "SteamAPI_SteamMatchmaking_v009", "SteamAPI_SteamFriends_v017", "SteamAPI_SteamUser_v023", "SteamAPI_SteamUtils_v010", "SteamAPI_SteamApps_v008"
+    "SteamAPI_SteamUserStats_v013", "SteamAPI_SteamGameServer_v015"
+]
+const BESIDE_THE_PROGRAM: u32 = 0x200
+
+pub layer Valve: Client needs { C, Opener } {
+    let session: Mutex<Vec<Session>> = Mutex.new([]) // one, or none
+    fn start(role: Role, app: u32) -> Option<NoSteam> { begin(session, role, app) }
+    fn stop() { end(session) }
+    fn is_running() -> bool { file() is .None && Kernel.is_steam_running() }
+    fn word() -> Option<Word> { session.with { mut s => s[0].word() } }
+    fn launch_text() -> str { session.with { mut s => s[0].launch_text() } }
+
+    fn me() -> u64 { session.with { mut s => s[0].me() } }
+    fn is_online() -> bool { session.with { mut s => s[0].is_online() } }
+    fn owner() -> u64 { session.with { mut s => steam.valve.Apps.get_app_owner(s[0].apps) } }
+    fn name(who: u64) -> str { session.with { mut s => text(steam.valve.Friends.get_friend_persona_name(s[0].friends, who)) } }
+    fn friends() -> Vec<u64> { session.with { mut s => [steam.valve.Friends.get_friend_by_index(s[0].friends, i, FRIENDS) for i in 0..steam.valve.Friends.get_friend_count(s[0].friends, FRIENDS)] } }
+    fn friend_state(who: u64) -> i32 { session.with { mut s => steam.valve.Friends.get_friend_persona_state(s[0].friends, who) } }
+    fn friend_lobby(who: u64) -> u64 { session.with { mut s => s[0].friend_lobby(who) } }
+    fn friend_text(who: u64) -> str { session.with { mut s => text(steam.valve.Friends.get_friend_rich_presence(s[0].friends, who, c"connect")) } }
+    fn set_presence(key: str, value: str) -> bool { session.with { mut s => provide { std.mem.Arena } { steam.valve.Friends.set_rich_presence(s[0].friends, c(key), c(value)) } } }
+    fn clear_presence() { session.with { mut s => steam.valve.Friends.clear_rich_presence(s[0].friends) } }
+
+    fn overlay() -> bool { session.with { mut s => steam.valve.Utils.is_overlay_enabled(s[0].utils) } }
+    fn invite_window(lobby: u64, text: str) { session.with { mut s => s[0].invite_window(lobby, text) } }
+    fn invite(who: u64, lobby: u64, text: str) -> bool { session.with { mut s => s[0].invite(who, lobby, text) } }
+
+    fn create_lobby(kind: i32, places: u32) -> u64 { session.with { mut s => steam.valve.Matchmaking.create_lobby(s[0].lobbies, kind, places.to_i32()) } }
+    fn join_lobby(lobby: u64) -> u64 { session.with { mut s => steam.valve.Matchmaking.join_lobby(s[0].lobbies, lobby) } }
+    fn leave_lobby(lobby: u64) { session.with { mut s => steam.valve.Matchmaking.leave_lobby(s[0].lobbies, lobby) } }
+    fn members(lobby: u64) -> Vec<u64> { session.with { mut s => [steam.valve.Matchmaking.get_lobby_member_by_index(s[0].lobbies, lobby, i) for i in 0..steam.valve.Matchmaking.get_num_lobby_members(s[0].lobbies, lobby)] } }
+    fn lobby_owner(lobby: u64) -> u64 { session.with { mut s => steam.valve.Matchmaking.get_lobby_owner(s[0].lobbies, lobby) } }
+    fn set_kind(lobby: u64, kind: i32) -> bool { session.with { mut s => steam.valve.Matchmaking.set_lobby_type(s[0].lobbies, lobby, kind) } }
+    fn set_places(lobby: u64, places: u32) -> bool { session.with { mut s => steam.valve.Matchmaking.set_lobby_member_limit(s[0].lobbies, lobby, places.to_i32()) } }
+    fn set_joinable(lobby: u64, joinable: bool) -> bool { session.with { mut s => steam.valve.Matchmaking.set_lobby_joinable(s[0].lobbies, lobby, joinable) } }
+    fn set_data(lobby: u64, key: str, value: str) -> bool { session.with { mut s => provide { std.mem.Arena } { steam.valve.Matchmaking.set_lobby_data(s[0].lobbies, lobby, c(key), c(value)) } } }
+    fn data(lobby: u64, key: str) -> str { session.with { mut s => provide { std.mem.Arena } { text(steam.valve.Matchmaking.get_lobby_data(s[0].lobbies, lobby, c(key))) } } }
+    fn search(tag: str, reach: i32, most: u32) -> u64 { session.with { mut s => s[0].search(tag, reach, most) } }
+    fn found(i: u32) -> u64 { session.with { mut s => steam.valve.Matchmaking.get_lobby_by_index(s[0].lobbies, i.to_i32()) } }
+
+    fn connect(who: u64) -> u32 { session.with { mut s => s[0].connect(who) } }
+    fn accept(line: u32) -> i32 { session.with { mut s => s[0].accept(line) } }
+    fn close(line: u32, reason: i32, linger: bool) { session.with { mut s => let _ = steam.valve.NetworkingSockets.close_connection(s[0].sockets, line, reason, c"", linger) } }
+    fn send(line: u32, bytes: [u8], surely: bool) -> i32 { session.with { mut s => s[0].send(line, bytes, surely) } }
+    fn waiting(line: u32) -> u64 { session.with { mut s => s[0].waiting(line) } }
+    fn receive(mut into: Vec<u8>) -> Option<u32> { session.with { mut s => s[0].receive(mut into) } }
+
+    fn make_ticket(whom: u64, mut ticket: Vec<u8>) -> u32 { session.with { mut s => s[0].make_ticket(whom, mut ticket) } }
+    fn cancel_ticket(ticket: u32) { session.with { mut s => steam.valve.User.cancel_auth_ticket(s[0].user, ticket) } }
+    fn check_ticket(who: u64, ticket: [u8]) -> i32 { session.with { mut s => s[0].check_ticket(who, ticket) } }
+    fn end_check(who: u64) { session.with { mut s => s[0].end_check(who) } }
+
+    fn unlock(achievement: str) -> bool { session.with { mut s => provide { std.mem.Arena } { steam.valve.UserStats.set_achievement(s[0].stats, c(achievement)) && steam.valve.UserStats.store_stats(s[0].stats) } } }
+}
+const FRIENDS: i32 = 4 // k_EFriendFlagImmediate: those on the friends list
+
+/// Valve's interfaces, as they were handed out when the session began. A server has no lobbies, friends, user and achievements: those stay 0 and
+/// `steam.Serve` never asks for them.
+struct Session {
+    role: Role, pipe: i32, sockets: steam.valve.ISteamNetworkingSockets, group: u32, listens: u32
+    lobbies: steam.valve.ISteamMatchmaking, friends: steam.valve.ISteamFriends, user: steam.valve.ISteamUser, stats: steam.valve.ISteamUserStats
+    utils: steam.valve.ISteamUtils, apps: steam.valve.ISteamApps, server: steam.valve.ISteamGameServer
+    app: u32
+    begun: bool = false // the ordinary command line has been read
+    asking: bool = false // Valve still has letters for this round
+    waiting: Vec<u64> = Vec.filled(64, 0), next: u64 = 0, have: u64 = 0 // messages that Valve handed over and nobody has read
+}
+
+/// Whether Valve's file is there and is the right one.
+fn file() -> Option<NoSteam> needs { Kernel } {
+    provide { std.mem.Arena } {
+        let module = Kernel.load_library(c"steam_api64.dll", 0, BESIDE_THE_PROGRAM)
+        if module == 0 { return .Some(.NoFile) }
+        for name in NAMES { if Kernel.proc_address(module, c(name)) == 0 { return .Some(.WrongFile) } }
+        .None
+    }
+}
+fn begin(session: view Mutex<Vec<Session>>, role: Role, app: u32) -> Option<NoSteam> needs { C, Opener } {
+    if file() is .Some(no) { return .Some(no) }
+    if role is .Player && !Kernel.is_steam_running() { return .Some(.NotRunning) }
+    match Opener.open(role) {
+        0 => {}
+        -1 => return .Some(.ByHand)
+        2 => return .Some(.NotRunning)
+        3 => return .Some(.TooOld)
+        _ => return .Some(.Refused)
+    }
+    let .Some(s) = interfaces(role, app) else { Opener.close(role); return .Some(.WrongFile) }
+    if steam.valve.Utils.get_app_id(s.utils) != app { Opener.close(role); return .Some(.OtherGame) }
+    session.with { mut all => all.push(s) }
+    .None
+}
+/// Asks once per kind of interface; Valve's helper gives an empty handle for those that a server has not.
+fn interfaces(_role: Role, _app: u32) -> Option<Session> needs { C } { .None } // STUB: see "Starting" for the order
+fn end(session: view Mutex<Vec<Session>>) needs { C, Opener } { // STUB: messages not read go back to Valve, then the listen socket, the poll group, the session
+    let role = session.with { mut all => let role: Option<Role> = if all.is_empty() { .None } else { .Some(all[0].role) }; all.clear(); role }
+    if role is .Some(r) { Opener.close(r) }
+}
+
+fn Session.word(mut s: Session) -> Option<Word> needs { C } {
+    if !s.asking { steam.valve.Dispatch.run_frame(s.pipe); s.asking = true }
+    while steam.valve.next_letter(s.pipe) is .Some(letter) {
+        return .Some(match move letter {
+            .Answer(done) => answered(s.pipe, done)
+            .Other(l) => said(l)
+        })
+    }
+    s.asking = false
+    .None
+}
+/// The answer to a call of ours.
+fn answered(pipe: i32, done: steam.valve.SteamAPICallCompleted) -> Word needs { steam.valve.Dispatch } {
+    let call = done.async_call
+    let .Some(bytes) = steam.valve.answer(pipe, done) else { return .Failed { call } }
+    answer_in(call, done.callback, bytes)
+}
+fn answer_in(call: u64, number: i32, b: [u8]) -> Word {
+    let p = steam.valve.Pack.here()
+    let n = b.len()
+    match number {
+        steam.valve.LobbyCreated.NUMBER if n == steam.valve.LobbyCreated.size(p) => { let l = steam.valve.LobbyCreated.read(b, 0, p); .Created { call, result: l.result, lobby: l.steam_id_lobby } }
+        steam.valve.LobbyEnter.NUMBER if n == steam.valve.LobbyEnter.size(p) => { let l = steam.valve.LobbyEnter.read(b, 0, p); .Entered { call, lobby: l.steam_id_lobby, answer: l.e_chat_room_enter_response } }
+        steam.valve.LobbyMatchList.NUMBER if n == steam.valve.LobbyMatchList.size(p) => .Listed { call, count: steam.valve.LobbyMatchList.read(b, 0, p).lobbies_matching }
+        other => .Other { number: other }
+    }
+}
+/// The records that this file reads. If one of them comes as `Other`, it has another size than the binding was made for.
+pub fn knows(number: i32) -> bool { KNOWN.any({ n => n == number }) }
+const KNOWN: [i32; 18] = [
+    steam.valve.SteamServersConnected.NUMBER, steam.valve.SteamServerConnectFailure.NUMBER, steam.valve.SteamServersDisconnected.NUMBER, steam.valve.IPCFailure.NUMBER
+    steam.valve.ValidateAuthTicketResponse.NUMBER, steam.valve.GetAuthSessionTicketResponse.NUMBER, steam.valve.GameLobbyJoinRequested.NUMBER
+    steam.valve.GameRichPresenceJoinRequested.NUMBER, steam.valve.LobbyEnter.NUMBER, steam.valve.LobbyChatUpdate.NUMBER, steam.valve.LobbyMatchList.NUMBER
+    steam.valve.LobbyKicked.NUMBER, steam.valve.LobbyCreated.NUMBER, steam.valve.SteamShutdown.NUMBER, steam.valve.AppResumingFromSuspend.NUMBER
+    steam.valve.NewUrlLaunchParameters.NUMBER, steam.valve.SteamNetConnectionStatusChanged.NUMBER, steam.valve.SteamRelayNetworkStatus.NUMBER
+]
+/// Everything else. A record that has not the size this binding was made for is `Other` and is counted, never read.
+fn said(move l: steam.valve.Record) -> Word {
+    let p = steam.valve.Pack.here()
+    let steam.valve.Record { number: which, bytes: b } = move l
+    let n = b.len()
+    match which {
+        steam.valve.SteamServersConnected.NUMBER => .Online
+        steam.valve.SteamServerConnectFailure.NUMBER if n == steam.valve.SteamServerConnectFailure.size(p) => .Offline { result: steam.valve.SteamServerConnectFailure.read(b, 0, p).result }
+        steam.valve.SteamServersDisconnected.NUMBER if n == steam.valve.SteamServersDisconnected.size(p) => .Offline { result: steam.valve.SteamServersDisconnected.read(b, 0, p).result }
+        steam.valve.ValidateAuthTicketResponse.NUMBER if n == steam.valve.ValidateAuthTicketResponse.size(p) => { let r = steam.valve.ValidateAuthTicketResponse.read(b, 0, p); .Checked { who: r.steam_id, answer: r.auth_session_response, owner: r.owner_steam_id } }
+        steam.valve.GetAuthSessionTicketResponse.NUMBER if n == steam.valve.GetAuthSessionTicketResponse.size(p) => { let r = steam.valve.GetAuthSessionTicketResponse.read(b, 0, p); .Ticket { ticket: r.auth_ticket, result: r.result } }
+        steam.valve.GameLobbyJoinRequested.NUMBER if n == steam.valve.GameLobbyJoinRequested.size(p) => { let r = steam.valve.GameLobbyJoinRequested.read(b, 0, p); .Invited { lobby: r.steam_id_lobby, by: r.steam_id_friend } }
+        steam.valve.GameRichPresenceJoinRequested.NUMBER if n == steam.valve.GameRichPresenceJoinRequested.size(p) => .JoinText { text: steam.valve.GameRichPresenceJoinRequested.read(b, 0, p).connect }
+        steam.valve.LobbyEnter.NUMBER if n == steam.valve.LobbyEnter.size(p) => { let r = steam.valve.LobbyEnter.read(b, 0, p); .Entered { call: 0, lobby: r.steam_id_lobby, answer: r.e_chat_room_enter_response } }
+        steam.valve.LobbyChatUpdate.NUMBER if n == steam.valve.LobbyChatUpdate.size(p) => .Members { lobby: steam.valve.LobbyChatUpdate.read(b, 0, p).steam_id_lobby }
+        steam.valve.LobbyKicked.NUMBER if n == steam.valve.LobbyKicked.size(p) => .Kicked { lobby: steam.valve.LobbyKicked.read(b, 0, p).steam_id_lobby }
+        steam.valve.IPCFailure.NUMBER | steam.valve.SteamShutdown.NUMBER => .Gone
+        steam.valve.AppResumingFromSuspend.NUMBER => .Woke
+        steam.valve.NewUrlLaunchParameters.NUMBER => .StartText
+        steam.valve.SteamNetConnectionStatusChanged.NUMBER if n == steam.valve.SteamNetConnectionStatusChanged.size(p) => {
+            let r = steam.valve.SteamNetConnectionStatusChanged.read(b, 0, p)
+            .Line { line: r.conn, who: r.info.identity_remote.steam_id() ?? 0, state: r.info.state, reason: r.info.end_reason, ours: r.info.listen_socket == 0 }
+        }
+        steam.valve.SteamRelayNetworkStatus.NUMBER if n == steam.valve.SteamRelayNetworkStatus.size(p) => .Relay { state: steam.valve.SteamRelayNetworkStatus.read(b, 0, p).avail }
+        number => .Other { number }
+    }
+}
+
+fn Session.launch_text(mut s: Session) -> str needs { C } {
+    if s.role is .Server { return "" }
+    let line: Vec<u8> = Vec.filled(1024, 0)
+    let _ = steam.valve.Apps.get_launch_command_line(s.apps, mut line, 1024)
+    let end = line.find_index({ b => b == 0 }) ?? line.len()
+    let own = std.text.from_utf8_lossy(line[0..end])
+    // Where the text of a friend arrives depends on a setting on Valve's site: here, or on the ordinary command line. That one counts only at the start.
+    if s.begun { return own }
+    s.begun = true
+    "$own ${text(Kernel.command_line())}"
+}
+fn Session.me(s: Session) -> u64 needs { C } { if s.role is .Server { steam.valve.GameServer.get_steam_id(s.server) } else { steam.valve.User.get_steam_id(s.user) } }
+fn Session.is_online(s: Session) -> bool needs { C } { if s.role is .Server { steam.valve.GameServer.b_logged_on(s.server) } else { steam.valve.User.b_logged_on(s.user) } }
+fn Session.friend_lobby(s: Session, who: u64) -> u64 needs { C } {
+    let info: Vec<u8> = Vec.filled(steam.valve.FriendGameInfo.size(steam.valve.Pack.here()), 0)
+    if !steam.valve.Friends.get_friend_game_played(s.friends, who, mut info) { return 0 }
+    let i = steam.valve.FriendGameInfo.read(info, 0, steam.valve.Pack.here())
+    if (i.game_id & 0xFF_FFFF).to_u32() == s.app { i.steam_id_lobby } else { 0 } // the lower 24 bits of a game's id are its app number
+}
+fn Session.invite_window(s: Session, lobby: u64, text: str) needs { C } {
+    provide { std.mem.Arena } { if lobby != 0 { steam.valve.Friends.activate_game_overlay_invite_dialog(s.friends, lobby) } else { steam.valve.Friends.activate_game_overlay_invite_dialog_connect_string(s.friends, c(text)) } }
+}
+fn Session.invite(s: Session, who: u64, lobby: u64, text: str) -> bool needs { C } {
+    provide { std.mem.Arena } { if lobby != 0 { steam.valve.Matchmaking.invite_user_to_lobby(s.lobbies, lobby, who) } else { steam.valve.Friends.invite_user_to_game(s.friends, who, c(text)) } }
+}
+/// Steam forgets the filters after each search.
+fn Session.search(s: Session, tag: str, reach: i32, most: u32) -> u64 needs { C } {
+    provide { std.mem.Arena } { steam.valve.Matchmaking.add_request_lobby_list_string_filter(s.lobbies, c"tag", c(tag), 0) }
+    steam.valve.Matchmaking.add_request_lobby_list_filter_slots_available(s.lobbies, 1)
+    steam.valve.Matchmaking.add_request_lobby_list_distance_filter(s.lobbies, reach)
+    steam.valve.Matchmaking.add_request_lobby_list_result_count_filter(s.lobbies, most.to_i32())
+    steam.valve.Matchmaking.request_lobby_list(s.lobbies)
+}
+fn identity(who: u64) -> Vec<u8> needs { C } { let i: Vec<u8> = Vec.filled(steam.valve.SteamNetworkingIdentity.size(steam.valve.Pack.here()), 0); steam.valve.SteamNetworkingIdentityFns.set_steam_id64(mut i, who); i }
+fn Session.connect(s: Session, who: u64) -> u32 needs { C } {
+    let line = steam.valve.NetworkingSockets.connect_p2p(s.sockets, identity(who), 0, 0, .None)
+    if line != 0 { let _ = steam.valve.NetworkingSockets.set_connection_poll_group(s.sockets, line, s.group) }
+    line
+}
+fn Session.accept(s: Session, line: u32) -> i32 needs { C } {
+    let result = steam.valve.NetworkingSockets.accept_connection(s.sockets, line)
+    let _ = steam.valve.NetworkingSockets.set_connection_poll_group(s.sockets, line, s.group)
+    result
+}
+fn Session.send(s: Session, line: u32, bytes: [u8], surely: bool) -> i32 needs { C } {
+    let number = 0i64
+    let flags = if surely { steam.valve.k_nSteamNetworkingSend_Reliable } else { steam.valve.k_nSteamNetworkingSend_UnreliableNoDelay }
+    steam.valve.NetworkingSockets.send_message_to_connection(s.sockets, line, bytes, bytes.len().to_u32(), flags, mut number)
+}
+fn Session.waiting(s: Session, line: u32) -> u64 needs { C } {
+    let (status, lanes) = (Vec<u8>.filled(steam.valve.SteamNetConnectionRealTimeStatus.size(steam.valve.Pack.here()), 0), Vec<u8>.filled(8, 0))
+    let _ = steam.valve.NetworkingSockets.get_connection_real_time_status(s.sockets, line, mut status, 0, mut lanes)
+    std.num.max(steam.valve.SteamNetConnectionRealTimeStatus.read(status, 0, steam.valve.Pack.here()).pending_unreliable, 0).to_u64()
+}
+fn Session.receive(mut s: Session, mut into: Vec<u8>) -> Option<u32> needs { C } {
+    if s.next == s.have {
+        let got = steam.valve.NetworkingSockets.receive_messages_on_poll_group(s.sockets, s.group, mut s.waiting, 64)
+        s.next = 0
+        s.have = if got > 0 { got.to_u64() } else { 0 }
+        if s.have == 0 { return .None }
+    }
+    s.next += 1
+    .Some(steam.valve.take(s.waiting[s.next - 1], mut into))
+}
+fn Session.make_ticket(s: Session, whom: u64, mut ticket: Vec<u8>) -> u32 needs { C } {
+    let (room, size) = (Vec<u8>.filled(4096, 0), 0u32)
+    let handle = steam.valve.User.get_auth_session_ticket(s.user, mut room, 4096, mut size, .Some(identity(whom)))
+    ticket = room[..std.num.min(size.to_u64(), 4096)].to_vec()
+    handle
+}
+fn Session.check_ticket(s: Session, who: u64, ticket: [u8]) -> i32 needs { C } {
+    if s.role is .Server { steam.valve.GameServer.begin_auth_session(s.server, ticket, ticket.len().to_i32(), who) } else { steam.valve.User.begin_auth_session(s.user, ticket, ticket.len().to_i32(), who) }
+}
+fn Session.end_check(s: Session, who: u64) needs { C } { if s.role is .Server { steam.valve.GameServer.end_auth_session(s.server, who) } else { steam.valve.User.end_auth_session(s.user, who) } }
+
+/// For the time of one call. Text with a zero byte in it becomes "".
+fn c(text: str) -> std.ffi.CStr needs { std.mem.Arena } { std.ffi.CStr.from_str(text) ?? c"" }
+fn text(from: Option<std.ffi.CStr>) -> str { if from is .Some(t) { t.to_str() ?? "" } else { "" } }

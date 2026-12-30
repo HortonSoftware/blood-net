@@ -1,0 +1,185 @@
+/// Many lines, one peer: what stands between the ways and the room.
+namespace net
+
+/// The first byte of everything on a line. 16 to 31 belong to the ways themselves and never come up here.
+const PACKETS: u8 = 0
+const HELLO: u8 = 1
+const BYE: u8 = 2
+/// The version of the greeting.
+const GREETING: u8 = 1
+
+/// Everything that `Lines` remembers.
+pub struct Table {
+    game: str
+    rules: u32
+    start: u64 = 0
+    given: u64 = 0
+    sign: Sign = Sign {}
+    lines: Vec<Known> = []
+    peers: Vec<Reached> = []
+    news: Vec<News> = []
+    /// Where the present match can be found: at most one "steam:..." and one "web:...".
+    places: Vec<str> = []
+    /// The address that led into it, or "". It is no place of the match, because it leads to one machine: it is only for the way back after a crash.
+    address: str = ""
+    /// While a `dial` of this player is under way: the way that was asked, and all places that were tried for it. Nothing tried: no `dial`.
+    asked: u8 = 0, tried: Vec<str> = []
+    /// Since the last `open` this player has said goodbye to somebody who is in one of these places.
+    parted: bool = false
+    /// Where the last start of this program was when it ended without a goodbye, and since when this one runs.
+    back: Vec<str> = [], since: u64 = 0
+    last: u64 = 0
+}
+/// One line, from the moment a way tells of it. `mine`, `took` and `taken` are the numbers of greetings: the last one that went out, the last one that came, and the last one of ours that they have.
+struct Known { line: Line, peer: u64 = 0, since: u64, heard: u64 = 0, spoke: u64 = 0, mine: u8 = 0, took: u8 = 0, taken: u8 = 0, hello: Hello = Hello {} }
+/// One start of a game elsewhere.
+struct Reached { peer: Peer, who: Who, quiet: u64 = 0, stands: bool = false }
+
+/// The first words on a line. See "The greeting" for the bytes.
+@derive(Eq)
+pub struct Hello {
+    pub mine: u8 = 1
+    pub yours: u8 = 0
+    pub start: u64 = 0
+    pub game: str = ""
+    pub rules: u32 = 0
+    pub name: str = ""
+    pub ids: Vec<str> = []
+    pub places: Vec<str> = []
+}
+pub fn Hello.write(_h: Hello) -> Vec<u8> { [] } // STUB
+/// `.None`: damaged, or of a version that this one does not know.
+pub fn Hello.read(_bytes: [u8]) -> Option<Hello> { .None } // STUB
+
+/// The game and the number of its rules: two games meet only if both agree. In `main`: `net.Lines(net.game("floe", 3))`. A page keeps its own share of
+/// this from one call to the next and hands in `kept.table.share()`.
+pub fn game(name: str, rules: u32) -> Shared<Mutex<Table>> { Shared.new_mutex(Table { game: name.clone(), rules }) }
+
+/// All ways together, as one `Net`. It stands last in `provide`, over every way.
+pub layer Lines(move table: Shared<Mutex<Table>>): Net needs { Ways, Shelf, std.sys.Clock, std.sys.Random } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn open(sign: Sign) { table.with_mutex { mut t => t.open(sign) } }
+    fn dial(place: str) -> bool { table.with_mutex { mut t => t.dial(place) } }
+    fn wish() -> Option<str> { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); table.with_mutex { mut t => t.wish(now, wall) } }
+    fn shut(why: Why) { table.with_mutex { mut t => t.shut(why) } }
+    fn send(to: Peer, bytes: [u8]) -> bool { table.with_mutex { mut t => t.send(to, bytes) } }
+    fn next(mut into: Vec<u8>) -> Option<News> { next_of(table, mut into) }
+    fn part(peer: Peer, why: Why) { table.with_mutex { mut t => t.part(peer, why) } }
+    fn who(peer: Option<Peer>) -> Who { table.with_mutex { mut t => t.who(peer) } }
+    fn doors() -> Vec<Door> { Ways.doors() }
+    fn invite(friend: str) { Ways.invite(friend) }
+    fn friends() -> Vec<Friend> { Ways.friends() }
+    fn rooms() -> Vec<Found> { Ways.rooms() }
+}
+
+/// The next `open` after a `dial` ends it: with a host who was not in the match before, it has led into theirs; with any other sign it has not.
+fn Table.open(mut t: Table, sign: Sign) needs { Ways } { // STUB: here the bans are looked at again
+    let led_in = if sign.host is .Some(h) { !t.sits(h) } else { false }
+    t.sign = sign.clone()
+    if !t.tried.is_empty() { if led_in { t.move_over() } else { t.go_back() } }
+    t.quit_if_left()
+    t.parted = false
+    Ways.open(t.tag(), t.sign)
+}
+fn Table.tag(t: Table) -> str { "${t.game} ${t.rules}" }
+/// Whether they are in the match of the sign that stands.
+fn Table.sits(t: Table, peer: Peer) -> bool {
+    if t.sign.host is .Some(h) && h == peer { return true }
+    for r in t.peers { if r.peer == peer { for id in r.who.ids { if t.sign.seated.contains(id) { return true } } } }
+    false
+}
+/// Closes nothing: nobody in the present match notices it.
+fn Table.dial(mut t: Table, text: str) -> bool needs { Ways } {
+    let .Some(place) = Ways.knows(text) else { return false }
+    if t.places.contains(place) { t.news.push(.Refused(.NoAnswer)); return true } // it is there already
+    if t.tried.contains(place) { return true }
+    for p in t.tried { Ways.leave(p) }
+    t.asked = Ways.dial(place)
+    t.tried = [place]
+    true
+}
+fn Table.move_over(mut t: Table) needs { Ways } {
+    for p in t.places { if !t.tried.contains(p) { Ways.leave(p) } }
+    let (places, address): (Vec<str>, str) = ([], "")
+    for p in t.tried { if p.starts_with("steam:") || p.starts_with("web:") { places.push(p.clone()) } else { address = p.clone() } }
+    t.places = places
+    t.address = address
+    t.tried = []
+}
+/// `Ways.open` with the sign of this match has to come after it.
+fn Table.go_back(mut t: Table) needs { Ways } {
+    for p in t.tried { Ways.leave(p) }
+    for p in t.places { let _ = Ways.dial(p) }
+    t.tried = []
+}
+/// Whoever has said goodbye to people in the same place and has a sign with nobody else in it has left their match, without another one to go to.
+fn Table.quit_if_left(mut t: Table) needs { Ways } {
+    if !t.parted || t.sign.host is .Some(_) || t.sign.taken > 1 { return () }
+    for p in t.places { Ways.leave(p) }
+    t.places = []
+    t.address = ""
+    t.parted = false
+}
+fn Table.shut(mut t: Table, why: Why) needs { Ways, Shelf } { // STUB: goodbye on every line
+    t.lines = []; t.peers = []; t.news = []; t.places = []; t.address = ""; t.tried = []; t.back = []
+    t.start = 0
+    let _ = Shelf.put("last", [])
+    Ways.shut(why)
+}
+/// What the ways bring comes first. See "Back after a crash".
+fn Table.wish(mut t: Table, _now: u64, _wall: std.time.Timestamp) -> Option<str> needs { Ways, Shelf } { // STUB
+    let asked = Ways.wish()
+    if asked is .Some(_) { t.back = [] }
+    asked
+}
+fn Table.send(mut t: Table, to: Peer, bytes: [u8]) -> bool needs { Ways } {
+    if bytes.is_empty() || bytes.len() > PACKET { return false }
+    let packet = std.bytes.Bytes.with_capacity(bytes.len() + 1)
+    packet.push_byte(PACKETS)
+    packet.push_bytes(bytes)
+    let out = false
+    for k in t.lines { if k.peer == to.id && Ways.send(k.line, packet.view_of()) { out = true } }
+    out
+}
+/// Steam's start may take a moment. So the ways are asked while nobody holds the table, and the room's other thread goes on with the rest.
+fn next_of(table: view Shared<Mutex<Table>>, mut into: Vec<u8>) -> Option<News> needs { Ways, Shelf, std.sys.Clock, std.sys.Random } {
+    for _ in 0..ROUND {
+        let now = std.sys.Clock.now()
+        let waiting = table.with_mutex { mut t => t.look_after(now) }
+        if waiting is .Some(_) { return waiting }
+        let .Some(tiding) = Ways.next(mut into) else { return .None }
+        let news = table.with_mutex { mut t => t.take(tiding, mut into, now) }
+        if news is .Some(_) { return news }
+    }
+    .None
+}
+/// So many things in one go. What comes faster waits for the next one.
+const ROUND: u64 = 1_024
+/// The number of this start: never 0, and another one after `shut`. The room asks for it before its first `next`.
+fn Table.own_start(mut t: Table) -> u64 needs { std.sys.Random } { if t.start == 0 { t.start = draw_number() }; t.start }
+/// What is due: greetings, lines that have become quiet, peers that are gone or belong nowhere, the places of a room that this machine holds, the memory for
+/// the next start. Then the oldest news that waits.
+fn Table.look_after(mut t: Table, now: u64) -> Option<News> needs { Ways, Shelf, std.sys.Random } { // STUB
+    let _ = t.own_start()
+    t.last = now
+    (try t.news.remove(0)).ok()
+}
+/// A tiding of the ways. A packet from a greeted line goes straight to the room.
+fn Table.take(mut t: Table, tiding: Tiding, mut _into: Vec<u8>, _now: u64) -> Option<News> needs { Ways } { // STUB
+    if tiding is .Refused(way, why) && way == t.asked && !t.tried.is_empty() { t.go_back(); Ways.open(t.tag(), t.sign); return .Some(.Refused(why)) }
+    .None
+}
+fn Table.part(mut t: Table, peer: Peer, why: Why) needs { Ways } { // STUB: goodbye three times
+    for k in t.lines {
+        if k.peer != peer.id { continue }
+        if why is .Goodbye { for p in k.hello.places { if t.places.contains(p) { t.parted = true } } }
+        let _ = Ways.send(k.line, [BYE, why.number()])
+        Ways.close(k.line, why)
+    }
+    t.lines.retain({ k => k.peer != peer.id })
+    t.quit_if_left()
+}
+fn Table.who(mut t: Table, peer: Option<Peer>) -> Who needs { Ways, std.sys.Random } { // STUB
+    if peer is .Some(p) { for r in t.peers { if r.peer == p { return r.who.clone() } } }
+    Who { start: t.own_start(), ids: [p.id.clone() for p in Ways.proof(.None)] }
+}
