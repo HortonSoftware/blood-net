@@ -243,14 +243,17 @@ test "a hit is heard and felt from 100 units a tick on, and whoever parts does n
         // They touched: they were moved apart all the same.
         assert w.animals[1].x > 8 * PIXEL
     }
-    // The hardest hit there is.
+    // The hardest hit there is. Whoever is lighter would fly off with 2,500, but nobody is ever faster than 2,048.
     let w = quiet()
-    w.put(0, -16, 0)
-    w.put(1, 16, 0)
+    w.put(0, -11, -11)
+    w.put(1, 11, 11)
+    w.animals[0].puff = 45
     w.animals[0].vx = 2_048
+    w.animals[0].vy = 2_048
     w.animals[1].vx = -2_048
-    w.next(IDLE)
-    assert w.animals[0].hit == 255 && w.animals[1].hit == 255
+    w.animals[1].vy = -2_048
+    w.next(PRESS)
+    assert w.animals[0].hit == 255 && w.animals[1].hit == 255 && w.animals[1].vx == 2_048 && w.animals[1].vy == 2_048
 }
 
 test "two that touch are moved apart by their weight, and in the same spot the lower seat goes left" {
@@ -361,8 +364,8 @@ test "whoever swims goes the shorter way round and throws once in a second and a
         assert w.animals[0].y <= 0 && ticks <= 90 && (far(w.animals[0].x, w.animals[0].y) - RING).abs() <= 2
         if way_of(w.animals[0].x, w.animals[0].y) == 28 { over_28 = true }
     }
-    // A quarter of the ring, 448 units a tick.
-    assert over_28 && ticks >= 72 && ticks <= 75
+    // A quarter of the ring, 448 units a tick. It looks where it wants to go.
+    assert over_28 && ticks >= 72 && ticks <= 75 && w.animals[0].face == 24
     // There it lies still.
     let x = w.animals[0].x
     for _ in 0..5 { w.four([Pad { stick: 25, ..IDLE }, IDLE, IDLE, IDLE]) }
@@ -373,17 +376,21 @@ test "whoever swims goes the shorter way round and throws once in a second and a
     let thrown: Vec<u32> = []
     for t in 0..400u32 { if count(w.four([Pad { button: t % 2 == 0, ..IDLE }, IDLE, IDLE, IDLE]), .Throw { who: 0 }) == 1 { thrown.push(t) } }
     assert thrown == [0u32, 90, 180, 270, 360]
-    // One long press is one throw, and one that came too early is none. In the lobby there is none at all.
+    // One long press is one throw, and one that came too early is none.
     let throws = 0u64
     for _ in 0..200 { throws += count(w.four([PRESS, IDLE, IDLE, IDLE]), .Throw { who: 0 }) }
     assert throws == 0
     w.four([IDLE; 4])
     for _ in 0..200 { throws += count(w.four([PRESS, IDLE, IDLE, IDLE]), .Throw { who: 0 }) }
     assert throws == 1
-    let lobby = quiet()
-    lobby.sink(0, 0)
-    lobby.animals[0].fell = lobby.tick
-    for t in 0..59u32 { assert count(lobby.next(Pad { button: t % 2 == 0, ..IDLE }), .Throw { who: 0 }) == 0 }
+    // In the lobby there is none at all, and none any more when the round or the match is decided.
+    for phase in [Phase.Lobby, .Over, .Won] {
+        w.enter(phase)
+        w.sink(0, 0)
+        w.animals[0].fell = w.tick
+        for t in 0..59u32 { assert count(w.four([Pad { button: t % 2 == 0, ..IDLE }, IDLE, IDLE, IDLE]), .Throw { who: 0 }) == 0 }
+        assert w.phase == phase && w.animals[0].state is .Swims
+    }
 }
 
 test "a snowball hits whoever stands in its way and nobody who swims" {
@@ -520,13 +527,16 @@ test "every seat gets every corner" {
     let (w, stood): (World, [[u32; 4]; 4]) = (World.new(3), [[0; 4]; 4])
     w.four([IDLE; 4])
     for _ in 0..200 {
+        for a in mut w.animals { a.vx = 300; a.vy = 300; a.puff = 9; a.rest = 20; a.over = 3; a.ball = 5 }
         w.new_round(mut [])
         let taken: [bool; 4] = [false; 4]
         for i in 0..SEATS {
             let way = way_of(w.animals[i].x, w.animals[i].y)
             let corner = (way / 8).to_u64()
             assert way % 8 == 4 && !taken[corner] && w.animals[i].x == way_x(way) * 40 && w.animals[i].y == way_y(way) * 40
-            assert w.animals[i].face == (way + 16) % 32 && w.animals[i].vx == 0 && w.animals[i].state is .Stands
+            // Nothing is left of the round before.
+            assert w.animals[i].face == (way + 16) % 32 && w.animals[i].vx == 0 && w.animals[i].vy == 0 && w.animals[i].state is .Stands
+            assert w.animals[i].puff == 0 && w.animals[i].rest == 0 && w.animals[i].over == 0 && w.animals[i].ball == 0
             taken[corner] = true
             stood[i][corner] += 1
         }
@@ -536,7 +546,7 @@ test "every seat gets every corner" {
 
 test "the last one who stands gets the fish, and a draw gives none" {
     let w = round_of_four()
-    let round = w.round
+    let (round, ground) = (w.round, w.ground)
     for i in 0..3u64 { w.sink(i, 4 * i.to_u8()) }
     w.animals[0].ball = 20
     w.animals[3].vx = 600
@@ -548,7 +558,8 @@ test "the last one who stands gets the fish, and a draw gives none" {
     let x = w.animals[3].x
     for _ in 0..149 { assert w.phase is .Over; w.four([IDLE, IDLE, IDLE, Pad { stick: 1, ..PRESS }]) }
     assert w.animals[3].vx == 0 && w.animals[3].puff == 0 && w.animals[3].x - x < 3 * slower(600) && w.animals[3].x > x
-    assert count(w.four([IDLE; 4]), .Count { left: 3 }) == 1 && w.phase is .Ready && w.round == round + 1 && w.winner == NOBODY
+    // Then the next round, on other ice.
+    assert count(w.four([IDLE; 4]), .Count { left: 3 }) == 1 && w.phase is .Ready && w.round == round + 1 && w.winner == NOBODY && w.ground != ground
 
     // The last two fall in the same tick.
     w = round_of_four()
@@ -581,6 +592,10 @@ test "a match ends when somebody has enough fish" {
                 // Nothing is at stake any more: whoever fell climbs back.
                 w.four([IDLE; 4])
                 for i in 0..SEATS { assert w.animals[i].state is .Stands }
+                // And everybody plays about.
+                let x = w.animals[0].x
+                w.four([RIGHT, IDLE, IDLE, IDLE])
+                assert w.animals[0].x > x
             }
         }
     }
@@ -618,6 +633,11 @@ test "another match needs everybody, or eight seconds" {
         w.both(IDLE, IDLE)
         assert w.phase is .Ready
     }
+    // Nobody waits for somebody whose line is down.
+    w = won()
+    for t in 1..240u32 { w.turn([.Here(if t == 151 { PRESS } else { IDLE }), .Away, .Empty, .Empty], mut []); assert w.phase is .Won }
+    w.turn([.Here(IDLE), .Away, .Empty, .Empty], mut [])
+    assert w.phase is .Ready
 }
 
 test "stop leads back to the lobby, with new ice and without fish" {
@@ -860,7 +880,7 @@ test "without bots empty seats are empty, and one person alone gets easy ones" {
     w.animals[2].fish = 2
     w.next(IDLE)
     for i in 2..SEATS { assert w.animals[i].by is .Nobody && w.animals[i].state is .Gone && w.animals[i].fish == 0 }
-    // The second one leaves in mid-round. The round is over, because one person stands alone.
+    // The second one leaves in mid-round: an easy bot plays on for them, and the round goes on.
     w.turn([.Here(IDLE), .Empty, .Empty, .Empty], mut [])
     for i in 1..SEATS { assert w.animals[i].by is .Bot }
     for i in 2..SEATS { assert w.animals[i].state is .Swims }
@@ -871,6 +891,27 @@ test "without bots empty seats are empty, and one person alone gets easy ones" {
     // Somebody whose line is down is somebody.
     w.turn([.Here(IDLE), .Empty, .Away, .Empty], mut [])
     assert w.animals[1].by is .Nobody && w.animals[2].by is .Away
+}
+
+test "a bot thinks before anybody has moved in this tick" {
+    // A hard bot in the middle thinks in the next tick. In it seat 0, full, lets go and dashes across its view, or holds on.
+    let plans: Vec<(u8, u8)> = []
+    for button in [false, true] {
+        let w = round_of_four()
+        w.bots = 2
+        w.tick = 242
+        for i in 2..SEATS { w.sink(i, 8) }
+        w.put(0, 40, 0)
+        w.put(1, 0, 0)
+        w.animals[0].puff = 45
+        let seats: [net.Seat<Pad>; 4] = [.Here(Pad { button, stick: 9, ..Pad.default() }), .Empty, .Empty, .Empty]
+        w.turn(seats, mut [])
+        let first = w.animals[1].plan
+        for _ in 0..6 { w.turn(seats, mut []) }
+        plans.push((first, w.animals[1].plan))
+    }
+    // It has the same plan. What it did it sees six ticks later, at its next thought.
+    assert plans[0].0 == plans[1].0 && plans[0].0 != 0 && plans[0].1 != plans[1].1
 }
 
 test "a bot holds the button as long as its plan says" {

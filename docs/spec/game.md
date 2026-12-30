@@ -813,21 +813,21 @@ The names below are the names in the code, word for word. No name stands twice i
 | after a dash it rests for 24 ticks, and a button that is held then puffs at once | as its name says |
 | whoever is heavier is thrown less | Seat 0 at -11 px with +400, full and the button held, seat 1 at +11 px with -400: the changes of their speeds are as 2 to 3, within 1 of 100 |
 | whoever is hit by a dash is thrown a quarter farther, for twenty ticks | **Bug:** the quarter is lost in rounding |
-| a hit is heard and felt from 100 units a tick on, and whoever parts does not bounce | as its name says |
+| a hit is heard and felt from 100 units a tick on, and whoever parts does not bounce | as its name says. The hardest hit there is: `hit` 255, and nobody flies off faster than 2,048 |
 | two that touch are moved apart by their weight, and in the same spot the lower seat goes left | as its name says |
 | no seat has an advantage in a collision | 8 seeds, 500 heaps of four that touch, never two in the very same spot: `bump` for all 24 orders of the seats gives the same four places and speeds in that order, to the last unit. **Bug:** the last hit counts, not the harder one |
 | an animal falls in the seventh tick without ice, not before | At (100, 0) px there is never ice. Six ticks it stands, in the seventh it swims and there is one `Splash`. A tick on ice in between starts the count anew. **Bug:** the sixth |
 | whoever fell is at the ring after 30 ticks, and climbs back after 60 only when nothing is at stake | as its name says |
-| whoever swims goes the shorter way round and throws once in a second and a half | On the ring at direction 0 with the stick to 24 it goes over 28, not over 8, and is there within 90 ticks. The button goes down and up in turn: two throws are exactly 90 ticks apart |
+| whoever swims goes the shorter way round and throws once in a second and a half | On the ring at direction 0 with the stick to 24 it goes over 28, not over 8, and is there within 90 ticks. The button goes down and up in turn: two throws are exactly 90 ticks apart. In Lobby, Over and Won there is none. **Bug:** the round is over and they still throw |
 | a snowball hits whoever stands in its way and nobody who swims | One `Snow`, speed changed by 320 units along its way, the ball is gone. A second swimmer on the same line gets nothing |
 | what holds to the right holds to every side | 20 scenes for each of 8 seeds and in four phases, two who push each other about and two who swim and throw: the same scene turned by one, two and three quarters comes to the same, turned back, to the last unit. Most other tests look only to the right. **Bug:** to the left and up the ice slows less |
 | the countdown says 3, 2, 1, and nobody moves before it is over | as its name says |
 | the moment of the start decides about the ice | 1.7 |
 | a start that is held down begins one match | `start` held for 300 ticks: `round` is 1 and there was one `Count` with 3 |
-| every seat gets every corner | 200 new rounds: each seat stood in each corner at least 30 times (50 expected). **Bug:** always the own one |
-| the last one who stands gets the fish, and a draw gives none | Three in the water: one `Fish`, one fish more, winner. The last two fall in the same tick: one `Draw`, no fish, no winner, and the next round comes. **Bug:** a fish for a draw |
-| a match ends when somebody has enough fish | With `goal` 0, 1, 2 at 3, 5 and 7 fish: phase Won, one `Won`, `age` 0 |
-| another match needs everybody, or eight seconds | Two people in Won. Nobody asks: 2,000 ticks and the clock stands at 240. Both ask in tick 151: it begins at 240. One of the two asks: it begins at 720. A button that has been down since before tick 151 does not ask |
+| every seat gets every corner | 200 new rounds: each seat stood in each corner at least 30 times (50 expected), and nothing is left of what it did before: no speed, puff, rest or ball. **Bug:** always the own one |
+| the last one who stands gets the fish, and a draw gives none | Three in the water: one `Fish`, one fish more, winner. The last two fall in the same tick: one `Draw`, no fish, no winner, and the next round comes, on other ice. **Bug:** a fish for a draw |
+| a match ends when somebody has enough fish | With `goal` 0, 1, 2 at 3, 5 and 7 fish: phase Won, one `Won`, `age` 0, and everybody climbs back and plays about |
+| another match needs everybody, or eight seconds | Two people in Won. Nobody asks: 2,000 ticks and the clock stands at 240. Both ask in tick 151: it begins at 240. One of the two asks: it begins at 720. A button that has been down since before tick 151 does not ask. Nobody waits for somebody who is `Away`. **Bug:** they do |
 | stop leads back to the lobby, with new ice and without fish | as its name says |
 | the pause stops everything for one person and nothing for two | In Play, one person with `pause`: 60 ticks change nothing, not even `tick`. With a second one, also `Away`, it goes on. In the lobby it does nothing. **Bug:** it stops for two |
 | only the first person at the table decides, and only in the lobby | `goal` and `bots` of seat 1 do nothing while seat 0 is here; in Play nobody's do. **Bug:** they count in mid-match |
@@ -837,6 +837,7 @@ The names below are the names in the code, word for word. No name stands twice i
 | whoever comes during 3, 2, 1 stands in the corner that is free | A third one without bots, in any tick of Ready; the easy bots when only one person is left; bots that were switched on in the tick of the start: all stand, each in a corner of its own, and the round is not over when it begins. **Bug:** Ready counts as a running round |
 | whoever is away is played by a bot and finds their animal again | `Away` for 300 ticks: it moves. `Here` again: same seat, same fish, `by` is Person |
 | without bots empty seats are empty, and one person alone gets easy ones | `bots` 3: with two people the other seats are `Nobody` and `Gone`, their fish 0; with one they are `Bot` and think every 24 ticks |
+| a bot thinks before anybody has moved in this tick | Seat 0 dashes across the view of the bot in seat 1, or does not: what the bot plans in that tick is the same, and at its next thought it is not. **Bug:** each is asked just before it moves |
 | a bot holds the button as long as its plan says | A normal bot 60 px behind its foe: `Puff`, then `Dash` after exactly as many ticks as `press` said when it was planned. **Bug:** it is asked twice in a tick |
 | no match goes on for ever | 8 seeds, 20,000 ticks. Every 600 ticks somebody comes, goes or loses their line. Ready lasts at most 120 ticks, Play 3,696, Over 150, Won 720 once somebody has asked. In every tick there are four animals |
 | every table goes on: people, lines that are down and empty seats in any mixture, in each phase and with each setting | as its name says |
