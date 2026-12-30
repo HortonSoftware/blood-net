@@ -144,27 +144,78 @@ test "a packet of 1,100 bytes fits from the first moment, and one that no road t
     assert r.host.mail.len() == 2 && r.host.mail[1] is .Packet { data, .. } && data == longest
 }
 
-test "after a break of three seconds only a handful of old packets comes before the first fresh one" {
+/// A match in which both sides send sixty packets a second, and the road breaks for `cut` ms. Before that it lost `lost` packets on their way to the page, one by one: each time
+/// the engine lets less be on the way at once. Gives how long after the break the page gets a packet, and how old that one is.
+fn after_a_break(late: u64, lost: u64, cut: u64) -> (u64, u64) fails { BadHost, bquic.BadClientConfig, bquic.h3.BadConfig, tls.BadServerName } {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    r.pace = 4
+    r.fates = [Fate { late }]
+    r.visit("/kiwi")?
+    r.run(400)
+    // Whoever has sent much may go on sending into a break, as Chrome does.
+    for _ in 0..250 {
+        for _ in 0..8 { r.guests[0].send([0; 1000]) }
+        r.step()
+    }
+    let begin = r.ms + 1000 + 200 * lost
+    let end = begin + cut
+    while r.ms < end + 4000 {
+        r.cut = if r.ms >= begin && r.ms < end { .Some(home(0)) } else { .None }
+        r.deaf = if r.ms < begin && (begin - r.ms) % 200 < 16 && begin - r.ms <= 200 * lost { .Some(home(0)) } else { .None }
+        r.host.send(1, [(r.ms >> (8 * (i % 4))).to_u8() for i in 0..100])
+        r.guests[0].send([0; 48])
+        for _ in 0..4 {
+            r.step()
+            if r.ms <= end { r.guests[0].came.clear() }
+            if !r.guests[0].came.is_empty() { return (r.ms - end, r.ms - std.bytes.load_u32_le(r.guests[0].came[0], 0).to_u64()) }
+        }
+        r.host.mail.clear()
+    }
+    (r.ms - end, 0)
+}
+
+test "after a break of any length a page gets a fresh packet at once, and no old one before it" {
+    for cut in [200u64, 700, 1500, 2500, 3500, 6000] {
+        for (late, lost) in [(25u64, 0u64), (25, 6), (60, 0)] {
+            // The host has to hear the page first, and then its own packet has to get there. Before either, up to a tick of 16 ms goes by.
+            let (after, age) = after_a_break(late, lost, cut)?
+            assert after <= 2 * late + 32 && age <= late + 12
+        }
+    }
+}
+
+test "after a pause packets go out as before, and long ones as well" {
+    for size in [100u64, 1100] {
+        let r = new_road(8)?
+        defer (move r).wipe()
+        r.fates = [Fate { late: 25 }]
+        r.visit("/kiwi")?
+        r.run(5000)
+        // Until the page can have answered.
+        for _ in 0..3 {
+            assert r.host.send(1, Vec.filled<u8>(size, 0))
+            r.run(16)
+        }
+        r.run(40)
+        assert r.guests[0].came.len() == 3
+        // The server was busy for a while. What it takes in then says that the page is there.
+        r.ms += 100
+        r.guests[0].send("still here")
+        for data in r.guests[0].turn(r.now()) { r.host.take(r.now(), home(0), data) }
+        assert r.host.send(1, Vec.filled<u8>(size, 0))
+    }
+}
+
+test "at most 1,500 bytes wait for a page" {
     let r = new_road(8)?
     defer (move r).wipe()
     r.visit("/kiwi")?
     r.run(100)
-    // Sixty packets of 100 bytes in a second. The numbers of those that `send` took before the break was over, and of those that came after it.
-    let took: Vec<u64> = []
-    let came: Vec<u64> = []
-    for n in 0..600 {
-        r.fates = [Fate { late: 25, lost: n >= 200 && n < 388 }]
-        let data = Vec.filled<u8>(100, 0)
-        data[0] = (n % 256).to_u8()
-        data[1] = (n / 256).to_u8()
-        if r.host.send(1, data) && n < 388 { took.push(n) }
-        if n == 388 { r.guests[0].came.clear() }
-        r.run(16)
-    }
-    for data in r.guests[0].came { came.push(data[0].to_u64() + 256 * data[1].to_u64()) }
-    let old = [n for n in came if n < 388]
-    // There is room for 14 of them, and nothing older comes than the last 14 that found some.
-    assert came[old.len()] >= 388 && old.len() <= 14 && old.all({ n => n >= took[took.len() - 14] })
+    // Each takes one byte more, for the number of the session.
+    assert [n for n in 0..40u64 if r.host.send(1, Vec.filled<u8>(100, n.to_u8()))] == [n for n in 0..14u64]
+    r.run(20)
+    assert r.guests[0].came.len() == 14 && r.host.send(1, "next")
 }
 
 test "a page whose address changes is the same player" {
