@@ -51,8 +51,8 @@ struct Visit {
 }
 /// Somebody else in that room. `line`: the relayed line to them, 0: it does not stand. `since`: when they came or a line may stand again, `said`: when the last HERE went out,
 /// `known`: they have shown that they are who their badge says, and have not just copied it. `heard`: something of theirs has opened since then. `deaf`: until then nothing is taken from
-/// them.
-@derive(Copy) struct Member { number: u16, met: u64, line: u64 = 0, since: u64, said: u64 = 0, known: bool = false, heard: bool = false, deaf: u64 = 0 }
+/// them. `named`: the server says that they have a seat in the match of this room, or have made the room.
+@derive(Copy) struct Member { number: u16, met: u64, named: bool, line: u64 = 0, since: u64, said: u64 = 0, known: bool = false, heard: bool = false, deaf: u64 = 0 }
 /// Somebody who was in a room with this machine.
 struct Met {
     badge: net.Badge, key: str, seal: net.Seal, used: u64
@@ -482,13 +482,13 @@ fn Desk.told(mut d: Desk, i: u64, answer: Answer) needs { net.Shelf, Pipes, std.
             if d.visits[i].aim == .Match { d.state = .None; d.keeps(i); Pipes.show(code) }
         }
         .No { why } => { Pipes.hang_up(d.visits[i].n); d.cut(i); d.refused(i, why) }
-        .Member { who, badge } => {
+        .Member { who, badge, named } => {
             if d.visits[i].me == 0 || who == d.visits[i].me || d.visits[i].members.len() >= 64 { return }
             let .Some(shown) = net.Badge.read(badge) else { return }
             if shown.start == d.keys[0].badge.start { return }
             let .Some(met) = d.meet(shown) else { return }
             d.goes(i, who)
-            d.visits[i].members.push(Member { number: who, met, since: d.age })
+            d.visits[i].members.push(Member { number: who, met, named, since: d.age })
             d.visits[i].anew = true
             d.due = 0
         }
@@ -615,6 +615,9 @@ fn Desk.says_here(mut d: Desk, i: u64, k: u64) needs { Pipes } {
 fn Desk.takes(mut d: Desk, i: u64, k: u64, bytes: Vec<u8>) needs { Pipes } {
     let (m, aim) = (d.visits[i].members[k], d.visits[i].aim)
     if m.deaf > d.age || aim == .Leaving && m.line == 0 { return }
+    // Anybody there can say that the room is that of their match. So whoever is on the way listens for a second only to those whom the server names, if it names one of them. No longer: it
+    // never names a server without a player whose guest was back first, nor a host who came to a room that two friends had made anew with their old tickets.
+    if m.line == 0 && !m.named && aim != .Match && d.age < m.since + SECOND && d.visits[i].members.any({ x => x.named }) { return }
     let plain: Vec<u8> = []
     if !d.met[m.met].seal.unwrap(bytes, mut plain) || plain.is_empty() { return }
     // Somebody could show two of them a copy of each other's badges, and pass on between them what they seal. The number inside is that of whoever has really said it.

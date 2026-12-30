@@ -16,7 +16,7 @@ priv fn Picture.hears(mut p: Picture, a: web.Answer) {
     match a {
         .Room { me, code, ticket, .. } => { p.me = me; p.code = code.clone(); p.ticket = ticket.clone() }
         .No { .. } => {}
-        .Member { who, badge } => { assert !p.there.any({ m => m.0 == who }) && who != p.me; p.there.push((who, badge.clone())) }
+        .Member { who, badge, .. } => { assert !p.there.any({ m => m.0 == who }) && who != p.me; p.there.push((who, badge.clone())) }
         .Gone { who } => { assert p.there.any({ m => m.0 == who }); p.there = [m.clone() for m in p.there if m.0 != who] }
         .From { who, .. } => assert who == p.me || p.there.any({ m => m.0 == who })
     }
@@ -92,15 +92,49 @@ test "everybody hears of everybody, whoever was there first comes first" {
         let code = if first[0] is .Room { code, .. } { code.clone() } else { "" }
         let b = p.enters(bob, code, [])
         let c = p.enters(cid, code, [])
-        assert p.hears(a) == [web.Answer.Member { who: 2, badge: bob.write() }, .Member { who: 3, badge: cid.write() }]
+        assert p.hears(a) == [web.Answer.Member { who: 2, badge: bob.write(), named: false }, .Member { who: 3, badge: cid.write(), named: false }]
         let (to_b, to_c) = (p.hears(b), p.hears(c))
-        assert to_b.len() == 3 && to_b[0] is .Room { me: 2, .. } && to_b[1..] == [web.Answer.Member { who: 1, badge: ann.write() }, .Member { who: 3, badge: cid.write() }]
-        assert to_c.len() == 3 && to_c[0] is .Room { me: 3, .. } && to_c[1..] == [web.Answer.Member { who: 1, badge: ann.write() }, .Member { who: 2, badge: bob.write() }]
+        assert to_b.len() == 3 && to_b[0] is .Room { me: 2, .. } && to_b[1..] == [web.Answer.Member { who: 1, badge: ann.write(), named: true }, .Member { who: 3, badge: cid.write(), named: false }]
+        assert to_c.len() == 3 && to_c[0] is .Room { me: 3, .. } && to_c[1..] == [web.Answer.Member { who: 1, badge: ann.write(), named: true }, .Member { who: 2, badge: bob.write(), named: false }]
         p.goes(b)
         let d = p.enters(dan, code, [])
-        assert p.hears(a) == [web.Answer.Gone { who: 2 }, .Member { who: 4, badge: dan.write() }] && p.hears(b) == []
+        assert p.hears(a) == [web.Answer.Gone { who: 2 }, .Member { who: 4, badge: dan.write(), named: false }] && p.hears(b) == []
         let to_d = p.hears(d)
-        assert to_d.len() == 3 && to_d[0] is .Room { me: 4, .. } && to_d[1..] == [web.Answer.Member { who: 1, badge: ann.write() }, .Member { who: 3, badge: cid.write() }]
+        assert to_d.len() == 3 && to_d[0] is .Room { me: 4, .. } && to_d[1..] == [web.Answer.Member { who: 1, badge: ann.write(), named: true }, .Member { who: 3, badge: cid.write(), named: false }]
+    }
+}
+/// Of each member whom somebody has heard of: their number, and whether the match has named them.
+priv fn names(heard: Vec<web.Answer>) -> Vec<(u16, bool)> {
+    let all: Vec<(u16, bool)> = []
+    for a in heard { if a is .Member { who, named, .. } { all.push((who, named)) } }
+    all
+}
+test "everybody hears of each member whether the match has named them, or whether they have made the room" {
+    provide { Dice(22) } {
+        let (p, ann, eve, bob, cid) = (place(), somebody(), somebody(), somebody(), somebody())
+        let a = p.enters(ann, "", [])
+        let (code, of_ann, _) = p.room(a)
+        let (e, b) = (p.enters(eve, code, []), p.enters(bob, code, []))
+        let (_, of_bob, _) = p.room(b)
+        p.goes(b)
+        assert names(p.hears(a)) == [(2, false), (3, false)] && names(p.hears(e)) == [(1, true), (3, false)]
+        b = p.enters(bob, code, of_bob)
+        p.says(a, door(true, [1, 4]))
+        // Bob has a seat now, and it stays his if his line breaks. A copy of his badge has none.
+        let c = p.enters(cid, code, [])
+        assert names(p.hears(c)) == [(1, true), (2, false), (4, true)]
+        p.goes(b)
+        b = p.enters(bob, code, of_bob)
+        let _ = p.enters(bob, code, [])
+        assert names(p.hears(a)) == [(4, false), (5, false), (6, true), (7, false)]
+        // Who has a seat was said once more while he was away, and while Ann was: hers is the room.
+        p.goes(b)
+        p.says(a, door(true, [1, 2]))
+        b = p.enters(bob, code, of_bob)
+        p.goes(a)
+        p.says(e, door(true, [2]))
+        a = p.enters(ann, code, of_ann)
+        assert names(p.hears(c)) == [(6, true), (7, false), (8, false), (9, true)] && names(p.hears(a)) == [(2, true), (5, false), (7, false), (8, false)]
     }
 }
 test "the number of a member who has gone comes again only after 65,535 others" {
@@ -285,12 +319,12 @@ test "a ticket opens a shut door, and makes a room again that has gone" {
         let without = p.enters(bob, code, [])
         assert is_no(p.hears(without), .Closed)
         let with = p.enters(bob, code, of_bob)
-        assert p.room(with) == (code.clone(), of_bob.clone(), 3) && p.hears(a) == [web.Answer.Member { who: 3, badge: bob.write() }]
+        assert p.room(with) == (code.clone(), of_bob.clone(), 3) && p.hears(a) == [web.Answer.Member { who: 3, badge: bob.write(), named: false }]
         // The same key once more, with its ticket: the old one was their old self.
         let again = p.enters(bob, code, of_bob)
         assert is_no(p.hears(with), .Elsewhere) && p.ended.contains(with)
-        assert p.hears(a) == [web.Answer.Gone { who: 3 }, .Member { who: 4, badge: bob.write() }]
-        assert p.hears(again) == [web.Answer.Room { me: 4, code: code.clone(), ticket: of_bob.clone(), stun: ["stun:203.0.113.5:3478"] }, .Member { who: 1, badge: ann.write() }]
+        assert p.hears(a) == [web.Answer.Gone { who: 3 }, .Member { who: 4, badge: bob.write(), named: false }]
+        assert p.hears(again) == [web.Answer.Room { me: 4, code: code.clone(), ticket: of_bob.clone(), stun: ["stun:203.0.113.5:3478"] }, .Member { who: 1, badge: ann.write(), named: true }]
         // Everybody has gone, and then the server has started again: the first with a ticket makes the room, under its old code and with its door open.
         for restart in [false, true] {
             if restart { let now = p.now; p = place(); p.now = now } else { p.goes(a); p.goes(again) }
@@ -516,9 +550,9 @@ test "sixteen strangers at the door keep no friend out" {
         for i in 0..16 { assert p.ended.contains(crowd[i]) == (i < 2) && (i >= 2 || p.went(crowd[i], .Busy)) }
         for who in [a, b] { let _ = p.hears(who) }
         let c = p.enters(cid, code, [])
-        assert p.went(crowd[2], .Busy) && p.hears(a) == [web.Answer.Gone { who: 5 }, .Member { who: 19, badge: cid.write() }]
+        assert p.went(crowd[2], .Busy) && p.hears(a) == [web.Answer.Gone { who: 5 }, .Member { who: 19, badge: cid.write(), named: false }]
         let to_c = p.hears(c)
-        assert to_c.len() == 16 && to_c[0] is .Room { me: 19, .. } && to_c[1..3] == [web.Answer.Member { who: 1, badge: ann.write() }, .Member { who: 2, badge: bob.write() }]
+        assert to_c.len() == 16 && to_c[0] is .Room { me: 19, .. } && to_c[1..3] == [web.Answer.Member { who: 1, badge: ann.write(), named: true }, .Member { who: 2, badge: bob.write(), named: true }]
         // Once the friend has a seat, a hundred more who come and stay take it from nobody.
         p.says(a, door(true, [1, 2, 19]))
         let more = [p.enters(somebody(), code, []) for _ in 0..100]
@@ -798,6 +832,6 @@ test "any bytes from anybody end nothing" (seed: u64) {
         let (code, _, _) = p.room(a)
         let b = p.enters(bob, code, [])
         p.says(b, web.Ask.write(.Pass { to: 1, bytes: [1, 2] }))
-        assert p.hears(b).len() == 2 && p.hears(a) == [web.Answer.Member { who: 2, badge: bob.write() }, .From { who: 2, bytes: [1, 2] }]
+        assert p.hears(b).len() == 2 && p.hears(a) == [web.Answer.Member { who: 2, badge: bob.write(), named: false }, .From { who: 2, bytes: [1, 2] }]
     }
 }
