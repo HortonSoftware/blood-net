@@ -1,10 +1,10 @@
 # Floe: the game, the screen and the guide
 
-Everything above the room: the game Floe, the service `Screen` with a window, a page and a stand-in for tests, the menus and their words, the sounds, the tests of the whole, and the guide for newcomers. The room is in `room.md`, the ways to other players are in `ways.md`, who builds what in `parts.md`. Written for Blood 0.0.26.
+Everything above the room: the game Floe, the service `Screen` with a window, a page and a stand-in for tests, the menus and their words, the sounds, the tests of the whole, and the guide for newcomers. The room is in [room.md](room.md), the ways to other players are in [ways.md](ways.md). Written for Blood 0.0.26.
 
-**How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)*, *(computed)* or *(assumed)*. *(measured: trial)* is a trial of the first draft of this game on this PC. *(read: Microsoft)* is learn.microsoft.com, *(read: MDN)* is developer.mozilla.org. All of it is from 29 December 2026. A name that begins with `build-` or `review-` is a report in the folder `reports` of the working folder, `C:/Users/Stephen/AppData/Local/blood-net`. Everything without a mark is a decision. Numbers and texts in quotes are exact: code and tests use them as they stand here.
+**How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)*, *(computed)* or *(assumed)*. Measured was on one Windows 11 desktop PC and, where it is about pages, in Chrome 159, in December 2026. *(read: Microsoft)* is learn.microsoft.com, *(read: MDN)* is developer.mozilla.org. Everything without a mark is a decision. Numbers and texts in quotes are exact: code and tests use them as they stand here.
 
-**The code is in `main`.** The interfaces are the files that are named at each part: every signature stands there with its comment. The drawings of letters and animals and the notes of the tune stand only there; parts A, B and C say how to read them. Where this text and a file differ in a name, a signature or a comment, in a dot, a colour, a tone or a number of the bots, the file is right: whoever looked at the pictures and counted the rounds turned it there. Where they differ in a rule of 1.1 to 1.7, in a word of part 6 or in what a test shows, this text is right.
+**Text and code.** The interfaces are the files that are named at each part: every signature stands there with its comment. The drawings of letters and animals and the notes of the tune stand only there; parts A, B and C say how to read them. Where this text and a file differ in a name, a signature or a comment, in a dot, a colour, a tone or a number of the bots, the file is right. Where they differ in a rule of 1.1 to 1.7, in a word of part 6 or in what a test shows, this text is right.
 
 **Parts.** [0 The whole](#0-the-whole) · [1 The rules](#1-the-rules) · [2 How it feels](#2-how-it-feels) · [3 The picture](#3-the-picture) · [4 Sound](#4-sound) · [5 The service Screen](#5-the-service-screen) · [6 Screens and words](#6-screens-and-words) · [7 Tests](#7-tests) · [8 The guide](#8-the-guide) · [9 Map](#9-map) · [10 Open questions](#10-open-questions) · [A Letters](#a-letters) · [B Animals](#b-animals) · [C The tune](#c-the-tune)
 
@@ -16,7 +16,7 @@ One to four round animals stand on a floe of ice that breaks away from the edge.
 - **The button, held,** makes the animal puff itself up: rounder, heavier and slower. **Let go,** it dashes: the longer it was held, the farther.
 - **Whoever is in the water** swims round the floe and throws a snowball at those who still stand, with the same button. Nobody ever sits and watches.
 
-Why this game. It fits every bound: one stick, one button, one to four people, a round of at most 62 seconds *(computed)*, everybody sees the whole floe, four animals and four snowballs move, nothing tumbles. The world is 293 bytes *(computed)*. Pushing somebody who pushes back is the hardest thing for a game over the network, and here it is the whole game. Puffing up gives the one button two uses. The snowballs keep a player busy for the up to 50 seconds in which they are out.
+Why this game. It fits every bound: one stick, one button, one to four people, a round of at most 62 seconds *(computed)*, everybody sees the whole floe, four animals and four snowballs move, nothing tumbles. The world is 293 bytes *(measured)*. Pushing somebody who pushes back is the hardest thing for a game over the network, and here it is the whole game. Puffing up gives the one button two uses. The snowballs keep a player busy for the up to 50 seconds in which they are out.
 
 | Package | What it is | Needs |
 |---|---|---|
@@ -61,11 +61,13 @@ pub struct Pad {
 
 29 bits. `goal`, `bots`, `start`, `stop` and `pause` are held down like the stick, for as long as the wish stands, so a lost packet loses nothing. They count only from the person who is first at the table. `host` is held down by the player for whom `Player.host` is true: a newcomer gets the lowest free seat, so the lowest seat is not always whoever opened the match.
 
+The game makes the pad out of the hands (`Game.pad`): a stick that leans by more than 20 of 127 counts halfway, by more than 90 all the way, and its angle is rounded to one of the 32 directions.
+
 **Settings do not jump.** Every machine holds down the `goal` and `bots` that the world has. A player's own ones take their place only on the machine of whoever is first at the table, and only from the moment in which they change a setting, or start the game, until `room.sure()` shows it. So nothing changes when the first one leaves or their line is down.
 
 ### 1.2 The world
 
-`floe/rules/world.blood` has it, with a line for each number: `Phase` (Lobby, Ready, Play, Over, Won), `By` (Nobody, Bot, Person, Away), `State` (Gone, Stands, Swims), `World`, `Animal` and `Cue`, what can be heard: `Puff`, `Dash`, `Bump`, `Splash`, `Throw`, `Snow`, `Creak`, `Crack`, `Count`, `Fish`, `Draw` and `Won`. A cue says to whom it happened, never where: that is in the world. A way of more than 48 pixels in one tick is a new place and not a movement: `@net.World(smooth: 12_288)` at `x`, `y`, `ball_x` and `ball_y`.
+`floe/rules/world.blood` has it, with a line for each number: `Phase` (Lobby, Ready, Play, Over, Won), `By` (Nobody, Bot, Person, Away), `State` (Gone, Stands, Swims), `World`, `Animal` and `Cue`, what can be heard: `Puff`, `Dash`, `Bump`, `Splash`, `Throw`, `Snow`, `Creak`, `Crack`, `Count`, `Fish`, `Draw` and `Won`. A cue says to whom it happened, never where: that is in the world. A correction is hidden (2.3) up to 96 pixels for an animal, `@net.World(smooth: 24_576)` at `x` and `y`, and up to 48 for a ball, `smooth: 12_288` at `ball_x` and `ball_y`; more is a new place. Why 96: whoever turns round and dashes is 75 px off where the others guessed them, when that is heard a third of a second late. With 48 the picture then jumped by up to 51 px *(measured)*.
 
 `World.new(seed)`: phase Lobby, four animals that are `Gone`; the first tick puts them on the ice. `seed` is `net.Net.now()`, so two starts of the game have different ice. `dashed`, `bumped`, `hit`, `hit_from`, `fell` and `threw` of an animal are there for the picture. They are in the world, because then a correction corrects the picture as well.
 
@@ -82,7 +84,7 @@ The world holds no pieces. It holds one number, `ground`, and everything about t
 5. A piece breaks away when the ice is `3600 - 45 * D + C` ticks old: `D` is how far out its middle is, in pixels, `C` is by chance -90 to 90. So the first ones go after 8.25 s at the earliest, the last one after 61.5 s at the latest *(computed)*.
 6. **How a player sees it coming.** 120 ticks before a piece goes, it cracks: a sound, and white lines that grow from its middle. 60 ticks before, its rim splits and it trembles. 20 ticks before, it sinks and darkens. All of it is painted from `breaks_at`, so it is never late, on no machine.
 
-`stir` is SplitMix64, a public recipe of a few lines *(from memory; it needs no notice)*.
+`stir` is SplitMix64, a public recipe of a few lines. It needs no notice.
 
 ### 1.4 Numbers
 
@@ -115,7 +117,7 @@ The world holds no pieces. It holds one number, `ground`, and everything about t
 
 `w.turn(seats, cues)`. This order, no other.
 
-1. **Tidy.** Every number of the world is brought into its bounds: places to 200 px, speeds to 2,048, directions to 0 to 31, `puff` and `press` to 45, `rest` to 24, `over` to 7, `wait` to 90, `ball` to 70, `fish` to 99, `goal` to 2, `bots` to 3, `clock` and `age` to 1,000,000, `tick` to what is left of a division by 1,000,000,000, a `plan` above 64 to 0, a `winner` that is no seat to 255. If there are not four animals, the world is new. So no world, however it came about, can end the program with an overflow or an index. A world can come from somebody who wants to do harm: its sum is right, and its numbers are whatever they like. Every game needs this step, also the small one of the tutorial (8.3).
+1. **Tidy.** Every number of the world is brought into its bounds: places to 200 px, speeds to 2,048, directions to 0 to 31, `puff` and `press` to 45, `rest` to 24, `over` to 7, `wait` to 90, `ball` to 70, `fish` to 99, `goal` to 2, `bots` to 3, `clock` and `age` to 1,000,000, `tick` to what is left of a division by 1,000,000,000, a `plan` above 64 to 0, a `winner` that is no seat to 255. If there are not four animals, the world is made new from its own dice. So no world, however it came about, can end the program with an overflow or an index. A world can come from somebody who wants to do harm: its sum is right, and its numbers are whatever they like. Every game needs this step, also the small one of the tutorial (8.3).
 2. **Who plays.** For each seat: `Here` makes the animal a person's, `Away` a bot plays it for them, `Empty` a bot's, or nobody's if bots are off. Bots are off only with `bots` 3 and at least two people. An animal that appears stands at its own corner; in Play and Over, when a round is under way, it begins as a swimmer, on the ring before its own corner. In Ready nobody has moved yet: it stands at the first start place that is free and plays this round. Whenever somebody else takes an animal over, a person, a bot or a bot for somebody whose line is down: it keeps its fish, its button counts as already held, nobody has asked for another match, the plan of a bot is forgotten, and what it had puffed up is gone, so nobody arrives with a dash.
 3. **The first at the table.** In the lobby their `goal` and `bots` become the world's. If nobody is here, the settings stay. `stop` outside the lobby: back to it, new ice, no fish. `pause`: if nobody else has a seat and the phase is Play, the tick ends here and nothing moves, not even `tick`.
 4. `tick` and `clock` go up by one.
@@ -159,7 +161,9 @@ The ice is whole, everybody plays about, whoever fell climbs back. From tick 151
 
 ### 1.8 Bots
 
-Bots are part of the tick. They see only the world and use only its dice, so they are the same on every machine, and nobody sends anything about them. A bot thinks in every 36th, 24th or 12th tick and keeps to its plan (`plan`, `press`) in between. The seats take turns in equal steps, a quarter of that. With unequal steps one seat won 26 of 100 rounds; when all hard ones thought in the same tick they copied each other, and a quarter of their rounds lasted 41 s or more *(measured)*. For 14 ticks after a hit harder than 30, an easy one for 26, it thinks nothing: people need as long to see what happened to them. The numbers stand in `Skill` in `floe/rules/bots.blood`, tuned by counting rounds, and with a model of somebody who plays for the first time: they aim up to 22 degrees beside, see the others 13 ticks late and themselves 7. Alone against three bots they win 40 of 100 rounds against easy ones, 26 against normal and 8 against hard ones *(measured; 25 would be even)*. The game begins with normal ones, and a first game that one always loses is the last one.
+Bots are part of the tick. They see only the world and use only its dice, so they are the same on every machine, and nobody sends anything about them. A bot thinks in every 36th, 24th or 12th tick and keeps to its plan (`plan`, `press`) in between. The seats take turns in equal steps, a quarter of that. With unequal steps one seat won 26 of 100 rounds; when all hard ones thought in the same tick they copied each other, and a quarter of their rounds lasted 41 s or more *(measured)*. For 14 ticks after a hit harder than 30, an easy one for 26, it thinks nothing: people need as long to see what happened to them. A snowball is exactly 30, so it does not daze.
+
+The numbers stand in `Skill` in `floe/rules/bots.blood`. They were tuned by counting rounds, and with a model of somebody who plays for the first time: they aim up to 22 degrees beside, see the others 13 ticks late and themselves 7. Alone against three bots this model wins 40 of 100 rounds against easy ones, 26 against normal and 8 against hard ones *(measured in 5,000 rounds each; 25 would be even)*. The game begins with normal ones: a first game that one always loses is the last one.
 
 | | Easy | Normal | Hard |
 |---|---|---|---|
@@ -175,7 +179,7 @@ Bots are part of the tick. They see only the world and use only its dice, so the
 
 On the ice, the first that fits:
 
-1. The piece under it goes within 60 ticks, or it slides by itself (15 ticks of its speed) to where there is no ice in 40 ticks: to the middle. A bot looks at this every 6 ticks, however slowly it thinks, or it would walk into the water.
+1. The piece under it goes within 60 ticks, or it slides by itself (15 ticks of its speed) to where there is no ice in 40 ticks: to the middle, until it is within 12 px of it. One that is puffed up lets go and dashes there. A bot looks at this every 6 ticks, however slowly it thinks, or it would walk into the water.
 2. Nobody else stands: to the middle.
 3. A push from here would not send the other one away from the middle, give or take 26 degrees: go behind them, 20 px from them on the line through the middle, also beyond the middle.
 4. Else towards them. Within 70 px, at some of these thoughts, it puffs up: `(gap - 20) * 3 / 4` ticks, 6 to 45, with `gap` in pixels. "Ends on ice": the slide is `(450 + 700 * hold / 45) * 15` units long, and that spot still carries in 90 ticks. Nearer than 26 px it does not ask.
@@ -186,7 +190,7 @@ Without bots (`bots` 3) one person alone gets easy ones, because a round needs t
 
 ### 1.9 Changing a rule
 
-`floe.RULES` is 1. Once the game has been given to somebody, whoever changes anything in `floe/rules` raises it by one. It stands once, in `floe/game.blood`, and beside it `pub const SEATS: u64 = rules.SEATS`. Every program uses both: `net.game("floe", floe.RULES)`, `net.play(.., seats: floe.SEATS)`. Two versions that differ never meet: "Your game is older than theirs. Update it, then join again." *(room.md)*. The number `floe.KNOWN` changes with the rules; its test says so.
+`floe.RULES` is 1. Once the game has been given to somebody, whoever changes anything in `floe/rules` raises it by one. It stands once, in `floe/game.blood`, and beside it `pub const SEATS: u64 = rules.SEATS`. Every program uses both: `net.game("floe", floe.RULES)`, `net.play(.., seats: floe.SEATS)`. Two versions that differ never meet: "Your game is older than theirs. Update it, then join again." (`room.md`). A changed rule also changes the known match, `floe.KNOWN`, and some of the known pictures (3.14). Their tests turn red, and print or name what to write there.
 
 ## 2 How it feels
 
