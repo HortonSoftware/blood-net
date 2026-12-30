@@ -72,7 +72,7 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<World, Pad, ()>) needs { net.N
     room.step(Pad { x: std.num.clamp(hands.x + thumb.0, -127, 127).to_i8(), y: std.num.clamp(hands.y + thumb.1, -127, 127).to_i8() })
     // Enter. The space bar and a gamepad's A say yes as well, but they are the button.
     if hands.yes && !hands.button { if room.status() is .Retrying { room.play_on() } else { room.invite(); g.inviting = true } }
-    if hands.back { room.leave() } // Escape
+    if hands.back { room.leave(); g.inviting = false } // Escape
     if hands.text != "" { room.join(hands.text.trim()) } // what was pasted
     // An invitation is a link, and it goes into the clipboard as soon as there is one. Steam has a window of its own, any other link is for everybody.
     let hint = "Enter: invite   Ctrl+V: join"
@@ -333,10 +333,19 @@ The first line lets go: everybody has it, or somebody else was faster, or this p
 **A save.** The game begins with the world that was kept last, and keeps the new one when its window closes:
 
 ```
-/// Keeps a world until the next start. Give it `room.sure()`, which nobody can take back.
-pub fn save(w: World) needs { net.Shelf } { let bytes: Vec<u8> = []; net.World.write(w, mut bytes); let _ = net.Shelf.put("save", bytes) }
-/// The world that was kept last, or a new one.
-pub fn load() -> World needs { net.Shelf } { let at: u64 = 0; let bytes = net.Shelf.get("save"); let w: World = net.World.read<World>(bytes, mut at) ?? World.new(); w }
+/// Keeps a world until the next start, behind a number that says what it is made of. Give it `room.sure()`, which nobody can take back.
+pub fn save(w: World) needs { net.Shelf } {
+    let bytes: Vec<u8> = []
+    net.World.write(net.World.shape<World>(), mut bytes)
+    net.World.write(w, mut bytes)
+    let _ = net.Shelf.put("save", bytes)
+}
+/// The world that was kept last. A new one if there is none, or if a world had other fields then.
+pub fn load() -> World needs { net.Shelf } {
+    let (bytes, at): (Vec<u8>, u64) = (net.Shelf.get("save"), 0)
+    if (net.World.read<u64>(bytes, mut at) ?? 0) != net.World.shape<World>() { return World.new() }
+    net.World.read<World>(bytes, mut at) ?? World.new()
+}
 pub fn play() needs { net.Net, net.Shelf, screen.Screen, std.tasks.Tasks } {
     net.play(load(), seats: SEATS) { mut room => let g = Game {}; while screen.Screen.next() { g.frame(mut room) }; save(room.sure()) }
 }
