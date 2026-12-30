@@ -1,0 +1,55 @@
+/// Programs as a person starts them, each a process of its own, and one rule that every program here has to keep.
+namespace ways
+
+/// A file of Blood without its comments. `home`: the folder of the package that it belongs to.
+struct Code { home: str, path: str, lines: Vec<str> }
+/// Everything below `folder`. What lies in "out" was built or copied, and nothing that begins with a dot is ours.
+fn code_in(folder: str, home: str, mut into: Vec<Code>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let all = std.sys.Fs.list(if folder == "" { "." } else { folder })?
+    let home = if all.any({ e => e.name == "package.blood" }) { folder } else { home }
+    for e in all {
+        let path = if folder == "" { e.name.clone() } else { "$folder/${e.name}" }
+        if e.name.starts_with(".") || e.name == "out" { continue }
+        if e.kind is .Dir { code_in(path, home, mut into)?; continue }
+        if !e.name.ends_with(".blood") { continue }
+        let text = std.sys.Fs.read_text(path)?
+        into.push(Code { home: home.clone(), path, lines: [l.clone() for l in text.lines() if !l.trim().starts_with("//")] })
+    }
+}
+/// All that stands in quotes in the first line of `c` with this word in it.
+fn quoted(c: Code, word: str) -> Vec<str> {
+    let line = c.lines.find({ l => l.contains(word) }) ?? ""
+    let parts = line.split("\"")
+    [parts[i].clone() for i in 0..parts.len() if i % 2 == 1]
+}
+
+test "only programs can open Steam" {
+    provide { std.sys.Host } {
+        let all: Vec<Code> = []
+        code_in("", "", mut all)?
+        let door = all.find({ c => c.path == "steam/session/package.blood" }) ?? Code { home: "", path: "", lines: [] }
+        let (names, calls) = (quoted(door, "name:"), quoted(door, "symbols:"))
+        assert names.len() == 1 && calls.len() == 4
+        // Valve has more calls that open a session, or start the program anew through Steam. Nobody here has a use for them.
+        for who in ["SteamAPI", "SteamGameServer", "SteamInternal_SteamAPI", "SteamInternal_GameServer"] { for what in ["Init", "RestartApp"] { calls.push("${who}_$what") } }
+
+        let wrong: Vec<str> = []
+        let openers: Vec<str> = []
+        for c in all {
+            if c.home == door.home { continue }
+            for l in c.lines {
+                for call in calls { if l.contains(call) { wrong.push("${c.path} has $call") } }
+                if l.contains(names[0]) && !openers.contains(c.home) { openers.push(c.home.clone()) }
+            }
+        }
+        for c in all {
+            if !openers.contains(c.home) { continue }
+            if c.path.ends_with("package.blood") && !c.lines.any({ l => l.contains("entry:") }) { wrong.push("${c.home} is no program") }
+            if c.lines.any({ l => l.trim().starts_with("test \"") }) { wrong.push("${c.path} has a test") }
+        }
+        let nothing: Vec<str> = []
+        assert wrong == nothing
+        // The first look at the real Steam is one of them. So something was read here.
+        assert openers.contains("steam/first")
+    }
+}
