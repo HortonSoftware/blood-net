@@ -2060,7 +2060,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | A cue of the player's own presses in a settled tick was heard twice, or never although it was known in time | a cue was heard N times |
 | `trouble()` says something, and no world was spoiled in this match | trouble without a cause |
 | A packet above 1,100 bytes; two of one kind from one machine to another in one step | too much was sent |
-| At the end somebody who runs is in no match that goes on | stands still for good |
+| At the end somebody who runs is in no match that goes on. It goes on when in the last 100 steps they have got 50 more ticks, and every tick that they had before that is settled by now (new). Not every step settles one: whenever somebody gets a say, nothing is settled for a way there and back (6.3, point 6), and everybody plays on meanwhile *(random matches, seeds 26308, 31072 and 92679: a far holder, and two who got their say one after the other)* | stands still for good |
 | In the quiet end the holder begins a fourth number with the same rule and the same chief | asks without end |
 | 600 quiet steps are over, and somebody is still `Retrying` although their match can go on: `Term.over` is false for the lives of those who run and are in it, with the words they were given, and with the word of everybody who said goodbye, if it can be used (see below) | goes on too late |
 | At the end of the quiet steps a guest's presses come more than 10 ticks early, and earlier than their match has fallen behind the clock (see below) | still ahead of the room |
