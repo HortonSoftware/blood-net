@@ -2,7 +2,7 @@
 
 What this library is, and what was decided before the first line of it. The details are in `spec/`. Where the two differ, the specification is newer and wins.
 
-**While the specification is being written:** `spec/findings-lead.md` holds what the lead measured and found by running the drafts, 27 points. Critics: read it first and do not find it again. Editor: settle each point like every other finding, then delete that file and this paragraph. Where a report says something else, the lead's points are newer.
+**While the specification is being written:** `spec/findings-lead.md` holds what the lead measured and found by running the drafts, 28 points. Critics: read it first and do not find it again. Editor: settle each point like every other finding, then delete that file and this paragraph. Where a report says something else, the lead's points are newer.
 
 ## What it is for
 
