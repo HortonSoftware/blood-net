@@ -4,7 +4,7 @@
 /// One thread hands out the page and does the handshakes, a second one has the sockets of the games.
 namespace meeting.server
 
-/// `keep`: where its secret lies, in the file "secret"; "": in the folder that this system has for the programs of this user.
+/// `keep`: where its secret lies, in the file "net-secret"; "": in the folder that this system has for the programs of this user.
 @derive(Eq, Show)
 pub struct Plan { port: u16 = 8787, folder: str = "", keep: str = "", stun: Vec<str> = [] }
 /// `Err`: a sentence about what is wrong with the command line.
@@ -52,12 +52,14 @@ fn addresses(stun: Vec<str>) -> Vec<str> needs { std.sys.Dns, std.sys.Stdio } {
 /// A file of the page. `mark` changes with its bytes, so a browser that asks each time gets a new build at once and an old one only once.
 struct File { path: str, kind: str, mark: str, bytes: Vec<u8> }
 /// The files as they are when the program starts. No path from outside ever reaches the disk. `.None`: there is no page.
-fn files(folder: str) -> Option<Vec<File>> needs { std.sys.Fs } {
+fn files(folder: str) -> Option<Vec<File>> needs { std.sys.Fs, std.sys.Stdio } {
     let (all, there): (Vec<File>, Option<Vec<std.sys.DirEntry>>) = ([], try std.sys.Fs.list(folder))
     for e in there ?? [] {
         let kind = kind_of(e.name)
-        let bytes: Option<Vec<u8>> = if kind == "" { .None } else { try std.sys.Fs.read("$folder/${e.name}") }
+        if kind == "" { continue }
+        let bytes: Option<Vec<u8>> = try std.sys.Fs.read("$folder/${e.name}")
         if bytes is .Some(b) { all.push(File { path: "/${e.name}", kind, mark: "\"${std.enc.hex_32(std.crypto.sha256(b))[..16]}\"", bytes: b.clone() }) }
+        else { std.sys.Stdio.eprintln("\"${e.name}\" cannot be read. It is left out.") }
     }
     let page = [File { path: "/", kind: f.kind.clone(), mark: f.mark.clone(), bytes: f.bytes.clone() } for f in all if f.path == "/index.html"]
     if page.is_empty() { return .None }
@@ -68,7 +70,7 @@ fn files(folder: str) -> Option<Vec<File>> needs { std.sys.Fs } {
 fn kind_of(name: str) -> str {
     for b in std.bytes.of_str(name) { if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_' || b == '.') { return "" } }
     if name.starts_with(".") { "" } else if name.ends_with(".html") { "text/html; charset=utf-8" } else if name.ends_with(".js") { "text/javascript" }
-    else if name.ends_with(".wasm") { "application/wasm" } else { "" }
+    else if name.ends_with(".wasm") { "application/wasm" } else if name.ends_with(".txt") { "text/plain; charset=utf-8" } else { "" }
 }
 
 /// Connections that finished the handshake of a WebSocket, on their way to the second thread.
@@ -83,7 +85,7 @@ layer Door(files: view Vec<File>): http.Exchange needs { Joined } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/meet", 1)?; for i in 0..files.len() { b.add(.Get, files[i].path, (i + 2).to_u32())? } }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if meta.match_status != 0 && meta.match_status != 200 { return .Reply(http.Response.text(meta.match_status, "There is nothing here.")) }
-        if meta.route_id == 1 { return meet(req.header("sec-websocket-key") ?? "") }
+        if meta.route_id == 1 { return meet(req) }
         hand_out(files, meta.route_id.to_u64() - 2, req.header("if-none-match") ?? "")
     }
     fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) { let _ = try head.headers.set("Cache-Control", "no-cache") }
@@ -98,15 +100,17 @@ layer Door(files: view Vec<File>): http.Exchange needs { Joined } {
 }
 /// `had`: the marks that this browser has already. Whatever packs the page on its way may have written W/ in front of one.
 fn hand_out(files: Vec<File>, i: u64, had: str) -> http.Outcome {
-    if had.contains(files[i].mark) { return .Reply(http.Response.empty(304).with_header("ETag", files[i].mark)) }
+    if had == "*" || had.contains(files[i].mark) { return .Reply(http.Response.empty(304).with_header("ETag", files[i].mark)) }
     let head = http.ResponseHead.new(200)
     let _ = try head.headers.set("Content-Type", files[i].kind)
     let _ = try head.headers.set("ETag", files[i].mark)
     .Pull { head, flight: http.FlightId.new(i) }
 }
-fn meet(key: str) -> http.Outcome {
-    let accept = http.websocket_accept_key(key)
-    if accept.is_empty() { return .Reply(http.Response.text(400, "This address is for the game.")) }
+/// Without the whole handshake there is no WebSocket. That is what comes through a web server in front that does not hand them on.
+fn meet(req: http.Request) -> http.Outcome {
+    let asks = std.text.eq_ignore_ascii_case(req.head.upgrade_protocol(req.rx.view_of()) ?? "", "websocket")
+    let accept = http.websocket_accept_key(req.header("sec-websocket-key") ?? "")
+    if !asks || accept.is_empty() { return .Reply(http.Response.text(400, "This address is for the game.")) }
     let head = http.ResponseHead.new(101)
     let _ = try head.headers.set("Connection", "Upgrade")
     let _ = try head.headers.set("Upgrade", "websocket")
@@ -115,20 +119,21 @@ fn meet(key: str) -> http.Outcome {
 }
 /// 32 bytes, the same at every start. So the tickets that it gave out before are still good.
 fn secret() -> Vec<u8> needs { net.Shelf, std.sys.Random, std.sys.Stdio } {
-    let kept = net.Shelf.get("secret")
+    let kept = net.Shelf.get("net-secret")
     if kept.len() == 32 { return kept }
     let made = net.draw(32)
-    if !net.Shelf.put("secret", made) { std.sys.Stdio.eprintln("Nothing could be kept, so after a restart links of running matches lead nowhere. Name a folder with --keep.") }
+    if !net.Shelf.put("net-secret", made) { std.sys.Stdio.eprintln("Nothing could be kept, so after a restart links of running matches lead nowhere. Name a folder with --keep.") }
     made
 }
 
-/// The whole program, until it is told to stop. `ready` runs once, when players can come in. What it returns is its exit code.
+/// The whole program, until it is told to stop. When players can come in it says so, once, and `ready` runs. What it returns is its exit code.
 fn serve(p: Plan, ready: http.ServerHandle -> ()) -> u8
     needs { std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     let .Some(page) = files(p.folder) else { std.sys.Stdio.eprintln("There is no page in \"${p.folder}\"."); return 1 }
     let secret = provide { net.Shelf.Folder(if p.keep == "" { net.folder("blood-net-meeting") } else { p.keep.clone() }) } { secret() }
     let stun = addresses(p.stun)
-    let config = http.ServerConfig { port: p.port, max_conns: meeting.GUESTS, drain_ms: 200, config: http.Config { max_body: 0 } }
+    // A browser sends some 20 lines, and whatever stands between it and this program adds its own.
+    let config = http.ServerConfig { port: p.port, max_conns: meeting.GUESTS, drain_ms: 200, config: http.Config { max_body: 0, max_headers: 100, max_head: 32 * 1024 } }
     let .Ok((server, handle)) = move (try http.BoundServer.bind(config)) else { std.sys.Stdio.eprintln("Port ${p.port} of 127.0.0.1 is not free."); return 1 }
     defer handle.release()
     let joined: std.sync.Channel<http.DetachedConn> = std.sync.Channel.unbounded()
@@ -137,7 +142,12 @@ fn serve(p: Plan, ready: http.ServerHandle -> ()) -> u8
     defer (move out).release()
     scope {
         let games = fork { attend(joined, meeting.Hall.new(secret, stun)) }
-        let ended: Option<()> = provide { Joined.On(out), Door(page), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } { until_told(move server, { => ready(handle) }) }
+        let ended: Option<()> = provide { Joined.On(out), Door(page), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+            until_told(move server, { =>
+                let _ = try std.sys.Stdio.write_out("The page is at http://127.0.0.1:${handle.port()}/\n")
+                ready(handle)
+            })
+        }
         joined.close()
         (move games).join_ok()
         if ended is .Some(_) { 0 } else { 1 }
@@ -157,7 +167,7 @@ fn until_told(move server: http.BoundServer, ready: () -> ()) -> Option<()>
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         match plan(std.os.args()) {
-            .Ok(p) => serve(p, { handle => let _ = try std.sys.Stdio.write_out("The page is at http://127.0.0.1:${handle.port()}/\n") })
+            .Ok(p) => serve(p, { _ => })
             .Err(sentence) => { std.sys.Stdio.eprintln(sentence); 2 }
         }
     }
