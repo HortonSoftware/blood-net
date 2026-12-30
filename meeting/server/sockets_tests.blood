@@ -14,15 +14,14 @@ test "what comes over a WebSocket in any pieces says the same" (seed: u64) {
             0 => { wire.append_move(frame(true, http.WS_OPCODE_PING, bytes[..std.num.min(bytes.len(), 125)])); meant.push(.Ping(bytes[..std.num.min(bytes.len(), 125)].to_vec())) }
             1 => { wire.append_move(frame(true, http.WS_OPCODE_PONG, [])); meant.push(.Alive) }
             2 => {
-                // In pieces, with a ping between them.
+                // In pieces, with a ping between them. A piece is a sign of life, as long as the message is not whole.
                 let (a, b) = (r.below(bytes.len() + 1), r.below(bytes.len() + 1))
                 let (from, to) = (std.num.min(a, b), std.num.max(a, b))
                 wire.append_move(frame(false, http.WS_OPCODE_BINARY, bytes[..from]))
                 wire.append_move(frame(true, http.WS_OPCODE_PING, [1]))
                 wire.append_move(frame(false, http.WS_OPCODE_CONTINUATION, bytes[from..to]))
                 wire.append_move(frame(true, http.WS_OPCODE_CONTINUATION, bytes[to..]))
-                meant.push(.Ping([1]))
-                meant.push(.Message(bytes))
+                for said in [Said.Alive, .Ping([1]), .Alive, .Message(bytes)] { meant.push(said.clone()) }
             }
             _ => { wire.append_move(frame(true, http.WS_OPCODE_BINARY, bytes)); meant.push(.Message(bytes)) }
         }
@@ -296,6 +295,26 @@ test "a crowd at the door is let in four at a time, and whoever says nothing tak
         t.step()
         for i in 0..80 { assert t.before_us(i) == 0 }
         for c in move all { c.close() }
+        t.close()
+    }
+}
+test "a message that never ends counts towards the share of its sender" {
+    provide { std.sys.Host } {
+        let (t, ann) = (stage(), somebody())
+        let a = t.comes(enter(ann, "", []))
+        let _ = t.next(mut a)
+        a.says(.Door { open: true })
+        t.wait_for(0, 1)
+        t.now += SECOND / 20
+        t.step()
+        // 2,700 empty pieces of it in every round.
+        a.sends(frame(false, http.WS_OPCODE_BINARY, [3]))
+        let pieces: Vec<u8> = []
+        for _ in 0..2_700 { pieces.append_move(frame(false, http.WS_OPCODE_CONTINUATION, [])) }
+        let n = 0u32
+        while n < 250 && !t.s.all.is_empty() { a.sends(pieces); t.wait_for(0, pieces.len()); t.step(); n += 1 }
+        assert t.s.all.is_empty() || t.s.all[0].over is .Some(_)
+        a.close()
         t.close()
     }
 }
