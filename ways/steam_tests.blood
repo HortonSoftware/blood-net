@@ -367,13 +367,14 @@ fn World.dials(mut w: World, me: u64, place: str) needs { net.Net } {
     if net.Net.dial(place) { w.players[me].out = .Some(net.Net.now()) } else { w.sets_out(me, false); w.players[me].news.push("no place") }
 }
 fn World.sets_out(w: World, me: u64, on: bool) { w.web.with_mutex { mut r => r.sets_out(me, on) } }
-/// Whoever has set out knocks at everybody who is in another match. Only the one that holds that match answers, and not while they are on the way themselves.
+/// Whoever has set out knocks at everybody who is in another match. Only the one that holds that match answers, and not while they are on the way themselves. An answer counts only
+/// from somebody who is where this player wants to go.
 fn World.knocks(mut w: World, me: u64, since: u64, now: u64) needs { net.Net } {
     for k in w.players[me].met.clone() {
         let (q, theirs) = (k.program, w.players[k.program].at)
         // It is the place of the match that this player is in already.
         if k.stands && theirs == w.players[me].at && w.players[q].out is .None && w.players[q].doors.any({ d => d.link == w.players[me].aim }) { w.players[me].out = .None; w.players[me].sign = ""; w.tells("  $me is there already"); return () }
-        if !k.stands || now < std.num.max(k.since, since) + w.answers * MS || theirs == w.players[me].at || w.matches[theirs].host != q || w.players[q].out is .Some(_) { continue }
+        if !k.stands || !k.who.there || now < std.num.max(k.since, since) + w.answers * MS || theirs == w.players[me].at || w.matches[theirs].host != q || w.players[q].out is .Some(_) { continue }
         if !w.players[q].met.any({ x => x.program == me && x.stands }) { continue }
         let (m, ids) = (w.matches[theirs].clone(), w.ids_of(me))
         let no: Option<net.Why> = if ids.any({ id => m.banned.contains(id) }) { .Some(.Banned) } else if m.seated.contains(me) { .None } else if m.guests is .Nobody { .Some(.Closed) }
@@ -2015,17 +2016,10 @@ impl Story for Chance {
         for who in 1..count + 1 { e.is((e.lobbies(who).len(), e.lobbies(who)), (1, e.lobbies(host)), "the lobbies of $who"); e.is(e.door(who).link, e.link(host), "the link at the door of $who, at which stands: ${e.door(who).state}") }
     }
 }
-/// Whether a click of `who` can lead only where it shall. Two things about it are for `net.Lines` to settle. It takes a place that the host of the own match has just named for this
-/// match's place, also if they have gone there alone. And whoever was refused here stays at the line for 30 s: if they are in no lobby, the room knocks at them as well, and takes
-/// their no for the answer.
+/// Whether a click of `who` can lead only where it shall. `net.Lines` takes a place that the host of the own match has just named for this match's place, also if they have gone there
+/// alone.
 fn Evening.may_click(e: Evening, who: u64) -> bool {
-    let somewhere = [x for x in e.knows(who) if !e.lobbies(x).is_empty() || !e.web_link(x).is_empty()]
-    e.world.with_mutex { mut w =>
-        let at = w.players[who].at
-        let host = w.matches[at].host
-        (host == who || w.players[host].out is .None && w.players[host].bye is .None)
-            && w.players[who].met.all({ k => !k.stands || somewhere.contains(k.program) || w.players[k.program].at == at || w.players[k.program].out is .Some(_) })
-    }
+    e.world.with_mutex { mut w => let host = w.matches[w.players[who].at].host; host == who || w.players[host].out is .None && w.players[host].bye is .None }
 }
 /// Whether a friend can come in by `who`: nobody in that match is on the way somewhere else or still taking leave of another one, and all are in its one lobby.
 fn Evening.has_settled(e: Evening, who: u64) -> bool {
@@ -2055,5 +2049,23 @@ impl Story for OneAfterTheOther {
         let _ = e.meet([1, 2], 9_000)
         e.accepts(3, 2)
         let _ = e.meet([1, 2, 3], 20_000)
+    }
+}
+
+test "lines: a no of somebody who was refused here is not the answer of another match" { provide { Night, pretend.Steam(nobody(), 0) } { assert evenings<OldNo>([.Steam, .Steam, .Steam]) == "" } }
+struct OldNo {}
+impl Story for OldNo {
+    fn goes(e: Evening) {
+        for who in 1..3 { e.starts(who, .Friends) }
+        e.starts(3, .Nobody)
+        e.wait(6_000)
+        // 3 clicks on 1, who leaves the lobby in that moment. So the no comes over the line, and 3 stays at the door of 1.
+        e.accepts(3, 1)
+        e.wait(800)
+        e.tells(1, .Leave)
+        for _ in 0..600 { if !e.news(3).any({ n => n.starts_with("no: ") || n.starts_with("refused") }) { e.wait(17) } else { break } }
+        e.wait(500)
+        e.accepts(1, 2)
+        let _ = e.meet([1, 2], 20_000)
     }
 }

@@ -64,8 +64,9 @@ test "door: two who come at the same time do not turn each other away" (seed: u6
     let l = apart(3, Line { way: 2 + seed % 10, lost: 30 }, seed)
     let later = seed / 2 % 2 == 0
     if !later { for k in [1u64, 2, 3, 6] { l.lines[k].way = 45 } }
-    for i in 1..3 { if seed % 2 == 0 { l.machines[i].core.admit(.Everybody) }; l.machines[i].core.join(true, l.step * net.TICK) }
+    for i in 1..3 { if seed % 2 == 0 { l.machines[i].core.admit(.Everybody) }; l.sets_out(i, 0) }
     l.meet(1, 2)
+    if seed / 4 % 2 == 0 { l.finds(1, 2); l.finds(2, 1) } // each has heard that the other one is at A's place too
     if later { l.play(30) }
     for i in 1..3 { l.meet(i, 0) }
     for _ in 0..600 { l.play(1); for i in 1..3 { assert !(l.machines[i].core.status is .Out(_)) } }
@@ -83,6 +84,7 @@ test "door: a no of somebody else at that place keeps nobody out" {
         for k in [1u64, 3] { l.lines[k].way = if again { 20 } else { 90 } }
         l.join(1, 0)
         if again { l.meet(1, 2) } else { l.join(2, 0) }
+        l.finds(1, 2)
         for _ in 0..300 { l.play(1); assert !(l.machines[1].core.status is .Out(_)) }
         assert l.machines[1].core.game == l.machines[0].core.game && l.machines[1].sent[net.NO] == 0 && l.machines[2].sent[net.NO] > 0
     }
@@ -95,8 +97,78 @@ test "door: whoever is refused reads the reason that says the most" {
     l.lines[1].way = 10
     l.meet(1, 2)
     l.join(1, 0)
+    l.finds(1, 2) // in the same lobby, say
     l.play(100)
     assert l.machines[2].sent[net.NO] > 0 && l.machines[1].core.status is .Out(.Banned)
+}
+
+/// A plays alone, and C stands at its door: a line, no seat. A's player goes to B, who lets everybody in, and the line to B stands after `slow` steps. C's
+/// match is open or not, and with `evil` its program was changed: whatever A does, C says no with another reason in every step, and knocks at A's open door.
+/// In whose match is A in the end, and what has it read?
+priv fn goes_to_b(slow: u64, open: bool, evil: bool) -> str {
+    let l = apart(3, Line {}, 1)
+    l.machines[0].core.admit(if evil { .Everybody } else { .Nobody })
+    l.machines[1].core.admit(.Everybody)
+    l.machines[2].core.admit(if open { .Everybody } else { .Nobody })
+    l.meet(0, 2)
+    l.play(100)
+    if evil { l.crash(2) }
+    let shape = l.machines[0].core.shape()
+    l.sets_out(0, 1)
+    let (read, kinds): (str, Vec<u64>) = ("", if evil { [net.NO, net.STRANGER, net.KNOCK] } else { [] })
+    for k in 1..600 {
+        if k == slow { l.meet(0, 1) }
+        for kind in kinds {
+            let w = net.Bits.new()
+            net.Head { kind, why: if kind == net.NO { net.Why.Full.number().to_u64() } else { 0 }, game: if kind == net.KNOCK { 0 } else { 77 } }.write(mut w)
+            if kind == net.KNOCK { net.Knock { shape, house: false, visit: 1 }.write(mut w) }
+            l.flying.push(Flight { from: 2, to: 0, start: l.machines[0].start, due: l.step + 1, bytes: w.finish() })
+        }
+        l.play(1)
+        if l.machines[0].core.out is .Some((why, _)) { read = " after reading: ${why.told()}" }
+    }
+    let game = l.machines[0].core.game
+    "${if game == l.machines[1].core.game { "with B" } else if game == l.machines[2].core.game { "with C" } else { "alone" }}$read"
+}
+test "door: whoever only stands at the door neither ends the way to somebody else nor leads it to themselves" {
+    for (slow, open, evil) in [(30u64, false, false), (1, true, false), (30, true, false), (1, false, true), (30, false, true), (240, false, true)] { assert "$slow $open $evil: ${goes_to_b(slow, open, evil)}" == "$slow $open $evil: with B" }
+}
+
+// B lets nobody in and says so before the ways know that it is where A wants to go: two halves of a second later they do. And D, whose door is open, is
+// known to be there only after it has not been asked for a while any more.
+test "door: whoever is found to be there late counts from then on" {
+    for open in [false, true] {
+        let l = apart(2, Line {}, 1)
+        l.machines[1].core.admit(if open { .Everybody } else { .Nobody })
+        l.machines[0].core.join(true, l.step * net.TICK)
+        l.meet(0, 1)
+        l.play(if open { 800 } else { 60 })
+        assert l.machines[0].core.status is .Joining && l.machines[0].core.out is .None
+        l.machines[0].aim = .Some(1)
+        l.play(120)
+        if open { assert l.taken(1) == 2 && l.machines[0].core.game == l.machines[1].core.game } else { assert l.machines[0].core.status is .Out(.Closed) }
+    }
+}
+
+// B asks by its link for the place where it is, and C, who speaks of another match, stands at the door. If C is at that place too, a lobby say, B gets in there.
+// Else nothing happens, and nobody has to read anything.
+test "door: whoever stands at the door does not keep somebody on the way to where they are" {
+    for there in [false, true] {
+        let l = started(3, Line {}, 1)
+        l.machines[2].core.leave()
+        l.play(100)
+        l.machines[2].core.admit(.Everybody)
+        l.meet(1, 2)
+        let (w, game) = (net.Bits.new(), l.machines[1].core.game)
+        net.Head { kind: net.NO, why: 0, game: l.machines[2].core.game }.write(mut w)
+        l.flying.push(Flight { from: 2, to: 1, start: l.machines[1].start, due: l.step + 1, bytes: w.finish() })
+        l.play(100)
+        l.join(1, 0)
+        if there { l.finds(1, 2); for k in [5u64, 7] { l.lines[k].way = 70 } }
+        for _ in 0..400 { l.play(1); assert !(l.machines[1].core.status is .Out(_)) }
+        let now = l.machines[1].core.game
+        assert !(l.machines[1].core.status is .Joining) && (now == game) == !there && (now == l.machines[2].core.game) == there
+    }
 }
 
 // A holds the room and loses its lines to B, C and D, who go on without it. E comes in, and its line to A is the quickest one.
@@ -601,7 +673,7 @@ layer OnWire(move wire: Shared<Mutex<Wire>>, side: u64): net.Net {
         .Some(first[0].0)
     }
     fn part(peer: net.Peer, why: net.Why) { Shared.with_mutex(wire) { mut w => if w.up && peer.id == w.line { w.up = false; w.mail[1 - side].push((.Left(peer, why), [])) } } }
-    fn who(peer: Option<net.Peer>) -> net.Who { let k = if peer is .None { side } else { 1 - side }; who(k, 1_000 + k * 1_000) }
+    fn who(peer: Option<net.Peer>) -> net.Who { let k = if peer is .None { side } else { 1 - side }; net.Who { there: k != side, ..who(k, 1_000 + k * 1_000) } }
     fn doors() -> Vec<net.Door> { [net.Door { way: "Wire", open: true, state: "", link: "wire:$side" }] }
     fn invite(_friend: str) {}
     fn friends() -> Vec<net.Friend> { [] }

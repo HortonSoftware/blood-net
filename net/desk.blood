@@ -38,8 +38,8 @@ struct Pack { tick: u64, bytes: Vec<u8> }
 /// The way to another match. `count`: how many matches this program has set out for. Until a list with this visit in it has come,
 /// `game` is 0; then `list` and `me` are the list of that match and the chair in it, and `parts` collects the world. `no`: what that place said, and when.
 /// `goal`: the number of the match where this machine wants to go by itself, 0 when its player has asked for a place. `own`: that is its own match, or
-/// one whose room has forgotten it (`stuck.blood`).
-struct Visit { on: bool, count: u64, since: u64, no: Option<(Why, u64)>, game: u64, list: List, listed: u64, spoken: u64, me: u64, pages: Parts, parts: Parts, goal: u64 = 0, own: bool = false }
+/// one whose room has forgotten it (`stuck.blood`). `home`: by the ways this player is at that place already.
+struct Visit { on: bool, count: u64, since: u64, no: Option<(Why, u64)>, game: u64, list: List, listed: u64, spoken: u64, me: u64, pages: Parts, parts: Parts, goal: u64 = 0, own: bool = false, home: bool = false }
 fn Visit.new(on: bool, count: u64, since: u64) -> Visit { Visit { on, count, since, no: .None, game: 0, list: List.new(1), listed: 0, spoken: 0, me: 0, pages: Parts.none(), parts: Parts.none() } }
 
 /// What somebody without a seat was told: why, or only that they have to knock. Since when, and when for the last time.
@@ -75,7 +75,12 @@ fn Core.came<W, P: Copy + Default, C>(mut c: Core<W, P, C>, peer: Peer, move who
     if c.over.contains(peer) { return () }
     // It may have more ids by now. But whoever has a line stays who they are: a start is only a number, and everybody in the match knows it.
     if c.peers.find_index({ x => x.peer == peer }) is .Some(k) {
-        if c.peers[k].who.start == who.start { c.learn(who); c.peers[k].who = who }
+        if c.peers[k].who.start != who.start { return () }
+        let found = who.there && !c.peers[k].who.there && c.visit.on
+        c.learn(who)
+        c.peers[k].who = who
+        // By now the ways know that they are where this player wants to go. A no that they have said counts, and else they are asked anew.
+        if found { c.peers[k].knocks = 1; c.peers[k].knocked = 0 }
         return ()
     }
     c.peers.push(Near { peer, who })
@@ -126,8 +131,8 @@ fn Core.unreached<W, P, C>(mut c: Core<W, P, C>, why: Why) {
     if c.doorway.place is .Some(_) { c.doorway.refused = .Some(why); return () }
     if !c.travels() || c.visit.game != 0 { return () }
     // Real silence takes the ways two seconds. So soon it means that this player is there already, and nothing is said. But whoever speaks of
-    // another match may be there as well, and let them in.
-    if why is .NoAnswer && c.clock < c.visit.since + TOLD { if !c.hears_others() { c.visit.on = false }; return () }
+    // another match may be there as well, and let them in. Whether they are the ways say within a second.
+    if why is .NoAnswer && c.clock < c.visit.since + TOLD { if c.hears_others() { c.visit.home = true } else { c.visit.on = false }; return () }
     c.refused(why)
 }
 /// Whether somebody with a line is in another match.
@@ -183,10 +188,11 @@ fn Core.away_for<W, P, C>(c: Core<W, P, C>, i: u64) -> u64 {
 }
 /// Whether an answer has to wait. This machine may be on its way to where they want to go as well, or its match goes on somewhere else. So whoever
 /// holds the room there has a second to answer them, and nobody is answered as long as somebody else may still let this machine in. Of two who
-/// knock at each other the one with the lower start answers, and the other one only after a no.
+/// knock at each other the one with the lower start answers, and the other one only after a no. Somebody of whom the ways do not know that they are at
+/// that place waits longer: a chair here ends this machine's way, and they may only stand at the door.
 fn Core.holds_back<W, P, C>(c: Core<W, P, C>, k: u64) -> bool {
     let x = c.peers[k]
-    if c.stuck() && c.clock < x.asks + c.turn_comes() + LATELY || c.visit.on && c.clock < x.asks + TOLD { return true }
+    if c.stuck() && c.clock < x.asks + c.turn_comes() + LATELY || c.visit.on && c.clock < x.asks + (if c.is_there(k) { TOLD } else { 5 * TOLD }) { return true }
     if !c.visit.on { return false }
     for j in 0..c.peers.len() { if j != k && c.may_open(j) { return true } }
     c.visit.game != 0 || (x.who.start < c.mine.start && x.no is .None)
@@ -543,12 +549,16 @@ fn Core.travel<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     if c.visit.no is .Some((why, since)) && c.clock > since + TOLD { c.refused(why); return () }
     // Where it goes by itself it has just heard somebody, and the ways bring nobody new. Its player has asked for nothing and shall not wait long.
     if c.visit.goal != 0 && c.clock > c.visit.since + REFUSE { c.refused(.NoAnswer); return () }
-    let (waits, here): (bool, bool) = (false, false)
+    let (waits, here, there): (bool, bool, bool) = (false, false, false)
     let end: Option<Why> = if c.clock > c.visit.since + NOBODY_THERE { .Some(.NoAnswer) } else { .None }
     for k in 0..c.peers.len() {
         let to = c.peers[k].peer
         if !c.leads_away(k) { here = here || (c.travels() && c.peers[k].knocks > 0 && c.list.seats(c.peers[k].who.start)); continue }
-        if !c.may_open(k) { end = if c.peers[k].no is .Some(why) && !(end is .Some(.NoAnswer)) { .Some(why) } else { .Some(.NoAnswer) }; continue }
+        there = there || c.is_there(k)
+        if !c.may_open(k) {
+            if c.is_there(k) { end = if c.peers[k].no is .Some(why) && !(end is .Some(.NoAnswer)) { .Some(why) } else { .Some(.NoAnswer) } }
+            continue
+        }
         waits = true
         if c.clock < c.peers[k].knocked + KNOCK_AGAIN { continue }
         c.peers[k].knocks += 1
@@ -558,16 +568,26 @@ fn Core.travel<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
         Knock { shape: c.shape(), house: !c.setup.player, visit: c.visit.count }.write(mut w)
         c.send(to, w)
     }
+    // Nobody else is at the place where this player is already.
+    if c.visit.home && !there && c.clock > c.visit.since + 2 * TOLD { c.visit.on = false; return () }
     if waits { return () }
     // `here`: whoever it was on the way to has sat down in this match meanwhile.
     if c.visit.no is .Some((why, _)) { c.refused(why) } else if here { c.stay() } else if end is .Some(why) { c.refused(why) }
 }
 fn Core.speaks_of<W, P, C>(mut c: Core<W, P, C>, from: Peer, game: u64) { for x in mut c.peers { if x.peer == from { x.game = game } } }
-/// Somebody at whose door it knocked says no. Not everybody at that place is the one to say so. Somebody else may have come there in the same moment, and
-/// have a door of their own that is closed: whoever knocks here themselves says only that. And they may be at home again by now. So whoever else
-/// is there has a second to answer. The room whose world is on its way needs none.
+/// Whether somebody is where this machine wants to go, as the ways know it. Nobody else has a say about that way: whoever only stands at the door could end
+/// it, or lead it into a match of their own. Once it has a chair whoever else has one there counts too. And where it goes by itself it knocks only at those
+/// who speak of that match.
+fn Core.is_there<W, P, C>(c: Core<W, P, C>, k: u64) -> bool {
+    let from = c.peers[k].peer
+    c.visit.goal != 0 || c.peers[k].who.there || (c.visit.game != 0 && c.visit.list.chairs.any({ x => x.taken && c.machine(x) == .Some(from) }))
+}
+/// Somebody at whose door it knocked says no. That counts once the ways know that they are where its player wants to go. Not everybody at that place is
+/// the one to say so. Somebody else may have come there in the same moment, and have a door of their own that is closed: whoever knocks here themselves
+/// says only that. And they may be at home again by now. So whoever else is there has a second to answer. The room whose world is on its way needs none.
 fn Core.turned_down<W, P, C>(mut c: Core<W, P, C>, k: u64, why: Why) {
     c.peers[k].no = .Some(why)
+    if !c.is_there(k) { return () }
     if c.visit.game != 0 { c.refused(why); return () }
     // Everybody who plays alone says `Closed`, also somebody who only has a line to this machine. Any other reason says more.
     let (before, since) = c.visit.no ?? (.Closed, c.clock)
@@ -595,6 +615,7 @@ fn Core.hear_there<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
     let goal = if c.visit.game != 0 { c.visit.game } else { c.visit.goal }
     if !c.visit.on || c.peers[k].knocks == 0 || (goal != 0 && head.game != goal) { return () }
     if head.kind == NO { c.turned_down(k, Why.from(head.why.to_u8())); return () }
+    if !c.is_there(k) { return () }
     // That chair is gone again: the room is with somebody by now who has never heard of it.
     if head.kind == STRANGER && c.visit.game != 0 { c.set_out(); return () }
     if head.kind == ROOM && c.visit.game != 0 {
