@@ -706,14 +706,17 @@ test "whoever comes takes over the bot, and a button that they hold does nothing
 }
 
 test "whoever comes where nobody played begins in the water, and stands in the next round" {
-    let w = round_of_four()
-    w.next(IDLE)
-    assert w.animals[2].state is .Gone && w.animals[2].by is .Nobody
-    let cues: Vec<Cue> = []
-    w.turn([.Here(IDLE), .Here(IDLE), .Here(PRESS), .Empty], mut cues)
-    // Before their own corner, on the ring, and the button they came with throws nothing.
-    assert w.animals[2].state is .Swims && w.animals[2].by is .Person && way_of(w.animals[2].x, w.animals[2].y) == 20
-    assert (far(w.animals[2].x, w.animals[2].y) - RING).abs() < PIXEL && w.phase is .Play && w.animals[2].fell == w.tick - 1
+    let (w, cues): (World, Vec<Cue>) = (round_of_four(), [])
+    // When the round has just been decided, and in the middle of one.
+    for phase in [Phase.Over, .Play] {
+        w.next(IDLE)
+        assert w.animals[2].state is .Gone && w.animals[2].by is .Nobody
+        w.enter(phase)
+        w.turn([.Here(IDLE), .Here(IDLE), .Here(PRESS), .Empty], mut cues)
+        // Before their own corner, on the ring, and the button they came with throws nothing.
+        assert w.animals[2].state is .Swims && w.animals[2].by is .Person && way_of(w.animals[2].x, w.animals[2].y) == 20
+        assert (far(w.animals[2].x, w.animals[2].y) - RING).abs() < PIXEL && w.phase == phase && w.animals[2].fell == w.tick - 1
+    }
     for _ in 0..60 { w.turn([.Here(IDLE), .Here(IDLE), .Here(PRESS), .Empty], mut cues) }
     assert w.animals[2].state is .Swims && cues.is_empty()
     w.new_round(mut cues)
@@ -732,6 +735,46 @@ test "whoever comes where nobody played begins in the water, and stands in the n
     for i in 0..SEATS { assert new.animals[i].state is .Gone && new.animals[i].by is .Nobody }
     new.next(IDLE)
     for i in 0..SEATS { assert new.animals[i].state is .Stands && way_of(new.animals[i].x, new.animals[i].y).to_u64() == 4 + 8 * i }
+}
+
+/// Whether all who play stand, each in a corner of its own.
+priv fn World.in_corners(w: World) -> bool {
+    let corners: Vec<u8> = []
+    for i in 0..SEATS {
+        if w.animals[i].by is .Nobody { continue }
+        let way = way_of(w.animals[i].x, w.animals[i].y)
+        if !(w.animals[i].state is .Stands) || way % 8 != 4 || corners.contains(way) { return false }
+        corners.push(way)
+    }
+    true
+}
+test "whoever comes during 3, 2, 1 stands in the corner that is free" {
+    // Each time the dice of the lobby give other corners.
+    for n: u64 in 0..18 {
+        // Two people without bots begin. A third one comes, at the earliest a tick later, at the latest in the tick in which the round begins.
+        let w = quiet()
+        for _ in 0..n { w.next(IDLE) }
+        w.next(Pad { start: true, ..IDLE })
+        for _ in 0..7 * n { w.next(IDLE) }
+        assert w.phase is .Ready
+        w.turn([.Here(IDLE), .Here(IDLE), .Here(IDLE), .Empty], mut [])
+        assert w.animals[2].by is .Person && w.in_corners()
+        // The second one goes. Two are left, so it is a round, and nobody has won it.
+        for _ in 0..130 { w.turn([.Here(IDLE), .Empty, .Here(IDLE), .Empty], mut []) }
+        assert w.phase is .Play && w.animals[0].fish == 0
+        // One is left alone in the countdown: the easy bots stand on the ice as well.
+        w.new_round(mut [])
+        w.turn([.Here(IDLE), .Empty, .Empty, .Empty], mut [])
+        for i in 1..SEATS { assert w.animals[i].by is .Bot }
+        assert w.in_corners()
+        // So do bots that were switched on in the very tick of the start.
+        w = quiet()
+        for _ in 0..n { w.next(IDLE) }
+        w.next(Pad { start: true, ..Pad.default() })
+        w.next(Pad.default())
+        for i in 2..SEATS { assert w.animals[i].by is .Bot }
+        assert w.phase is .Ready && w.in_corners()
+    }
 }
 
 test "whoever is away is played by a bot and finds their animal again" {

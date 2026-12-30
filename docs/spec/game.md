@@ -116,7 +116,7 @@ The world holds no pieces. It holds one number, `ground`, and everything about t
 `w.turn(seats, cues)`. This order, no other.
 
 1. **Tidy.** Every number of the world is brought into its bounds: places to 200 px, speeds to 2,048, directions to 0 to 31, `puff` and `press` to 45, `rest` to 24, `over` to 7, `wait` to 90, `ball` to 70, `fish` to 99, `goal` to 2, `bots` to 3, `clock` and `age` to 1,000,000, `tick` to what is left of a division by 1,000,000,000, a `plan` above 64 to 0, a `winner` that is no seat to 255. If there are not four animals, the world is new. So no world, however it came about, can end the program with an overflow or an index. A world can come from somebody who wants to do harm: its sum is right, and its numbers are whatever they like. Every game needs this step, also the small one of the tutorial (8.3).
-2. **Who plays.** For each seat: `Here` makes the animal a person's, `Away` a bot plays it for them, `Empty` a bot's, or nobody's if bots are off. Bots are off only with `bots` 3 and at least two people. An animal that appears stands at its own corner; in a running round it begins as a swimmer, on the ring before its own corner. Whenever somebody else takes an animal over, a person, a bot or a bot for somebody whose line is down: it keeps its fish, its button counts as already held, nobody has asked for another match, the plan of a bot is forgotten, and what it had puffed up is gone, so nobody arrives with a dash.
+2. **Who plays.** For each seat: `Here` makes the animal a person's, `Away` a bot plays it for them, `Empty` a bot's, or nobody's if bots are off. Bots are off only with `bots` 3 and at least two people. An animal that appears stands at its own corner; in Play and Over, when a round is under way, it begins as a swimmer, on the ring before its own corner. In Ready nobody has moved yet: it stands at the first start place that is free and plays this round. Whenever somebody else takes an animal over, a person, a bot or a bot for somebody whose line is down: it keeps its fish, its button counts as already held, nobody has asked for another match, the plan of a bot is forgotten, and what it had puffed up is gone, so nobody arrives with a dash.
 3. **The first at the table.** In the lobby their `goal` and `bots` become the world's. If nobody is here, the settings stay. `stop` outside the lobby: back to it, new ice, no fish. `pause`: if nobody else has a seat and the phase is Play, the tick ends here and nothing moves, not even `tick`.
 4. `tick` and `clock` go up by one.
 5. **The match**, by phase:
@@ -146,11 +146,11 @@ A round lasts at most 3,696 ticks: after 3,690 no ice is left, and whoever stood
 | What | What happens |
 |---|---|
 | Somebody joins in the lobby | They take over the bot of their seat where it stands |
-| in mid-round | They take over that bot's animal as it is, with its fish, also if it swims. If nobody played there, they begin as a swimmer and are on the ice in the next round |
+| in mid-round | They take over that bot's animal as it is, with its fish, also if it swims. If nobody played there, they begin as a swimmer and are on the ice in the next round. Whoever comes during 3, 2, 1 is on the ice at once |
 | Their line is down | A bot plays on for them (`Away`); with bots off their animal stands still. When they are back, it is theirs again |
 | They leave | A bot takes the animal over, with its fish. With bots off the animal is gone at once |
 | The first at the table leaves | Whoever says `host` then is first, else the lowest seat that is here. The settings stay, also in the lobby |
-| Bots are off and only one person is left | Easy bots take the empty seats until there are two people again. In mid-round those that were not there begin as swimmers |
+| Bots are off and only one person is left | Easy bots take the empty seats until there are two people again. In mid-round those that were not there begin as swimmers, during 3, 2, 1 on the ice |
 | Everybody is gone from a server | The room begins again with the first world (`room.md`) |
 
 ### 1.7 Won, and another match
@@ -832,7 +832,8 @@ The names below are the names in the code, word for word. No name stands twice i
 | only the first person at the table decides, and only in the lobby | `goal` and `bots` of seat 1 do nothing while seat 0 is here; in Play nobody's do. **Bug:** they count in mid-match |
 | whoever opened the match is first at the table, whatever their seat, and when they go the settings stay | `host` on seat 2 counts before seat 0. They are `Away`, or gone: seat 0 is first, and `goal` and `bots` are what they were. **Bug:** nobody asks who says `host` |
 | whoever comes takes over the bot, and a button that they hold does nothing | In mid-round a bot's seat becomes `Here`: same place, same fish, and no dash, although the bot had begun one. As a swimmer with the button down they throw nothing until it was let go and pressed again. With the button down in Won they have not asked for another match. **Bug:** the held button counts |
-| whoever comes where nobody played begins in the water, and stands in the next round | as its name says |
+| whoever comes where nobody played begins in the water, and stands in the next round | as its name says, in Play and in Over |
+| whoever comes during 3, 2, 1 stands in the corner that is free | A third one without bots, in any tick of Ready; the easy bots when only one person is left; bots that were switched on in the tick of the start: all stand, each in a corner of its own, and the round is not over when it begins. **Bug:** Ready counts as a running round |
 | whoever is away is played by a bot and finds their animal again | `Away` for 300 ticks: it moves. `Here` again: same seat, same fish, `by` is Person |
 | without bots empty seats are empty, and one person alone gets easy ones | `bots` 3: with two people the other seats are `Nobody` and `Gone`, their fish 0; with one they are `Bot` and think every 24 ticks |
 | a bot holds the button as long as its plan says | A normal bot 60 px behind its foe: `Puff`, then `Dash` after exactly as many ticks as `press` said when it was planned. **Bug:** it is asked twice in a tick |
