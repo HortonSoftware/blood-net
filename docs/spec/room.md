@@ -1850,6 +1850,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 - Each direction has its own way: 1 to 3 steps and up to 6 more. In one of eight matches one machine is far away, 12 to 18 steps in each direction.
 - 0 to 900 steps with trouble, then 1,000 quiet ones: all lines are whole, everybody is awake, nothing happens any more. After 600 of them whoever is still `Retrying` presses "Play on without them". By then every match that can go on has to have done so: 192 steps of patience at the most, the change itself, and once more if two were named.
 - During the trouble something happens every 10 to 100 steps, drawn once for each match.
+- Lines come and go as with the ways (`ways.md`, new). Over a line that a machine has closed nothing comes to it any more, also when the other end does not know it yet, because the goodbye was lost. Two at one place who have no whole line get another one after 240 steps: whoever still has an end asks for it after three seconds of silence, and then both have to greet.
 
 **What can happen.** The program counts in how many matches each kind struck.
 

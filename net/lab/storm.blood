@@ -102,6 +102,9 @@ struct Tally {
 /// One thing that is to happen at a certain step to a machine, if it still runs the program that it ran then.
 struct Later { at: u64, what: str, i: u64, start: u64, long: u64 }
 
+/// So many steps two at one place can be without a whole line.
+const APART: u64 = 240
+
 struct Storm {
     plan: Plan
     l: Lab<Toy, Press, Heard>
@@ -117,6 +120,9 @@ struct Storm {
     safe: Vec<u64>
     stuck: Vec<u64>
     came: Vec<(u64, u64)>
+    /// To whose match each machine set out last, and since when any two at one place have no whole line.
+    goes: Vec<u64>
+    apart: Vec<u64>
     later: Vec<Later>
     /// Old packets, if they are to come again, and until when and how many in a step they do.
     bag: Vec<Letter>
@@ -160,7 +166,7 @@ fn Storm.new(move plan: Plan) -> Storm {
     for i in plan.players..n { l.machines[i].on = false }
     let s = Storm {
         r: Referee.new(n, plan.seats), l, wheel: [[] for _ in 0..1_024 * n], waiting: [[] for _ in 0..n], woke: Vec.filled(n, 0), deaf: Vec.filled(n, 0), slow: Vec.filled(n, (0, 0)), safe: Vec.filled(n, 0),
-        stuck: Vec.filled(n, 0), came: Vec.filled(n, (0, 0)), later: [], bag: [], again: (0, 0), doom: .None, trouble: false, struck: 0, presses: 0, side: 0, old: 0, first: 0, closed: 0, other: false, told: false, begun: 0, story: [], fates: [], fate: 0, stood: [], shown: (0, 1 << 40), plan,
+        stuck: Vec.filled(n, 0), came: Vec.filled(n, (0, 0)), goes: [i for i in 0..n], apart: Vec.filled(n * n, 0), later: [], bag: [], again: (0, 0), doom: .None, trouble: false, struck: 0, presses: 0, side: 0, old: 0, first: 0, closed: 0, other: false, told: false, begun: 0, story: [], fates: [], fate: 0, stood: [], shown: (0, 1 << 40), plan,
     }
     for i in 0..n { s.l.machines[i].core.page = (s.plan.pages >> i) & 1 == 1 }
     s.r.ways = [2 * w.way + w.more for w in s.plan.ways]
@@ -250,6 +256,7 @@ fn Storm.turn(mut s: Storm) fails { Wrong } {
         for x in move std.mem.take(mut s.wheel[now % 1_024 * n + i]) { if s.l.machines[i].on && s.deaf[i] <= now { s.waiting[i].push(move x) } }
     }
     s.old_ones()
+    s.ways()
     s.r.goodbyes(s.l, s.deaf)
     let from = net.mixed(s.plan.seed, now) % n
     for k in 0..n {
@@ -457,7 +464,26 @@ fn Lab.starts_at(mut l: Lab<Toy, Press, Heard>, i: u64, person: u64) {
 fn Storm.join(mut s: Storm, i: u64, other: u64) {
     if i == other || !s.l.machines[i].on { return () }
     s.tells("${letter(i)} sets out for the match of ${letter(other)}")
+    s.goes[i] = other
     s.l.join(i, other)
+}
+/// The match where this machine is, or to which it is on the way.
+fn Storm.place(s: Storm, i: u64) -> u64 {
+    let v = s.l.machines[i].core.visit
+    if !v.on { s.l.machines[i].core.game } else if v.game != 0 { v.game } else if v.goal != 0 { v.goal } else { s.l.machines[s.goes[i]].core.game }
+}
+/// The ways keep a line between any two at one place. If one of them has closed it, both get another one: after three seconds of silence whoever still has
+/// an end of it asks for one, and then both have to greet (docs/spec/ways.md).
+fn Storm.ways(mut s: Storm) {
+    let (now, n) = (s.l.step, s.l.n)
+    if now % 8 != 0 { return () }
+    for a in 0..n { for b in 0..a {
+        let k = a * n + b
+        let whole = (s.l.machines[a].reach >> b & s.l.machines[b].reach >> a) & 1 == 1
+        if whole || !s.l.machines[a].on || !s.l.machines[b].on || s.place(a) != s.place(b) { s.apart[k] = now; continue }
+        let open = s.l.lines[k].dead <= now && s.l.lines[b * n + a].dead <= now && std.num.max(s.l.machines[a].asleep, s.l.machines[b].asleep) <= now
+        if s.apart[k] + APART <= now && open { s.l.meet(a, b); s.apart[k] = now }
+    } }
 }
 /// A program that was not started yet, for this person.
 fn Storm.begins(mut s: Storm, i: u64, person: u64) {
@@ -653,8 +679,8 @@ fn Storm.calms(mut s: Storm) {
         s.slow[i] = (0, 0)
         if s.l.machines[i].core.hidden { s.l.machines[i].news.push(.Hidden { on: false }) }
     }
-    // Two in one match who closed the line between them get another one.
-    for a in 0..s.l.n { for b in 0..a { if s.l.machines[a].on && s.l.machines[b].on && s.l.machines[a].core.game == s.l.machines[b].core.game { s.l.meet(a, b) } } }
+    // Two at one place who closed the line between them get another one.
+    for a in 0..s.l.n { for b in 0..a { if s.l.machines[a].on && s.l.machines[b].on && s.place(a) == s.place(b) { s.l.meet(a, b) } } }
     s.r.quiet = true
 }
 
