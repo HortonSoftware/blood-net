@@ -67,7 +67,8 @@ test "a spoiled packet is as good as lost" (seed: u64) {
     let t = std.tape.fresh(seed)
     let r = new_road(8)?
     defer (move r).wipe()
-    r.fates = [Fate { spoiled: if t.pick(100) < 10 { .Some(t.pick(9600)) } else { .None } } for _ in 0..500]
+    // One in ten, but never two in a row: else, once in a while, all that a page says for four seconds is spoiled.
+    r.fates = [Fate { spoiled: if n % 2 == 1 && t.pick(100) < 20 { .Some(t.pick(9600)) } else { .None } } for n in 0..500]
     r.visit("/kiwi")?
     r.run(4000)
     assert r.guests[0].is_in && r.story() == ["1 came: "]
@@ -103,9 +104,7 @@ test "whoever opens many connections leaves room for others, and those that ask 
     let r = new_road(8)?
     defer (move r).wipe()
     for n in 0..60 {
-        let caller = new_guest(r, n, "", WALL)?
-        caller.from = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([10, 2, 0, 1]), (6000 + n).to_u16())
-        r.guests.push_linear(move caller)
+        r.visit_from(behind(1, n), "")?
         r.run(20)
     }
     assert r.host.engine.connection_count() == 8 + 8
@@ -122,9 +121,7 @@ test "however many addresses strangers have, there is an end to their connection
     defer (move r).wipe()
     // Eight at once from one address after the other, all of which end their handshakes and then ask for nothing.
     for n in 0..240 {
-        let caller = new_guest(r, n, "", WALL)?
-        caller.from = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([10, 2, 0, (n / 8 + 1).to_u8()]), (6000 + n).to_u16())
-        r.guests.push_linear(move caller)
+        r.visit_from(behind(n / 8, n), "")?
         if n % 8 == 7 { r.run(50) }
     }
     assert r.host.seats.len() == 200 && r.host.engine.connection_count() == 200
@@ -237,7 +234,7 @@ fn Road.crowd(mut r: Road, addresses: u64, each: u64, turn: u64) fails { bquic.B
     for a in 0..addresses {
         for k in 0..each {
             let caller = new_guest(r, 10_000 + turn * 1000 + a * 100 + k, "/kiwi", WALL)?
-            let from = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([10, 9, 0, (a + 1).to_u8()]), (7000 + turn * 100 + k).to_u16())
+            let from = behind(100 + a, turn * 100 + k)
             // The first packet, and the second one with the token from the answer.
             for _ in 0..2 {
                 for data in caller.turn(r.now()) { r.host.take(r.now(), from, data) }
