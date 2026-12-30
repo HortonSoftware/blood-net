@@ -18,7 +18,7 @@ pub struct Game {
     priv panel: Panel
     priv mixer: screen.Mixer
     priv menu: Menu
-    priv touch: Touch
+    priv touch: screen.Touch
     priv taste: Taste
     priv song: u64 // how many pairs of music have been played
     priv start: bool // held down until everybody agrees that the match has begun
@@ -36,7 +36,7 @@ pub struct Game {
 pub fn Game.new(quits: bool) -> Game needs { net.Shelf } { Game.of(Taste.read(std.text.from_utf8_lossy(net.Shelf.get("taste"))), quits) }
 fn Game.of(taste: Taste, quits: bool) -> Game {
     Game {
-        picture: screen.Picture.new(), painter: Painter.new(), panel: Panel.new(), mixer: screen.Mixer.new(sounds()), menu: Menu.new(), touch: Touch.new()
+        picture: screen.Picture.new(), painter: Painter.new(), panel: Panel.new(), mixer: screen.Mixer.new(sounds()), menu: Menu.new(), touch: screen.Touch.new()
         taste, song: 0, start: false, stop: false, goes: false, down: STANDS, status: .Alone, phase: .Lobby, prized: false, walked: 0, quits
     }
 }
@@ -52,10 +52,11 @@ pub fn play() needs { net.Net, net.Shelf, screen.Screen, std.tasks.Tasks, Prize 
 /// Everything that belongs to one picture. `false`: the player wants to end the game.
 pub fn Game.frame(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.Cue>) -> bool needs { net.Net, net.Shelf, screen.Screen, Prize } {
     let (view, hands, now) = (screen.Screen.view(), screen.Screen.hands(), net.Net.now())
-    let thumbs = g.touch.read(hands.fingers, view)
+    let facts = g.facts(room)
+    // Only during a match the corner belongs to the menu.
+    let thumbs = g.touch.read(hands.fingers, view, if facts.playing { CORNER } else { 0 })
     let stick = if hands.by is .Fingers { (thumbs.0, thumbs.1) } else { (hands.x, hands.y) }
     // 1. The menu takes the presses it wants.
-    let facts = g.facts(room)
     let stays = true
     for deed in g.menu.step(g.picture, facts, hands, stick, view, now) { if !g.act(deed, facts, mut room, now) { stays = false } }
     screen.Screen.typing(g.menu.open && g.menu.page is .Join)
@@ -69,10 +70,8 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.
     hear(mut g.mixer, room.cues(), room.world(), room.me(), g.taste.sound)
     if g.menu.clicked { g.mixer.play(CLICK, 40 * g.taste.sound) }
     let pairs = screen.Screen.hungry()
-    if pairs > 0 {
-        screen.Screen.sound(g.mixer.mix(music(g.song, pairs, g.taste.music)))
-        g.song = (g.song + pairs) % (EIGHTH * 6 * BARS)
-    }
+    screen.Screen.sound(g.mixer.mix(music(g.song, pairs, g.taste.music)))
+    g.song = (g.song + pairs) % ROUND
     // 4. The picture, if anybody can see it.
     if screen.Screen.seen() {
         let (sight, all) = g.look(room)
@@ -221,7 +220,7 @@ fn Game.paint(mut g: Game, w: rules.World, sight: Sight, all: [str], f: Facts, v
     let (wide, high) = (view.wide.to_i32(), view.high.to_i32())
     if w.phase is .Lobby {
         let times = if wide >= high { 4 } else { 5 }
-        paint_title(mut g.picture, if wide >= high { 8 } else { wide / 2 - 11 * times }, 8, times, w.tick)
+        paint_title(mut g.picture, if wide >= high { 8 } else { (wide - g.picture.width("Floe") * times) / 2 }, 8, times, w.tick)
     } else { g.panel.paint(mut g.picture, g.painter, w, sight, view.touch) }
     paint_big(mut g.picture, w, sight, all)
     if g.taste.knows != 3 && !g.menu.open && sight.me < rules.SEATS && w.animals[sight.me].state is .Stands {
@@ -230,6 +229,6 @@ fn Game.paint(mut g: Game, w: rules.World, sight: Sight, all: [str], f: Facts, v
         paint_signs(mut g.picture, x, y + 12, g.taste.knows, by, w.tick)
     }
     paint_foot(mut g.picture, g.menu, f, view, by, w.tick)
-    if view.touch && !g.menu.open { g.touch.paint(mut g.picture, f.playing) }
+    if view.touch && !g.menu.open { g.touch.paint(mut g.picture, screen.ink(SNOW), f.playing); if f.playing { sign_menu(mut g.picture) } }
     g.menu.paint(mut g.picture, f, view, by)
 }
