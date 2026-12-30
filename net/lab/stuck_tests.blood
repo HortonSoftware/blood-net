@@ -313,6 +313,96 @@ test "stranger: whoever has left a match and is in it again answers like anybody
     assert l.plays(3, game) && l.at_place(3).me == 2 && l.at_place(2).status is .Out(.Elsewhere) && l.at_place(2).game != game
 }
 
+// D was banned, or its player sits at another PC by now, and D does not know. Whoever holds the room may be somebody whom D has never heard of, but it
+// believes B. B says it only with the present list, and only to somebody who hears no room.
+test "stranger: a guest tells somebody who is out why, like the room" {
+    for how in 0..6 {
+        let s = scene(4, 1)
+        let (m, l) = (s.num(), net.World.fresh(s.core().list))
+        if how == 5 { l.chairs[3].start += 1 << 32; l.chairs[3].life += 1 } else { l.chairs[3].taken = false; for id in l.chairs[3].ids.clone() { l.ban(id) } }
+        l.changes += 1
+        for k in 0..130 {
+            let t = s.first()
+            // In the third case there is a newer one, that B does not get.
+            if how != 3 || k < 10 { s.rules(0, net.Word { list: if how == 2 && k > 10 { l.mark() ^ 1 } else { l.mark() }, ..s.word(m, t, 1) }) }
+            s.lists(s.peer(0), m, l.mark(), l)
+            if k >= 40 { s.says(3, match how { 1 => voice(m, m, t), 4 => net.Said { heir: .Some(0), ..lost(m, m, t) }, _ => lost(m, m, t) }) }
+            s.steps(1)
+        }
+        assert s.core().adrift == (how == 3) && s.core().outdated() == (how == 2)
+        assert s.sent(net.NO) == (if how == 0 || how == 5 { 3 } else { 0 })
+        if how == 0 { assert s.core().porter.answers[0].why is .Some(.Banned) }
+        if how == 5 { assert s.core().porter.answers[0].why is .Some(.Elsewhere) }
+    }
+}
+// The same among real machines. Nobody reaches D while it is banned and E comes. Later E holds the room, whom D does not know.
+test "stranger: whoever was banned and did not hear it learns it, whoever holds the room by now" (seed: u64) {
+    let l = apart(5, Line { way: 1 + seed % 4, more: 1 }, seed)
+    for i in 1..4 { l.join(i, 0); l.play(100) }
+    let game = l.at_place(0).game
+    for k in [0u64, 1, 2, 4] { l.cut(3, k, 500) }
+    l.play(2)
+    l.machines[0].core.kick(3, true)
+    l.play(30)
+    l.join(4, 0)
+    l.play(150)
+    for i in 1..3 { l.machines[i].core.page = true }
+    l.play(20)
+    l.machines[0].core.hidden = true
+    l.play(100)
+    assert l.at_place(4).room
+    assert l.at_place(3).game == game && l.at_place(3).status is .Retrying
+    l.play(300)
+    assert l.at_place(3).game != game && l.at_place(3).status is .Out(.Banned) && l.plays(4, game)
+}
+
+// A holds the room and is the host. It sleeps, or nobody reaches it, and in that time its player sends B out. But B holds the room by now. If B and C hear
+// nobody either, A still holds it when the lines are back, and carries out the order then.
+test "host: whoever is cut off carries out no order, and it is over when somebody else holds the room" (seed: u64) {
+    for how in 0..3 {
+        let l = started(3, Line { way: 1 + seed % 4, more: 1 }, seed)
+        let (game, mark) = (l.at_place(0).game, l.at_place(0).list.mark())
+        if how == 0 { l.machines[0].asleep = l.step + 102 } else { for k in 1..3u64 { l.cut(0, k, if how == 1 { 102 } else { 50 }) } }
+        if how == 2 { l.cut(1, 2, 50) }
+        l.play(40)
+        l.machines[0].core.kick(1, false)
+        assert l.at_place(0).list.mark() == mark
+        l.play(if how == 2 { 9 } else { 60 })
+        assert l.at_place(0).list.mark() == mark
+        l.play(300)
+        if how == 2 { assert l.taken(0) == 2 && l.at_place(1).status is .Out(.Removed) && l.plays(2, game); continue }
+        assert l.at_place(1).room
+        assert l.taken(1) == 3
+        assert l.taken(1) == 3
+        assert l.at_place(0).porter.wants.is_empty()
+    }
+}
+
+// A has just sent C out, and then hears nobody for a while. B and C went on, C holds the room, and B names it. From then on A needs its line to C.
+test "host: whoever turns to somebody else shows nobody the door any more" {
+    let s = scene(3, 0)
+    let (t, m) = (s.first(), s.num())
+    s.lab.machines[0].core.kick(2, false)
+    s.steps(net.TOLD)
+    assert s.taken() == 2 && s.core().porter.answers.len() == 1 && s.core().adrift
+    let new = s.names(s.core().agreed, 2)
+    for k in 0..net.REFUSE { s.says(1, lost(new, m, t)); s.steps(1) }
+    assert !s.core().room && s.core().peers.any({ x => x.peer == s.peer(2) })
+}
+// B is the host, and A holds the room. B wants D to go. A hears B, but B has none of its newest ticks: perhaps B stands in another number by now.
+test "host: a room that is adrift keeps the order of a host who is a guest" {
+    let s = scene(4, 0)
+    let (t, m) = (s.core().settled, s.num())
+    s.lab.machines[0].core.list.host = 1
+    s.steps(LONG)
+    assert s.core().adrift
+    let order: Option<net.Order> = .Some(net.Order { what: 1, place: 3, life: s.life(3) })
+    for _ in 0..5 { s.says(1, net.Said { order, ..lost(m, m, t) }); s.steps(1) }
+    assert s.core().room && s.core().adrift && s.taken() == 4
+    for _ in 0..5 { s.says(1, net.Said { order, ..voice(m, m, s.first()) }); s.steps(1) }
+    assert s.core().room && !s.core().adrift && s.taken() == 3
+}
+
 // A holds the room, and D speaks up like a member, whom A does not know. A tells it to knock, whatever match it speaks of: D slept, and meanwhile the
 // others may have gone on in another one. But when A hears nobody any more, D may have come while A was cut off. Then A must not call it a stranger, or D
 // would leave the match that it is in for the one where A stands.

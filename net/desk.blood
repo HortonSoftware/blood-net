@@ -220,22 +220,33 @@ fn Core.other_build<W, P, C>(mut c: Core<W, P, C>, from: Peer, start: u64, forma
 }
 /// Whether this comes from somebody who speaks like a member and has no chair here: they slept and the match went on without them, or were sent out and
 /// have not heard it yet. The room tells them, also when they speak of another match. Only last words out of a chair that is free by now still count.
+/// A guest only says why they are out: whoever holds the room by now may be somebody whom they do not know.
 fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer, start: u64, head: Head, bytes: [u8], at: u64) -> bool fails { std.Malformed } {
-    if !c.room || head.kind != PLAYER || c.list.seats(start) { return false }
+    if head.kind != PLAYER || c.list.seats(start) { return false }
     let end = at
     let x: Said<P> = Said.read(bytes, mut end)?
+    if !c.room {
+        // Only by the list that the room has now, and only to somebody who hears no room: whoever has just sat down may be here before the news of it.
+        if head.game != c.game || c.adrift || c.outdated() || !x.adrift || x.heir is .Some(_) { return false }
+        if c.porter.answers.any({ a => a.peer == from && a.last + GREET > c.clock }) { return false }
+        let who = c.who_of(from)
+        let why: Option<Why> = if c.list.bars(who) { .Some(.Banned) } else { c.plays_elsewhere(who) }
+        if why is .Some(_) { c.answer(from, why) }
+        return false
+    }
     // Whoever is in the match that this machine has left hears that it has left, and whoever is in the one where it goes will meet it there.
     if x.heir is .Some(_) || head.game == c.left.0 || (c.visit.on && head.game == c.visit.game) { return head.game != c.game }
     let why: Option<Why> = if c.porter.answers.find_index({ x => x.peer == from }) is .Some(k) { c.porter.answers[k].why } else { .None }
     // The match was full, or closed. That may be over by now, so they knock again, and their line stays.
     if why is .Some(x) && !(x is .Removed | .Banned | .Elsewhere) { why = .None }
-    let who = if c.peers.find_index({ x => x.peer == from }) is .Some(n) { c.peers[n].who.clone() } else { Who {} }
-    // By now this person plays on at another machine. This one must not throw them out there.
-    if why is .None && c.list.chair_of(who, false) is .Some(i) && c.list.chairs[i].taken { why = .Some(.Elsewhere) }
+    if why is .None { why = c.plays_elsewhere(c.who_of(from)) }
     // A room that is stuck may be the one that knows too little: this may be somebody who came after it was cut off.
     if why is .Some(_) || !c.stuck() { c.answer(from, why) }
     true
 }
+fn Core.who_of<W, P, C>(c: Core<W, P, C>, peer: Peer) -> Who { if c.peers.find_index({ x => x.peer == peer }) is .Some(n) { c.peers[n].who.clone() } else { Who {} } }
+/// By now this person plays on at another machine. This one must not throw them out there.
+fn Core.plays_elsewhere<W, P, C>(c: Core<W, P, C>, who: Who) -> Option<Why> { if c.list.chair_of(who, false) is .Some(i) && c.list.chairs[i].taken { .Some(.Elsewhere) } else { .None } }
 /// Tells somebody without a chair why, or only that they have to knock. At most once in 20 steps, whatever they send.
 fn Core.answer<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>) {
     let k = c.porter.answers.find_index({ x => x.peer == to }) ?? c.porter.answers.len()
@@ -913,11 +924,13 @@ fn Core.want<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     wants.retain { o => c.list.owes(o) && !(o.what <= x.what && (x.what == 0 || (o.what > 0 && o.place == x.place))) }
     wants.push(x)
     c.porter.wants = wants
-    c.obey()
+    // Until the next step a machine that slept still takes itself for the room. So nobody is sent out before that.
+    if x.what == 0 { c.obey() }
 }
-/// What this player wants as the host and the list does not show yet. It goes along with every packet, so a crash of the room does not lose it.
+/// What this player wants as the host and the list does not show yet. It goes along with every packet, so a crash of the room does not lose it. But not
+/// while this machine is the room itself and is adrift: whoever got that packet could be the one who is to go, and hold the room by now.
 fn Core.order<W, P, C>(c: Core<W, P, C>) -> Option<Order> {
-    if c.hosts() { for x in c.porter.wants { if c.list.owes(x) { return .Some(x) } } }
+    if c.hosts() && !(c.room && c.adrift) { for x in c.porter.wants { if c.list.owes(x) { return .Some(x) } } }
     .None
 }
 /// Whether something is left to be done of an order. Somebody may have left by themselves before they were banned.
@@ -929,9 +942,10 @@ fn List.owes(l: List, x: Order) -> bool {
     }
     false
 }
-/// The room does what the host wants, one thing in a step. Only what comes from the host's place counts.
+/// The room does what the host wants, one thing in a step. Only what comes from the host's place counts. While it is adrift the order waits: somebody
+/// else may hold the room by now, perhaps the one who is to go.
 fn Core.obey<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
-    if !c.room || !(c.followed() || c.alone()) { return () }
+    if !c.room || c.adrift || !(c.followed() || c.alone()) { return () }
     let next = if c.hosts() { c.order() } else { c.others[c.list.host.to_u64()].said.order }
     let .Some(x) = next else { return () }
     if !c.list.owes(x) { return () }
