@@ -415,7 +415,7 @@ fn alone() -> (Storm, Gone) {
     s.crash(0)
     assert s.until(100) == "" && s.l.machines[1].core.status is .Retrying && s.late() == ""
     let t = s.l.machines[1].core.term
-    let g = Gone { game: s.l.machines[1].core.game, machine: 0, start, word, heir: word_of(s.l.machines[1].core), speaks: 0, had: (t.num, s.l.machines[1].core.confirmed), rule: t.rule, near: [], reached: Vec.filled(s.l.n, 2), lost: 0, until: 0 }
+    let g = Gone { game: s.l.machines[1].core.game, machine: 0, start, word, heir: word_of(s.l.machines[1].core), speaks: 0, had: (t.num, s.l.machines[1].core.confirmed), less: 0, need: 0, rule: t.rule, near: [], reached: Vec.filled(s.l.n, 2), lost: 0, until: 0 }
     (s, g)
 }
 /// What the referee says when the time to go on by oneself is over.
@@ -431,11 +431,16 @@ test "referee: a word that nobody who is there can use is no reason to go on, an
         // C gives it on to B, or to somebody who is not there, or nobody has heard that.
         (c, 0, .Some((g.word, b, 2)), true), (c, 0, .Some((g.word, NEVER, 2)), false), (c, 0, .Some((g.word, b, 1)), false),
         // C has left without it. Then it is for B, who has a say. But B does not know it if it did not hear C.
-        (c, 0, .Some((0, b, 2)), true), (c, 0, .Some((0, b, 1)), false),
+        (c, 0, .Some((0, b, 2)), true), (c, 1, .Some((0, b, 2)), false), (c, 0, .Some((0, b, 1)), false),
     ]
     for (heir, more, other, wrong) in cases {
         s.r.gone = [Gone { heir, had: (g.had.0, g.had.1 + more), ..g.clone() }]
         if other is .Some(x) { s.r.gone.push(Gone { word: c, speaks: x.0, heir: x.1, reached: Vec.filled(s.l.n, x.2), ..g.clone() }) }
+        assert s.late() == (if wrong { "goes on too late" } else { "" })
+    }
+    // C had the whole word and knew more than A: it may have used it for what nobody here has. When it had it only lent, only what A knew counts.
+    for (more, less, need, wrong) in [(0u64, 0u64, 0u64, true), (1, 0, 0, false), (1, 1, 0, true), (1, 1, 1, false)] {
+        s.r.gone = [Gone { heir: c, ..g.clone() }, Gone { word: c, speaks: g.word, had: (g.had.0, g.had.1 + more), less, need: net.rank(g.had.0, g.had.1 + need), ..g.clone() }]
         assert s.late() == (if wrong { "goes on too late" } else { "" })
     }
     // Without a say it is not for B. And whoever left out of a newer number may have used it.
@@ -470,6 +475,10 @@ test "referee: a goodbye of which fewer than two packets came is no reason to go
         for _ in 0..2 { s.r.arrives(s.l, 1, [Letter { flight: flight.clone(), start, life }]) }
         assert s.r.gone[0].reached[1] == (if counts { 2 } else { 0 })
     }
+    // B leaves and is back: it has forgotten all of it, and what is on the way is for the one before.
+    s.r.gone = [Gone { near: near.clone(), ..g.clone() }]
+    s.r.moved(s.l, 1)
+    assert s.r.gone[0].reached[1] == 0 && s.r.gone[0].near.len() == 0
     // What the storm tells about it. On good lines everything comes, and here nothing does.
     for lost in [0u64, 100] {
         let t = calm(3)
@@ -481,6 +490,13 @@ test "referee: a goodbye of which fewer than two packets came is no reason to go
         let x = t.r.gone[t.r.gone.len() - 1].clone()
         assert x.word == word && heir.contains(x.heir) && x.had.1 > 100 && x.rule.members == word | heir[0] | heir[1]
         assert (x.lost == 6, x.reached[1] >= 2 && x.reached[2] >= 2) == (lost > 0, lost == 0)
+        // Whoever leaves the match has forgotten what it heard there, also when it comes back.
+        if lost == 0 {
+            t.leave(1)
+            let _ = t.until(3)
+            let y = t.r.gone.find_index({ g => g.game == x.game && g.word == word }) ?? 99
+            assert t.r.gone[y].reached[1] == 0 && t.r.gone[y].reached[2] >= 2
+        }
     }
 }
 test "referee: somebody who was sent out for good is only asked, unless somebody is there who could tell them" {
