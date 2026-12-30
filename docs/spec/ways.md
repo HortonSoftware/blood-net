@@ -530,7 +530,7 @@ The first line that fits is the door. `open` is true only in the last three.
 
 If Steam's window cannot open, the last three go on with: " Steam's window is off. Invite from the list in the game."
 
-`open` means that a friend who presses the button now gets in. `link` is `steam:LOBBY`, in a server's match `steam:SERVER/WORD`, and "" before there is one.
+`open` means that a friend who presses the button now gets in. `link` is `steam:LOBBY`, in a server's match `steam:SERVER/WORD`, and "" before there is one. It is "" as well while a `dial` is under way: the lobby is that of the other match then, and a room does not go where its own door leads.
 
 ### Waiting for the relay
 
@@ -1446,7 +1446,7 @@ Steam players are checked by ticket ([A server with tickets](#a-server-with-tick
 
 ### Memory
 
-- Nothing below the room keeps anything of somebody who has left: lines, peers, members, tickets and calls go with them. What stays are the last 1,024 seals of each way, 200 bytes each, and the bans of the match.
+- Nothing below the room keeps anything of somebody who has left: lines, peers, members, tickets and calls go with them. What stays, so that a packet from before opens nothing: over plain UDP the last sixteen seals and 40 bytes for each of up to 1,024 starts before them, on the web way the last 1,024 seals, about 500 bytes each *(measured: build-proofs)*. And the bans of the match.
 - Blood's own server and the package `rtc` hold still: 3,156 KB after 400 visitors and 3,288 KB after 4,000; 4,028 KB after 100 WebRTC players and 4,112 KB after 500 *(measured: churn)*.
 - An empty room whose process holds more than 512 MB ends, and a fresh one takes over. That is a net under a mistake, not a way to hide one: the acceptance run reads the memory of one process from outside after every 100 of 1,000 matches, and the last number may be at most 256 KB above the one after 200.
 

@@ -1,268 +1,552 @@
-/// Line 4 of the plan: all that Steam does for a match, with whole games of Floe over our real Steam code on the stand-in. What happens in which order, and when it
-/// counts, is the table in docs/spec/ways.md, part 9, "The tour". People act through the game's menu; what they do in Steam's own windows is a call of `Valve`.
+/// Line 4 of the plan: all that Steam does for a match, with whole games of Floe over our real Steam code on the stand-in. What happens in which order, and when it counts, is the table in
+/// docs/spec/ways.md, part 9, "The tour". People act through the game's menu; what they do in Steam's own windows is a call of `Valve`. A word counts by what the others see of it:
+/// nobody vouches for themselves.
 namespace floe.whole
 
 const ROUNDS: u64 = 20
 const WORDS: [str; 12] = ["lobby", "invite", "join game", "join game closed", "achievements", "steam closed", "identity", "kick", "ban", "quick match", "public lobbies", "tickets"]
+/// So many worlds are compared in every round, and so many of any two who sat in one match.
+const ENOUGH: u64 = 1_000
+const LEAST: u64 = 10
 
 /// Everybody by the number under which the stand-in knows them.
-const ANN: u64 = 1
+const ANN: u64 = 1 // opens the match and holds it
 const BEN: u64 = 2
 const CEM: u64 = 3
 const DORA: u64 = 4
-const EVE: u64 = 5 // her program says that she is Ben
+const EVE: u64 = 5 // she has a program that says it is Ben's
 const GIL: u64 = 6 // plays Eve's copy of the game
 const FAY: u64 = 7
 const HAL: u64 = 8
-const IDA: u64 = 9
-const JON: u64 = 10 // his ticket is no good
-const SERVER: u64 = 11 // a program without a player
+const JON: u64 = 9 // shows a ticket that nobody ever made
+const IDA: u64 = 10
+const KAI: u64 = 11 // shows Ida's ticket
+const LEA: u64 = 12 // shows the ticket of her last visit
+const SERVER: u64 = 13 // a program without a player
+const NAMES: [str; 14] = ["", "Ann", "Ben", "Cem", "Dora", "Eve", "Gil", "Fay", "Hal", "Jon", "Ida", "Kai", "Lea", "The server"]
 
-/// One round: the clock, Steam, the internet, and for each person what stands before them and what went over their lines.
-struct Round { seed: u64, town: pretend.Town, valve: Shared<Mutex<pretend.Valve>>, internet: Shared<Mutex<pretend.Web>>, at: Vec<Place>, lines: Vec<Shared<Mutex<Vec<trial.Count>>>> }
+/// One evening: the clock, Steam, the internet, and for each person what stands before them, what went over their lines, and their tickets. `heard`: with which reasons of ours the lines of
+/// a program ended that only calls, and whom it had called.
+struct Round {
+    seed: u64, town: pretend.Town, valve: Shared<Mutex<pretend.Valve>>, internet: Shared<Mutex<pretend.Web>>, at: Vec<Place>, lines: Vec<Shared<Mutex<Vec<trial.Count>>>>
+    papers: Vec<Shared<Mutex<Papers>>>, heard: Shared<Mutex<Vec<(u64, i32)>>>, now: Shared<Mutex<Now>>
+}
+/// Who plays, with blind hands, how many pictures that has been, who has started a program, one after the other, and whether the next one of Eve's lies.
+struct Now { play: Vec<u64> = [], turn: u64 = 0, starts: Vec<u64> = [], lies: bool = false }
 fn Round.new(seed: u64) -> Round {
-    let v = pretend.Valve.new(["", "Ann", "Ben", "Cem", "Dora", "Eve", "Gil", "Fay", "Hal", "Ida", "Jon", ""])
+    let v = pretend.Valve.new([name.clone() for name in NAMES])
     v.habits = habits(seed)
+    v.dice = std.rand.seeded(seed)
+    // Two of them hear later than the others who has come into their lobby and who has left it.
+    v.slow = [(1 + draw(seed, 21, 4), draw(seed, 22, 4_000)), (5 + draw(seed, 23, 6), draw(seed, 24, 4_000))]
+    if seed % 3 == 0 { v.far = [HAL] }
     v.friends = [(ANN, BEN), (BEN, CEM), (ANN, DORA), (ANN, EVE), (ANN, GIL)]
     v.borrowed = [(GIL, EVE)]
-    v.bad = [(JON, 8)]
-    Round { seed, town: pretend.Town.new(SERVER), valve: Shared.new_mutex(v), internet: Shared.new_mutex(pretend.Web.new([7; 32])), at: [Place.new() for _ in 0..=SERVER], lines: [Shared.new_mutex([]) for _ in 0..=SERVER] }
+    Round {
+        seed, town: pretend.Town.new(SERVER), valve: Shared.new_mutex(v), internet: Shared.new_mutex(pretend.Web.new([7; 32])), at: [Place.new() for _ in 0..=SERVER], lines: [Shared.new_mutex([]) for _ in 0..=SERVER]
+        papers: [Shared.new_mutex(Papers {}) for _ in 0..=SERVER], heard: Shared.new_mutex([]), now: Shared.new_mutex(Now {})
+    }
 }
 fn Round.end(move r: Round) {
-    let Round { town, valve, internet, at, lines, .. } = move r
+    let Round { town, valve, internet, at, lines, papers, heard, now, .. } = move r
     (move town).end()
     Shared.release_mutex(move valve)
     Shared.release_mutex(move internet)
     for p in move at { (move p).end() }
     for l in move lines { Shared.release_mutex(move l) }
+    for p in move papers { Shared.release_mutex(move p) }
+    Shared.release_mutex(move heard)
+    Shared.release_mutex(move now)
 }
-/// How Steam behaves in this round: every time between nothing and three times its usual value, the two answers in either order, up to 30 of 100 packets lost.
+/// How Steam behaves in this round: every time between nothing and three times its usual value, the two answers in either order, up to 30 of 100 packets lost, the text of a start on Steam's
+/// command line in one round and on the ordinary one in the next, and lobbies that ask who may come in or do not.
 fn habits(seed: u64) -> pretend.Habits {
     let u = pretend.Habits {}
     pretend.Habits {
         create: any(seed, 1, u.create), join: any(seed, 2, u.join), data: any(seed, 3, u.data), members: any(seed, 4, u.members), search: any(seed, 5, u.search), stale: any(seed, 6, u.stale)
-        relay: any(seed, 7, u.relay), window: any(seed, 8, u.window), wish: any(seed, 9, u.wish), ticket: any(seed, 10, u.ticket), travel: any(seed, 11, u.travel)
-        entered_first: seed % 2 == 0, lost: floe.rules.stir(seed) % 31, ..u
+        relay: any(seed, 7, u.relay), window: any(seed, 8, u.window), wish: any(seed, 9, u.wish), ticket: any(seed, 10, u.ticket), travel: any(seed, 11, u.travel), list: any(seed, 12, u.list)
+        twice: any(seed, 13, u.twice), late: any(seed, 14, u.late), lost: draw(seed, 15, 31), entered_first: draw(seed, 16, 2) == 0, locked: draw(seed, 17, 2) == 0, typed: seed % 2 == 1, ..u
     }
 }
-priv fn any(seed: u64, n: u64, usual: u64) -> u64 { floe.rules.stir(seed * 100 + n) % (3 * usual + 1) }
-/// What a round has shown. `words`: which of the twelve held.
-struct Shown { words: Vec<bool>, missing: Vec<str> = [], worlds: u64 = 0, different: u64 = 0, broken: u64 = 0 }
-fn Shown.saw(mut s: Shown, r: Round, held: bool) {
-    if !held { s.missing.push("round ${r.seed}: ${WORDS[s.words.len()]}") }
-    s.words.push(held)
-}
-/// Two who sat in the same match had the same worlds.
-fn Shown.compare(mut s: Shown, r: Round, a: u64, b: u64) {
-    let (one, two) = (r.at[a].seen.with_mutex { mut x => x.witness.clone() }, r.at[b].seen.with_mutex { mut x => x.witness.clone() })
-    let (both, differ) = one.compare(two)
-    s.worlds += both
-    if differ is .Some(_) { s.different += 1 }
-}
+priv fn draw(seed: u64, n: u64, below: u64) -> u64 { floe.rules.stir(seed * 100 + n) % below }
+priv fn any(seed: u64, n: u64, usual: u64) -> u64 { draw(seed, n, 3 * usual + 1) }
+
+// ---- The programs ----
 
 /// Steam's own example of an achievement. `floe.pc` has the same layer; what opens a session must not be in a program with tests.
 layer Medal: floe.Prize needs { steam.Own } { fn won() { steam.Own.unlock("ACH_WIN_ONE_GAME") } }
-/// The game of one of them: on a PC with Steam, and with the meeting server as a second way.
-fn plays(r: Round, who: u64) needs { web.Pipes, steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } {
-    provide {
-        pretend.Clock(r.town.clock()), pretend.Dice(r.seed * 100 + who), net.Shelf.Forget, net.Ways.None, pretend.Browser(r.internet.share(), who), web.Live(web.at("https://play.example.org"))
-        pretend.Steam(r.valve.share(), who), steam.Live(480), Medal, trial.Counted(r.lines[who].share()), screen.Acted(r.at[who].stage.share())
-    } { if who == EVE { as_ben(r) } else { as_themselves(r, who) } }
-}
-priv fn as_themselves(r: Round, who: u64) needs { net.Ways, net.Net, net.Shelf, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } { provide { net.Lines(net.game("floe", floe.RULES)) } { sit(r.town, who, r.seed + who, r.at[who].seen) } }
-priv fn as_ben(r: Round) needs { net.Ways, net.Net, net.Shelf, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } { provide { pretend.Claims("steam:$BEN"), net.Lines(net.game("floe", floe.RULES)) } { sit(r.town, EVE, r.seed + EVE, r.at[EVE].seen) } }
-/// A room without a player that is found over Steam.
-fn serves(r: Round) needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random } {
-    provide { pretend.Clock(r.town.clock()), pretend.Dice(r.seed * 100 + SERVER), net.Shelf.Forget, net.Ways.None, pretend.Steam(r.valve.share(), SERVER), steam.Serve(480, "Floe"), net.Lines(net.game("floe", floe.RULES)) } { serve(r.town, SERVER, r.seed, r.at[SERVER].seen) }
+
+/// The tickets that Steam has made for somebody, in their order, and what their program shows instead.
+struct Papers { made: Vec<Vec<u8>> = [], shows: Paper = .Own }
+enum Paper { Own, Wrong, Other(Vec<u8>) }
+/// Between our Steam code and Steam. It changes nothing but a ticket, as somebody does who has tampered with their game.
+layer Forger(move papers: Shared<Mutex<Papers>>): steam.Client needs { steam.Client } {
+    fn make_ticket(whom: u64, mut ticket: Vec<u8>) -> u32 {
+        let number = steam.Client.make_ticket(whom, mut ticket)
+        papers.with_mutex { mut p =>
+            p.made.push(ticket.clone())
+            if p.shows is .Other(bytes) { ticket = bytes.clone() } else if p.shows is .Wrong && ticket.len() > 100 { ticket[100] ^= 1 }
+        }
+        number
+    }
+    ..
 }
 
-/// The Steam ids of all whom `who` sees at the table.
+/// The game of one of them: on a PC with Steam, and with the meeting server as a second way. What lies on their machine stays there from one start to the next.
+fn plays(r: Round, who: u64) needs { web.Pipes, steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } {
+    r.internet.with_mutex { mut w => w.loads(who) } // whatever ran here before is gone
+    provide {
+        pretend.Clock(r.town.clock()), pretend.Dice(r.starts(who)), pretend.Drawer(r.at[who].kept.share()), net.Ways.None, pretend.Browser(r.internet.share(), who), web.Live(web.at("https://play.example.org"))
+        pretend.Steam(r.valve.share(), who), Forger(r.papers[who].share()), steam.Live(480), Medal, trial.Counted(r.lines[who].share()), screen.Acted(r.at[who].stage.share())
+    } { if who == EVE && r.is_lying() { as_ben(r) } else { as_themselves(r, who) } }
+}
+priv fn as_themselves(r: Round, who: u64) needs { net.Ways, net.Net, net.Shelf, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } { provide { net.Lines(net.game("floe", floe.RULES)) } { sit(r.town, who, r.seed + who, r.at[who].seen) } }
+priv fn as_ben(r: Round) needs { net.Ways, net.Net, net.Shelf, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } { provide { pretend.Claims(id_of(BEN)), net.Lines(net.game("floe", floe.RULES)) } { sit(r.town, EVE, r.seed + EVE, r.at[EVE].seen) } }
+/// A room without a player that is found over Steam.
+fn serves(r: Round) needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random } {
+    provide { pretend.Clock(r.town.clock()), pretend.Dice(r.starts(SERVER)), net.Shelf.Forget, net.Ways.None, pretend.Steam(r.valve.share(), SERVER), steam.Serve(480, "Floe"), net.Lines(net.game("floe", floe.RULES)) } { serve(r.town, SERVER, r.seed, r.at[SERVER].seen) }
+}
+/// Whether the next program that Eve starts is the one that says it is Ben's.
+fn Round.lies(r: Round, now: bool) { r.now.with_mutex { mut n => n.lies = now } }
+fn Round.is_lying(r: Round) -> bool { r.now.with_mutex { mut n => n.lies } }
+/// No program ever has the same chance again, not even that of the same person.
+fn Round.starts(r: Round, who: u64) -> u64 { r.now.with_mutex { mut n => n.starts.push(who); r.seed * 1_000 + n.starts.len() } }
+
+/// A program that is not ours, with the Steam of `who` under it. It calls each of these people, whether they want it or not, takes no call, and `heard` says how each of its lines ended.
+fn only_calls(r: Round, who: u64, whom: [u64]) needs { steam.Client, std.sys.Clock } { provide { pretend.Clock(r.town.clock()), pretend.Steam(r.valve.share(), who) } { calls(r, who, whom) } }
+priv fn calls(r: Round, who: u64, whom: [u64]) needs { steam.Client } {
+    let there = steam.Client.start(.Player, 480) is .None
+    let (ready, lines): (bool, Vec<(u32, u64)>) = (false, [])
+    while r.town.turn(who) {
+        while steam.Client.word() is .Some(word) {
+            if word is .Relay { state } && state == steam.valve.k_ESteamNetworkingAvailability_Current { ready = true }
+            if word is .Line { line, state, reason, ours, .. } {
+                let over = state > steam.valve.k_ESteamNetworkingConnectionState_Connected
+                if over && lines.find_index({ l => l.0 == line }) is .Some(i) { r.heard.with_mutex { mut h => h.push((lines[i].1, reason)) }; lines[i].0 = 0 }
+                if over || !ours && state == steam.valve.k_ESteamNetworkingConnectionState_Connecting { steam.Client.close(line, 0, false) }
+            }
+        }
+        if ready && lines.is_empty() { for x in whom { lines.push((steam.Client.connect(pretend.person(x)), x)) } }
+    }
+    for l in lines { if l.0 != 0 { steam.Client.close(l.0, 0, false) } }
+    if there { steam.Client.stop() }
+}
+
+// ---- Time, and hands ----
+
+/// Time goes on, in tenths of a second. Whoever plays walks, puffs and dashes meanwhile, and asks for the next match when one is over.
+fn Round.wait(r: Round, ms: u64) {
+    for _ in 0..ms / 100 {
+        let (who, turn) = r.now.with_mutex { mut n => n.turn += 6; (n.play.clone(), n.turn) }
+        for w in who { for k in 0..6u64 { r.at[w].does(blind(turn + k, r.seed * 100 + w)) } }
+        r.town.wait(100)
+    }
+}
+/// Until `holds`, for so long at most. Whether it came to that.
+fn Round.until(r: Round, ms: u64, holds: () -> bool from { holds }) -> bool {
+    for _ in 0..ms / 100 { if holds() { return true }; r.wait(100) }
+    holds()
+}
+/// These play from now on, and nobody else.
+fn Round.play(r: Round, who: [u64]) {
+    for w in r.now.with_mutex({ mut n => std.mem.replace(mut n.play, who.to_vec()) }) { if !who.any({ x => x == w }) { r.at[w].does(screen.Hands {}) } }
+}
+/// `who` presses these keys, one in each picture: see `Place.keys`. Whoever plays leaves their animal alone meanwhile.
+fn Round.keys(r: Round, who: u64, keys: str) {
+    let was = r.now.with_mutex { mut n => n.play.clone() }
+    r.play([w for w in was if w != who])
+    r.at[who].keys("-$keys-")
+    r.wait(100 * (keys.len() / 6 + 2))
+    r.play(was)
+}
+/// In Ann's menu: "Invite", there down to the row of `who`, and on their page "Remove" or "Ban".
+fn Round.sends_out(r: Round, who: u64, bans: bool) {
+    // Above the people stand "Steam friends", and "Copy link" if there is a link.
+    let down = r.at[ANN].seen.with_mutex { mut s =>
+        let rows = if s.doors.any({ d => d.way != "Steam" && d.link != "" }) { 2u64 } else { 1 }
+        for p in s.players { if p.seat != s.me { if p.id == id_of(who) { break }; rows += 1 } }
+        rows
+    }
+    // The page of a person takes nothing for half a second, so that a name that is tapped twice sends nobody out.
+    r.keys(ANN, "mdy${"d".repeat(down)}y${"-".repeat(40)}${if bans { "dy" } else { "y" }}${"-".repeat(40)}bb")
+}
+
+// ---- What they see ----
+
+/// The id that Steam gives a person: "steam:7656...".
+fn id_of(who: u64) -> str { "steam:${pretend.person(who)}" }
+/// The ids of all whom `who` sees at the table.
 fn Round.ids(r: Round, who: u64) -> Vec<str> { r.at[who].seen.with_mutex { mut s => [p.id.clone() for p in s.players if p.here] } }
-/// Whether these sit in one match and nobody else does: each of them sees all of them.
+/// Whether these sit in one match and nobody else does: each of them sees all of them, by the ids that Steam has proven.
 fn Round.together(r: Round, who: [u64]) -> bool {
     for w in who {
         let ids = r.ids(w)
-        if ids.len() != who.len() || !who.all({ x => ids.contains("steam:$x") }) { return false }
+        if ids.len() != who.len() || !who.all({ x => ids.contains(id_of(x)) }) { return false }
     }
     true
 }
+/// The sentence that stands before `who` now.
+fn Round.reads(r: Round, who: u64) -> str { "${r.at[who].status()}" }
+/// Whether everybody in `table` calls `who` by this name.
+fn Round.is_called(r: Round, table: [u64], who: u64, name: str) -> bool { table.all({ t => r.at[t].seen.with_mutex { mut s => s.players.any({ p => p.id == id_of(who) && p.name == name }) } }) }
 /// `who` accepts an invitation of `host`, or presses "Join Game" on them.
 fn Round.accept(r: Round, who: u64, host: u64) { r.valve.with_mutex { mut v => v.accept(who, host) } }
-fn Round.is_out(r: Round, who: u64, why: net.Why) -> bool { r.at[who].status() == .Out(why) }
-/// Ann's lobby is for her friends, has a place for each seat, and her friends can read where it is.
+/// The only lobby in which `who` is, by what Valve's servers know, or 0.
+fn Round.lobby(r: Round, who: u64) -> u64 { r.valve.with_mutex { mut v => let mine = v.lobbies(who); if mine.len() == 1 { mine[0] } else { 0 } } }
+/// Who is in the lobby of `who`, their own one among them.
+fn Round.members(r: Round, who: u64) -> Vec<u64> { let lobby = r.lobby(who); r.valve.with_mutex { mut v => let all = v.lobby(lobby).members; all.sort(); all } }
+/// Ann's lobby is for her friends and has a place for each seat, her friends read where it is, and her own door says so.
 fn Round.lobby_stands(r: Round) -> bool {
-    let door = r.at[ANN].door("Steam")
-    r.valve.with_mutex { mut v =>
-        let mine = v.lobbies(ANN)
-        let l = if mine.len() == 1 { v.lobby(mine[0]) } else { pretend.Lobby {} }
-        l.kind == 1 && l.places == 4 && l.joinable && v.shows(ANN, "connect") == "+connect_lobby ${mine[0]}" && door == "Friends can join."
-    }
+    let (lobby, door) = (r.lobby(ANN), r.at[ANN].door("Steam"))
+    r.valve.with_mutex { mut v => let l = v.lobby(lobby); l.kind == steam.valve.k_ELobbyTypeFriendsOnly && l.places == 4 && l.joinable && l.owner == ANN && v.shows(ANN, "connect") == "+connect_lobby $lobby" } && door == "Friends can join."
 }
-/// Through Ann's menu: "Invite", down to the row of `who`, and there `last`: "y" is "Remove", "dy" is "Ban".
-fn Round.sends_out(r: Round, who: u64, last: str) {
-    let others = r.at[ANN].seen.with_mutex { mut s => [p.id.clone() for p in s.players if p.seat != s.me] }
-    // Above the people stand "Steam friends" and "Copy link".
-    let down = "dd"
-    for id in others { if id == "steam:$who" { break }; down.push("d") }
-    // The page of a person takes nothing for half a second, so that a name that is tapped twice sends nobody out.
-    r.at[ANN].keys("mdy${down}y${"-".repeat(40)}${last}bb")
+/// Where the game of `who` would go for this friend, by its own list of friends.
+fn Round.offers(r: Round, who: u64, friend: u64) -> str { r.at[who].seen.with_mutex { mut s => for f in s.friends { if f.id == id_of(friend) { return f.place.clone() } }; "" } }
+/// Whether the only open match that the game of `who` lists is that of `host`, who sits there alone.
+fn Round.lists_only(r: Round, who: u64, host: u64) -> bool { let lobby = r.lobby(host); r.at[who].seen.with_mutex { mut s => s.matches == [net.Found { place: "steam:$lobby", name: NAMES[host], seats: 4, taken: 1 }] } }
+fn Round.asks(r: Round, who: u64, on: bool) { r.at[who].seen.with_mutex { mut s => s.asks = on } }
+/// `who` pastes a link into the game.
+fn Round.pastes(r: Round, who: u64, place: str) { r.at[who].does(screen.Hands { text: place.clone() }) }
+/// The link in the game of `who`, of one way.
+fn Round.link(r: Round, who: u64, way: str) -> str { r.at[who].seen.with_mutex { mut s => std.text.join([d.link.clone() for d in s.doors if d.way == way], "") } }
+/// Whether `who` comes to read `text`, and nobody of `table` has seen them sit there meanwhile.
+fn Round.is_kept_out(r: Round, who: u64, text: str, table: [u64]) -> bool {
+    let sat = false
+    let read = r.until(40_000) { => if table.any({ t => r.ids(t).contains(id_of(who)) }) { sat = true }; r.reads(who) == text }
+    read && !sat
 }
-/// They play with blind hands until somebody has won, for 700 seconds at most. The number of the winner, 0 if nobody has won.
-fn Round.play_out(r: Round, who: [u64]) -> u64 {
-    for second: u64 in 0..700 {
-        for n: u64 in 0..60 { for w in who { r.at[w].does(blind(second * 60 + n, r.seed * 100 + w)) } }
-        r.town.wait(1_000)
-        if r.at[ANN].phase() is .Won { break }
-    }
-    for w in who { if r.at[w].seen.with_mutex({ mut s => s.phase is .Won && s.winner.to_u64() == s.me }) { return w } }
-    0
-}
-/// For so many seconds: whether everybody's match goes on in each half of a second.
+/// Whether for so many seconds the match of each of them goes on in every half a second, and none of them is back in the lobby.
 fn Round.goes_on(r: Round, who: [u64], seconds: u64) -> bool {
     let all = true
     for _ in 0..seconds * 2 {
         let before = [r.at[w].tick() for w in who]
-        r.town.wait(500)
-        for i in 0..who.len() { if r.at[who[i]].tick() < before[i] + 15 { all = false } }
+        r.wait(500)
+        for i in 0..who.len() { if r.at[who[i]].tick() < before[i] + 15 || r.at[who[i]].phase() is .Lobby { all = false } }
     }
     all
 }
 fn Round.came_over_steam(r: Round, who: u64) -> u64 { came(r.lines[who].with_mutex { mut all => trial.counted(all) }, "Steam") }
+/// The person who has won, by what each of these sees, or 0 while not everybody has seen it, or not the same.
+fn Round.winner(r: Round, who: [u64]) -> u64 {
+    let all = [r.at[w].seen.with_mutex { mut s => (s.phase is .Won, s.winner.to_u64(), s.me) } for w in who]
+    if !all.all({ x => x.0 && x.1 == all[0].1 }) { return 0 }
+    for i in 0..who.len() { if all[i].1 == all[i].2 { return who[i] } }
+    0
+}
+/// Whether any two of these have looked at the same worlds from this tick on, and found nothing different.
+fn Round.same_since(r: Round, who: [u64], tick: u32) -> bool {
+    let all = [r.at[w].seen.with_mutex { mut s => floe.Witness { seen: [x for x in s.witness.seen if x.0 >= tick] } } for w in who]
+    for i in 0..who.len() { for k in 0..i { let (both, differ) = all[i].compare(all[k]); if both < LEAST || differ is .Some(_) { return false } } }
+    true
+}
+/// Everybody at a glance, for whoever looks into a round that failed.
+fn Round.tells(r: Round) -> str {
+    let text = ""
+    for w in 1..=SERVER { r.at[w].seen.with_mutex { mut s => if s.frames > 0 {
+        let (people, doors) = ([("${p.id}${if p.here { "" } else { " away" }}${if p.host { " host" } else { "" }}") for p in s.players], [("${d.way}: ${d.state}") for d in s.doors])
+        let lists = if s.asks { ", lists ${std.text.join([("${m.name} ${m.taken} of ${m.seats} at ${m.place}") for m in s.matches], ", ")}; friends ${std.text.join([("${f.name} ${f.place}") for f in s.friends], ", ")}" } else { "" }
+        text.push("\n    ${NAMES[w]}: \"${s.status}\" ${s.phase} tick ${s.tick} with ${std.text.join(people, ", ")}; ${std.text.join(doors, " ")} ${s.trouble}$lists")
+    } } }
+    let broken = r.valve.with_mutex { mut v => std.text.join(v.broken, "; ") }
+    if broken == "" { text } else { "$text\n    Steam: $broken" }
+}
 
-fn round(seed: u64) -> Shown needs { web.Pipes, steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
-    let (r, s) = (Round.new(seed), Shown { words: [] })
+// ---- The round ----
+
+/// What a round has shown. `words`: which of the twelve were done. `wrong`: what was not as it has to be, and `fine`: nothing since the last word.
+struct Shown { words: Vec<bool>, wrong: Vec<str> = [], fine: bool = true, worlds: u64 = 0, different: u64 = 0, broken: u64 = 0 }
+/// Something that has to be so.
+fn Shown.needs_that(mut s: Shown, r: Round, what: str, so: bool) needs { std.sys.Stdio } {
+    if so { return }
+    s.fine = false
+    s.wrong.push("round ${r.seed}, ${r.town.now() / SECOND} s, not so: $what")
+    std.sys.Stdio.eprintln("${s.wrong[s.wrong.len() - 1]}${r.tells()}")
+}
+/// A word of the plan is done, and counts if everything was so since the one before it.
+fn Shown.has_done(mut s: Shown, r: Round, word: str) needs { std.sys.Stdio } {
+    for i in 0..WORDS.len() { if WORDS[i] == word { s.words[i] = s.fine } }
+    std.sys.Stdio.eprintln("round ${r.seed}, ${r.town.now() / SECOND} s: $word${if s.fine { "" } else { " NOT" }}")
+    s.fine = true
+}
+/// These two sit in one match, and had the same worlds until now. Once for each time that somebody was there: what they looked at is gone when they go somewhere else.
+fn Shown.compare(mut s: Shown, r: Round, a: u64, b: u64) needs { std.sys.Stdio } {
+    if !r.ids(a).contains(id_of(b)) && b != SERVER || !r.ids(b).contains(id_of(a)) && a != SERVER { s.needs_that(r, "${NAMES[a]} and ${NAMES[b]} sit in one match", false); return () }
+    let (one, two) = (r.at[a].seen.with_mutex { mut x => x.witness.clone() }, r.at[b].seen.with_mutex { mut x => x.witness.clone() })
+    let (both, differ) = one.compare(two)
+    s.worlds += both
+    if differ is .Some(_) { s.different += 1 }
+    s.needs_that(r, "${NAMES[a]} and ${NAMES[b]} have the same worlds: $both compared, ${if differ is .Some(t) { "different at tick $t" } else { "none different" }}", both >= LEAST && differ is .None)
+}
+
+fn round(seed: u64) -> Shown needs { web.Pipes, steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let (r, s) = (Round.new(seed), Shown { words: Vec.filled(WORDS.len(), false) })
     scope {
-        let ann = fork { plays(r, ANN) }
-        r.town.enter(ANN)
-        r.town.wait(5_000) // Steam's own window needs a while before it can open
-        r.at[ANN].keys("mdy")
-        s.saw(r, until(r.town, 20_000) { => r.lobby_stands() })
-
+        // 1. Ann opens her match to friends, and Ben's game offers it to him.
         let ben = fork { plays(r, BEN) }
         r.town.enter(BEN)
-        r.at[ANN].keys("y")
-        let opened = until(r.town, 10_000) { => r.valve.with_mutex { mut v => v.windows.len() > 0 } }
-        r.accept(BEN, ANN)
-        s.saw(r, until(r.town, 40_000) { => r.together([ANN, BEN]) } && opened)
-        r.at[ANN].keys("bbb")
+        let ann = fork { plays(r, ANN) }
+        r.town.enter(ANN)
+        r.asks(BEN, true)
+        r.wait(5_000) // Steam's own window needs a while before it can open
+        s.needs_that(r, "Ben cannot come to Ann before she opens her match", r.offers(BEN, ANN) == "" && r.lobby(ANN) == 0)
+        r.keys(ANN, "mdy")
+        s.needs_that(r, "Ann has a lobby for four friends, and says so", r.until(20_000) { => r.lobby_stands() })
+        s.needs_that(r, "Ben's game offers him Ann's match", r.until(10_000) { => r.offers(BEN, ANN) == "steam:${r.lobby(ANN)}" })
+        r.asks(BEN, false)
+        s.has_done(r, "lobby")
 
+        // 2. "Steam friends": Steam's window opens, and in the game the list of friends, with Ben as the first. He accepts.
+        r.keys(ANN, "y")
+        s.needs_that(r, "Steam's window opens with Ann's lobby", r.until(10_000) { => r.valve.with_mutex { mut v => v.windows == ["$ANN in ${v.lobbies(ANN)[0]}"] } })
+        r.keys(ANN, "y")
+        s.needs_that(r, "the invitation from the game's own list has reached Ben", r.until(10_000) { => r.valve.with_mutex { mut v => v.invited == ["$BEN by $ANN"] } })
+        r.accept(BEN, ANN)
+        s.needs_that(r, "Ben sits with Ann", r.until(40_000) { => r.together([ANN, BEN]) })
+        r.keys(ANN, "bbb")
+        s.has_done(r, "invite")
+
+        // 3. Cem's door is open too, and he plays alone against bots. "Join Game" on Ben brings him to them.
         let cem = fork { plays(r, CEM) }
         r.town.enter(CEM)
-        r.at[CEM].keys("mdybby") // his door is open too, and he plays alone against bots
-        r.town.wait(10_000)
-        let alone = r.at[CEM].phase() is .Play && r.valve.with_mutex { mut v => v.lobbies(CEM).len() == 1 }
+        r.keys(CEM, "mdybby")
+        r.play([CEM])
+        s.needs_that(r, "Cem plays alone, with a lobby of his own", r.until(30_000) { => r.at[CEM].phase() is .Play && r.ids(CEM) == [id_of(CEM)] && r.lobby(CEM) != 0 && r.lobby(CEM) != r.lobby(ANN) })
+        let own = r.lobby(CEM)
         r.accept(CEM, BEN)
-        s.saw(r, until(r.town, 40_000) { => r.together([ANN, BEN, CEM]) && r.valve.with_mutex { mut v => v.lobbies(CEM) == v.lobbies(ANN) } } && alone)
+        s.needs_that(r, "Cem sits with Ann and Ben", r.until(40_000) { => r.together([ANN, BEN, CEM]) })
+        r.play([])
+        s.needs_that(r, "Cem's own lobby is gone, and he is in Ann's", r.until(10_000) { => r.lobby(CEM) == r.lobby(ANN) && r.valve.with_mutex { mut v => v.lobby(own).members.is_empty() } })
+        s.has_done(r, "join game")
 
-        r.accept(DORA, ANN) // her game is closed: this starts it
+        // 4. Dora's game is closed. "Join Game" on Ann starts it, with a text on its command line, and she presses nothing.
+        r.accept(DORA, ANN)
+        r.wait(500)
+        s.needs_that(r, "Dora's game does not run yet", r.at[DORA].seen.with_mutex { mut x => x.frames } == 0 && r.lobby(DORA) == 0)
         let dora = fork { plays(r, DORA) }
         r.town.enter(DORA)
         let four = [ANN, BEN, CEM, DORA]
-        s.saw(r, until(r.town, 60_000) { => r.together(four) && r.valve.with_mutex { mut v => { let l = v.lobby(v.lobbies(ANN)[0]); l.members.len() == 4 && l.places == 4 } } })
+        s.needs_that(r, "Dora sits with the three", r.until(60_000) { => r.together(four) })
+        s.needs_that(r, "Ann's lobby has no free place", r.until(10_000) { => r.members(ANN) == four && r.valve.with_mutex { mut v => v.lobby(v.lobbies(ANN)[0]).places == 4 } })
+        s.has_done(r, "join game closed")
 
-        r.at[ANN].keys("y")
-        r.town.wait(500)
-        let winner = r.play_out(four)
-        r.town.wait(4_000)
-        s.saw(r, winner > 0 && r.valve.with_mutex { mut v => v.unlocked == ["$winner ACH_WIN_ONE_GAME"] })
+        // 5. A match to its end. Only the winner gets it, and only once.
+        r.keys(ANN, "y")
+        r.play(four)
+        s.needs_that(r, "the match begins for all four", r.until(10_000) { => four.all({ w => r.at[w].phase() is .Play }) })
+        s.needs_that(r, "one of them wins, and all four see it", r.until(700_000) { => r.winner(four) != 0 })
+        let medal = ["${r.winner(four)} ACH_WIN_ONE_GAME"]
+        s.needs_that(r, "Steam has the achievement of the winner and no other", r.until(15_000) { => r.valve.with_mutex { mut v => v.unlocked == medal } })
+        s.has_done(r, "achievements")
 
-        for w in four { r.at[w].keys("oooo") }
-        let again = until(r.town, 20_000) { => r.at[ANN].phase() is .Play }
-        r.valve.with_mutex { mut v => v.closed.push(BEN) }
-        let went_on = r.goes_on(four, 10)
+        // 6. In the next match somebody's Steam is closed for ten seconds, in each round somebody else's.
+        s.needs_that(r, "the next match begins for all four", r.until(30_000) { => four.all({ w => r.at[w].phase() is .Play }) })
+        r.wait(2_000)
+        let (whose, tick) = (four[seed % 4], r.at[ANN].tick())
+        r.valve.with_mutex { mut v => v.closed = [whose] }
+        r.wait(1_000)
+        let quiet = r.came_over_steam(whose)
+        s.needs_that(r, "the match goes on for all four without the Steam of ${NAMES[whose]}", r.goes_on(four, 9) && r.together(four))
+        s.needs_that(r, "nothing comes to ${NAMES[whose]} over Steam meanwhile", quiet > 0 && r.came_over_steam(whose) == quiet)
         r.valve.with_mutex { mut v => v.closed = [] }
-        let before = r.came_over_steam(BEN)
-        s.saw(r, until(r.town, 60_000) { => r.came_over_steam(BEN) > before + 300 } && again && went_on)
+        s.needs_that(r, "it comes over Steam again to ${NAMES[whose]}", r.until(60_000) { => r.came_over_steam(whose) > quiet + 300 })
+        s.needs_that(r, "all four are in one lobby again", r.until(30_000) { => r.members(ANN) == four })
+        r.wait(5_000)
+        s.needs_that(r, "all four still have the same worlds", r.together(four) && r.same_since(four, tick))
+        s.has_done(r, "steam closed")
 
-        s.compare(r, ANN, DORA)
-        r.at[DORA].keys("muy")
-        let left = until(r.town, 10_000) { => r.together([ANN, BEN, CEM]) }
+        // 7. Dora leaves. Eve comes, and her program says that she is Ben.
+        for w in [ANN, BEN, CEM] { s.compare(r, w, DORA) }
+        r.play([ANN, BEN, CEM])
+        r.keys(DORA, "muy")
+        s.needs_that(r, "Dora has left", r.until(10_000) { => r.together([ANN, BEN, CEM]) && r.together([DORA]) })
         r.town.close(DORA)
         (move dora).join_ok()
+        let (seat, three) = (r.at[BEN].seen.with_mutex { mut x => x.me }, [ANN, BEN, CEM])
+        r.lies(true)
+        let liar = fork { plays(r, EVE) }
+        r.town.enter(EVE)
+        r.wait(5_000)
+        r.accept(EVE, ANN)
+        s.needs_that(r, "Eve sits with the three under her own id, and so does Ben under his", r.until(40_000) { => r.together([ANN, BEN, CEM, EVE]) })
+        s.needs_that(r, "everybody calls Eve by her name and Ben by his", r.until(20_000) { => r.is_called([ANN, BEN, CEM, EVE], EVE, "Eve") && r.is_called([ANN, BEN, CEM, EVE], BEN, "Ben") })
+        s.needs_that(r, "Ben still has his seat", r.at[BEN].seen.with_mutex { mut x => x.me } == seat)
+        r.play([ANN, BEN, CEM, EVE])
+        r.wait(8_000)
+        for w in three { s.compare(r, w, EVE) }
+        r.play(three)
+        r.town.close(EVE)
+        (move liar).join_ok()
+        s.needs_that(r, "Ben is still there when she has gone", r.until(10_000) { => r.together(three) })
+        s.has_done(r, "identity")
+
+        // 8. She comes with her own game, and Ann removes her. Eve hears it, the others play on, and she comes back by the game's own list of friends.
+        r.lies(false)
+        r.accept(EVE, ANN)
         let eve = fork { plays(r, EVE) }
         r.town.enter(EVE)
-        r.town.wait(5_000)
-        r.accept(EVE, ANN)
-        let named = until(r.town, 40_000) { => r.together([ANN, BEN, CEM, EVE]) && r.at[ANN].seen.with_mutex { mut x => x.players.any({ p => p.id == "steam:$EVE" && p.name == "Eve" }) } }
-        s.saw(r, named && left)
+        s.needs_that(r, "Eve sits with the three", r.until(60_000) { => r.together([ANN, BEN, CEM, EVE]) })
+        r.play([ANN, BEN, CEM, EVE])
+        r.wait(8_000)
+        for w in three { s.compare(r, w, EVE) }
+        r.play(three)
+        r.sends_out(EVE, false)
+        s.needs_that(r, "Eve reads that she was removed", r.until(10_000) { => r.reads(EVE) == "You were removed from this match." })
+        s.needs_that(r, "the others are without her, and she is alone", r.until(5_000) { => r.together([ANN, BEN, CEM]) && r.together([EVE]) })
+        s.needs_that(r, "the others play on", r.goes_on([ANN, BEN, CEM], 6) && r.together([ANN, BEN, CEM]) && r.lobby(EVE) == 0)
+        r.keys(EVE, "mddy")
+        r.wait(1_500)
+        r.keys(EVE, "dy")
+        s.needs_that(r, "Eve may come back", r.until(40_000) { => r.together([ANN, BEN, CEM, EVE]) })
+        s.has_done(r, "kick")
 
-        r.sends_out(EVE, "y")
-        let read = until(r.town, 10_000) { => r.is_out(EVE, .Removed) }
-        r.town.wait(6_000)
+        // 9. Ann bans Eve. She comes back by the link, by the lobby, by a call of her own, by a link with which Steam starts the program that lies, and as Gil, who plays her copy.
+        let no = "You cannot join this match."
+        r.play([ANN, BEN, CEM, EVE])
+        r.wait(8_000)
+        for w in three { s.compare(r, w, EVE) }
+        r.play(three)
+        let link = r.link(EVE, "Link")
+        r.sends_out(EVE, true)
+        s.needs_that(r, "Eve reads that she is banned", r.until(10_000) { => r.reads(EVE) == no })
+        s.needs_that(r, "the others are without her, and she is alone", r.until(5_000) { => r.together(three) && r.together([EVE]) })
+        r.wait(6_000)
+        s.needs_that(r, "there is a link to the match", link.starts_with("https://play.example.org/#"))
+        r.pastes(EVE, link)
+        s.needs_that(r, "Eve is not let in by the link", r.is_kept_out(EVE, no, three))
+        r.wait(6_000)
         r.accept(EVE, ANN)
-        s.saw(r, until(r.town, 40_000) { => r.together([ANN, BEN, CEM, EVE]) } && read)
-
-        r.town.wait(5_000)
-        s.compare(r, ANN, EVE)
-        r.sends_out(EVE, "dy")
-        let banned = until(r.town, 10_000) { => r.is_out(EVE, .Banned) }
-        r.town.wait(6_000)
-        r.accept(EVE, ANN)
-        let twice = until(r.town, 40_000) { => r.is_out(EVE, .Banned) }
+        s.needs_that(r, "Eve is not let in by the lobby", r.is_kept_out(EVE, no, three))
+        r.town.close(EVE)
+        (move eve).join_ok()
+        let caller = fork { only_calls(r, EVE, three) }
+        r.town.enter(EVE)
+        let banned = steam.valve.k_ESteamNetConnectionEnd_App_Min + net.Why.Banned.number().to_i32()
+        s.needs_that(r, "Eve hears from everybody that a line of her own is not wanted", r.until(20_000) { => r.heard.with_mutex { mut h => h.sort(); h == [(ANN, banned), (BEN, banned), (CEM, banned)] } })
+        r.town.close(EVE)
+        (move caller).join_ok()
+        let lobby = r.lobby(ANN)
+        r.valve.with_mutex { mut v => v.launch(EVE, "+connect_lobby $lobby") }
+        r.lies(true)
+        let again = fork { plays(r, EVE) }
+        r.town.enter(EVE)
         let gil = fork { plays(r, GIL) }
         r.town.enter(GIL)
-        r.town.wait(5_000)
+        s.needs_that(r, "Eve is not let in by a link of Steam's, and with a program that says it is Ben's", r.is_kept_out(EVE, no, three))
+        s.needs_that(r, "Eve holds no place in the lobby", r.until(15_000) { => r.members(ANN) == three && r.valve.with_mutex { mut v => v.lobby(lobby).places == 4 } })
         r.accept(GIL, ANN)
-        let copy = until(r.town, 40_000) { => r.is_out(GIL, .Banned) }
-        r.town.wait(5_000)
-        s.saw(r, banned && twice && copy && r.together([ANN, BEN, CEM]))
+        s.needs_that(r, "Gil is not let in with her copy", r.is_kept_out(GIL, no, three))
+        s.needs_that(r, "the others play on, and nobody else is there", r.goes_on(three, 6) && r.together(three) && r.members(ANN) == three)
+        s.has_done(r, "ban")
         for w in [EVE, GIL] { r.town.close(w) }
-        (move eve).join_ok()
+        (move again).join_ok()
         (move gil).join_ok()
 
+        // 10. "Anybody": two games with nobody else in them become one match.
         let fay = fork { plays(r, FAY) }
         r.town.enter(FAY)
         let hal = fork { plays(r, HAL) }
         r.town.enter(HAL)
-        r.town.wait(5_000)
-        for w in [FAY, HAL] { r.at[w].keys("mddyuuy") } // "Join", and there the last row but one is "Anybody"
-        s.saw(r, until(r.town, 90_000) { => r.together([FAY, HAL]) })
+        r.wait(5_000)
+        for w in [FAY, HAL] { r.keys(w, "mddyuuy") } // "Join", and there the last row but one is "Anybody"
+        s.needs_that(r, "Fay and Hal sit in one match", r.until(90_000) { => r.together([FAY, HAL]) })
+        s.needs_that(r, "both are in one lobby", r.until(10_000) { => r.members(FAY) == [FAY, HAL] })
+        r.play([ANN, BEN, CEM, FAY, HAL])
+        s.needs_that(r, "they play", r.until(10_000) { => r.at[FAY].phase() is .Play && r.at[HAL].phase() is .Play })
+        s.has_done(r, "quick match")
 
-        let ida = fork { plays(r, IDA) }
-        r.town.enter(IDA)
-        r.at[IDA].seen.with_mutex { mut x => x.asks = true }
-        s.saw(r, until(r.town, 40_000) { => r.at[IDA].seen.with_mutex { mut x => x.matches.len() == 1 && x.matches[0].taken == 2 && x.matches[0].seats == 4 } })
-
-        let server = fork { serves(r) }
-        r.town.enter(SERVER)
+        // 11. Jon looks for anybody, and is alone. Ida reads the list of open matches: his, and neither Ann's nor Fay's nor any of the strangers'. She goes there.
         let jon = fork { plays(r, JON) }
         r.town.enter(JON)
-        let _ = until(r.town, 20_000) { => r.at[SERVER].steam_link() != "" }
-        for w in [IDA, JON] { r.at[w].does(screen.Hands { text: r.at[SERVER].steam_link() }) }
-        let refused = until(r.town, 40_000) { => r.is_out(JON, .NotProven) }
-        r.town.wait(5_000)
-        s.saw(r, refused && r.together([IDA]) && r.at[IDA].seen.with_mutex { mut x => x.on_a_server() })
+        let ida = fork { plays(r, IDA) }
+        r.town.enter(IDA)
+        r.wait(5_000)
+        r.keys(JON, "mddyuuy")
+        r.asks(IDA, true)
+        s.needs_that(r, "Ida's list has Jon's match with one of four seats, and nothing else", r.until(60_000) { => r.lists_only(IDA, JON) })
+        r.wait(6_000)
+        s.needs_that(r, "that is still so after the next search", r.lists_only(IDA, JON))
+        s.needs_that(r, "Jon's lobby is open to everybody", r.valve.with_mutex { mut v => v.lobby(v.lobbies(JON)[0]).kind == steam.valve.k_ELobbyTypePublic })
+        r.asks(IDA, false)
+        r.pastes(IDA, "steam:${r.lobby(JON)}")
+        s.needs_that(r, "Ida sits with Jon", r.until(40_000) { => r.together([JON, IDA]) })
+        r.wait(6_000)
+        s.compare(r, JON, IDA)
+        s.has_done(r, "public lobbies")
 
+        // 12. A server's room. Ida's ticket is good. Kai shows hers as his own, Jon one that Steam never made, and Lea, who has been there before, the one of her last visit.
+        let server = fork { serves(r) }
+        r.town.enter(SERVER)
+        let kai = fork { plays(r, KAI) }
+        r.town.enter(KAI)
+        let lea = fork { plays(r, LEA) }
+        r.town.enter(LEA)
+        s.needs_that(r, "the server has a link", r.until(20_000) { => r.at[SERVER].steam_link() != "" })
+        let (way_in, unproven) = (r.at[SERVER].steam_link(), "Steam could not confirm who you are.")
+        r.pastes(IDA, way_in)
+        s.needs_that(r, "Ida is on the server, and the server knows who she is", r.until(40_000) { => r.together([IDA]) && r.ids(SERVER) == [id_of(IDA)] && r.at[IDA].seen.with_mutex { mut x => x.on_a_server() } })
+        let hers = r.papers[IDA].with_mutex { mut p => p.made[p.made.len() - 1].clone() }
+        r.papers[KAI].with_mutex { mut p => p.shows = .Other(hers) }
+        r.papers[JON].with_mutex { mut p => p.shows = .Wrong }
+        for w in [KAI, JON] { r.pastes(w, way_in) }
+        s.needs_that(r, "Kai is not let in with Ida's ticket", r.is_kept_out(KAI, unproven, [SERVER, IDA]))
+        s.needs_that(r, "Jon is not let in with a ticket that Steam never made", r.is_kept_out(JON, unproven, [SERVER, IDA]))
+        r.pastes(LEA, way_in)
+        s.needs_that(r, "Lea is let in with a good one", r.until(40_000) { => r.together([IDA, LEA]) })
+        r.wait(6_000)
+        s.compare(r, IDA, LEA)
+        s.compare(r, SERVER, LEA)
+        r.keys(LEA, "muy")
+        s.needs_that(r, "Lea has left", r.until(10_000) { => r.together([IDA]) && r.together([LEA]) })
+        r.wait(6_000)
+        r.papers[LEA].with_mutex { mut p => let old = p.made[p.made.len() - 1].clone(); p.shows = .Other(old) }
+        r.pastes(LEA, way_in)
+        s.needs_that(r, "Lea is not let in with the ticket of her last visit", r.is_kept_out(LEA, unproven, [SERVER, IDA]))
+        r.papers[JON].with_mutex { mut p => p.shows = .Own }
+        r.wait(5_000)
+        r.pastes(JON, way_in)
+        s.needs_that(r, "Jon is let in once his ticket is his own", r.until(40_000) { => r.together([IDA, JON]) })
+        r.wait(6_000)
+        s.needs_that(r, "Ida and Jon are on the server, and nobody else", r.together([IDA, JON]) && r.ids(SERVER).len() == 2)
+        s.compare(r, IDA, JON)
+        s.compare(r, SERVER, IDA)
+        s.has_done(r, "tickets")
+
+        // Everybody closes their game.
         for pair in [(ANN, BEN), (ANN, CEM), (BEN, CEM), (FAY, HAL)] { s.compare(r, pair.0, pair.1) }
-        for w in [ANN, BEN, CEM, FAY, HAL, IDA, JON, SERVER] { r.town.close(w) }
-        let rest: Vec<std.tasks.Task<(), std.tasks.NoError>> = [move ann, move ben, move cem, move fay, move hal, move ida, move jon, move server]
+        s.needs_that(r, "Ann, Ben and Cem have played on all evening", r.together(three) && r.goes_on(three, 2))
+        for w in [ANN, BEN, CEM, FAY, HAL, JON, IDA, KAI, LEA, SERVER] { r.town.close(w) }
+        let rest: Vec<std.tasks.Task<(), std.tasks.NoError>> = [move ann, move ben, move cem, move fay, move hal, move jon, move ida, move kai, move lea, move server]
         for t in move rest { (move t).join_ok() }
     }
+    let started = r.now.with_mutex { mut n => n.starts.clone() }
     r.valve.with_mutex { mut v =>
-        for w in 1..=SERVER { if !v.clean(w) { v.broken.push("$w has left something behind") } }
-        for b in v.broken { s.missing.push("round $seed: $b") }
+        for w in 1..=SERVER { if !v.clean(w) { v.broken.push("${NAMES[w]} has left something behind") } }
+        // Whoever wins again after another start of the game gets it again: Steam keeps it, and our code marks a name once in each start.
+        for w in 1..=SERVER { let (won, starts) = (v.unlocked.count({ u => u == "$w ACH_WIN_ONE_GAME" }), started.count({ x => x == w })); if won > starts { v.broken.push("$w won $won times in $starts starts") } }
+        for b in v.broken { s.wrong.push("round $seed: Steam: $b") }
         s.broken = v.broken.len()
     }
+    r.internet.with_mutex { mut w => for b in w.broken { s.wrong.push("round $seed: the internet: $b") }; s.broken += w.broken.len() }
     (move r).end()
     s
 }
 
-/// All twenty rounds side by side, or only the one that is asked for. One line for the run, and whether everything held.
+/// All twenty rounds side by side, or only the one that is asked for. One line for the run, and whether everything held. What did not stands on standard error before it.
 fn tour(only: u64) -> (str, bool) needs { web.Pipes, steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
     let all: Vec<Shown> = scope(max_concurrency = 8) {
         let tasks = [fork { round(k) } for k in if only > 0 { only..only + 1 } else { 1..ROUNDS + 1 }]
         [(move t).join_ok() for t in move tasks]
     }
-    let (counts, worlds, different, broken, enough): (Vec<u64>, u64, u64, u64, bool) = (Vec.filled(WORDS.len(), 0), 0, 0, 0, true)
+    let (counts, worlds, different, broken, held): (Vec<u64>, u64, u64, u64, bool) = (Vec.filled(WORDS.len(), 0), 0, 0, 0, true)
     for s in all {
         for i in 0..WORDS.len() { if s.words[i] { counts[i] += 1 } }
-        for what in s.missing { std.sys.Stdio.eprintln(what) }
+        for what in s.wrong { std.sys.Stdio.eprintln(what) }
         worlds += s.worlds
         different += s.different
         broken += s.broken
-        enough = enough && s.worlds >= 1_000
+        held = held && s.wrong.is_empty() && s.worlds >= ENOUGH
     }
-    let held = enough && different == 0 && broken == 0 && counts.all({ n => n == all.len() })
+    held = held && different == 0 && broken == 0 && counts.all({ n => n == all.len() })
     let words = std.text.join([("${WORDS[i]} ${counts[i]}") for i in 0..WORDS.len()], ", ")
     ("rounds ${all.len()}: $words, worlds compared $worlds, different $different, broken $broken", held)
 }
