@@ -2153,3 +2153,31 @@ test "a port that is taken is told at the door on 127.0.0.1" {
         }
     }
 }
+test "a port that is free again is had within three seconds, but not in the middle of a match" {
+    provide { Pretend } {
+        // The server is started again while the old one is still saying goodbye.
+        let old = socket_at("127.0.0.1:4433")
+        provide { net.Shelf.Forget, net.Ways.None, Live(4_433, "127.0.0.1") } {
+            net.Ways.open("floe 1", net.Sign { guests: .Everybody, seats: 2 })
+            let into: Vec<u8> = []
+            for _ in 0..50 {
+                std.sim.Env.advance_ns(SECOND / 10)
+                assert net.Ways.next(mut into) is .None && net.Ways.doors()[0] == closed("The port 4433 is not free. Try another one.")
+            }
+            (move old).close()
+            for _ in 0..31 { std.sim.Env.advance_ns(SECOND / 10); assert net.Ways.next(mut into) is .None }
+            assert net.Ways.doors()[0].open && net.Ways.doors()[0].link.starts_with("127.0.0.1:4433/")
+        }
+        // Ben's port was not free either. So he went to Ann from another one, and there he stays as long as he plays with her.
+        let w = seated_world()
+        w.ben.desk.port = 4_444
+        w.ben.desk.taken = true
+        w.run(10_000)
+        assert w.ben.desk.taken && w.ben.opened == 1 && w.ann.hears() && w.ben.hears() && w.ben.desk.sockets[0].port() == 5_002
+        w.ben.desk.shut(.Goodbye)
+        w.ben.talks = []
+        w.run(3_100)
+        assert !w.ben.desk.taken && w.ben.desk.sockets.len() == 1 && w.ben.desk.sockets[0].port() == 4_444
+        (move w).end()
+    }
+}

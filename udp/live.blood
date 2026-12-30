@@ -71,14 +71,16 @@ const FRESH: u64 = 30 * SECOND
 const MEETINGS: u64 = 8
 /// So many packets that tell nothing are looked at in one go: more than a socket holds of them at a time, so nobody hides a good one behind rubbish.
 const ROUND: u64 = 1_024
+/// So long after one try to have the port the next one follows.
+const AGAIN: u64 = 3 * SECOND
 
 /// Everything that this way knows.
 linear struct Desk {
     port: u16, shown: str
     /// What a stranger has to know. Drawn when the program starts, and nowhere but in the link at the door.
     word: str
-    /// One, or none: nobody was called so far, or there is no network. `taken`: the port cannot be had.
-    sockets: Vec<Socket>, taken: bool
+    /// One, or none: nobody was called so far, or there is no network. `taken`: the port could not be had when it was `tried` last.
+    sockets: Vec<Socket>, taken: bool, tried: u64
     keys: net.Keys
     /// For the cookies: the newer secret, the one before it, and when the newer one was due.
     secrets: [Vec<u8>; 2], drawn: u64
@@ -132,7 +134,7 @@ fn new_desk(port: u16, shown: str, now: u64) -> Desk needs { net.Shelf, std.sys.
     let sockets: Vec<Socket> = Vec.new_linear()
     if port != 0 { if move open_socket(port, shown) is .Some(s) { sockets.push(move s) } } // without a port the first call opens it
     let taken = port != 0 && sockets.is_empty()
-    Desk { port, shown: shown.clone(), word: net.new_code(), sockets: move sockets, taken, keys: net.new_keys(), secrets: [net.draw(32), net.draw(32)], drawn: now, now }
+    Desk { port, shown: shown.clone(), word: net.new_code(), sockets: move sockets, taken, tried: now, keys: net.new_keys(), secrets: [net.draw(32), net.draw(32)], drawn: now, now }
 }
 fn shut_desk(move desk: Mutex<Desk>) needs { std.sys.Net } { end_desk((move desk).into_inner()) }
 fn end_desk(move d: Desk) needs { std.sys.Net } {
@@ -476,6 +478,7 @@ priv fn Desk.out(d: Desk, to: std.sys.SocketAddr, bytes: [u8]) -> bool needs { s
 priv fn Desk.look_after(mut d: Desk) needs { std.sys.Net, std.sys.Random } {
     d.due = d.now + SECOND / 100
     d.turn_secrets()
+    d.try_the_port()
     for i in 0..d.homes.len() {
         let stands = d.ends.any({ e => d.met[e.met].key == d.homes[i].key })
         if stands { d.homes[i].lost = .None } else if d.homes[i].lost is .None { d.homes[i].lost = .Some(d.now) }
@@ -485,6 +488,17 @@ priv fn Desk.look_after(mut d: Desk) needs { std.sys.Net, std.sys.Random } {
     while i < d.calls.len() { if d.go_on(i) { i += 1 } else { let _ = try d.calls.swap_remove(i) } }
     d.call_told()
     d.introduce_all()
+}
+/// Whoever had the port may be gone meanwhile: an old start of the same server, which was still saying goodbye. As long as this program has a line or calls somebody from
+/// another port it stays there, because all of them know it by that one.
+priv fn Desk.try_the_port(mut d: Desk) needs { std.sys.Net } {
+    if !d.taken || d.now - d.tried < AGAIN || !d.ends.is_empty() || !d.calls.is_empty() { return }
+    d.tried = d.now
+    let .Some(own) = move open_socket(d.port, d.shown) else { return }
+    let old: Option<Socket> = try d.sockets.pop()
+    if move old is .Some(s) { (move s).close() }
+    d.sockets.push(move own)
+    d.taken = false
 }
 /// A cookie is good for 30 to 60 seconds: until its secret has been replaced twice.
 priv fn Desk.turn_secrets(mut d: Desk) needs { std.sys.Random } {
