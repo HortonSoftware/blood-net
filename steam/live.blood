@@ -54,6 +54,8 @@ struct Desk {
     /// From the first `open` or `dial` until `shut`. `away`: from a `dial` until the next `open`. The sign is that of another match then.
     up: bool = false, away: bool = false
     tag: str = "", sign: net.Sign = net.Sign {}, seated: Vec<u64> = [], banned: Vec<u64> = []
+    /// Who sat here with this player, for as long as this player sits here alone since then.
+    parted: Vec<u64> = []
     /// Where this machine belongs, or wants to be. And the lobby that it really is in, 0 for none, and who is in it as far as Steam has said.
     aim: Option<Aim> = .None, lobby: u64 = 0, members: Vec<u64> = []
     /// Whose it is by Steam's word, 0 if it does not say, and when that was last somebody who plays. Only they may write into it: what we wrote last.
@@ -284,7 +286,9 @@ fn Desk.open(mut d: Desk, tag: str, sign: net.Sign) {
     d.up = true; d.away = false
     d.tag = tag.clone()
     d.sign = sign.clone()
-    d.seated = people_in(sign.seated)
+    let now = people_in(sign.seated)
+    if now.any({ who => who != d.me }) { d.parted = [] } else if d.seated.any({ who => who != d.me }) { d.parted = [who for who in d.seated if who != d.me] }
+    d.seated = now
     d.banned = people_in(sign.banned)
     d.run_at = 0
 }
@@ -331,7 +335,7 @@ fn Desk.go_out(mut d: Desk) needs { Client } {
     if d.lobby == 0 { return () }
     if d.is_there() { Client.leave_lobby(d.lobby) }
     d.never_again(d.lobby)
-    d.lobby = 0; d.members = []; d.keeper = 0; d.written = []
+    d.lobby = 0; d.members = []; d.parted = []; d.keeper = 0; d.written = []
 }
 /// Steam says that this player is not in the lobby any more, or has lost it with everything else. This machine still belongs there and asks again at `next`.
 fn Desk.is_out(mut d: Desk, next: u64) {
@@ -491,6 +495,8 @@ fn Desk.room_for(d: Desk) -> u64 {
 /// Whoever is the owner now writes what differs from what they last wrote, each thing at most once a second. All machines have the same sign, so it does not matter who it is.
 fn Desk.write_lobby(mut d: Desk) needs { Client } {
     if !d.owns() || !d.up || d.away || !d.online { return () }
+    // The sign of a player who leaves is up before they are out of the lobby. As long as somebody who sat with them is in it, it is the lobby of those who stay.
+    if d.members.any({ who => d.parted.contains(who) }) { return () }
     let (kind, places, open) = (kind_for(d.sign.guests), d.room_for().to_u32(), !(d.sign.guests is .Nobody))
     for (key, value) in [
         ("kind", "$kind"), ("places", "$places"), ("open", "$open")

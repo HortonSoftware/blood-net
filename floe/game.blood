@@ -24,6 +24,7 @@ pub struct Game {
     priv song: u64 // how many pairs of music have been played
     priv start: bool // held down until everybody agrees that the match has begun
     priv stop: bool // the same for the way back to the lobby
+    priv leaves: bool // this player has left: once they are out, their own world goes back to the lobby
     priv goal: Option<u8> // the same for a setting that this player has just chosen. Else they hold what the match has
     priv bots: Option<u8>
     priv down: u64 // since when the line is down, or one of the three numbers below
@@ -41,7 +42,7 @@ pub fn Game.new(quits: bool) -> Game needs { net.Shelf } { Game.of(Taste.read(st
 fn Game.of(taste: Taste, quits: bool) -> Game {
     Game {
         picture: screen.Picture.new(), painter: Painter.new(), panel: Panel.new(), mixer: screen.Mixer.new(sounds()), menu: Menu.new(), touch: screen.Touch.new()
-        taste, song: 0, start: false, stop: false, goal: .Some(taste.goal), bots: .Some(taste.bots), down: STANDS, status: .Alone, phase: .Lobby, free: true, walked: 0, tick: 0, quits, fingers: []
+        taste, song: 0, start: false, stop: false, leaves: false, goal: .Some(taste.goal), bots: .Some(taste.bots), down: STANDS, status: .Alone, phase: .Lobby, free: true, walked: 0, tick: 0, quits, fingers: []
     }
 }
 
@@ -63,6 +64,9 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.
     // 1. The menu takes the presses it wants.
     let stays = true
     for deed in g.menu.step(g.picture, facts, hands, stick, view, now) { if !g.act(deed, facts, mut room, now) { stays = false } }
+    // In the lobby the rows of the first page are there without an open menu. So a finger or a click that has come back to it gives stick and button back to the animal. Not
+    // `view.touch`: that is still true in the picture in which somebody on a phone takes up a gamepad.
+    if (hands.by is .Fingers || hands.taps.len() > 0) && !facts.playing && g.menu.page is .Home { g.menu.close() }
     screen.Screen.typing(g.menu.open && g.menu.page is .Join)
     // 2. The room gets the rest.
     let button = hands.button || thumbs.2
@@ -116,8 +120,8 @@ fn Game.act(mut g: Game, deed: Deed, f: Facts, mut room: net.Room<rules.World, r
     match deed {
         .Play => g.start = true
         .End => g.stop = true
-        // Out and alone, and this player's own world goes back to the lobby.
-        .Leave => { room.leave(); g.stop = true }
+        // Out and alone, and then this player's own world goes back to the lobby. Not now: it may take a moment until they are out, and `stop` ends the match for everybody in it.
+        .Leave => { room.leave(); g.leaves = true }
         .PlayOn => room.play_on()
         // No longer looking, or on the way: this player stays where they are.
         .Stop => room.leave()
@@ -147,15 +151,17 @@ fn Game.act(mut g: Game, deed: Deed, f: Facts, mut room: net.Room<rules.World, r
 /// Sees where this player has come to and tells it once, sees a match begin and end, and lets go of what was held down for long enough.
 fn Game.watch(mut g: Game, f: Facts, mut room: net.Room<rules.World, rules.Pad, rules.Cue>, now: u64) needs { net.Net, Prize } {
     let (was, status, phase) = (g.status, room.status(), room.sure().phase)
+    let own = f.alone && f.hosts // a match of their own and nobody else in it, so `stop` takes nobody along
     if status != was {
         g.status = status
         // Nobody is looked for any more: from now on friends can come in, and nobody else. If this is somebody else's match, it says nothing.
         if was is .Seeking { room.admit(.Friends) }
         // In another match: nothing that was meant for the last one is held down there, and the menu that was open is not about this one.
-        if status is .Joined && was is (.Joining | .Seeking) && !f.hosts { g.start = false; g.stop = false; g.goal = .None; g.bots = .None; g.phase = phase; g.menu.close() }
-        // Sent out of a match: back to the lobby. Not let into one: what this player played before goes on. A place that nobody knows is told at once.
-        if status is .Out(why) { g.menu.tell("$status", now); if was is (.Joined | .Retrying) && why != .NoSuchRoom { g.stop = true } }
+        if status is .Joined && was is (.Joining | .Seeking) && !f.hosts { g.start = false; g.stop = false; g.leaves = false; g.goal = .None; g.bots = .None; g.phase = phase; g.menu.close() }
+        // Sent out of a match: back to the lobby. Not let into one: what this player played before goes on. The no may come at once, before they were seen on the way.
+        if status is .Out(_) { g.menu.tell("$status", now); if was is (.Joined | .Retrying) && own { g.stop = true } }
     }
+    if g.leaves && own { g.leaves = false; g.stop = true }
     // A wish is held down until everybody agrees that it has happened, or until somebody else decides.
     let (w, sure) = (room.world(), room.sure())
     if !f.first || !(phase is .Lobby) { g.start = false; g.goal = .None; g.bots = .None }
@@ -215,7 +221,7 @@ fn Game.facts(g: Game, room: net.Room<rules.World, rules.Pad, rules.Cue>) -> Fac
         if !f.again && !f.alone { f.waits = "Waiting for the others." }
     }
     for d in room.doors() {
-        if d.way == "Steam" { f.steam = true; f.steam_says = d.state.clone(); continue }
+        if d.way == "Steam" { f.steam = true; f.steam_open = d.open; f.steam_says = d.state.clone(); continue }
         let browser = d.way == "Link" // its link opens the game in a browser, so it goes before an address
         if d.link != "" && (browser || f.link == "") { f.link = d.link.clone() }
         if browser || f.state == "" { f.state = d.state.clone() }
@@ -223,7 +229,10 @@ fn Game.facts(g: Game, room: net.Room<rules.World, rules.Pad, rules.Cue>) -> Fac
     let parts = f.link.split("#")
     f.code = if parts.len() == 2 { parts[1].clone() } else { "" }
     if g.menu.open && (g.menu.page is .Friends || g.menu.page is .Join) { for x in room.friends() { if x.online { f.friends.push(Friend { id: x.id.clone(), name: x.name.clone(), place: x.place.clone() }) } } }
-    if f.away { f.trouble = "$s" }
+    // Only Steam knows of open matches: while it is not there nobody is found, and its door says why. But once the search has found somebody that door is only shut, because this
+    // player is on the way there.
+    let found = f.steam_says == "Nobody can join just now."
+    if f.away { f.trouble = if s is .Seeking && f.steam && !f.steam_open && !found { f.steam_says.clone() } else { "$s" } }
     f
 }
 /// The seat of the first one at the table: whoever opened the match, or while they are not here the lowest seat that is. The rules look for the same one.
