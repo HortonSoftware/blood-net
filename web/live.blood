@@ -4,56 +4,136 @@ namespace web
 /// Everything that this way remembers. `address` is the meeting server's, which also hands out the page.
 pub struct Desk {
     address: str
-    keys: Option<net.Keys> = .None
-    /// The rooms there that this machine is in or on the way to, two at most: that of its match, and the one that a `dial` asked for or that it has just left.
+    /// Who this program is, once somebody has asked, and whether this build computes as the others do.
+    keys: Vec<net.Keys> = [], own: str = "", right: Option<bool> = .None
+    /// The rooms there that this machine is in or on the way to.
     visits: Vec<Visit> = []
+    /// Everybody who was in one of them, by the start of their program. Places are filled again and never taken out, so an index stays good.
     met: Vec<Met> = []
+    directs: Vec<Direct> = []
     /// The last numbers given out: to a line, to a direct line of the pipes, to a socket.
     given: u64 = 0, direct: u32 = 0, sockets: u32 = 0
-    sign: net.Sign = net.Sign {}
-    tidings: Vec<net.Tiding> = [], wishes: Vec<str> = [], state: Option<net.Why> = .None
+    /// What the room says of its match, and since when. `visiting`: from a `dial` until the next `open` it is that of another match.
+    sign: net.Sign = net.Sign {}, signed: u64 = 0, visiting: bool = false
+    /// Who is banned from this match, and since when.
+    bans: Vec<(str, u64)> = []
+    /// Where pages find this program itself, and when it looks again.
+    link: str = "", looks: u64 = 0
+    /// What is told next, with its bytes, and where this player wants to go.
+    tidings: Vec<(net.Tiding, Vec<u8>)> = [], wishes: Vec<str> = []
+    /// Why the server makes no room for this match.
+    state: Option<net.Why> = .None
+    /// What was put on the shelf as "net-ticket". `lost`: the code of a room where this player's other self is now.
+    kept: Vec<u8> = [], lost: str = ""
+    /// `now` is the latest time that anybody named, for pauses and for what others count as well. `age` is for patience: it goes on by a tenth of a second at a time at the most, so
+    /// that a program which stood still does not take its own pause for the silence of others. It begins with ten seconds: whatever has a 0 here was long ago.
+    now: u64 = 0, age: u64 = 10_000_000_000, due: u64 = 0, own_first: bool = false
 }
-/// One room of the meeting server over socket `n`. `code` is "" until a new room has got its own, `me` 0 until ROOM has come. `left`: when this machine was told to
-/// leave; 0: it belongs there.
-struct Visit { n: u32, code: str = "", ticket: Vec<u8> = [], stun: Vec<str> = [], me: u16 = 0, door: Option<bool> = .None, left: u64 = 0, tries: u32 = 0, next_try: u64 = 0, members: Vec<Member> = [] }
-/// Somebody else in that room. `line` is the relayed line to them, which goes with the room. `closed`: nothing of theirs is taken any more, until they come in anew.
-struct Member { number: u16, line: u64, badge: str, closed: bool = false }
-/// Somebody who was in a room with this machine: their seal, which is kept, and up to two direct lines, over WebRTC, and over WebTransport if one of the two is a page
-/// and the other a program with a public address. The two are tried each for itself. A direct line belongs to the two of them and to no room.
-/// `tries`, `next_try`: over WebRTC, since the last line stood. For WebTransport the page keeps the newest `link` that it has not tried yet, and the program the
-/// `passes` that it has given out, and when the next link goes out.
-struct Met { badge: net.Badge, seal: net.Seal, direct: Vec<Direct> = [], tries: u32 = 0, next_try: u64 = 0, link: str = "", passes: Vec<Pass> = [], next_reach: u64 = 0 }
+/// Why this machine is in a room there. `Match`: it is that of its match. `Dial`: its player wants to go there. `Quest`: nobody was there or nobody answered when they did, and the way
+/// waits for somebody. `Leaving`: the goodbyes still go out.
+@derive(Copy, Eq) enum Aim { Match, Dial, Quest, Leaving }
+/// One room of the meeting server, over a socket of its own.
+struct Visit {
+    aim: Aim
+    /// Until when: for a dial somebody has to greet, a quest is given up, the last goodbye is out. `greeted`: somebody has.
+    until: u64 = 0, greeted: bool = false
+    /// "" until a new room has got one. `ticket`: with it the server lets this machine in again. `been`: it was in there. `company`: when somebody else had a seat in its match last.
+    code: str = "", ticket: Vec<u8> = [], stun: Vec<str> = [], been: bool = false, company: u64 = 0
+    /// The socket, 0: none now, and since when it is called, or ENTER is out. How many calls in a row came to nothing, and when the next one is due.
+    n: u32 = 0, up: bool = false, called: u64 = 0, tries: u64 = 0, next: u64 = 0
+    /// This machine's number in the room, 0: it is not in there over this socket. When the server said something last, and when it was asked for a word.
+    me: u16 = 0, heard: u64 = 0, asked: u64 = 0
+    /// Who else is there, and who has just gone: their numbers and keys.
+    members: Vec<Member> = [], gone: Vec<(u16, str)> = []
+    /// What the server was told over this socket: the last DOOR and when, and whom to throw out. `anew`: somebody has come or gone since. The server listens to one member only, and
+    /// that may be another one now.
+    door: Vec<u8> = [], said: u64 = 0, outs: Vec<u16> = [], anew: bool = false
+}
+/// Somebody else in that room. `line`: the relayed line to them, 0: it does not stand. `since`: when they came or a line may stand again, `said`: when the last HERE went out,
+/// `heard`: something of theirs has opened. `deaf`: until then nothing is taken from them.
+@derive(Copy) struct Member { number: u16, met: u64, line: u64 = 0, since: u64, said: u64 = 0, heard: bool = false, deaf: u64 = 0 }
+/// Somebody who was in a room with this machine.
+struct Met {
+    badge: net.Badge, key: str, seal: net.Seal, used: u64
+    /// WebRTC. `tries`: how many have begun since a line has proven itself, and when the next one may. `wants`: when another one was asked for last, because the line that stands is quiet.
+    /// `begged`: when they were asked for one. `theirs`: the number of their last try. `offers`: see `takes_turn`.
+    tries: u64 = 0, next: u64 = 0, wants: u64 = 0, begged: u64 = 0, theirs: u32 = 0, offers: u64 = 0
+    /// WebTransport. On a page: the newest link of theirs that is not tried yet, when it came, and `calls`, see `takes_turn`. On the program with that link: the passes that are out,
+    /// and when the next link goes to them, 0: at once.
+    link: str = "", linked: u64 = 0, calls: u64 = 0, passes: Vec<Pass> = [], reach: u64 = 0
+}
 /// What stood behind the `?` of a link: it names this member for 3 minutes, and nobody else.
 struct Pass { text: str, until: u64 }
-/// A direct line, from the first try on. `id` is its number as a `net.Line`, `n` that of the pipes.
-struct Direct { id: u64, n: u32, since: u64, stands: bool = false, try_number: u32 }
+/// Over WebRTC one of the two offers and the other answers. Over WebTransport a page calls and a program is called.
+@derive(Copy, Eq) enum Road { Offer, Answer, Call, Guest }
+/// A direct line, from the first try on. It belongs to two programs and to no room. `n` is its number for the pipes, `line` that of the `net.Line`, 0: it does not stand yet. `began`:
+/// the try, or the line. `heard`: when something came on it last.
+struct Direct {
+    n: u32, met: u64, road: Road, line: u64 = 0, began: u64, heard: u64 = 0
+    /// WebRTC. The number of the try, this end's card, how often and when it went out, and whether theirs has come.
+    number: u32 = 0, card: Vec<u8> = [], times: u64 = 0, said: u64 = 0, answered: bool = false
+}
 
-pub fn at(address: str) -> Shared<Mutex<Desk>> { Shared.new_mutex(Desk { address: address.clone() }) }
+const WAY: u8 = 2
+const SECOND: u64 = 1_000_000_000
+const EVER: u64 = std.u64.MAX
+/// The first byte of the way's own words on a relayed line.
+const HERE: u8 = 16
+const AGAIN: u8 = 17
+const CARD: u8 = 18
+const REACH: u8 = 19
+/// So long after a socket has failed the next one is called, and up to a second more by chance; the last for all that follow.
+const CALLS: [u64; 4] = [1, 2, 4, 5]
+/// The same after a try over WebRTC.
+const PAUSES: [u64; 8] = [1, 2, 4, 8, 15, 30, 60, 120]
+/// So long a try over WebRTC may take.
+const PATIENCE: u64 = 8 * SECOND
+/// So long a call over WebTransport may take, and so long after one link the next one goes out. Chrome holds a call back when others have come to nothing, for up to 90 s: whoever gives
+/// up sooner, and calls more often, gets in later and later.
+const LINK: u64 = 100 * SECOND
+const PASS: u64 = 180 * SECOND
+/// How many starts of programs are remembered.
+const STARTS: u64 = 1_024
+/// So much of what tells nothing is looked at in one go.
+const ROUND: u64 = 1_024
+
+pub fn at(address: str) -> Shared<Mutex<Desk>> { Shared.new_mutex(Desk { address: if address.ends_with("/") { address[..address.len() - 1].clone() } else { address.clone() } }) }
 
 /// `desk` is `web.at(..)`. A page keeps its own share of it from one call to the next.
 pub layer Live(move desk: Shared<Mutex<Desk>>): net.Ways needs { net.Ways, net.Shelf, Pipes, std.sys.Clock, std.sys.Random } {
-    fn open(tag: str, sign: net.Sign) { desk.with_mutex { mut d => d.open(sign) }; net.Ways.open(tag, sign) }
-    fn knows(text: str) -> Option<str> { let own = desk.with_mutex { mut d => place_in(d.address, text) }; if own is .Some(code) { .Some("web:$code") } else { net.Ways.knows(text) } }
-    fn dial(place: str) -> u8 { if place.starts_with("web:") { let code: str = place[4..].clone(); desk.with_mutex { mut d => d.dial(code) }; WAY } else { net.Ways.dial(place) } }
-    fn leave(place: str) { if place.starts_with("web:") { let (code, now): (str, u64) = (place[4..].clone(), std.sys.Clock.now()); desk.with_mutex { mut d => d.leave(code, now) } } else { net.Ways.leave(place) } }
-    fn wish() -> Option<str> { let own = desk.with_mutex { mut d => (try d.wishes.remove(0)).ok() }; if own is .Some(_) { own } else { net.Ways.wish() } }
-    fn shut(why: net.Why) { desk.with_mutex { mut d => d.shut(why) }; net.Ways.shut(why) }
-    fn send(on: net.Line, bytes: [u8]) -> bool { if on.way == WAY { desk.with_mutex { mut d => d.send(on.id, bytes) } } else { net.Ways.send(on, bytes) } }
-    fn next(mut into: Vec<u8>) -> Option<net.Tiding> {
+    fn open(tag: str, sign: net.Sign) { let now = std.sys.Clock.now(); desk.with_mutex { mut d => d.pass(now); d.open(sign) }; net.Ways.open(tag, sign) }
+    fn knows(text: str) -> Option<str> { let own = desk.with_mutex { mut d => d.code_of(text) }; if own is .Some(code) { .Some("web:$code") } else { net.Ways.knows(text) } }
+    fn dial(place: str) -> u8 {
+        let .Some(code) = desk.with_mutex({ mut d => d.room_of(place) }) else { return net.Ways.dial(place) }
         let now = std.sys.Clock.now()
-        let own = desk.with_mutex { mut d => d.next(mut into, now) }
-        if own is .Some(_) { own } else { net.Ways.next(mut into) } // STUB: one of its own and one from below in turn
+        desk.with_mutex { mut d => d.pass(now); d.dial(code) }
+        WAY
     }
+    fn leave(place: str) {
+        let .Some(code) = desk.with_mutex({ mut d => d.room_of(place) }) else { return net.Ways.leave(place) }
+        let now = std.sys.Clock.now()
+        desk.with_mutex { mut d => d.pass(now); d.leave(code) }
+    }
+    fn wish() -> Option<str> { let own = desk.with_mutex { mut d => d.wishes.try_remove(0) }; if own is .Some(_) { own } else { net.Ways.wish() } }
+    fn shut(why: net.Why) { desk.with_mutex { mut d => d.shut() }; net.Ways.shut(why) }
+    fn send(on: net.Line, bytes: [u8]) -> bool { if on.way == WAY { desk.with_mutex { mut d => d.send(on.id, bytes) } } else { net.Ways.send(on, bytes) } }
+    fn next(mut into: Vec<u8>) -> Option<net.Tiding> { let own_first = desk.with_mutex { mut d => d.turn() }; next_of(own_first, desk, mut into) }
     fn renew(on: net.Line) { if on.way == WAY { desk.with_mutex { mut d => d.renew(on.id) } } else { net.Ways.renew(on) } }
     fn close(on: net.Line, why: net.Why) { if on.way == WAY { desk.with_mutex { mut d => d.close(on.id, why) } } else { net.Ways.close(on, why) } }
     fn proof(on: Option<net.Line>) -> Vec<net.Proof> { let own = desk.with_mutex { mut d => d.proof(on) }; own.append_move(net.Ways.proof(on)); own }
     fn places() -> Vec<str> { let own = desk.with_mutex { mut d => d.places() }; own.append_move(net.Ways.places()); own }
-    fn doors() -> Vec<net.Door> { let own = [desk.with_mutex { mut d => d.door() }]; own.append_move(net.Ways.doors()); own }
+    fn doors() -> Vec<net.Door> { let own = [desk.with_mutex { mut d => d.show() }]; own.append_move(net.Ways.doors()); own }
     fn invite(friend: str) { net.Ways.invite(friend) }
     fn friends() -> Vec<net.Friend> { net.Ways.friends() }
     fn rooms() -> Vec<net.Found> { net.Ways.rooms() }
 }
-const WAY: u8 = 2
+/// One of its own things and one from below in turn, so that a flood on this way does not starve those under it, nor the other way round.
+fn next_of(own_first: bool, desk: view Shared<Mutex<Desk>>, mut into: Vec<u8>) -> Option<net.Tiding> needs { net.Ways, net.Shelf, Pipes, std.sys.Clock, std.sys.Random } {
+    if !own_first { let below = net.Ways.next(mut into); if below is .Some(_) { return below } }
+    let now = std.sys.Clock.now()
+    let own = desk.with_mutex { mut d => d.next(mut into, now) }
+    if own is .Some(_) || !own_first { own } else { net.Ways.next(mut into) }
+}
 
 /// The code in a full link to this server, in "web:CODE", or typed. `.None`: no such text, or a link to somebody else's server.
 pub fn place_in(address: str, text: str) -> Option<str> {
@@ -61,36 +141,617 @@ pub fn place_in(address: str, text: str) -> Option<str> {
     if text.starts_with("$address/#") { return net.code_in(text[address.len() + 2..]) }
     net.code_in(text)
 }
-
-fn Desk.open(mut d: Desk, sign: net.Sign) needs { Pipes, net.Shelf, std.sys.Random } { // STUB
-    if d.keys is .None { d.keys = .Some(net.new_keys()) }
-    d.sign = sign.clone()
+/// Where the WebSocket goes. "": there is no meeting server, or everybody on the way could read and change what it says.
+fn socket_at(address: str) -> str {
+    if address.starts_with("https://") { "wss://${address[8..]}/meet" } else if address.starts_with("http://127.0.0.1:") { "ws://${address[7..]}/meet" } else { "" }
 }
-fn Desk.dial(mut d: Desk, code: str) needs { Pipes } { // STUB
-    for v in mut d.visits { if v.code == code { v.left = 0; return () } }
+
+fn Desk.turn(mut d: Desk) -> bool { d.own_first = !d.own_first; d.own_first }
+/// Two threads may come with times that they took one after the other, and reach the desk the other way round.
+fn Desk.pass(mut d: Desk, now: u64) {
+    if now <= d.now { return }
+    d.age += std.num.min(now - d.now, SECOND / 10)
+    d.now = now
+}
+fn Desk.knows_itself(mut d: Desk) needs { net.Shelf, std.sys.Random } { if d.keys.is_empty() { d.keys.push(net.new_keys()); d.own = d.keys[0].badge.id() } }
+fn Desk.is_right(mut d: Desk) -> bool { let right = d.right ?? computes_right(); d.right = .Some(right); right }
+/// The room that this text leads to, whoever typed it. Without a meeting server no text does.
+fn Desk.code_of(d: Desk, text: str) -> Option<str> { if d.address == "" { .None } else { place_in(d.address, text) } }
+/// The same for a place as the ways write it.
+fn Desk.room_of(d: Desk, place: str) -> Option<str> { if place.starts_with("web:") { d.code_of(place) } else { .None } }
+/// Whether nobody else has a seat in this match.
+fn Desk.is_alone(d: Desk) -> bool { d.owns_room() && (d.sign.taken == 0 || d.sign.seated.is_empty() || d.sign.seated.contains(d.own)) }
+/// Whether the room of this match is that of this machine alone. That of a server without a player is always its own, whoever plays there.
+fn Desk.owns_room(d: Desk) -> bool { d.sign.host is .None && (d.sign.taken <= 1 || !d.sign.seated.contains(d.own)) }
+
+// ---- What the ways above want ----
+
+fn Desk.open(mut d: Desk, sign: net.Sign) needs { net.Shelf, Pipes, std.sys.Random } {
+    d.knows_itself()
+    if !d.owns_room() { for v in mut d.visits { if v.aim == .Match { v.company = d.age } } }
+    for id in sign.banned { if !d.bans.any({ b => b.0 == id }) { d.bans.push((id.clone(), d.age)) } }
+    d.bans.retain({ b => sign.banned.contains(b.0) })
+    d.sign = sign.clone()
+    d.signed = d.age
+    d.visiting = false
+    d.due = 0
+    // The dial has led in: that is the room of this match now, and it has only one.
+    if d.visits.find_index({ v => v.aim == .Dial }) is .Some(i) {
+        for v in mut d.visits { if v.aim == .Match { v.aim = .Leaving; v.until = d.age + 10 * SECOND } }
+        d.visits[i].aim = .Match
+        d.state = .None
+    }
+    for v in d.visits { if v.aim == .Match && v.been { Pipes.show(v.code) } }
+    if !d.is_alone() { d.ends_all(.Quest) }
+}
+fn Desk.dial(mut d: Desk, code: str) needs { net.Shelf, Pipes } {
+    d.visiting = true
+    d.due = 0
+    if !d.is_right() { d.tidings.push((.Refused(WAY, .Differs), [])); return }
+    if socket_at(d.address) == "" { d.tidings.push((.Refused(WAY, .WayDown), [])); return }
+    d.wishes.retain({ w => w != "web:$code" })
+    let ticket = d.ticket_for(code)
+    if d.visits.find_index({ v => v.code == code }) is .Some(i) {
+        if d.visits[i].aim == .Match { return }
+        ticket = d.visits[i].ticket.clone()
+        // The server has let this machine in while its player was elsewhere: now it greets.
+        if d.visits[i].aim != .Leaving && d.visits[i].me != 0 {
+            d.visits[i].aim = .Dial
+            d.visits[i].greeted = false
+            d.visits[i].until = d.age + 15 * SECOND
+            for m in mut d.visits[i].members { m.since = d.age }
+            return
+        }
+        d.end(i) // whoever has said goodbye there is heard again only if they come in anew
+    }
+    d.ends_all(.Dial)
+    d.ends_all(.Quest)
+    if d.visits.len() > 1 { d.ends_all(.Leaving) }
+    d.visits.push(Visit { aim: .Dial, until: d.age + 15 * SECOND, code: code.clone(), ticket })
+}
+fn Desk.leave(mut d: Desk, code: str) needs { net.Shelf, Pipes } {
+    let .Some(i) = d.visits.find_index({ v => v.code == code && (v.aim == .Match || v.aim == .Dial) }) else { return }
+    if d.visits[i].aim == .Match {
+        d.forgets_ticket()
+        Pipes.show("")
+    }
+    d.visits[i].aim = .Leaving
+    d.visits[i].until = d.age + 10 * SECOND
+    d.due = 0
+}
+/// The room has said goodbye to everybody already.
+fn Desk.shut(mut d: Desk) needs { net.Shelf, Pipes } {
+    if d.visits.any({ v => v.aim == .Match }) { d.forgets_ticket() }
+    while !d.visits.is_empty() { d.end(0) }
+    for x in d.directs { Pipes.drop(x.n) }
+    d.directs = []
+    for m in mut d.met { m.link = ""; m.passes = [] }
+    d.tidings = []
+    d.wishes = []
+    d.sign = net.Sign {}
+    d.visiting = false
+    d.state = .None
+}
+fn Desk.send(mut d: Desk, id: u64, bytes: [u8]) -> bool needs { Pipes } {
+    if bytes.is_empty() || bytes.len() > net.LINE { return false }
+    if d.directs.find_index({ x => x.line == id }) is .Some(k) { return Pipes.send(d.directs[k].n, bytes) }
+    if d.relayed(id) is .Some((i, k)) { d.say(i, k, bytes) } else { false }
+}
+/// Another direct line beside this one that is quiet. Over WebTransport the next link comes by itself.
+fn Desk.renew(mut d: Desk, id: u64) needs { Pipes } {
+    let .Some(m) = d.whose(id) else { return }
+    let age = d.age
+    if d.directs.any({ x => x.met == m && x.line != 0 && x.is_rtc() && age - x.heard < 3 * SECOND }) { return }
+    if d.offers(m) { d.met[m].wants = age; return }
+    if age - d.met[m].begged < 5 * SECOND { return }
+    if d.way_to(m) is .Some((i, k)) && d.say(i, k, [AGAIN]) { d.met[m].begged = age }
+}
+fn Desk.close(mut d: Desk, id: u64, why: net.Why) needs { Pipes } {
+    let .Some(m) = d.whose(id) else { return }
+    let line = net.Line { way: WAY, id }
+    d.tidings.retain({ t => match t.0 { .Open(l) => l != line, .Packet(l) => l != line, .Shut(l, _) => l != line, _ => true } })
+    // These three say something of the line and nothing of whoever is at its other end: they may have another one in a moment.
+    let parted = !(why is .Silent || why is .WayDown || why is .Busy)
+    if d.directs.find_index({ x => x.line == id }) is .Some(k) { Pipes.drop(d.directs[k].n); d.is_over(k) }
+    if d.relayed(id) is .Some((i, k)) {
+        d.visits[i].members[k].line = 0
+        d.visits[i].members[k].heard = false
+        d.visits[i].members[k].deaf = if parted { EVER } else { d.age + 5 * SECOND }
+        d.visits[i].members[k].since = d.age + 5 * SECOND
+    }
+    d.met[m].used = d.now
+    if !parted { return }
+    // Nobody calls them any more.
+    d.met[m].link = ""
+    d.met[m].passes = []
+    let k = 0
+    while k < d.directs.len() { if d.directs[k].met == m && d.directs[k].line == 0 { Pipes.drop(d.directs[k].n); let _ = d.directs.try_remove(k) } else { k += 1 } }
+}
+fn Desk.proof(mut d: Desk, on: Option<net.Line>) -> Vec<net.Proof> needs { net.Shelf, std.sys.Random } {
+    d.knows_itself()
+    let .Some(line) = on else { return [net.Proof { id: d.own.clone() }] }
+    if line.way == WAY && d.whose(line.id) is .Some(m) { [net.Proof { id: d.met[m].key.clone() }] } else { [] }
+}
+/// Also while its socket is down for a moment: it is called again, and nobody shall leave that room because of it.
+fn Desk.places(d: Desk) -> Vec<str> { ["web:${v.code}" for v in d.visits if v.been && (v.aim == .Match || v.aim == .Dial)] }
+fn Desk.show(mut d: Desk) -> net.Door {
+    let (at, holds, link) = (d.visits.find_index({ v => v.aim == .Match }), d.sign.host is .None, "")
+    let no = if !d.is_right() { "This page was built wrongly and cannot play with others. Its maker has to build it with BLOOD_CPU=-mno-simd128." }
+        else if d.address == "" { "The game was started without a meeting server." }
+        else if socket_at(d.address) == "" { "The address of the meeting server is not safe." }
+        else if d.state is .Some(why) { why.told() }
+        else if d.sign.guests is .Nobody || at is .None && !holds { "Nobody can join just now." }
+        else { "" }
+    if at is .Some(i) {
+        let v = d.visits[i].clone()
+        if v.been { link = "${d.address}/#${v.code}" }
+        if no != "" {}
+        else if v.me == 0 { no = if v.up || v.tries == 0 && !v.been { "The meeting server is opening the room." } else { "The meeting server cannot be reached. The game keeps trying." } }
+        else if d.sign.taken >= d.sign.seats { no = "The match is full." }
+    } else if no == "" { no = "The meeting server is opening the room." }
+    if no == "" { net.Door { way: "Link", open: true, state: "Whoever has the link can join.", link } } else { net.Door { way: "Link", open: false, state: no, link } }
+}
+
+// ---- What comes in ----
+
+fn Desk.next(mut d: Desk, mut into: Vec<u8>, now: u64) -> Option<net.Tiding> needs { net.Shelf, Pipes, std.sys.Random } {
+    d.pass(now)
+    d.knows_itself()
+    if d.now >= d.due { d.due = d.now + SECOND / 100; d.look_after() }
+    let bytes: Vec<u8> = []
+    for _ in 0..ROUND {
+        if d.tidings.try_remove(0) is .Some((tiding, words)) { into = words; return .Some(tiding) }
+        let .Some(heard) = Pipes.next(mut bytes) else { return .None }
+        d.hear(heard, std.mem.take(mut bytes))
+    }
+    .None
+}
+/// A number that is not in use any more is passed over.
+fn Desk.hear(mut d: Desk, heard: Heard, move bytes: Vec<u8>) needs { net.Shelf, Pipes, std.sys.Random } {
+    match heard {
+        .Up(n) => if d.visits.find_index({ v => v.n == n }) is .Some(i) {
+            d.visits[i].up = true
+            d.visits[i].called = d.age
+            let _ = Pipes.tell(n, Ask.Enter { badge: d.keys[0].badge.write(), code: d.visits[i].code.clone(), ticket: d.visits[i].ticket.clone() }.write())
+        }
+        .Down(n) => if d.visits.find_index({ v => v.n == n }) is .Some(i) { d.cut(i); d.waits(i) }
+        .Told(n) => if d.visits.find_index({ v => v.n == n }) is .Some(i) && Answer.read(bytes) is .Some(answer) { d.visits[i].heard = d.age; d.told(i, answer) }
+        .Card(n) => if d.directs.find_index({ x => x.n == n }) is .Some(k) && !bytes.is_empty() && bytes.len() <= 1_100 { d.directs[k].card = move bytes; d.shows_card(k) }
+        .Open(n) => if d.directs.find_index({ x => x.n == n && x.line == 0 }) is .Some(k) { d.stands(k) }
+        .Packet(n) => if d.directs.find_index({ x => x.n == n && x.line != 0 }) is .Some(k) && !bytes.is_empty() && bytes.len() <= net.LINE {
+            d.directs[k].heard = d.age
+            d.tidings.push((.Packet(net.Line { way: WAY, id: d.directs[k].line }), move bytes))
+        }
+        .Shut(n) => if d.directs.find_index({ x => x.n == n }) is .Some(k) { d.ends_direct(k) }
+        .Guest(n) => d.comes_in(n, std.text.from_utf8_lossy(bytes))
+        .Link => d.opened_with(std.text.from_utf8_lossy(bytes))
+        .Hidden(on) => d.tidings.push((.Hidden(on), []))
+    }
+}
+/// The page was opened with this behind its address. If it is the room in which this player waited alone before the page was loaded anew, nobody is there: its door opens again with the
+/// same link, and there is nowhere to go.
+fn Desk.opened_with(mut d: Desk, text: str) needs { net.Shelf } {
+    let .Some(code) = net.code_in(text) else { return }
+    if d.visits.any({ v => v.code == code && (v.aim == .Match || v.aim == .Dial) }) || d.is_alone() && d.own_room() is .Some((own, _)) && own == code { return }
+    d.wishes = ["web:$code"]
+}
+
+// ---- Rooms ----
+
+/// Whoever holds a match that lets somebody in has a room there, and whoever is alone behind a shut door has none.
+fn Desk.keeps_room(mut d: Desk) needs { net.Shelf, Pipes } {
+    if d.visiting { return }
+    if d.visits.find_index({ v => v.aim == .Match }) is .Some(i) {
+        if d.sign.guests is .Nobody && d.is_alone() && d.visits[i].members.is_empty() { d.end(i); d.state = .None } else if d.visits[i].been { d.keeps(i) }
+        return
+    }
+    if d.sign.host is .Some(_) || d.sign.guests is .Nobody || socket_at(d.address) == "" || !d.is_right() { return }
+    let fresh = Visit { aim: .Match }
+    if d.owns_room() && d.own_room() is .Some((code, ticket)) { fresh.code = code; fresh.ticket = ticket }
+    d.visits.push(fresh)
+}
+/// "net-ticket": the code of the last match's room and the ticket for it, so that a page that is loaded again gets back in, also through a shut door. One byte more says that others had a
+/// seat in that match. Without it that is the room of this player alone, and good for their next match too.
+fn Desk.keeps(mut d: Desk, i: u64) needs { net.Shelf } {
+    let kept = std.bytes.of_str(d.visits[i].code)
+    kept.push_bytes(d.visits[i].ticket)
+    // Whoever leaves has a sign with nobody else in it a moment before their goodbye, or after it.
+    if !d.owns_room() || d.age - d.visits[i].company < 3 * SECOND { kept.push_byte(1) }
+    if kept != d.kept { let _ = net.Shelf.put("net-ticket", kept); d.kept = kept }
+}
+/// A match with others in it goes on without this player.
+fn Desk.forgets_ticket(mut d: Desk) needs { net.Shelf } { if d.kept.len() > net.CODE + TICKET { let _ = net.Shelf.put("net-ticket", []); d.kept = [] } }
+fn Desk.ticket_for(d: Desk, code: str) -> Vec<u8> needs { net.Shelf } {
+    let kept = net.Shelf.get("net-ticket")
+    if kept.len() < net.CODE + TICKET || code == d.lost || std.text.from_utf8_lossy(kept[..net.CODE]) != code { [] } else { kept[net.CODE..net.CODE + TICKET].to_vec() }
+}
+fn Desk.own_room(d: Desk) -> Option<(str, Vec<u8>)> needs { net.Shelf } {
+    let kept = net.Shelf.get("net-ticket")
+    if kept.len() != net.CODE + TICKET { return .None }
+    let code = net.code_in(std.text.from_utf8_lossy(kept[..net.CODE]))?
+    if code == d.lost { .None } else { .Some((code, kept[net.CODE..].to_vec())) }
+}
+
+/// What is due.
+fn Desk.look_after(mut d: Desk) needs { net.Shelf, Pipes, std.sys.Random } {
+    d.keeps_room()
     let i = 0
-    while d.visits.len() > 1 && i < d.visits.len() { if d.visits[i].left != 0 { d.end(i) } else { i += 1 } } // never a third: the one that is being left goes at once
+    while i < d.visits.len() { if d.minds_visit(i) { i += 1 } }
+    if d.now >= d.looks {
+        d.looks = d.now + SECOND
+        let link = Pipes.reachable()
+        if link != d.link { d.link = link; for m in mut d.met { m.reach = 0 } }
+    }
+    for i in 0..d.visits.len() { if d.visits[i].aim == .Match || d.visits[i].aim == .Dial { for k in 0..d.visits[i].members.len() { if d.visits[i].members[k].line != 0 { d.goes_direct(i, k) } } } }
+    for m in 0..d.met.len() { if d.met[m].link != "" { d.calls(m) } }
+    let k = 0
+    while k < d.directs.len() { if d.minds_direct(k) { k += 1 } }
+}
+/// `false`: this visit is over.
+fn Desk.minds_visit(mut d: Desk, i: u64) -> bool needs { Pipes, std.sys.Random } {
+    let (age, aim, over) = (d.age, d.visits[i].aim, d.age >= d.visits[i].until)
+    if aim == .Dial && over && !d.visits[i].greeted {
+        d.tidings.push((.Refused(WAY, if d.visits[i].been { .NoAnswer } else { .WayDown }), []))
+        // Whoever is in the room and says nothing has a page that stands still, as on a phone that shows something else.
+        if d.visits[i].members.is_empty() || !d.is_alone() { d.end(i); return false }
+        d.asks_on(i)
+        return true
+    }
+    if aim == .Quest && over || aim == .Leaving && (over || !d.visits[i].members.any({ m => m.line != 0 })) { d.end(i); return false }
+    if d.visits[i].n == 0 {
+        if d.now >= d.visits[i].next { d.rings(i) }
+        return true
+    }
+    if d.visits[i].me == 0 {
+        if age - d.visits[i].called >= if d.visits[i].up { 5 } else { 12 } * SECOND { Pipes.hang_up(d.visits[i].n); d.cut(i); d.waits(i) }
+        return true
+    }
+    // A dead socket often says nothing. So whoever hears nothing asks the server for a word, by a packet to themselves.
+    let (asks, gives_up) = if d.visits[i].members.any({ m => m.line != 0 }) { (2u64, 5u64) } else { (10u64, 15u64) }
+    if age - d.visits[i].heard >= gives_up * SECOND { Pipes.hang_up(d.visits[i].n); d.cut(i); d.rings(i); return true }
+    if age - d.visits[i].heard >= asks * SECOND && age - d.visits[i].asked >= asks * SECOND / 2 { d.visits[i].asked = age; let _ = Pipes.tell(d.visits[i].n, Ask.Pass { to: d.visits[i].me, bytes: [0] }.write()) }
+    if aim == .Match || aim == .Dial { for k in 0..d.visits[i].members.len() { d.greets(i, k) } }
+    if aim == .Match && !d.visiting { d.speaks(i) }
+    true
+}
+/// There are never more than two sockets at a time. For a third one a room that is being left goes at once, and a quest waits.
+fn Desk.rings(mut d: Desk, i: u64) needs { Pipes } {
+    if d.visits.count({ v => v.n != 0 }) >= 2 {
+        if d.visits[i].aim != .Quest { for v in mut d.visits { if v.aim == .Leaving || v.aim == .Quest { v.until = 0 } } }
+        return
+    }
     d.sockets += 1
-    d.visits.push(Visit { n: d.sockets, code: code.clone() })
+    d.visits[i].n = d.sockets
+    d.visits[i].called = d.age
     Pipes.call(d.sockets, socket_at(d.address))
 }
-fn socket_at(address: str) -> str { if address.starts_with("https://") { "wss://${address[8..]}/meet" } else { "ws://${address[7..]}/meet" } }
-/// The socket stays for the goodbyes: until no line runs over it any more, and 10 s at most.
-fn Desk.leave(mut d: Desk, code: str, now: u64) { for v in mut d.visits { if v.code == code && v.left == 0 { v.left = now } } }
-fn Desk.end(mut d: Desk, i: u64) needs { Pipes } { if (try d.visits.remove(i)).ok() is .Some(v) { Pipes.hang_up(v.n) } } // STUB: `Shut` for the lines over it
-fn Desk.shut(mut d: Desk, _why: net.Why) needs { Pipes } { while !d.visits.is_empty() { d.end(0) } } // STUB
-fn Desk.send(mut _d: Desk, _id: u64, _bytes: [u8]) -> bool needs { Pipes } { false } // STUB
-fn Desk.next(mut d: Desk, mut into: Vec<u8>, _now: u64) -> Option<net.Tiding> needs { Pipes, std.sys.Random } { // STUB
-    while Pipes.next(mut into) is .Some(h) { if h is .Hidden(on) { d.tidings.push(.Hidden(on)) } }
-    (try d.tidings.remove(0)).ok()
+/// The next call comes after a while, and not at the same moment as everybody else's.
+fn Desk.waits(mut d: Desk, i: u64) needs { std.sys.Random } {
+    d.visits[i].next = d.now + CALLS[std.num.min(d.visits[i].tries, 3)] * SECOND + net.draw_number() % SECOND
+    d.visits[i].tries += 1
 }
-fn Desk.renew(mut _d: Desk, _id: u64) needs { Pipes } {} // STUB
-fn Desk.close(mut _d: Desk, _id: u64, _why: net.Why) needs { Pipes } {} // STUB
-fn Desk.proof(mut d: Desk, on: Option<net.Line>) -> Vec<net.Proof> { if on is .None && d.keys is .Some(k) { [net.Proof { id: k.badge.id() }] } else { [] } } // STUB
-fn Desk.places(mut d: Desk) -> Vec<str> { ["web:${v.code}" for v in d.visits if v.me != 0 && v.left == 0] }
-fn Desk.door(mut d: Desk) -> net.Door { // STUB
-    if !computes_right() { return net.Door { way: "Link", open: false, state: "This page was built wrongly and cannot play with others. Its maker has to build it with BLOOD_CPU=-mno-simd128." } }
-    let link = ""
-    for v in d.visits { if link == "" && v.me != 0 && v.left == 0 { link = "${d.address}/#${v.code}" } }
-    net.Door { way: "Link", open: link != "", state: "Whoever has the link can join.", link }
+/// What this visit had over its socket goes with it.
+fn Desk.cut(mut d: Desk, i: u64) {
+    for m in d.visits[i].members.clone() { d.breaks(m.line, .WayDown) }
+    let v = d.visits[i].clone()
+    d.visits[i] = Visit { aim: v.aim, until: v.until, greeted: v.greeted, code: v.code, ticket: v.ticket, stun: v.stun, been: v.been, company: v.company, tries: v.tries, next: v.next }
+}
+/// A phone loses its room, or stands still, while its player looks into the chat, where they have just sent the link.
+fn Desk.asks_on(mut d: Desk, i: u64) {
+    d.visits[i].aim = .Quest
+    d.visits[i].greeted = false
+    d.visits[i].until = d.age + 600 * SECOND
+    d.visits[i].next = d.now + 4 * SECOND // the answer took a second
+}
+/// This machine is not in that room any more, and does not want to be.
+fn Desk.end(mut d: Desk, i: u64) needs { Pipes } {
+    if d.visits[i].n != 0 { Pipes.hang_up(d.visits[i].n) }
+    if d.visits[i].aim == .Quest { let wish = "web:${d.visits[i].code}"; d.wishes.retain({ w => w != wish }) }
+    d.cut(i)
+    let _ = d.visits.try_remove(i)
+}
+fn Desk.ends_all(mut d: Desk, aim: Aim) needs { Pipes } { while d.visits.find_index({ v => v.aim == aim }) is .Some(i) { d.end(i) } }
+/// A line is gone. If nobody has heard of it yet, they need not.
+fn Desk.breaks(mut d: Desk, id: u64, why: net.Why) {
+    if id == 0 { return }
+    let line = net.Line { way: WAY, id }
+    if d.tidings.any({ t => t.0 == .Open(line) }) { d.tidings.retain({ t => t.0 != .Open(line) && t.0 != .Packet(line) }) } else { d.tidings.push((.Shut(line, why), [])) }
+}
+
+/// What the meeting server says.
+fn Desk.told(mut d: Desk, i: u64, answer: Answer) needs { net.Shelf, Pipes, std.sys.Random } {
+    match answer {
+        .Room { me, code, ticket, stun } => {
+            d.visits[i].me = me
+            d.visits[i].code = code.clone()
+            d.visits[i].ticket = ticket.clone()
+            d.visits[i].stun = stun.clone()
+            d.visits[i].tries = 0
+            if code == d.lost { d.lost = "" }
+            d.visits[i].been = true
+            if d.visits[i].aim == .Match { d.state = .None; d.keeps(i); Pipes.show(code) }
+        }
+        .No { why } => { Pipes.hang_up(d.visits[i].n); d.cut(i); d.refused(i, why) }
+        .Member { who, badge } => {
+            if d.visits[i].me == 0 || who == d.visits[i].me || d.visits[i].members.len() >= 64 { return }
+            let .Some(shown) = net.Badge.read(badge) else { return }
+            if shown.start == d.keys[0].badge.start { return }
+            let .Some(met) = d.meet(shown) else { return }
+            d.goes(i, who)
+            d.visits[i].members.push(Member { number: who, met, since: d.age })
+            d.visits[i].anew = true
+            d.due = 0
+        }
+        .Gone { who } => d.goes(i, who)
+        .From { who, bytes } => if d.visits[i].members.find_index({ m => m.number == who }) is .Some(k) { d.takes(i, k, bytes) }
+    }
+}
+fn Desk.goes(mut d: Desk, i: u64, who: u16) {
+    let .Some(k) = d.visits[i].members.find_index({ m => m.number == who }) else { return }
+    let m = d.visits[i].members[k]
+    let _ = d.visits[i].members.try_remove(k)
+    d.visits[i].anew = true
+    d.visits[i].gone.push((who, d.met[m.met].key.clone()))
+    if d.visits[i].gone.len() > 32 { let _ = d.visits[i].gone.try_remove(0) }
+    d.breaks(m.line, .Silent)
+}
+/// The server does not let this machine into that room, or not any longer.
+fn Desk.refused(mut d: Desk, i: u64, why: net.Why) needs { Pipes, std.sys.Random } {
+    match d.visits[i].aim {
+        .Leaving => d.end(i)
+        .Quest => match why {
+            .NoSuchRoom | .Closed | .Full | .Busy => d.visits[i].next = d.now + 4 * SECOND
+            _ => d.end(i)
+        }
+        .Dial => {
+            d.tidings.push((.Refused(WAY, why), []))
+            if why is .NoSuchRoom && d.is_alone() { d.asks_on(i) } else { d.end(i) }
+        }
+        .Match => {
+            if why is .Busy { return d.waits(i) }
+            if why is .Elsewhere { d.lost = d.visits[i].code.clone() }
+            if d.sign.host is .Some(_) {
+                // Another self of this player is there now. Whoever came back by themselves would throw that one out, and so on for ever.
+                if !(why is .Elsewhere) && !d.visiting { d.tidings.push((.Refused(WAY, why), [])) }
+                return d.end(i)
+            }
+            // Whoever holds the match opens another room, and the others follow its greeting.
+            if d.visits[i].code != "" { d.visits[i] = Visit { aim: .Match } } else { d.state = .Some(why); d.visits[i].next = d.now + 60 * SECOND }
+        }
+    }
+}
+/// Every machine of the match says whether the door is open and who has a seat, and whom to throw out, and all of it once more when somebody has come or gone. The server listens to
+/// one of them.
+fn Desk.speaks(mut d: Desk, i: u64) needs { Pipes } {
+    // Whoever leaves a match is alone in their sign a moment before they are gone. That is no news of the match.
+    if d.owns_room() && d.sign.guests is .Nobody && d.age - d.signed < SECOND { return }
+    let seated = [m.number for m in d.visits[i].members if d.sign.seated.contains(d.met[m.met].key)]
+    if d.sign.host is .None || d.sign.seated.contains(d.own) { seated.push(d.visits[i].me) }
+    let door = Ask.Door { open: !(d.sign.guests is .Nobody), seated }.write()
+    if d.visits[i].anew && d.age - d.visits[i].said >= SECOND { d.visits[i].anew = false; d.visits[i].door = []; d.visits[i].outs = [] }
+    if door != d.visits[i].door && d.age - d.visits[i].said >= SECOND / 10 && Pipes.tell(d.visits[i].n, door) { d.visits[i].door = door; d.visits[i].said = d.age }
+    // The room tells them first, and 3 s are enough for that.
+    for (key, since) in d.bans.clone() {
+        if d.age - since < 3 * SECOND { continue }
+        let who = [m.number for m in d.visits[i].members if d.met[m.met].key == key]
+        for g in d.visits[i].gone { if g.1 == key { who.push(g.0) } }
+        for number in who { if !d.visits[i].outs.contains(number) && Pipes.tell(d.visits[i].n, Ask.Out { who: number }.write()) { d.visits[i].outs.push(number) } }
+    }
+}
+
+// ---- The relayed line ----
+
+/// What this program shares with the holder of a badge that was checked.
+fn Desk.meet(mut d: Desk, badge: net.Badge) -> Option<u64> {
+    let found = d.met.find_index({ m => m.badge.start == badge.start && m.badge.key == badge.key && m.badge.sign == badge.sign })
+    if found is .Some(i) { d.met[i].used = d.now; return found }
+    let at = d.free_place()?
+    let fresh = Met { badge, key: badge.id(), seal: d.keys[0].seal(badge)?, used: d.now }
+    if at == d.met.len() { d.met.push(move fresh) } else { d.met[at] = move fresh }
+    .Some(at)
+}
+/// Behind the others, or in the place of the one that was not needed for the longest time and has neither a seat nor a line.
+fn Desk.free_place(d: Desk) -> Option<u64> {
+    if d.met.len() < STARTS { return .Some(d.met.len()) }
+    let oldest: Option<u64> = .None
+    for i in 0..d.met.len() {
+        if oldest is .Some(o) && d.met[o].used <= d.met[i].used { continue }
+        if !d.visits.any({ v => v.members.any({ m => m.met == i }) }) && !d.directs.any({ x => x.met == i }) && !d.sign.seated.contains(d.met[i].key) { oldest = .Some(i) }
+    }
+    oldest
+}
+fn Desk.relayed(d: Desk, id: u64) -> Option<(u64, u64)> {
+    for i in 0..d.visits.len() { for k in 0..d.visits[i].members.len() { if id != 0 && d.visits[i].members[k].line == id { return .Some((i, k)) } } }
+    .None
+}
+/// Who is at the other end of this line.
+fn Desk.whose(d: Desk, id: u64) -> Option<u64> {
+    if d.relayed(id) is .Some((i, k)) { return .Some(d.visits[i].members[k].met) }
+    for x in d.directs { if id != 0 && x.line == id { return .Some(x.met) } }
+    .None
+}
+/// A relayed line to them that stands, for cards and links.
+fn Desk.way_to(d: Desk, met: u64) -> Option<(u64, u64)> {
+    for i in 0..d.visits.len() { for k in 0..d.visits[i].members.len() { let m = d.visits[i].members[k]; if m.met == met && m.line != 0 && d.visits[i].aim != .Leaving { return .Some((i, k)) } } }
+    .None
+}
+/// Sealed for this member, through the server.
+fn Desk.say(mut d: Desk, i: u64, k: u64, plain: [u8]) -> bool needs { Pipes } {
+    let m = d.visits[i].members[k]
+    let sealed = d.keys[0].wrap(d.met[m.met].seal, plain)
+    Pipes.tell(d.visits[i].n, Ask.Pass { to: m.number, bytes: sealed }.write())
+}
+/// Until their first word has come: ten a second for 2 s, then one.
+fn Desk.greets(mut d: Desk, i: u64, k: u64) needs { Pipes } {
+    let (m, age) = (d.visits[i].members[k], d.age)
+    if m.line != 0 || m.deaf > age || age < m.since { return }
+    if age - m.said >= if age - m.since < 2 * SECOND { SECOND / 10 } else { SECOND } { d.says_here(i, k) }
+}
+fn Desk.says_here(mut d: Desk, i: u64, k: u64) needs { Pipes } {
+    d.visits[i].members[k].said = d.age
+    let _ = d.say(i, k, [HERE, if d.visits[i].members[k].heard { 1 } else { 0 }])
+}
+/// Something from this member.
+fn Desk.takes(mut d: Desk, i: u64, k: u64, bytes: Vec<u8>) needs { Pipes } {
+    let (m, aim) = (d.visits[i].members[k], d.visits[i].aim)
+    if m.deaf > d.age || aim == .Leaving && m.line == 0 { return }
+    let plain: Vec<u8> = []
+    if !d.met[m.met].seal.unwrap(bytes, mut plain) || plain.is_empty() { return }
+    d.visits[i].members[k].heard = true
+    // Now somebody is there. The player is asked once more, and has half a minute.
+    if aim == .Quest { if !d.visits[i].greeted { d.visits[i].greeted = true; d.visits[i].until = d.age + 30 * SECOND; d.wishes = ["web:${d.visits[i].code}"] }; return }
+    // Whoever says 0 has not heard anything from here yet. They hear at once that something of theirs has come.
+    if plain[0] == HERE && (plain.len() != 2 || plain[1] == 0) { if d.age - m.said >= SECOND / 10 || !m.heard { d.says_here(i, k) }; return }
+    if m.line == 0 {
+        d.given += 1
+        d.visits[i].members[k].line = d.given
+        d.visits[i].greeted = true
+        d.met[m.met].used = d.now
+        d.met[m.met].reach = 0
+        d.tidings.push((.Open(net.Line { way: WAY, id: d.given }), []))
+        d.says_here(i, k)
+        d.due = 0
+    }
+    let line = d.visits[i].members[k].line
+    match plain[0] {
+        HERE => {}
+        AGAIN => if d.offers(m.met) { d.met[m.met].wants = d.age }
+        CARD => if plain.len() > 5 && plain.len() <= 1_105 { d.takes_card(i, k, std.bytes.load_u32_le(plain, 1), plain[5..].to_vec()) }
+        REACH => { let link = std.text.from_utf8_lossy(plain[1..]); if may_reach(d.address, link) { d.met[m.met].link = link; d.met[m.met].linked = d.now } }
+        _ => if plain.len() <= net.LINE { d.tidings.push((.Packet(net.Line { way: WAY, id: line }), move plain)) }
+    }
+}
+
+// ---- Direct lines ----
+
+fn Direct.is_rtc(x: Direct) -> bool { x.road == .Offer || x.road == .Answer }
+/// Of two programs the one with the smaller key offers. Two tabs with one key tell each other apart by their starts.
+fn Desk.offers(d: Desk, met: u64) -> bool {
+    let (mine, theirs) = (d.keys[0].badge, d.met[met].badge)
+    match std.slice.cmp(mine.key, theirs.key) { .Less => true, .Greater => false, .Equal => std.slice.cmp(mine.start, theirs.start) is .Less }
+}
+/// Whether it is somebody's turn once more: one in each `step`, and as many at once as fit into `most`. `at` remembers the turns that were taken.
+fn takes_turn(mut at: u64, now: u64, step: u64, most: u64) -> bool {
+    if at > now + most { return false }
+    at = std.num.max(at, now) + step
+    true
+}
+/// The relayed line to this member stands. Whatever is due for a direct one beside it.
+fn Desk.goes_direct(mut d: Desk, i: u64, k: u64) needs { Pipes, std.sys.Random } {
+    let m = d.visits[i].members[k].met
+    // One is enough. Another one comes beside it only if somebody has just said that it is quiet.
+    let wanted = d.age - d.met[m].wants < 6 * SECOND
+    if d.offers(m) && d.now >= d.met[m].next && !d.directs.any({ x => x.met == m && x.road == .Offer && (x.line == 0 || !wanted) }) { d.begins(i, m) }
+    let now = d.now
+    // This program can be called, and nobody knows who of the others is a page. As soon as their relayed line opens they hear of it, also while an older direct one seems to stand here:
+    // a page notices earlier that it has lost its line.
+    if d.link == "" || d.met[m].reach != 0 && (now < d.met[m].reach || d.directs.any({ x => x.met == m && x.road == .Guest })) { return }
+    let (pass, hash) = ("${net.new_code()}${net.new_code()}"[..16].clone(), (try std.text.find(d.link, "#")).ok() ?? d.link.len())
+    let word: Vec<u8> = [REACH]
+    word.push_str("${d.link[..hash]}?$pass${d.link[hash..]}")
+    if !d.say(i, k, word) { return }
+    d.met[m].reach = now + LINK
+    d.met[m].passes.retain({ p => p.until > now })
+    d.met[m].passes.push(Pass { text: pass, until: now + PASS })
+}
+fn Desk.begins(mut d: Desk, i: u64, m: u64) needs { Pipes } {
+    d.met[m].tries += 1
+    d.met[m].wants = 0
+    d.direct += 1
+    d.directs.push(Direct { n: d.direct, met: m, road: .Offer, began: d.age, number: d.direct })
+    Pipes.begin(d.direct, true, d.visits[i].stun)
+}
+/// This end's card has come from the pipes, or goes out once more.
+fn Desk.shows_card(mut d: Desk, k: u64) needs { Pipes } {
+    let (m, number) = (d.directs[k].met, d.directs[k].number)
+    let word: Vec<u8> = [CARD]
+    word.push_u32_le(number)
+    word.push_bytes(d.directs[k].card)
+    if d.way_to(m) is .Some((i, member)) { let _ = d.say(i, member, word) }
+    d.directs[k].times += 1
+    d.directs[k].said = d.age
+}
+/// Their card, for the try with this number.
+fn Desk.takes_card(mut d: Desk, i: u64, member: u64, number: u32, card: Vec<u8>) needs { Pipes } {
+    let (m, age) = (d.visits[i].members[member].met, d.age)
+    if d.offers(m) {
+        let .Some(k) = d.directs.find_index({ x => x.met == m && x.road == .Offer && x.number == number && x.line == 0 && !x.answered }) else { return }
+        d.directs[k].answered = true
+        return Pipes.meet(d.directs[k].n, card)
+    }
+    if number == d.met[m].theirs {
+        // They have not got the answer yet.
+        if d.directs.find_index({ x => x.met == m && x.road == .Answer && x.number == number && !x.card.is_empty() && age - x.said >= SECOND / 2 }) is .Some(k) { d.shows_card(k) }
+        return
+    }
+    // The pauses between their tries grow. Somebody who sends one after the other uses up the lines that Chrome allows a page.
+    if number < d.met[m].theirs || !takes_turn(mut d.met[m].offers, age, 10 * SECOND, 80 * SECOND) { return }
+    d.met[m].theirs = number
+    // They have begun anew, so the older try is over.
+    if d.directs.find_index({ x => x.met == m && x.road == .Answer && x.line == 0 }) is .Some(k) { d.ends_direct(k) }
+    d.direct += 1
+    d.directs.push(Direct { n: d.direct, met: m, road: .Answer, began: age, number })
+    Pipes.begin(d.direct, false, d.visits[i].stun)
+    Pipes.meet(d.direct, card)
+}
+/// A page has a link of theirs. It is good for one call, and only when there is no other one. Whoever sends one after the other gets no more calls than a server that is away: Chrome would
+/// hold back those to everybody else.
+fn Desk.calls(mut d: Desk, m: u64) needs { Pipes } {
+    if d.directs.any({ x => x.met == m && x.road == .Call }) { return }
+    if d.now - d.met[m].linked >= PASS { d.met[m].link = ""; return }
+    if !takes_turn(mut d.met[m].calls, d.now, LINK, 2 * LINK) { return }
+    let link = std.mem.take(mut d.met[m].link)
+    d.direct += 1
+    d.directs.push(Direct { n: d.direct, met: m, road: .Call, began: d.age })
+    Pipes.reach(d.direct, link)
+}
+/// Somebody has come in over WebTransport. Their pass says who they are. A page notices a break before this program does, so its older line may still seem to stand.
+fn Desk.comes_in(mut d: Desk, n: u32, pass: str) needs { Pipes } {
+    let now = d.now
+    let .Some(m) = d.met.find_index({ m => m.passes.any({ p => p.text == pass && now < p.until }) }) else { return Pipes.drop(n) }
+    let older = d.directs.find_index({ x => x.met == m && x.road == .Guest })
+    d.directs.push(Direct { n, met: m, road: .Guest, began: d.age })
+    d.stands(d.directs.len() - 1)
+    if older is .Some(k) { d.ends_direct(k) }
+}
+fn Desk.stands(mut d: Desk, k: u64) {
+    let m = d.directs[k].met
+    d.given += 1
+    d.directs[k].line = d.given
+    d.directs[k].began = d.age
+    d.directs[k].heard = d.age
+    d.met[m].used = d.now
+    // The next one beside it may begin at once if this one becomes quiet. After several that did not last it has to wait.
+    if d.directs[k].road == .Offer { d.met[m].next = if d.met[m].tries < 2 { d.now } else { d.now + d.pause(m) } }
+    d.tidings.push((.Open(net.Line { way: WAY, id: d.given }), []))
+}
+fn Desk.pause(d: Desk, m: u64) -> u64 { PAUSES[std.num.min(d.met[m].tries.saturating_sub(1), 7)] * SECOND }
+/// Whether this line has stood for ten seconds, and something has just come over it.
+fn Direct.is_good(x: Direct, age: u64) -> bool { x.line != 0 && age - x.began >= 10 * SECOND && age - x.heard < 3 * SECOND }
+/// `false`: this one is over.
+fn Desk.minds_direct(mut d: Desk, k: u64) -> bool needs { Pipes } {
+    let (m, road, line, age) = (d.directs[k].met, d.directs[k].road, d.directs[k].line, d.age)
+    if line != 0 {
+        // The pauses begin again with the shortest.
+        if road == .Offer && d.directs[k].is_good(age) { d.met[m].tries = 0 }
+        // A line that was laid because this one was quiet takes its place, also when it is not quiet any more.
+        if !d.directs.any({ x => x.met == m && x.road == road && x.line > line && x.is_good(age) }) { return true }
+        d.ends_direct(k)
+        return false
+    }
+    if age - d.directs[k].began >= if road == .Call { LINK } else { PATIENCE } { d.ends_direct(k); return false }
+    if road == .Offer && !d.directs[k].card.is_empty() && !d.directs[k].answered && d.directs[k].times < 5 && d.age - d.directs[k].said >= SECOND { d.shows_card(k) }
+    true
+}
+/// This try is given up, or this line has no use any more.
+fn Desk.ends_direct(mut d: Desk, k: u64) needs { Pipes } {
+    Pipes.drop(d.directs[k].n)
+    d.breaks(d.directs[k].line, .Silent)
+    d.is_over(k)
+}
+fn Desk.is_over(mut d: Desk, k: u64) {
+    let (m, road) = (d.directs[k].met, d.directs[k].road)
+    d.met[m].used = d.now
+    if road == .Offer { d.met[m].next = d.now + d.pause(m) }
+    let _ = d.directs.try_remove(k)
 }

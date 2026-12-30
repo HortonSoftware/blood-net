@@ -177,10 +177,15 @@ test "every text fits where it stands" {
         all.push((page, crowd.clone()))
         all.push((page, Facts { playing: true, goal: 2, ..crowd.clone() }))
     }
-    for w in 0..18u8 {
-        let says = net.Why.from(w).told()
+    // Why somebody was not let in, and the longest that a way says at the door.
+    let sentences = [net.Why.from(w).told() for w in 0..18u8]
+    for more in [
+        "This page was built wrongly and cannot play with others. Its maker has to build it with BLOOD_CPU=-mno-simd128.", "Nobody can come in by address: the game was started without --port."
+        "Steam is too old for this game. Let it update, then start the game again.", "Whoever you invite can join. Steam's window is off. Invite from the list in the game."
+    ] { sentences.push(more.clone()) }
+    for says in sentences {
         all.push((.Invite, Facts { code: "", state: says.clone(), ..crowd.clone() }))
-        all.push((.Friends, Facts { friends: [], steam_says: says, ..crowd.clone() }))
+        all.push((.Friends, Facts { friends: [], steam_says: says.clone(), ..crowd.clone() }))
         all.push((.Home, Facts { playing: true, away: true, broken: true, trouble: "${net.Status.Retrying}", ..crowd.clone() }))
     }
     for view in [DESK, PHONE, LYING, SMALL, FLAT, screen.View { wide: 640, high: 400 }] {
@@ -398,7 +403,9 @@ test "a stick moves one row, and again after 0.4 seconds" {
     for _ in 0..60 { let _ = walker.does(lean) }
     let _ = walker.does(screen.Hands { menu: true, ..lean.clone() })
     for turned in [lean.clone(), screen.Hands { x: 100, right: true, by: .Gamepad }, screen.Hands { y: -100, up: true, by: .Gamepad }, screen.Hands { down: true, ..lean.clone() }] {
-        for n in 0..60 { let _ = walker.does(if n == 0 { turned.clone() } else { screen.Hands { x: turned.x, y: turned.y, by: .Gamepad } }) }
+        let held = screen.Hands { x: turned.x, y: turned.y, by: .Gamepad }
+        let _ = walker.does(turned)
+        for _ in 1..60 { let _ = walker.does(held) }
         assert walker.m.open && walker.m.at == 0
     }
     // The cross beside the stick counts all the same.
@@ -443,6 +450,10 @@ test "a long list scrolls with the mark and stays where it is under a mouse" {
         let _ = x.does(screen.Hands { mouse: .Some(x.place_of(i)) })
         assert x.m.at == i && x.seen() == stands
     }
+    // Whoever has just scrolled takes what they click on at once.
+    for h in [screen.Hands { mouse: .Some(x.place_of(9)) }, screen.Hands { down: true }] { assert x.does(h) == [] }
+    assert x.seen() == [3, 4, 5, 6, 7, 8, 9, 10]
+    assert x.does(screen.Hands { taps: [x.place_of(6)] }) == [.Ask { friend: "steam:7" }]
 }
 
 test "the mark stays with its row when people come and go, and what stands in its place is not taken at once" {
@@ -483,15 +494,26 @@ test "the mark stays with its row when people come and go, and what stands in it
         let press = if tap { screen.Hands { taps: [page.place_of(0)], by: .Fingers } } else { screen.Hands { yes: true } }
         page.f.people = [(1, "Sam"), (3, "Alex")]
         for _ in 0..4 { let deeds = page.does(press, 100); assert !deeds.any({ d => d is (.Remove { .. } | .Ban { .. }) }) }
-        if tap { assert page.does(press, 200) == [.Remove { seat: 1 }] }
+        if tap { assert page.does(press, 700) == [.Remove { seat: 1 }] }
     } }
+    // Somebody looks at the page of a friend, and whoever held the match leaves: it is theirs now, and "Remove" stands in front. Enter still goes back.
+    let heir = somebody(.Person { seat: 1 }, Facts { hosts: false, ..table() })
+    let _ = heir.does(screen.Hands {})
+    assert heir.rows() == "Back"
+    heir.f.hosts = true
+    assert heir.rows() == "Remove, Ban, Back" && heir.does(screen.Hands { yes: true }) == [] && heir.m.page is .Invite
+    // The way to another match ends while "Stop" is marked. That is not "Leave", which gives up the table with the friends.
+    let stops = somebody(.Home, Facts { playing: true, away: true, ..table() })
+    assert stops.does(screen.Hands { down: true }) == [] && stops.rows() == "Continue, Stop, Settings"
+    stops.f.away = false
+    for ms in [17u64, 450] { assert stops.does(screen.Hands { yes: true }, ms) == [] && stops.m.open && stops.m.page is .Home }
     // A finger is on its way to "Settings", and in that moment the line is back and "Leave" stands there.
     let late = somebody(.Home, Facts { playing: true, away: true, broken: true, ..table() }, PHONE)
     let _ = late.does(screen.Hands {})
     let settings = late.place_of(3)
     assert late.m.rows(late.f)[3] is .Settings
     late.f = Facts { playing: true, ..table() }
-    for ms in [17u64, 400] { assert late.does(screen.Hands { taps: [settings], by: .Fingers }, ms) == [] && late.m.open && late.m.page is .Home }
+    for ms in [17u64, 900] { assert late.does(screen.Hands { taps: [settings], by: .Fingers }, ms) == [] && late.m.open && late.m.page is .Home }
     assert late.does(screen.Hands { taps: [settings], by: .Fingers }, 101) == [.Leave]
     // The first at the table ends the match while Robin's thumb is on the button. Where it was, there is "Leave" now.
     let guest = somebody(.Home, Facts { playing: true, first: false, hosts: false, ..table() }, PHONE)
@@ -499,7 +521,7 @@ test "the mark stays with its row when people come and go, and what stands in it
     let thumb = (150i32, 400i32)
     assert guest.does(screen.Hands { taps: [thumb], by: .Fingers }) == []
     guest.f.playing = false
-    for ms in [17u64, 400] { assert guest.does(screen.Hands { taps: [thumb], by: .Fingers }, ms) == [] }
+    for ms in [17u64, 900] { assert guest.does(screen.Hands { taps: [thumb], by: .Fingers }, ms) == [] }
     assert guest.does(screen.Hands { taps: [thumb], by: .Fingers }, 101) == [.Leave]
     // What has always stood there is taken at once, and so is what does no harm: "Play" when a friend has just come, and "Send link" as soon as there is one.
     let host = somebody(.Home, Facts {}, PHONE)
@@ -512,6 +534,24 @@ test "the mark stays with its row when people come and go, and what stands in it
     let _ = sends.does(screen.Hands {})
     sends.f = Facts { link: "https://play.example.org/#ABCDE23456", code: "ABCDE23456" }
     assert sends.does(screen.Hands { taps: [sends.place_of(0)], by: .Fingers }) == [.Send]
+    // With keys: "Invite", and there Enter copies the link as soon as it has come. The first of the friends is not invited by an Enter that was meant for "Back".
+    let keys = somebody(.Home, Facts {})
+    for h in [screen.Hands { down: true }, screen.Hands { yes: true }, screen.Hands {}] { let _ = keys.does(h) }
+    assert keys.rows() == "Back"
+    keys.f = Facts { link: "https://play.example.org/#ABCDE23456", code: "ABCDE23456" }
+    assert keys.does(screen.Hands { yes: true }) == [.Send] && keys.does(screen.Hands { down: true }) == [] && keys.does(screen.Hands { yes: true }) == [] && keys.m.page is .Home
+    let nobody = somebody(.Friends, Facts { steam: true })
+    let _ = nobody.does(screen.Hands {})
+    nobody.f = table()
+    for ms in [17u64, 450] { assert nobody.does(screen.Hands { yes: true }, ms) == [] && nobody.m.page is .Friends }
+    assert nobody.does(screen.Hands { yes: true }, 51) == [.Ask { friend: "steam:7" }]
+    // Bo comes online while a finger is on its way to Ida: Sam, who stands there now, is not invited.
+    let list = somebody(.Friends, table(), LYING)
+    let _ = list.does(screen.Hands {})
+    let ida = list.place_of(1)
+    list.f.friends = [Friend { id: "steam:9", name: "Bo", place: "" }, Friend { id: "steam:7", name: "Sam", place: "steam:99" }, Friend { id: "steam:8", name: "Ida", place: "" }]
+    for ms in [17u64, 900] { assert list.does(screen.Hands { taps: [ida], by: .Fingers }, ms) == [] }
+    assert list.does(screen.Hands { taps: [ida], by: .Fingers }, 101) == [.Ask { friend: "steam:7" }]
     // A friend who can be joined all at once stands first, and the mark is still on the one that was marked.
     let y = somebody(.Friends, table())
     let _ = y.does(screen.Hands { down: true })
