@@ -1,0 +1,65 @@
+/// The first words on a line: written, read back the same, and never a danger when they are broken.
+namespace net
+
+/// Any text of at most so many bytes.
+priv fn a_text(most: u64, mut t: std.Tape) -> str { let any = t.utf8(most); any[..any.floor_char_boundary(std.num.min(any.len(), most))].clone() }
+/// A name that nobody has to cut or change.
+priv fn a_name(mut t: std.Tape) -> str {
+    let (name, letters): (str, Vec<str>) = ("", ["a", "Z", " ", "ß", "é", "京", "🦊"])
+    for _ in 0..t.pick(33) { let c = letters[t.pick(letters.len())].clone(); if name.len() + c.len() <= 64 { name.push(c) } }
+    name
+}
+/// A greeting whose game is so many letters long, whose name has none, and that names so many ids: written by somebody who keeps no limit.
+priv fn a_rude_one(letters: u64, ids: u64) -> Vec<u8> {
+    let bytes: Vec<u8> = Hello { start: 1 }.write()[..16].to_vec()
+    bytes.push(letters.to_u8())
+    for _ in 0..letters { bytes.push('a') }
+    bytes.push(0)
+    bytes.push(ids.to_u8())
+    for _ in 0..ids { bytes.push(1); bytes.push('b') }
+    bytes.push(0)
+    bytes
+}
+priv fn a_hello(mut t: std.Tape) -> Hello {
+    Hello {
+        mine: (1 + t.pick(255)).to_u8(), yours: t.pick(256).to_u8(), start: std.num.max(t.draw<u64>(), 1), rules: t.draw<u32>(), game: a_text(32, mut t), name: a_name(mut t)
+        ids: [a_text(80, mut t) for _ in 0..t.pick(4)], places: [a_text(80, mut t) for _ in 0..t.pick(4)]
+    }
+}
+
+test "a greeting comes back as it was written" (seed: u64, mut t: std.Tape) {
+    let h = a_hello(mut t)
+    let bytes = h.write()
+    assert bytes.len() <= 602
+    assert Hello.read(bytes).get()? == h
+}
+
+test "greetings of any bytes are read or refused" (seed: u64, mut t: std.Tape) {
+    let bytes = a_hello(mut t).write()
+    let _ = Hello.read(t.bytes(700))
+    assert Hello.read(bytes[..t.pick(bytes.len())]) is .None
+    let longer = bytes.clone()
+    longer.push(t.pick(256).to_u8())
+    assert Hello.read(longer) is .None
+    for _ in 0..1 + t.pick(4) { bytes[t.pick(bytes.len())] = t.pick(256).to_u8() }
+    // Whatever is still a greeting keeps every limit.
+    if Hello.read(bytes) is .Some(h) {
+        assert h.mine > 0 && h.start > 0 && h.game.len() <= 32 && h.ids.len() <= 3 && h.places.len() <= 3 && h.ids.all({ x => x.len() <= 80 }) && h.places.all({ x => x.len() <= 80 })
+        assert h.name.char_count() <= 32 && !std.bytes.of_str(h.name).any({ b => b < 32 })
+    }
+}
+
+test "a greeting that says too much is cut or left out, and never grows" {
+    let long = "京京京京京京京京京京京京京京京京京京京京京京京京京京京京京京京京京京" // 34 letters, 102 bytes
+    let sent = Hello { start: 1, game: long.clone(), name: long.clone(), ids: [long.clone(), "steam:1", "key:2", "key:3", "key:4"], places: ["web:A", long.clone()] }
+    let read = Hello.read(sent.write()).get()?
+    assert read.game == long[..30] && read.name == long[..63] && read.ids == ["steam:1", "key:2", "key:3"] && read.places == ["web:A"]
+    assert Hello.read(Hello { start: 1, name: "a\nb\tc" }.write()).get()?.name == "a b c"
+    assert Hello.read(Hello { start: 1, name: "123456789012345678901234567890123456" }.write()).get()?.name == "12345678901234567890123456789012"
+    assert Hello.read(Hello { start: 1 }.write()) is .Some(_) && Hello.read(Hello { start: 0 }.write()) is .None && Hello.read(Hello { start: 1, mine: 0 }.write()) is .None
+}
+
+test "a greeting that keeps no limit is none" {
+    assert Hello.read(a_rude_one(32, 3)).get()?.ids == ["b", "b", "b"]
+    assert Hello.read(a_rude_one(33, 3)) is .None && Hello.read(a_rude_one(32, 4)) is .None
+}
