@@ -2021,6 +2021,7 @@ The first three need `tools\steam\first.cmd` and one account, the others two acc
 | Can a program start its session a second time after Steam was closed and opened again? | the first session, then end Steam and start it | "a whole new start" at 704 |
 | Does a game go on when its player signs Steam in to another account? | a match of two PCs over Steam, the other account on the second one | whether [Under another number](#under-another-number) ever happens to a player |
 | Does a lobby name the others at the moment of 504, or a moment later? | the first match of two people: how long after "in" the game's terminal says that there are 2 | step 3 of "Getting in", `Habits.alone` |
+| Does the memory grow that Valve keeps for each thread? `SteamAPI_RunCallbacks` frees it, and whoever fetches the news by hand never calls that *(read: steam_api.h)* | ten minutes over Steam with the page Steam friends open, the game's memory in the task manager before and after | one call of `SteamAPI_ReleaseCurrentThreadMemory` after each round of news |
 | Does Valve's relay carry the 512 KB/s that we ask for? | two PCs in two homes, a newcomer gets the world | the rates of step 9 of the start, how long a newcomer waits |
 
 ### On this PC, in the first builds
