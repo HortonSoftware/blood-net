@@ -7,9 +7,53 @@ test "rounds between bots are fair to every seat and corner, and none is too sho
     assert play_rounds(150, 3, 2).wrong(10) == ""
 }
 test "hard bots beat normal ones, and normal ones easy ones" {
+    // Of 200 rounds between equal ones two win 43 to 58 of 100, by chance.
     assert play_strengths(200, 1, 2, 1) >= 60
-    assert play_strengths(200, 2, 2, 0) >= 55
-    assert play_strengths(200, 3, 0, 1) >= 55
+    assert play_strengths(200, 2, 2, 0) >= 60
+    assert play_strengths(200, 3, 0, 1) >= 60
+}
+
+/// The same rounds again, written down one by one and then counted from what is written.
+priv fn by_hand(count: u64, seed: u64, bots: u8) -> Rounds {
+    let (r, w, cues): (Rounds, rules.World, Vec<rules.Cue>) = (Rounds { played: count }, rules.World.new(seed), [])
+    w.turn([.Empty, .Empty, .Empty, .Empty], mut cues)
+    for _ in 0..count {
+        w.bots = bots
+        let most = 0u8
+        for i in 0..rules.SEATS { most = std.num.max(most, w.animals[i].fish) }
+        if most == 3 { for a in mut w.animals { a.fish = 0 } }
+        w.new_round(mut cues)
+        // Corner 0 is below on the right, 1 below on the left, 2 above it, 3 above on the right.
+        let from: Vec<u64> = [if w.animals[i].y > 0 { if w.animals[i].x > 0 { 0 } else { 1 } } else if w.animals[i].x < 0 { 2 } else { 3 } for i in 0..rules.SEATS]
+        let falls: Vec<u32> = []
+        while w.phase is .Ready || w.phase is .Play {
+            cues.clear()
+            w.turn([.Empty, .Empty, .Empty, .Empty], mut cues)
+            for i in 0..rules.SEATS {
+                if w.animals[i].state is .Swims && w.animals[i].fell == w.tick { falls.push(w.age) }
+                if w.animals[i].threw == w.tick { r.throws += 1 }
+            }
+            r.hits += [c for c in cues if c is .Snow { .. }].len()
+        }
+        r.lengths.push(w.age)
+        for piece in 1..w.age / 600 {
+            r.pieces += 1
+            if falls.any({ age => age >= piece * 600 && age < piece * 600 + 600 }) { r.busy += 1 }
+        }
+        r.draws += 1
+        for i in 0..rules.SEATS { if w.animals[i].state is .Stands { r.seats[i] += 1; r.corners[from[i]] += 1; r.draws -= 1 } }
+    }
+    r.lengths.sort()
+    r
+}
+test "rounds are counted as they were played" {
+    // With seed 2 there is a draw among those of the easy ones, and draws are rare. If the rules change, it may take another seed.
+    for (count, seed, bots) in [(80u64, 2u64, 1u8), (40, 1, 2)] {
+        let (r, mine) = (play_rounds(count, seed, bots), by_hand(count, seed, bots))
+        assert r.played == mine.played && r.draws == mine.draws && r.seats == mine.seats && r.corners == mine.corners && r.lengths == mine.lengths
+        assert r.pieces == mine.pieces && r.busy == mine.busy && r.throws == mine.throws && r.hits == mine.hits
+        assert mine.busy > 10 && mine.busy < mine.pieces && mine.hits > 30 && (bots == 2 || mine.draws > 0)
+    }
 }
 
 /// A hundred rounds of 25 seconds each, with which nothing is wrong.
@@ -44,5 +88,8 @@ test "whoever counts rounds sees what is wrong with them" {
     assert r.wrong(2) == "in most pieces of ten seconds nobody falls"
     r = fine()
     r.hits = 4
+    assert r.wrong(2) == "less than one snowball in twenty hits"
+    r.throws = 0
+    r.hits = 0
     assert r.wrong(2) == "less than one snowball in twenty hits"
 }
