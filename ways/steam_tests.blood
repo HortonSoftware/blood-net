@@ -35,6 +35,8 @@ struct Player {
     /// whatever they are asked. `no`: the last thing that a `dial` ended with.
     doors: Vec<net.Door> = [], said: Vec<str> = [], friends: Vec<net.Friend> = [], rooms: Vec<net.Found> = [], wishes: Vec<str> = [], looks: bool = false, stays: bool = false
     no: str = ""
+    /// For whoever only calls: they show a good ticket, and then they say anything, all the time.
+    babbles: bool = false
 }
 /// Somebody whom a program knows. When their last packet came, the longest time without one, the oldest one, and how many there were.
 struct Known { peer: net.Peer, who: net.Who, program: u64, run: u64 = 0, stands: bool = true, since: u64, heard: u64, gap: u64 = 0, age: u64 = 0, got: u64 = 0 }
@@ -109,10 +111,10 @@ fn Evening.program(e: Evening, me: u64) -> bool needs { Night, steam.Client } {
     let (kind, shelf, run) = e.world.with_mutex { mut w => (w.players[me].kind, w.players[me].shelf.share(), w.players[me].run) }
     provide { pretend.Clock(e.town.clock()), pretend.Dice(1_000 * me + run), pretend.Drawer(move shelf) } {
         match kind {
-            .Steam => provide { pretend.Steam(e.valve.share(), me), steam.Live(480) } { e.lines(me) }
-            .Both => provide { pretend.Road(e.web.share(), me), pretend.Steam(e.valve.share(), me), steam.Live(480) } { e.lines(me) }
+            .Steam => provide { pretend.Steam(e.valve.share(), me), steam.Live(480), Strict(e.valve.share(), me) } { e.lines(me) }
+            .Both => provide { pretend.Road(e.web.share(), me), pretend.Steam(e.valve.share(), me), steam.Live(480), Strict(e.valve.share(), me) } { e.lines(me) }
             .Page => provide { pretend.Road(e.web.share(), me) } { e.lines(me) }
-            .Server => provide { pretend.Steam(e.valve.share(), me), steam.Serve(480, "Floe") } { e.lines(me) }
+            .Server => provide { pretend.Steam(e.valve.share(), me), steam.Serve(480, "Floe"), Strict(e.valve.share(), me) } { e.lines(me) }
             .Caller => provide { pretend.Steam(e.valve.share(), me) } { e.only_calls(me) }
         }
     }
@@ -129,24 +131,67 @@ fn Evening.plays(e: Evening, me: u64) -> bool needs { net.Net, steam.Own } {
     }
 }
 
+/// Between Steam's way and `net.Lines`: whether it keeps what `net.Ways` promises. Every program with Steam stands on it.
+layer Strict(move valve: Shared<Mutex<pretend.Valve>>, me: u64): net.Ways needs { net.Ways } {
+    let seen: Mutex<Seen> = Mutex.new(Seen {})
+    fn dial(place: str) -> u8 { let way = net.Ways.dial(place); if way == steam.WAY { seen.with { mut s => s.aim = place.clone() } }; way }
+    fn leave(place: str) { seen.with { mut s => if s.aim == place { s.aim = "" } }; net.Ways.leave(place) }
+    fn shut(why: net.Why) { seen.with { mut s => s.aim = ""; s.gone.append_move(std.mem.take(mut s.stands)) }; net.Ways.shut(why) }
+    fn close(on: net.Line, why: net.Why) { seen.with { mut s => s.ends(on) }; net.Ways.close(on, why) }
+    fn next(mut into: Vec<u8>) -> Option<net.Tiding> {
+        let tiding = net.Ways.next(mut into)
+        let ids = if tiding is .Some(.Open(l)) { net.Ways.proof(.Some(l)).count({ p => p.id != "" }) } else { 0 }
+        let no = if tiding is .Some(t) { seen.with { mut s => s.breaks(t, into.len(), ids) } } else { false }
+        if no { valve.with_mutex { mut v => v.broken.push("the way of $me may not say ${tiding}, with ${into.len()} bytes and $ids ids") } }
+        tiding
+    }
+    ..
+}
+/// The lines of Steam that stand, those that are gone, and the place of the last `dial` as long as it may still be refused.
+struct Seen { stands: Vec<net.Line> = [], gone: Vec<net.Line> = [], aim: str = "" }
+fn Seen.ends(mut s: Seen, l: net.Line) { s.stands.retain({ o => o != l }); s.gone.push(l) }
+fn Seen.breaks(mut s: Seen, tiding: net.Tiding, len: u64, ids: u64) -> bool {
+    match tiding {
+        .Open(l) if l.way == steam.WAY => { let no = l.id == 0 || s.stands.contains(l) || s.gone.contains(l) || ids != 1; s.stands.push(l); no }
+        .Packet(l) if l.way == steam.WAY => !s.stands.contains(l) || len == 0 || len > net.LINE
+        .Shut(l, _) if l.way == steam.WAY => { let no = !s.stands.contains(l); s.ends(l); no }
+        .Refused(way, _) if way == steam.WAY => { let no = s.aim == ""; s.aim = ""; no }
+        _ => false
+    }
+}
+
 /// Somebody who is no friend and no player: one call to the first of all as soon as the relay is there, and another one when it has ended. They write down why. Whoever wants to
-/// see a ticket gets a false one.
+/// see a ticket gets a false one, but for those who babble.
 fn Evening.only_calls(e: Evening, me: u64) -> bool needs { steam.Client } {
-    let (there, ready, line): (bool, bool, u32) = (steam.Client.start(.Player, 480) is .None, false, 0)
+    let (there, ready, line, stands): (bool, bool, u32, bool) = (steam.Client.start(.Player, 480) is .None, false, 0, false)
     let (into, lobby): (Vec<u8>, u64) = ([], 0)
+    let (babbles, dice) = e.world.with_mutex { mut w => (w.players[me].babbles, std.rand.seeded(w.seed)) }
+    let (ticket, number, good, shown): (Vec<u8>, u32, bool, bool) = ([17, 1, 2, 3], 0, !babbles, true)
     while there && e.town.turn(me) {
         while steam.Client.word() is .Some(word) {
             match move word {
                 .Relay { state } => ready = state == steam.valve.k_ESteamNetworkingAvailability_Current
+                .Ticket { ticket: t, .. } => if t == number { good = true }
                 .Line { line: l, state, reason, ours, .. } => if state > steam.valve.k_ESteamNetworkingConnectionState_Connected || !ours && state == steam.valve.k_ESteamNetworkingConnectionState_Connecting {
                     steam.Client.close(l, 0, false) // calls of others as well
-                    if l == line { line = 0; e.world.with_mutex { mut w => w.players[me].news.push("$reason") } }
-                }
+                    if l == line { line = 0; stands = false; e.world.with_mutex { mut w => w.players[me].news.push("$reason") } }
+                } else if l == line && state == steam.valve.k_ESteamNetworkingConnectionState_Connected { stands = true }
                 _ => {}
             }
         }
-        while steam.Client.receive(mut into) is .Some(l) { if into == [16] { let _ = steam.Client.send(l, [17, 1, 2, 3], true) } }
-        if ready && line == 0 { line = steam.Client.connect(e.number_of(1)) }
+        while steam.Client.receive(mut into) is .Some(_) { if into == [16] { shown = false } }
+        if ready && line == 0 {
+            line = steam.Client.connect(e.number_of(1))
+            if babbles {
+                if number != 0 { steam.Client.cancel_ticket(number) }
+                let bytes: Vec<u8> = []
+                number = steam.Client.make_ticket(e.number_of(1), mut bytes)
+                ticket = [17]; ticket.append_move(bytes)
+                good = false; shown = false
+            }
+        }
+        if stands && good && !shown { shown = steam.Client.send(line, ticket, true) == steam.valve.k_EResultOK }
+        if stands && good && babbles { for _ in 0..3 { let _ = steam.Client.send(line, anything(mut dice), dice.below(4) == 0) } }
         while e.world.with_mutex({ mut w => w.players[me].orders.try_remove(0) }) is .Some(order) {
             match move order {
                 .End => there = false
@@ -156,10 +201,19 @@ fn Evening.only_calls(e: Evening, me: u64) -> bool needs { steam.Client } {
         }
     }
     if line != 0 { steam.Client.close(line, 0, false) }
+    if number != 0 { steam.Client.cancel_ticket(number) }
     if lobby != 0 { steam.Client.leave_lobby(lobby) }
     steam.Client.stop()
     e.world.with_mutex { mut w => w.players[me].runs = false }
     true
+}
+
+/// Bytes of any number and any kind, but often with the first one of a word that means something.
+priv fn anything(mut dice: std.rand.Rng) -> Vec<u8> {
+    let n = match dice.below(6) { 0 => dice.below(3), 1 => dice.below(40), 2 => net.LINE + dice.below(9), 3 => 4_090 + dice.below(12), _ => dice.below(net.LINE) }
+    let bytes: Vec<u8> = [dice.below(256).to_u8() for _ in 0..n]
+    if n > 0 && dice.below(2) == 0 { bytes[0] = dice.below(32).to_u8() }
+    bytes
 }
 
 /// `true`: this computer was told to start the game. Its player is alone in it, behind a shut door unless the test has said otherwise.
@@ -1538,6 +1592,15 @@ impl Story for Borrowed {
         let ben = "steam:${pretend.person(2)}"
         e.is((e.who(1, 2).owner, e.who(1, 3).owner), ("", ben.clone()), "whose copies they play")
         e.is(e.who(3, 3).owner, "", "a line to oneself")
+        // Ann's game crashes. She is back at once and holds the match again, so she asks anew. The dead line to her old program still seems to stand on Cem's side.
+        e.crashes(1)
+        e.wait(300)
+        e.accepts(1, 2)
+        let _ = e.meet([1, 2, 3], 9_000)
+        e.world.with_mutex { mut w => let at = w.players[1].at; w.matches[at].host = 1 }
+        let h = e.valve.with_mutex { mut v => v.habits }
+        e.wait(2 * h.ticket + 8 * h.travel + 1_200)
+        e.is(e.who(1, 3).owner, ben, "whose copy Cem plays, for Ann's new program")
         let _ = e.news(3)
         e.throws_out(1, 2, true)
         e.wait(2_000)
@@ -1712,8 +1775,19 @@ impl Story for Server {
         e.agrees(1, .Everybody)
         e.wait(100)
         e.is(e.door(1).state, "Everybody can join.", "the door of the server")
+        // Steam cannot say anything about Fay's tickets at first. She is let in, and shows another one 10 s later, on whatever line she has by then.
+        e.valve.with_mutex { mut v => v.bad.push((6, 1)); v.borrowed = [(6, 4)] }
         e.tells(6, .Dial(other.clone()))
         let _ = e.meet([1, 2, 3, 6], 9_000)
+        e.is(e.who(1, 6).owner, "", "whose copy Fay plays as long as Steam cannot say")
+        e.valve.with_mutex { mut v => v.deaf = [(1, 6)] }
+        e.wait(3_000)
+        e.valve.with_mutex { mut v => v.deaf = [] }
+        e.wait(5_000)
+        e.is(e.who(1, 6).owner, "", "whose copy Fay plays after she has shown a second one")
+        e.valve.with_mutex { mut v => v.bad.retain({ b => b.0 != 6 }) }
+        e.wait(15_000)
+        e.is(e.who(1, 6).owner, "steam:${pretend.person(4)}", "whose copy Fay plays")
         // But never without a good ticket.
         e.wait(1_000)
         e.tells(4, .Dial(link.clone()))
@@ -1767,6 +1841,59 @@ impl Story for ServerGuests {
         e.valve.with_mutex { mut v => v.cut = [] }
         let _ = e.meet([1, 2, 3], 16_000)
     }
+}
+
+test "steam: rubbish on a line disturbs nobody" (seed: u64) {
+    provide { Night, pretend.Steam(nobody(), 0) } {
+        for first in [Kind.Steam, .Server] { assert evening<Rubbish>([first, .Steam, .Caller], manners()[seed % 3], seed) == "" }
+    }
+}
+struct Rubbish {}
+impl Story for Rubbish {
+    fn goes(e: Evening) {
+        e.starts(1, .Everybody)
+        e.starts(2, .Nobody)
+        e.wait(6_000)
+        e.tells(2, .Dial(e.door(1).link))
+        let _ = e.meet([1, 2], 12_000)
+        // Somebody is in the lobby, or shows the server a good ticket, and has a line. What they say on it is no word of ours.
+        e.world.with_mutex { mut w => w.players[3].babbles = true }
+        e.starts(3, .Nobody)
+        e.tells(3, .Dial(e.door(1).link))
+        e.wait(8_000)
+        e.counts_anew()
+        e.wait(9_000)
+        for (me, them) in [(1u64, 2u64), (2, 1)] { e.is(e.gap(me, them) < 400, true, "whether $me has heard $them all the time, at most ${e.gap(me, them)} ms apart") }
+        e.is(e.knows(1), [2], "whom the first one knows")
+        // Nobody greets on it, so it ends after 5 s, or because it said the goodbye of `net.Lines`, and they call again.
+        let news = e.news(3)
+        e.is(!news.is_empty() && news.all({ n => n == "1001" || n == "1000" }), true, "why their lines have ended: $news")
+        // No program of ours may say such things. Cem's is none.
+        e.tells(3, .End)
+        e.wait(500)
+        e.valve.with_mutex { mut v => v.broken.retain({ b => !(b.contains(" ms: Cem sends ") && (b.ends_with("at once") || b.ends_with("surely"))) }) }
+    }
+}
+
+test "steam: a Steam that never stops telling does not hold up the other ways" {
+    provide { Night, pretend.Steam(nobody(), 0) } {
+        for server in [false, true] {
+            let (valve, given) = (Shared.new_mutex(pretend.Valve.new(["", "Ann"])), Shared.new_mutex(0u64))
+            provide { pretend.Steam(valve.share(), 1), Floods(given.share()) } {
+                let looks = if server { provide { steam.Serve(480, "Floe") } { looks_in_one_go(given) } } else { provide { steam.Live(480) } { looks_in_one_go(given) } }
+                assert looks > 0 && looks <= 1_024
+            }
+            Shared.release_mutex(move valve)
+            Shared.release_mutex(move given)
+        }
+    }
+}
+fn looks_in_one_go(given: Shared<Mutex<u64>>) -> u64 needs { net.Ways } { let into: Vec<u8> = []; let _ = net.Ways.next(mut into); given.with_mutex { mut n => n } }
+/// It has a word of the ways' own for whoever asks, and news that nobody here reads. After 3,000 it has told enough.
+layer Floods(move given: Shared<Mutex<u64>>): steam.Client needs { steam.Client } {
+    fn word() -> Option<steam.Word> { if given.with_mutex({ mut n => n += 1; n < 3_000 }) { .Some(.Other { number: 0 }) } else { .None } }
+    fn receive(mut into: Vec<u8>) -> Option<u32> { into = [31u8]; if given.with_mutex({ mut n => n += 1; n < 3_000 }) { .Some(1) } else { .None } }
+    ..
 }
 
 // ---- Achievements ----
@@ -1838,9 +1965,11 @@ impl Story for Chance {
         let host = 1 + dice.below(count)
         e.notes("now it is quiet, and all of them shall join $host")
         if e.does_run(host) { e.agrees(host, .Friends) } else { e.starts(host, .Friends) }
+        // Whoever is on the way somewhere sees first where that leads.
         let since = e.now()
-        while !e.has_settled(host) && e.now() < since + 60_000 { e.wait(17) }
+        while !(e.has_settled(host) && e.world.with_mutex({ mut w => w.players.all({ p => p.out is .None && p.bye is .None }) })) && e.now() < since + 60_000 { e.wait(17) }
         e.is(e.has_settled(host), true, "whether the match of $host has settled: ${e.door(host).state}")
+        e.wait(1_000)
         for who in 1..count + 1 { if who != host && !e.is_together([who, host]) { e.accepts_soon(who, host) }; if dice.below(2) == 0 { e.wait(dice.below(2_001)) } }
         let all: Vec<u64> = [who for who in 1..count + 1]
         let _ = e.meet(all, 45_000)
@@ -1849,12 +1978,12 @@ impl Story for Chance {
         for who in 1..count + 1 { e.is((e.lobbies(who).len(), e.lobbies(who)), (1, e.lobbies(host)), "the lobbies of $who"); e.is(e.door(who).link, e.link(host), "the link at the door of $who, at which stands: ${e.door(who).state}") }
     }
 }
-/// Whether a friend can come in by `who`: nobody in that match is on the way somewhere else, and all are in its one lobby.
+/// Whether a friend can come in by `who`: nobody in that match is on the way somewhere else or still taking leave of another one, and all are in its one lobby.
 fn Evening.has_settled(e: Evening, who: u64) -> bool {
     let door = e.door(who)
     if !door.open && door.state != "The match is full." { return false }
     let mates = e.world.with_mutex { mut w => let at = w.players[who].at; [x for x in w.matches[at].seated if w.players[x].runs && w.players[x].at == at] }
-    e.is_together(mates) && mates.all({ x => e.lobbies(x) == e.lobbies(who) })
+    e.is_together(mates) && mates.all({ x => e.lobbies(x) == e.lobbies(who) }) && e.world.with_mutex({ mut w => mates.all({ x => w.players[x].bye is .None }) })
 }
 /// A Steam that has been opened again does not know at once of the game that runs. Until then it would start it once more.
 fn Evening.accepts_soon(e: Evening, who: u64, host: u64) {
