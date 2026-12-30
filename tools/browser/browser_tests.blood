@@ -27,7 +27,7 @@ priv fn visit() needs { Browser, std.sys.Clock } fails { Trouble } {
     assert (try page.run("nothing.here")) is .Err(_)
     assert Browser.complaints().is_empty()
     let _ = page.run("setTimeout(() => { throw Error('on its own') }, 0), 1")?
-    page.until("new Promise(done => setTimeout(() => done(true), 50))", 5000)?
+    nap(200) // nobody asks the page anything in the meantime
     let wrong = Browser.complaints()
     assert wrong.len() == 1 && wrong[0].contains("on its own")
     // What the browser itself refuses is told too: here a page of nobody's reaches for this machine.
@@ -35,6 +35,37 @@ priv fn visit() needs { Browser, std.sys.Clock } fails { Trouble } {
     page.until("new Promise(done => setTimeout(() => done(true), 50))", 5000)?
     let refused = Browser.complaints()
     assert refused.len() == 1 && refused[0].contains("ws://127.0.0.1:9/")
+    (move page).close()?
+}
+
+/// What a page of ours could get wrong without a test noticing.
+priv fn traps() needs { Browser, std.sys.Clock } fails { Trouble } {
+    let page = open(PAGE, "")?
+    // Sums of worlds have 64 bits.
+    assert page.run("BigInt.asUintN(64, -2n)")? == "18446744073709551614n"
+    assert page.run("0 / 0")? == "NaN" && page.run("-0")? == "-0" && page.run("undefined")? == ""
+    // A page may make sound only after its player did something, and no test command is that.
+    let _ = page.run("ctx = new AudioContext(), ctx.resume(), 1")?
+    page.until("new Promise(done => setTimeout(() => done(true), 200))", 5000)?
+    assert page.run("ctx.state")? == "suspended"
+    page.key("KeyW", "w", true)?
+    page.key("KeyW", "w", false)?
+    page.until("ctx.resume(), ctx.state == 'running'", 5000)?
+    // What is not there yet may still come.
+    let _ = page.run("setTimeout(() => { game = { ready: true } }, 300), 1")?
+    page.until("game.ready", 5000)?
+    // A wait ends at its time, says why, and the page can be asked again.
+    let _ = page.run("setTimeout(() => { throw Error('no level') }, 0), 1")?
+    let begun = std.sys.Clock.now()
+    assert why(try page.until("new Promise(() => {})", 400)).contains("no level")
+    assert std.sys.Clock.now() - begun < 2_000_000_000
+    assert page.run("1 + 1")? == "2"
+    let dialog = open(PAGE, "")?
+    assert why(try dialog.until("alert('Pay now')", 9000)).contains("Pay now")
+    let gone = open(PAGE, "")?
+    assert (try gone.ask("Page.crash", "{}")) is .Err(_)
+    assert why(try gone.until("true", 9000)).contains("crashed")
+    assert std.sys.Clock.now() - begun < 6_000_000_000
     (move page).close()?
 }
 
@@ -46,4 +77,7 @@ priv fn why(visited: Result<(), Trouble>) -> str { match visited { .Ok(_) => "",
 }
 @tag("browser") test "Edge opens a page and does what it is told" {
     provide { std.sys.Host, http.LiteralLookup, Browser.Live(.Edge) } { assert why(try visit()) == "" }
+}
+@tag("browser") test "nothing that goes wrong in a page is hidden from a test" {
+    provide { std.sys.Host, http.LiteralLookup, Browser.Live(.Chrome) } { assert why(try traps()) == "" }
 }
