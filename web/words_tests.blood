@@ -1,0 +1,119 @@
+/// What games and the meeting server say to each other, and which texts and links lead anywhere.
+namespace web
+
+priv fn some(n: u64, mut r: std.rand.Rng) -> Vec<u8> { [r.below(256).to_u8() for _ in 0..n] }
+priv fn a_code(mut r: std.rand.Rng) -> str {
+    let code = ""
+    for _ in 0..net.CODE { code.push_byte(net.LETTERS.byte(r.below(31))) }
+    code
+}
+priv fn an_ask(mut r: std.rand.Rng) -> Vec<u8> {
+    Ask.write(match r.below(4) {
+        0 => .Enter { badge: some(net.BADGE, mut r), code: if (r.below(2) == 1) { a_code(mut r) } else { "" }, ticket: if (r.below(2) == 1) { some(TICKET, mut r) } else { [] } }
+        1 => { let n = 1 + r.below(MESSAGE - 3); .Pass { to: r.below(65_536).to_u16(), bytes: some(n, mut r) } }
+        2 => .Door { open: (r.below(2) == 1) }
+        _ => .Out { who: r.below(65_536).to_u16() }
+    })
+}
+priv fn an_answer(mut r: std.rand.Rng) -> Vec<u8> {
+    Answer.write(match r.below(5) {
+        0 => .Room { me: r.below(65_536).to_u16(), code: a_code(mut r), ticket: some(TICKET, mut r), stun: ["stun:203.0.113.$i:3478" for i in 0..r.below(60)] }
+        1 => .No { why: net.Why.from(r.below(18).to_u8()) }
+        2 => .Member { who: r.below(65_536).to_u16(), badge: some(net.BADGE, mut r) }
+        3 => .Gone { who: r.below(65_536).to_u16() }
+        _ => { let n = 1 + r.below(MESSAGE - 3); .From { who: r.below(65_536).to_u16(), bytes: some(n, mut r) } }
+    })
+}
+/// Cut short, made longer, or with other bytes in it, most of them near the front, where the meaning is.
+priv fn spoil(mut bytes: Vec<u8>, mut r: std.rand.Rng) {
+    match r.below(3) {
+        0 => bytes.truncate(r.below(bytes.len() + 1))
+        1 => bytes.append_move(some(1 + r.below(1_300), mut r))
+        _ => for _ in 0..1 + r.below(4) { bytes[r.below(if (r.below(2) == 1) { std.num.min(bytes.len(), 16) } else { bytes.len() })] = r.below(256).to_u8() }
+    }
+}
+
+test "what games and the meeting server say of any bytes is read or refused" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let (read, refused) = (0u64, 0u64)
+    for round in 0..200 {
+        let (ask, answer) = (an_ask(mut r), an_answer(mut r))
+        assert ask.len() <= MESSAGE && Ask.read(ask) is .Some(a) && Ask.write(a) == ask
+        assert answer.len() <= MESSAGE && Answer.read(answer) is .Some(b) && Answer.write(b) == answer
+        if round % 4 == 0 { let n = r.below(200); ask = some(n, mut r); answer = some(n, mut r); if n > 0 { ask[0] = r.below(6).to_u8(); answer[0] = r.below(7).to_u8() } } else { spoil(mut ask, mut r); spoil(mut answer, mut r) }
+        if Ask.read(ask) is .Some(a) { assert ask.len() <= MESSAGE && Ask.write(a) == ask; read += 1 } else { refused += 1 }
+        if Answer.read(answer) is .Some(a) {
+            // A reason that this version does not know is a goodbye, and spaces too many between two servers go.
+            let again = Answer.write(a)
+            assert answer.len() <= MESSAGE && again.len() <= answer.len() && Answer.read(again) == .Some(a) && (answer[0] <= 2 || again == answer)
+            read += 1
+        } else { refused += 1 }
+    }
+    assert read > 20 && refused > 100
+}
+test "what the meeting server hears and says stands byte for byte as it is written down" {
+    let (badge, code, ticket): (Vec<u8>, Vec<u8>, Vec<u8>) = (Vec.filled(128, 7), std.bytes.of_str("ABCDEFGHJK"), Vec.filled(32, 9))
+    let enter: Vec<u8> = [1, 1]
+    enter.push_bytes(badge)
+    enter.push_bytes(code)
+    enter.push_bytes(ticket)
+    let ask: Ask = .Enter { badge: badge.clone(), code: "ABCDEFGHJK", ticket: ticket.clone() }
+    assert enter.len() == 172 && Ask.write(ask) == enter && Ask.read(enter) == .Some(ask)
+    let fresh: Vec<u8> = [1, 1]
+    fresh.push_bytes(badge)
+    for _ in 0..42 { fresh.push(0) }
+    let anew: Ask = .Enter { badge: badge.clone(), code: "", ticket: [] }
+    assert Ask.write(anew) == fresh && Ask.read(fresh) == .Some(anew)
+    assert Ask.write(.Pass { to: 0x1234, bytes: [5, 6] }) == [2, 0x34, 0x12, 5, 6]
+    assert Ask.write(.Door { open: true }) == [3, 1] && Ask.write(.Door { open: false }) == [3, 0]
+    assert Ask.write(.Out { who: 0x1234 }) == [4, 0x34, 0x12]
+
+    let room: Vec<u8> = [1, 1, 0x34, 0x12]
+    room.push_bytes(code)
+    room.push_bytes(ticket)
+    room.push_str("stun:203.0.113.5:3478 stun:198.51.100.7:19302")
+    let answer: Answer = .Room { me: 0x1234, code: "ABCDEFGHJK", ticket: ticket.clone(), stun: ["stun:203.0.113.5:3478", "stun:198.51.100.7:19302"] }
+    assert Answer.write(answer) == room && Answer.read(room) == .Some(answer)
+    assert Answer.read(room[..46]) == .Some(.Room { me: 0x1234, code: "ABCDEFGHJK", ticket: ticket.clone(), stun: [] })
+    assert Answer.write(.No { why: .NoSuchRoom }) == [2, 11]
+    let member = Answer.write(.Member { who: 0x1234, badge: badge.clone() })
+    assert member.len() == 131 && member[..4] == [3, 0x34, 0x12, 7]
+    assert Answer.write(.Gone { who: 0x1234 }) == [4, 0x34, 0x12]
+    assert Answer.write(.From { who: 0x1234, bytes: [5, 6] }) == [5, 0x34, 0x12, 5, 6]
+
+    // Another version is known by its first two bytes, whatever stands behind them.
+    enter[1] = 2
+    assert version_of(enter) == .Some(2) && version_of([1, 9]) == .Some(9) && version_of([1]) == .None && version_of([2, 1, 0, 5]) == .None
+    assert Ask.read(enter) is .None
+    // A code has ten letters of ours, or none.
+    enter[1] = 1
+    for (at, letter) in [(130u64, 79u8), (130, 97), (139, 0), (134, 32), (134, 200)] { let other = enter.clone(); other[at] = letter; assert Ask.read(other) is .None }
+    // Nothing is passed on that would not fit into the message that goes out, and nothing that is empty.
+    for (n, fits) in [(0u64, false), (1, true), (1_197, true), (1_198, false)] { assert Ask.read(Ask.write(.Pass { to: 1, bytes: Vec.filled(n, 0) })).is_some() == fits }
+}
+
+test "a link to another server is no place" {
+    let own = "https://play.example.org"
+    for good in ["https://play.example.org/#ABCDEFGHJK", "web:ABCDEFGHJK", "abcde-fghjk", " ABCDE FGHJK ", "https://play.example.org/#abcde-fghjk"] { assert place_in(own, good) == .Some("ABCDEFGHJK") }
+    for bad in [
+        "https://other.example.org/#ABCDEFGHJK", "http://play.example.org/#ABCDEFGHJK", "https://play.example.org.example.net/#ABCDEFGHJK", "https://play.example.org:444/#ABCDEFGHJK"
+        "https://play.example.org/x/#ABCDEFGHJK", "https://play.example.org#ABCDEFGHJK", "https://play.example.org/#", "https://play.example.org/", "https://play.example.org/#ABCDEFGHJ"
+        "web:https://play.example.org/#ABCDEFGHJK", "steam:ABCDEFGHJK", "web:", "", "ABCDEFGHJO", "ABCDEFGHJ", "ABCDEFGHJKM"
+    ] { assert place_in(own, bad) == .None }
+}
+test "a page calls no link that leads into somebody's home" {
+    let (own, print) = ("https://play.example.org", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    for good in ["203.0.113.7:4434", "8.8.8.8:1", "172.15.0.1:4434", "172.32.0.1:4434", "100.63.0.1:4434", "100.128.0.1:4434", "192.167.1.1:4434", "[2001:db8::7]:4434", "[2a00:1450::1]:4434"] {
+        assert may_reach(own, "https://$good/WORD?PASS#$print")
+    }
+    for bad in [
+        "192.168.1.1:4434", "10.0.0.1:4434", "172.16.0.1:4434", "172.31.255.255:4434", "169.254.1.1:4434", "100.64.0.1:4434", "100.127.0.1:4434", "0.0.0.0:4434", "127.0.0.1:4434", "127.0.0.2:4434"
+        "224.0.0.1:4434", "255.255.255.255:4434", "[::1]:4434", "[::]:4434", "[fe80::1]:4434", "[fc00::1]:4434", "[fd12::1]:4434", "[ff02::1]:4434", "[::ffff:192.168.1.1]:4434", "[::ffff:c0a8:101]:4434"
+        "router.example.org:4434", "localhost:4434", "someone@203.0.113.7:4434", "203.0.113.7", "203.0.113.7:", "203.0.113.7:4434@192.168.1.1:4434", "3405803783:4434", "0xcb.0.113.7:4434", "0313.0.113.7:4434"
+        "192.0.0.0300:4434", "0300.0250.1.1:4434", "203.0.113.7:4434\t", " 203.0.113.7:4434", "203.0.113:4434", ""
+    ] { assert !may_reach(own, "https://$bad/WORD?PASS#$print"); assert !may_reach("http://127.0.0.1:8787", "https://$bad/WORD?PASS#$print") || bad == "127.0.0.1:4434" }
+    // The page of a test came from this PC, and only that one may call this PC.
+    assert may_reach("http://127.0.0.1:8787", "https://127.0.0.1:4434/WORD?PASS#$print") && !may_reach("https://127.0.0.1.example.org", "https://127.0.0.1:4434/WORD?PASS#$print")
+    for bad in ["http://203.0.113.7:4434/WORD#$print", "203.0.113.7:4434/WORD#$print", "https://203.0.113.7:4434/WORD#${print[1..]}", "https://203.0.113.7:4434/WORD#${print}0", "https://203.0.113.7:4434/WORD#${print[1..]}g"
+        "https://203.0.113.7:4434/WORD#${print[1..]}A", "https://203.0.113.7:4434/WORD", "https://203.0.113.7:4434#$print", "https:///WORD#$print", "https://", "#", ""] { assert !may_reach(own, bad) }
+}
