@@ -691,7 +691,7 @@ What this protects: no packet ends a program, makes memory grow, gives away a se
 | Kind | From a member | From somebody else |
 |---|---|---|
 | `KNOCK` | Their list did not arrive: the holder sends it again | The holder goes through part 5.1. Everybody else ignores it |
-| `NO` | `Removed`, `Banned`, `Elsewhere`: from the machine that my term or `agreed` names; while I am stuck, from anybody on my list. `Goodbye`, "I have your word": from my heir. Any other reason is ignored | Only from the peer I knock at: `Out(why)` |
+| `NO` | `Removed`, `Banned`, `Elsewhere`: from the machine that my term or `agreed` names; while I am stuck, from anybody in this match, also if my list does not have them (new). `Goodbye`, "I have your word": from my heir. Any other reason is ignored | Only from the peer I knock at: `Out(why)` |
 | `PLAYER` | Taken, if it says the life that I know there (3.1) | The holder answers `STRANGER`, also when the packet carries the number of another match; but `NO` `Elsewhere` if one of their ids sits here under another `start`. A guest answers too, see below. Everybody else ignores it |
 | `ROOM`, `PIECE` of a world | Only from the machine that is named in `num`. One exception: while I hold no room and wait to begin one, somebody who said yes to my number may send me the ticks I lack, under an older number that I still take | Ignored, but see below |
 | `PIECE` of a list | From the holder. The list that a holder who is gone named last: from whoever has it | From the peer I knock at, and see below |
@@ -700,7 +700,7 @@ What this protects: no packet ends a program, makes memory grow, gives away a se
 
 A late `NO` with `Full` does nothing to somebody who has a seat by now, because a member believes only the three reasons above.
 
-**Whoever is out hears it from the guests as well** (new). They may have been banned, or play at another PC by now, and never heard it; and whoever holds the room by now may have come after that, so that they would not believe them. So a guest answers with the same reason, `Banned` or `Elsewhere`, at most once in 30 steps, when somebody without a chair speaks as a member of this match and says that they are adrift. Only a guest that has the present list and is not adrift itself does so. The one who is stuck believes it from anybody on their list, as the table says.
+**Whoever is out hears it from the guests as well** (new). They may have been banned, or play at another PC by now, and never heard it; and whoever holds the room by now may have come after that, so that they would not believe them. So a guest answers with the same reason, `Banned` or `Elsewhere`, at most once in 30 steps, when somebody without a chair speaks as a member of this match and says that they are adrift. Only a guest that has the present list and is not adrift itself does so. The one who is stuck believes it from anybody in this match, as the table says: after a long sleep everybody they knew may have gone, and whoever is there now came later. From the list of an old room they would not even know the holder (random matches, seeds 9856, 13459, 13758, 16076, 17961).
 
 **When the others mean somebody whom my list does not know** (new): they came while I was cut off, and now they are to hold the room. My newest yes names their place and life. As long as that is so I speak to everybody with a line, also to those who are not on my list, and say `listed: false`. Pieces of a list count then if they come under a number of that same owner, and if that list has both of us in it, each with place, life and start.
 
@@ -1824,6 +1824,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | stuck: whoever is stuck takes the ticks that somebody else hands on | 3.3. In its own number and in a newer one of somebody it knows. An unknown room is still knocked at |
 | stranger: whoever has left a match and is in it again answers like anybody else | 3.3, 5.4 |
 | stranger: a guest tells somebody who is out why, like the room | 3.3. Banned, or at another PC; three times in 90 steps. Not to somebody who hears a room, not after last words, not while it is adrift or lacks the list |
+| stranger: whoever is stuck believes anybody in the match that they are out | 3.3. Somebody without a chair in B's list says `Banned` and `Elsewhere`: nothing in the first second, the end of the match for B after it. `Full`, `Goodbye` and another match's number change nothing |
 | stranger: whoever was banned and did not hear it learns it, whoever holds the room by now | 3.3. `(seed: u64)`, five players: D is cut off and banned, E gets its chair and holds the room later |
 | host: whoever is cut off carries out no order, and it is over when somebody else holds the room | 5.7. `(seed: u64)`. The host sleeps, or is cut off, or all are for a moment |
 | host: a room that is adrift keeps the order of a host who is a guest | 5.7 |
@@ -1971,6 +1972,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Nobody but the holder sends a list; only whoever says that they miss it gets it; or any list counts from anybody | 3.3 | nobody goes on (random matches, seeds 66, 268, 303, 1179, 1268, 1349, 1571, 1654) | the three tests list: whoever misses the list of a room that is gone ..., missed somebody's coming goes on ..., slept while somebody came ... |
 | Whoever is stuck knocks at everybody who sends it a `ROOM` of somebody else | 3.3 | nobody goes on (random matches, seeds 756, 1214, 1780, 1954) | stuck: whoever is stuck takes the ticks that somebody else hands on |
 | Only the room says why somebody is out; or a guest says it without the present list, while it is adrift, or to somebody who is not | 3.3 | random matches, seeds 402, 455, 1806 | stranger: a guest tells somebody who is out why, like the room; stranger: whoever was banned and did not hear it learns it ... |
+| Whoever is stuck believes only those on their list that they are out | 3.3 | random matches, seeds 9856, 13459, 17961 | stranger: whoever is stuck believes anybody in the match that they are out |
 | A room that is adrift carries out an order, says it in its packets, or keeps it when somebody else holds the room | 5.7 | random matches, seeds 492, 1899 | the three tests host: whoever is cut off carries out no order ..., a room that is adrift keeps the order ..., whoever turns to somebody else ... |
 | A machine keeps silent towards strangers in a match that it had left once | 5.4 | random matches, seed 1913 | stranger: whoever has left a match and is in it again answers like anybody else |
 | A piece of a list that looks older is dropped | 3.7 | - | list: a guest takes every list of its holder, also after 255 changes and one with fewer |
