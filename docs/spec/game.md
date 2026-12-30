@@ -806,7 +806,7 @@ Called once when a match is won in `room.sure()`, by this player, with at least 
 
 ## 7 Tests
 
-The names below are the names in the code, word for word. No name stands twice in the whole repository, because the hunt for planted bugs calls each test by its name alone. Only the game of the stranger (8.6) may repeat the names of the guide: the hunt wants at least so many passes, so that does no harm. These tests have to be there; what a builder adds beyond them needs no line here. Where a test is written, its file counts for the numbers in it. A name that stands in no file yet is written from its line here; `parts.md` says by whom. A bold **Bug:** names what is planted (7.6), and that test has to find it. All numbers in this part are *(computed)* from the rules unless they say something else.
+The names of tests are the names in the code. No name stands twice in the whole repository, because the hunt for planted bugs calls each test by its name alone. Only the game of the stranger (8.6) may repeat the names of the guide: the hunt wants at least so many passes, so that does no harm.
 
 ### 7.1 How they run
 
@@ -821,7 +821,7 @@ The names below are the names in the code, word for word. No name stands twice i
 - One test: `.\b test --exact -k "its name"`. The whole run has no filter, so nothing in it lasts ten minutes. What does is a command of `whole.exe` (7.4) and runs in the acceptance.
 - **No test makes a sound, shows a window, takes the keyboard's focus, touches the clipboard of whoever sits at the PC, sends keys or a mouse to anything but its own window, or listens on another address than 127.0.0.1.** `screen.Acted` has no way out for sound, `window.Hidden` never opens the device, browsers run with `--mute-audio`.
 - A test may take two minutes: `b` says so, because Blood's own 30 s *(read: Blood, runner/test_exec.blood)* stop a right test on a busy PC. Whatever needs more says it with `@timeout`. Whole games paint one picture a second (`looks: 60`, 5.4), because in a dev build painting costs far more than all the rest.
-- Tags: `browser` for those that start one, `rules` for the one test that also runs with `--engine vm`. They are there to run such tests alone, never to leave them out.
+- Tags: `browser` for those that start one, `rules` for the tests that also run with `--engine vm`: Blood then refuses every way to time, chance or a file, also in a branch that never runs. Tags are there to run such tests alone, never to leave them out.
 - Two rules of the linter bite here: `unwired_export` (a function that only tests reach: make it `priv` where the test stands in the file beside it) and `assertless_test`.
 - Tests that name a program need it in `out`. It is built first:
 
@@ -834,292 +834,78 @@ The names below are the names in the code, word for word. No name stands twice i
 .\b build floe.whole.main -o out/whole.exe
 ```
 
-  With `--opt=z` the page of Floe has 876 KB instead of 1,671. A call into it takes about a fifth longer, and over a slow mobile line the first picture comes about five seconds earlier *(measured: build-pages)*.
-
   Without the program the test says "out/whole.exe did not start: ... Build it first. If it was just built, Windows Defender may have taken it away." The test of a planted bug never needs one.
 
 ### 7.2 The rules
 
-`floe/rules/rules_tests.blood`:
-
-| Test | Shows |
+| File | Shows |
 |---|---|
-| rules: a tick takes everything from its world and the seats | Tag `rules`, also run with `--engine vm`: Blood then refuses every way to time, chance or a file, also in a branch that never runs |
+| `floe/rules/rules_tests.blood` | a tick takes everything from its world and the seats. Tag `rules` |
+| `floe/rules/tick_tests.blood` | 1.4 to 1.7, number by number and step by step. Also: the same presses give the same match; no seat has an advantage in a collision, in all 24 orders; a scene that is turned by a quarter comes to the same, turned back; no match goes on for ever, whoever comes and goes |
+| `floe/rules/ice_tests.blood` | 1.3, on up to 1,000 grounds: when each piece says so, when it goes, that none goes too early, that a spot belongs to the nearest of all pieces |
+| `floe/rules/bots_tests.blood` | 1.8, sentence by sentence, for every strength and turned to every side |
+| `floe/strange_tests.blood` | whatever numbers a world holds, the rules, the picture and the sound go on. It spoils the bytes of worlds, and many of them have to be taken as worlds at all, or it would show nothing |
+| `floe/rounds_tests.blood` | a few hundred rounds between bots, with wide bounds; the stronger ones win; the model of a beginner wins 72 to 136 of 400 against normal ones; the count itself is right. With other dice it is red less than once in a thousand times |
+| `floe/whole/guess_tests.blood` | of the falls that a guess shows, few are taken back (2.3). Four players over the Steam stand-in, 60 ms each way, 14 of 100 packets lost, two minutes: at most one fall in ten, and nobody jumps by 12 px or more between two pictures |
 
-`floe/strange_tests.blood`:
+**Ten thousand rounds** of each strength are played in the acceptance, by `out/floe-tools.exe rounds 10000`, because in 250 rounds chance alone goes far, and a test that is red by chance sends somebody to look for nothing. The bounds (`Rounds.wrong`), and what came out *(measured)*:
 
-| Test | Shows |
-|---|---|
-| whatever numbers a world holds, the rules and the picture go on | 8 seeds, each with 100 spoiled worlds of 300 ticks that are heard and painted. At least 31 of the 100 were taken as worlds at all. **Bug:** no tidying |
+| | Bound | Is |
+|---|---|---|
+| each seat and each corner wins, of 100 | 23 to 27 | 24.3 to 26.0 |
+| draws | at most a tenth | |
+| the shortest round | 3 s | 3.2 s |
+| the middle one | 20 to 40 s | 29 to 31 s |
+| 95 of 100 are no longer than | 55 s | 41 s |
+| the longest | 62 s | 48.2 s |
+| pieces of ten seconds in which somebody falls, of 100 | more than 50 | 51 to 54 |
+| snowballs that hit | at least 1 in 20 | |
+| two against two, of 100 rounds: hard against easy, hard against normal, normal against easy | at least 60 | 97, 90, 78 |
 
-`floe/rules/tick_tests.blood`:
+If a bound does not hold after a change, the numbers of 1.4 and 1.8 are turned, never the bound. The first to turn:
 
-| Test | Shows |
-|---|---|
-| the same number and the same presses give the same match | For 8 seeds two worlds get the same 3,600 ticks of random presses for four people: the same sum (`floe.sum_of`) after every 60. One other push, in the first tick from 1,800 on in which seat 0 stands in a round, gives another sum at once |
-| every number of a strange world is brought into its bounds, and no other is touched | 1.5, "Numbers of a strange world": at its bound a number stays, one beyond it is cut or counted round. **Bug:** the direction of the last hit is not |
-| the stick moves at 84 pixels a second, halfway at half of it | From rest at -50 px, stick to the right, 90 ticks: 357 units a tick; halfway 179; while it puffs 134. All three to the last unit |
-| a short press dashes about 40 pixels, a full one 100 | From rest at -50 px, stick to the right in the tick of letting go and then nobody pushes: after one tick held 35 to 50 px within 130 ticks, after 45 held 95 to 115 px. Both are at rest then |
-| a dash keeps a quarter of the speed and goes where the stick points, else where the animal looks | as its name says |
-| after a dash it rests for 24 ticks, and a button that is held then puffs at once | as its name says |
-| whoever is heavier is thrown less | Seat 0 at -11 px with +400, full and the button held, seat 1 at +11 px with -400: the changes of their speeds are as 2 to 3, within 1 of 100 |
-| whoever is hit by a dash is thrown a quarter farther, for twenty ticks | **Bug:** the quarter is lost in rounding |
-| a hit is heard and felt from 100 units a tick on, and whoever parts does not bounce | as its name says. The hardest hit there is: `hit` 255, and nobody flies off faster than 2,048 |
-| two that touch are moved apart by their weight, and in the same spot the lower seat goes left | as its name says |
-| no seat has an advantage in a collision | 8 seeds, 500 heaps of four that touch, never two in the very same spot: `bump` for all 24 orders of the seats gives the same four places and speeds in that order, to the last unit. **Bug:** the last hit counts, not the harder one |
-| an animal falls in the seventh tick without ice, not before | At (100, 0) px there is never ice. Six ticks it stands, in the seventh it swims and there is one `Splash`. A tick on ice in between starts the count anew. The steps of 1.5 follow each other within one tick: whoever is pushed off the ice hangs over the water at once, and whoever falls is on the way to the ring at once. **Bugs:** the sixth; falling comes before the collisions |
-| whoever fell is at the ring after 30 ticks, and climbs back after 60 only when nothing is at stake | as its name says. On the way there nobody steers or throws |
-| whoever swims goes the shorter way round and throws once in a second and a half | On the ring at direction 0 with the stick to 24 it goes over 28, not over 8, and is there within 90 ticks. The button goes down and up in turn: two throws are exactly 90 ticks apart. In Lobby, Over and Won there is none. **Bug:** the round is over and they still throw |
-| a snowball hits whoever stands in its way and nobody who swims | One `Snow`, speed changed by 320 units along its way, the ball is gone. A second swimmer on the same line gets nothing. So for every seat that throws and every other one that is hit |
-| what holds to the right holds to every side | 20 scenes for each of 8 seeds and in four phases, two who push each other about and two who swim and throw: the same scene turned by one, two and three quarters comes to the same, turned back, to the last unit. Most other tests look only to the right. **Bug:** to the left and up the ice slows less |
-| the countdown says 3, 2, 1, and nobody moves before it is over | as its name says |
-| the moment of the start decides about the ice | 1.7 |
-| a start that is held down begins one match | `start` held for 300 ticks: `round` is 1 and there was one `Count` with 3 |
-| every seat gets every corner | 200 new rounds: each seat stood in each corner at least 30 times (50 expected), and nothing is left of what it did before: no speed, puff, rest or ball. **Bug:** always the own one |
-| the last one who stands gets the fish, and a draw gives none | Three in the water: one `Fish`, one fish more, winner. The last two fall in the same tick: one `Draw`, no fish, no winner, and the next round comes, on other ice. A ball that arrives in the tick that decides still hits. **Bug:** a fish for a draw |
-| a match ends when somebody has enough fish | With `goal` 0, 1, 2 at 3, 5 and 7 fish: phase Won, one `Won`, `age` 0, and everybody climbs back and plays about |
-| another match needs everybody, or eight seconds | Two people in Won. Nobody asks: 2,000 ticks and the clock stands at 240. Both ask in tick 151: it begins at 240. One of the two asks: it begins at 720. A button that has been down since before tick 151 does not ask. Nobody waits for somebody who is `Away`. **Bug:** they do |
-| stop leads back to the lobby, with new ice and without fish | as its name says |
-| the pause stops everything for one person and nothing for two | In Play, one person with `pause`: 60 ticks change nothing, not even `tick`. With a second one, also `Away`, it goes on. In the lobby it does nothing. **Bug:** it stops for two |
-| only the first person at the table decides, and only in the lobby | `goal` and `bots` of seat 1 do nothing while seat 0 is here; in Play nobody's do. **Bug:** they count in mid-match |
-| whoever opened the match is first at the table, whatever their seat, and when they go the settings stay | `host` on seat 2 counts before seat 0. They are `Away`, or gone: seat 0 is first, and `goal` and `bots` are what they were. **Bug:** nobody asks who says `host` |
-| whoever comes takes over the bot, and a button that they hold does nothing | In mid-round a bot's seat becomes `Here`: same place, same fish, and no dash, although the bot had begun one. As a swimmer with the button down they throw nothing until it was let go and pressed again. With the button down in Won they have not asked for another match. **Bug:** the held button counts |
-| whoever comes where nobody played begins in the water, and stands in the next round | as its name says, in Play and in Over |
-| whoever comes during 3, 2, 1 stands in the corner that is free | A third one without bots, in any tick of Ready; the easy bots when only one person is left; bots that were switched on in the tick of the start: all stand, each in a corner of its own, and the round is not over when it begins. **Bug:** Ready counts as a running round |
-| whoever is away is played by a bot and finds their animal again | `Away` for 300 ticks: it moves. `Here` again: same seat, same fish, `by` is Person |
-| without bots empty seats are empty, and one person alone gets easy ones | `bots` 3: with two people the other seats are `Nobody` and `Gone`, their fish 0; with one they are `Bot` and think every 24 ticks |
-| a bot thinks before anybody has moved in this tick | Seat 0 dashes across the view of the bot in seat 1, or does not: what the bot plans in that tick is the same, and at its next thought it is not. **Bug:** each is asked just before it moves |
-| a bot holds the button as long as its plan says | A normal bot 60 px behind its foe: `Puff`, then `Dash` after exactly as many ticks as `press` said when it was planned. **Bug:** it is asked twice in a tick |
-| no match goes on for ever | 8 seeds, 20,000 ticks. Every 600 ticks somebody comes, goes or loses their line. Ready lasts at most 120 ticks, Play 3,696, Over 150, Won 720 once somebody has asked. In every tick there are four animals |
-| every table goes on: people, lines that are down and empty seats in any mixture, in each phase and with each setting | as its name says |
-
-`floe/rules/ice_tests.blood`:
-
-| Test | Shows |
-|---|---|
-| every piece says so two seconds before it goes | `melt` for 3,690 ticks on 20 grounds: for each piece one `Creak`, 120 ticks later one `Crack`, and from that tick on its middle does not carry. **Bug:** no warning before the crack |
-| a piece goes exactly when the ice is as old as it says | At `breaks_at - 1` its middle carries, at `breaks_at` not. **Bug:** a tick later |
-| no ice is left after 3,690 ticks, and none goes before 495 | 1,000 grounds. 495 is a piece 67 px out with 90 less by chance |
-| a start place carries for fourteen seconds | 1,000 grounds, all four places, age 840 |
-| no piece lies more than 5 pixels beside the middle of its cell | as its name says |
-| a spot belongs to the nearest of all pieces, not only of the nine around | 100 grounds, 1,000 spots each within the 176 by 176 px of the grid, compared with a search through all 121 |
-
-`floe/rules/bots_tests.blood`, 1.8 sentence by sentence:
-
-| Test | Shows |
-|---|---|
-| a bot thinks every 36th, 24th or 12th tick, and the seats take turns in equal steps | also from the last seat to the first. **Bug:** seven ticks from each to the next |
-| a bot goes for the nearest one who stands, a hard one for whoever has the most fish close by | as its name says |
-| a bot pushes only outwards, and else first goes behind the other one | **Bug:** the spot behind them never lies beyond the middle |
-| easy bots aim badly, normal ones less so, and hard ones well and ahead | as its name says |
-| how long and how often a bot holds the button | as its name says |
-| a hard bot dashes only where a miss ends on ice, a normal one asks every other time, an easy one never | as its name says |
-| a bot that slides off or whose ice goes turns back, and a good one dashes when it hangs over the water | **Bugs:** it looks only every twelfth tick; it dashes while it still has ice under it |
-| what a bot thinks on one side it thinks on every side | 100 scenes for each of 8 seeds and three strengths, four who stand or swim anywhere, turned by one, two and three quarters: the bot goes the same way, turned back. **Bug:** it goes behind the other one only across |
-| a bot thinks nothing for 14 ticks after a hard hit, an easy one for 26 | as its name says |
-| a bot with nobody to push goes to the middle and stays there | as its name says |
-| a bot in the water lines its ball up and throws at one thought in six, a hard one in three | as its name says. Hard ones go for the nearest as well, and with nobody to throw at it lies still |
-| no bot walks into the water, stands pressed against another one for long, or trembles | **Bug:** it does not look where it slides |
-
-`floe/rounds_tests.blood`. A few hundred rounds, because a test is a dev build:
-
-| Test | Shows |
-|---|---|
-| rounds between bots are fair to every seat and corner, and none is too short or too long | 250 rounds each of normal, easy and hard bots. Of those decided every seat and every corner won 13 to 37 of 100. At most a tenth are draws. The shortest takes 3 s or more, the middle one 20 to 40 s, 95 of 100 at most 55 s, the longest 62 s. In more than 40 of 100 whole pieces of ten seconds after the first one somebody falls. At least one snowball in twenty hits. **Bug:** bots dash at every thought |
-| hard bots beat normal ones, and normal ones easy ones | Two against two in every order of seats, 200 rounds each: the stronger ones win 60 of 100 or more. Between equal ones it is 43 to 58, by chance *(measured)*. **Bug:** hard ones play like normal ones |
-| somebody who plays for the first time wins about every fourth round against normal bots | The model of 1.8, 400 rounds alone against three of them: 72 to 136 won. In the long run 26 of 100, and chance alone goes up to 8 beside that. **Bug:** normal ones think every 12th tick and aim up to 2 directions off |
-| rounds are counted as they were played | 80 rounds of easy bots and 40 of hard ones, written down one by one and counted in another way: the same numbers. **Bug:** the last piece of a round, which always has a fall, counts as well |
-| whoever counts rounds sees what is wrong with them | Counts made by hand, each with one bound broken: `Rounds.wrong` names that one |
-
-**Thousands:** `out/floe-tools.exe rounds 10000`, in the acceptance: ten thousand rounds each of easy, normal and hard bots with the same bounds, but 23 to 27 of 100 for every seat and every corner and a fall in more than half of the pieces, and 1,000 rounds for each pair of strengths. In 250 rounds chance alone goes farther than that, and a test that is red by chance sends somebody to look for nothing. If a bound does not hold, the numbers of 1.4 and 1.8 are turned, never the bound. The first to turn: too long, `45` in `breaks_at` up; too many draws, the 70 px from which bots push; hard bots too weak, `lead`; too many very short ones, `dashes` up; a seat better than the others, when the seats think (1.8).
-
-*(measured)*: the shortest round takes 3.2 s, the middle one 29 to 31 s, 95 of 100 at most 41 s, the longest 48.2 s. In 51 to 54 of 100 whole pieces somebody falls. Every seat and every corner wins 24.3 to 26.0 of 100. Two against two, hard bots win 97 of 100 rounds against easy and 90 against normal ones, normal ones 78 against easy.
-
-`floe/whole/guess_tests.blood`:
-
-| Test | Shows |
-|---|---|
-| of the falls that a guess shows, few are taken back | Four players over the Steam stand-in, 60 ms each way, two minutes in which all press this and that. The three guests see more than 20 falls, and at most one in ten was none: the room's word has that animal in the water within half a second or it counts as taken back |
-
-If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then comes a tenth of a second later for everybody.
+- too long: `45` in `breaks_at` up
+- too many draws: the 70 px from which bots push
+- too many very short ones: `dashes` up; for easy bots `dashes` and `daze`
+- hard bots too weak: `lead`
+- a seat better than the others: when the seats think (1.8)
 
 ### 7.3 Picture, sound, menus and the machine
 
-`floe/moments_tests.blood`. `floe/moments.blood` has the known moments (3.14):
-
-| Test | Shows |
+| File | Shows |
 |---|---|
-| the known pictures | Every name of `moment_names()` with its sum. The list of names and sums stands in the test. When one differs, the test says its name, its sum now, and `.\b run floe.tools.main -- pictures`; whoever changed the picture on purpose looks at it first (7.5) and then writes the new sum down. **Bug:** an animal from the side gets a second eye on its edge |
-| the known match comes to its number | `known_match(3_600)` has the sum that stands in the test, and `known_match(36_000)` is `KNOWN` (`@timeout` 120 s) |
-| every size of the picture can be painted | 40 glasses from 480 by 320 to 7,680 by 4,320, a strip of 2,000 by 200, one of 200 by 2,000, and one of 200 by 100, smaller than anything is made for: every moment, every page of the menu, every way to play (`By`), with and without fingers. **Bug:** the floe is painted as if it always fitted |
-| the same world paints the same picture, whatever was painted before | Each moment after each other one has the same sum as alone. **Bug:** the floe of the round before stays |
-| a name stays in the picture, wherever the animal is and however long it is | 32 broad letters, on every spot of the ring, upright and lying. **Bug:** the picture cuts it off |
-| a message that needs two lines breaks where a sentence ends | Every sentence at every width from 80 to 400 px: no word is lost, no line is too wide. **Bug:** it breaks after any word |
-| in grey no two animals are alike | Each two of the four, in all 32 directions, on ice: with every colour turned into its brightness at least 100 dots in a square of 24 by 24 differ by 30 of 255 or more. If two are closer, their colours are moved apart, not the bound. **Bug:** two get the same drawing |
-| the painted floe is the floe of the rules | 20 grounds: `Floor.pieces` for all 160 by 160 dots against `rules.piece_under`; water is 255. **Bugs:** the row above is not searched; ice that moves is painted as if it lay still |
-
-`floe/menu_tests.blood`. `Menu.step` gets `Facts` and `Hands` and gives `Deed`s; no room is needed:
-
-| Test | Shows |
-|---|---|
-| the rows of every page are those of the specification | Page by page and state by state the words of 6.2 and 6.4, in order |
-| every row of every page can be reached with keys, a gamepad, a mouse and a finger | In both shapes: each row gets the mark by `down`, by the stick, by a mouse that moves over it, and gives the same deed for Enter, A, a click and a tap |
-| back leads home from everywhere | One to three times `back` close the menu from every page, and never end the game or the match |
-| every text fits where it stands | All words, names of 32 broad letters, a list of 1,000 friends, every sentence of `net.Why`: no line is wider than its sheet, no row is painted over another |
-| a code that is typed joins only with Go or Enter | Letters that come one by one do nothing by themselves; small letters, blanks and hyphens give the same code |
-| a link that is pasted joins at once, however many blanks are around it, and a sentence does not | A link, a link in blanks and line ends, a code however it is written, `steam:NUMBER/CODE` and `127.0.0.1:4433/CODE` join. Any other text with a blank in it, and one shorter than 6, does nothing. **Bug:** the text goes on as it was pasted |
-| in the lobby the button belongs to the animal and only Enter begins | Space in the lobby: no deed. Enter: Play. With the menu open space is Enter. **Bug:** space begins |
-| a mouse that lies still does not take the mark away from the keys | The mouse lies on row 3, `down` moves from 1 to 2, the mark stays there until the mouse moves. **Bug:** it jumps back |
-| Start opens the menu on Play, and Start takes it | A gamepad begins a match with two presses |
-| a stick moves one row, and again after 0.4 seconds | One push is one row, although it comes as a press and as a stick. Then one every 0.12 s, only with a gamepad. The arrow keys move once for each press. **Bug:** the press and the stick both count |
-| a long list scrolls with the mark and stays where it is under a mouse | 12 friends, 8 rows: every one can be marked, and the marked one is always seen |
-
-`floe`, one file for each:
-
-| File | Test | Shows |
-|---|---|---|
-| taste_tests | the taste is read as it was written | All values there and back; an empty, a spoiled and a longer text give the values one begins with |
-| | the signs go away once somebody has walked and dashed | 41 ticks of walking put the first away, the next dash the second, and they stay away after a new start |
-| sound_tests | ten sounds never clip | All ten at once at 256, over the music at its loudest: the largest number is below 32,767. **Bug:** one is made louder |
-| | the music is the same however it is cut | 1,920,000 pairs in pieces of 1 to 4,800 have the sum of one piece, and after 40 s it begins again without a jump. **Bugs:** what still rings at the end is cut off; each piece begins softly |
-| | every cue can be heard, and nothing when the sound is off | Each `Cue`, each animal, Sound 0 to 4. **Bug:** the countdown is as loud when the sound is off |
-| | each sound ends in silence | Its last 48 numbers are below 200 of 32,767, so nothing clicks. **Bug:** one is cut off while it still sounds |
-| witness_tests | a witness finds the first world that differs | Each number of a world counts. Two that looked at the same tick and have another sum. **Bug:** it never finds one, and every proof with several machines would pass |
-
-`screen/touch_tests.blood`:
-
-| Test | Shows |
-|---|---|
-| the stick is where the thumb comes down, and it follows | Under 4 px nothing, 14 px all the way; a thumb that slides on draws the stick after it. **Bug:** the stick stays |
-| the right half is the button and never steers | also when a thumb slides over from there. **Bug:** the first thumb on the right steers |
-| the corner is the menu and not the button | A finger that comes down in the free corner never holds the button. **Bug:** it does |
-| thumbs are painted where they lie, and no number ends it | as its name says |
-
-`screen/screen_tests.blood`:
-
-| Test | Shows |
-|---|---|
-| every glass gets a whole number and at least 320 by 180 | All sizes from 320 by 180 to 7,680 by 4,320 in steps of 37, both ways up: picture times number fits on the glass, and the picture is at least 320 by 180 or 180 by 320, at most 640 by 400 or 400 by 640. **Bug:** the larger number |
-| nothing is painted outside of the picture | Every operation at places from -100 to 100 px beyond all four edges changes nothing it should not, and ends. **Bug:** a strip that is set aside is painted over |
-| painting ends, whatever the numbers are | Places and sizes at the ends of `i32`. **Bug:** they are not cut |
-| a line has both its ends and a circle is as wide as it says | as its name says. **Bug:** a circle gets a dot above and below |
-| a drawing shows its digits and nothing else | also with rows of unlike length. **Bug:** a short row ends the program |
-| every letter can be read and no two are alike | Each of `A` to `Z`, `a` to `z`, digits and signs has another drawing, `0` and `O`, `1`, `I` and `l` too, and none has a row too many, not even the last one of the list. **Bug:** it has one |
-| accents are dropped, other scripts are not written | "Zoë" can be written and is as wide as "Zoe"; a name in Greek cannot. **Bug:** a sign that is no letter is written as one |
-| a long name is cut to its place | `cut(text, wide)`. **Bug:** a dot too early |
-| a stick in its dead zone rests, at its end it is 127 | 7,849 and below in every direction: 0, 0. 32,767 and -32,768: 127 and -127. **Bug:** it never reaches 127 |
-| the keys win over the stick, and what was struck is told by its name | as its name says |
-| a sound has its loudness, its side and its pace | as its name says |
-| a thirteenth sound takes the place of the one nearest to its end | Twelve stay, and the sum of all is cut at 32,767, never wrapped. **Bug:** the pace is forgotten |
-| what nobody could hear is forgotten, not made up for | While nobody asks for sound, 30 pictures long, all voices end. **Bug:** twelve come at once with the first press in a page |
-| hands are taken one after the other | `Stage`: three hands, three calls; the fourth has the stick of the third and none of its presses. **Bug:** Enter stays down |
-
-`window/window_tests.blood`. Its services are named one by one (5.2):
-
-| Test | Shows |
-|---|---|
-| what the window shows is what was painted | A picture without two like dots in a row or a column, in a window as it opens, one of 1,001 by 777, one of 600 by 1,000, and one of 655 by 401 that fills the screen: read back with `glReadPixels`, every dot of picture and margin is right. **Bugs:** the picture stands at the wrong height; the two rows below the screen (5.2) are not counted |
-| a picture that cannot be shown is all margin | a picture with too few dots, or larger than the graphics card takes. **Bug:** it is read beyond its end |
-| a window that stands still for five seconds does not hold up the game | The window's thread is stopped, as Windows does while somebody drags it. In 5 s at least 250 pictures are painted, none takes longer than 100 ms. `SuspendThread` is meant for debuggers *(read: Microsoft)*: it may only stop a thread that holds nothing, so 20 pictures go before. **Bug:** the game's thread asks the window for something |
-| no game goes on without its window | Another program ends the window's thread: `next` says `false`. **Bug:** the thread ends without a word |
-| a game plays through Live, whose window is not there before its first picture | twice, with a device made of memory. It paints nothing: its window would show. **Bug:** the window is seen at once |
-| a hidden window opens no device and asks no clipboard | Ctrl+V reaches the window and brings nothing, `hungry` stays 0. **Bug:** it asks where the real mouse is |
-| a game in a hidden window plays through the service Screen | twice, and the second one finds nothing of the first |
-| a game with a window starts without VCRUNTIME140.dll, which Windows does not bring along | **Bug:** `libvcruntime` is missing in `window/package.blood` |
-| the records have the sizes of Windows | 48, 80, 44, 40 and 16 bytes |
-| a notch of the wheel is one row | 120 at once or in three parts. **Bug:** what is left over is thrown away |
-| a key that is down for a moment counts for 25 thousandths of a second | Down and up between two pictures: the button is held for 25 ms. **Bug:** it is lost |
-| every key, button and notch does what the table of game.md says | 5.1, each row, also while somebody types. **Bugs:** up and down are swapped; the arrows are dead while somebody types; the key that mutes the sound counts as D |
-| the keys that a test names arrive as from a keyboard | `strokes` |
-| letters steer by their place on the board, and are letters while somebody types | **Bug:** W, A, S and D steer while somebody types |
-| no key stays down when the keyboard goes to another window | **Bug:** the animal walks on |
-| two gamepads count as one | **Bug:** only the last one counts |
-| whoever plays with a gamepad keeps the screen on | as its name says |
-| a made-up gamepad walks and presses in the turn that the test names | `leans`. **Bug:** an empty place is asked in every picture |
-| a click lands on the dot that lies under it | also in the margin to the left and above. **Bug:** it rounds towards zero |
-| the mouse is told only when it has moved | **Bug:** it is told in every picture |
-| a new window leaves a fifth of the desk free, and a second one does not hide it | **Bug:** nobody looks for a place |
-| no window is smaller than 480 by 320 | as its name says |
-| a window is shown with its first picture, and only once | **Bug:** it is shown again and again, also after somebody has made it small |
-| F11 fills the screen, and again puts the window back where it was | 2 px higher than the screen (5.2). **Bugs:** a window that nobody has shown yet is shown by it; it is exactly as high as the screen |
-| Alt alone and F10 open no menu in mid-match | as its name says |
-| a closed window stands until the game has ended, and then another one can open | **Bug:** the next window finds the letters of this one |
-| when the PC shuts down, Windows waits until the game has said goodbye, two seconds at most | **Bug:** nobody waits |
-| without a window and without OpenGL the game ends at once | with the sentence of 6.4 |
-| a link goes to the clipboard whole, and comes back with Ctrl and V | also if another program has the clipboard for a moment. **Bug:** it is asked for only once |
-| what is pasted ends after 1,000 bytes, between two letters | **Bug:** in the middle of one |
-| sound that has run out gets more in stock, and a device that stands still is given up | **Bug:** the stock grows with every look, not with every pause |
-| a device that plays is not given up, however often the game looks | on a device made of memory |
-| sound goes round in 16 blocks and comes out whole, in its order | on a device made of memory |
-| a device that is gone is given up, and after two seconds another one is tried | on a device made of memory |
-| a block of sound lies in memory as Windows wants it | as its name says |
-
-`floe/tools/files_tests.blood`:
-
-| Test | Shows |
-|---|---|
-| the icon files are those of the code | `floe/pc/floe.ico` is `ico(paint_icon())`, byte for byte, and `floe/page/index.html` holds `link_line()`. **Bug:** the painted one is changed and the files are not |
-| whoever loads a page can read whose work is in it | `notices()` has every word of our `LICENSE` and `THIRD_PARTY.md`, and Blood's own notices (9.1). **Bug:** one of the four is missing |
+| `floe/moments_tests.blood` | the known pictures (3.14), with their sums in the file: when one differs, the test says its name, its sum and how to look at it. The known match comes to `KNOWN`. Every size from 200 by 100 dots of glass to 7,680 by 4,320 can be painted. The same world paints the same picture, whatever was painted before. The painted floe is the floe of the rules. In grey no two animals are alike |
+| `floe/scene_tests.blood` | what a player sees of what has just happened, dot by dot, in worlds made up for it (2.1, 3.7 to 3.13) |
+| `floe/menu_tests.blood` | 6.2 and 6.3. `Menu.step` gets `Facts` and `Hands` and gives `Deed`s, without a room. Every row can be reached with every kind of hands, every text fits, nothing is taken by mistake |
+| `floe/game_tests.blood` | the frame of a game with nobody else in it: what the menu takes and what the animal gets, the pause, thumbs, what the doors say |
+| `floe/taste_tests.blood` | what is kept is read as it was written, and what is spoiled is not |
+| `floe/sound_tests.blood` | the table of 4.1; ten sounds with the music never clip; each ends in silence; the music is the same however it is cut |
+| `floe/witness_tests.blood` | a witness finds the first world that differs. Without this every proof with several machines could pass by mistake |
+| `screen/screen_tests.blood`, `screen/touch_tests.blood` | sizes, painting, letters, mixer, hands and thumbs; nothing is painted outside of the picture, and no number ends it |
+| `window/window_tests.blood` | 5.1 and 5.2. The services of Windows are named one by one. The picture is read back with `glReadPixels`. The window's thread is stopped for five seconds with `SuspendThread`, which may only stop a thread that holds nothing, so 20 pictures go before. The clipboard, F11 and the shut-down are tried on a desktop of their own. Sound goes into a device made of memory |
+| `floe/tools/files_tests.blood` | the icon files are those of the code; `notices.txt` has all four texts (9) |
 
 ### 7.4 Whole games
 
 `floe/whole/table.blood` sets one up: `Place` has a player's hands and what can be known about them, `sit` runs their frames, `town` says when. `keys("mdy")` gives one key a picture: `m` menu, `b` back, `u` up, `d` down, `y` Enter, `o` the button, `-` nothing.
 
-**On made-up time.** `alone_tests`, `friends_tests`, `game_tests`:
-
-| File | Test | Shows |
-|---|---|---|
-| alone | alone against bots a match goes from Enter to a winner, to the next match and back to the lobby | Lobby, countdown, rounds, a winner within 700 s, another match by a press, then Leave in the menu |
-| | with Steam, with Steam missing and without it the same hands play the same match | Three programs in one hour, the same hands. At the door they say "Nobody can join just now.", "This copy of the game came without Steam." and nothing. More than 200 worlds are compared, all are equal, the same seat wins |
-| friends | a friend who accepts the invitation is in the match | Two people a few seconds after `accept`, and Steam's rules were never broken (`valve.broken` is empty) |
-| | when the line is down for good one press plays on without the others | The host's PC stands still for 8 s. Down and Enter: Robin plays on alone, the round goes on |
-| | whoever leaves while the line is down is alone in the lobby | The same, with Leave: a new match in the lobby, and nobody has come along |
-| | a link that is pasted brings its player into the match | Kim copies the link in the menu, Robin pastes it with blanks around it |
-| game | a press is in the picture of the same frame | Alone and as a guest with 120 ms there and back: the button goes down, and the world that this very frame paints has the own animal puffed up (`Seen` notes `puff`) |
-| | a start that is held is let go once everybody has begun | The host starts a match with a guest while 30 of 100 packets are lost: one match begins, once, and when it is over nothing starts by itself |
-| | nothing meant for the last match is held down in the new one | Robin sits alone in the room of a server. Its PC stops, Robin presses Play, and nobody answers. Then Robin joins the room of another server, where they are the first at the table again: its lobby stays a lobby. **Bug:** the match there begins by itself |
-| | an open menu closes when the match begins | Robin has the menu open while Kim starts: a moment later Robin's stick moves their animal. **Bug:** it stays open |
-| | the menu and the rules agree on who is first at the table | Three people. Kim opened the match, was sent out by a line that broke, and is back on the highest seat: only in Kim's menu do Fish and Bots change something, only Kim's Enter begins. While Kim is away it is the lowest seat |
-| | when the first at the table leaves the lobby, the settings stay | Kim has set "First to 7" and "Hard", Robin's own taste is something else. Kim leaves: it still says so, and Robin's own taste is as it was. **Bug:** Robin's machine holds its own taste as soon as it is first |
-| | as soon as somebody has come the door is for friends only | After Anybody a stranger comes and is sent out: no second one comes, and a friend still can. Until the stranger is in, "Looking for other players ..." stands in their picture. **Bugs:** the door stays open; on the way to Kim they read that nobody can join |
-| | who is not let in plays on, who is sent out is in the lobby | A full match: Robin's own round goes on, "This match is full." stands for 4 s. A removed player: lobby, alone, "You were removed from this match." |
-| | a link over a way that is down is told, and the match goes on | Two play by link, without Steam, and Kim pastes a link to a match on Steam. The no is there in the same picture: Kim reads "There is no connection just now.", and the round goes on for both. **Bug:** it is taken for being sent out |
-| | whoever leaves a match is in the lobby, and the others play on | Four people on Steam. A guest leaves, then Kim, who opened the match, but whose line was down for a while, so that another machine holds it. Each of them stands alone in the lobby, and the round of the others goes on. **Bug:** `stop` is let go before this player is out |
-| | whoever leaves a server's room is in the lobby, and the others play on | The first at the table leaves, whose `stop` counts there as long as they are in. **Bug:** it is held down at once |
-| | whoever was in another tab when a friend came leaves the match, and the others play on | The same in three browsers. The page that opened the match was covered when the second one came, so that one holds it |
-| | a match that somebody else ends leaves the thumbs to the animal, also when the menu was open | The menu is open on Robin's phone when Kim ends the match: a thumb puffs up Robin's animal. **Bug:** only a tap closes the menu |
-| | the achievement comes once, for a match won against another person | Against bots: never. With a second person: `Prize.won()` once, only for whoever won, also when a tick is run again |
-| | a friend is invited from the list and is in the match | Steam without a window of its own (`pretend.Habits { window: pretend.NEVER }`): the page Steam friends, a name, Enter, "Invited."; the friend accepts and is there, and `valve.windows` is empty |
-
-**Each in its own program or window:**
-
-| File | Test | Shows |
-|---|---|---|
-| address | without Steam the link that one copies brings the other one in | Two games in one program over real UDP on 127.0.0.1, with the menus |
-| window | in a window Enter begins, the arrow walks and the space bar dashes | 400 pictures in a real hidden window, keys posted as Windows posts them: more than 8 px and a dash |
-| | in a window a gamepad begins, walks and dashes | The same with a made-up gamepad: Start, Start, stick, A |
-| programs | two programs meet by the address that one of them shows | `whole.exe` twice, 25 s, at least 20 worlds compared |
-| | floe-server holds a match in each of its rooms for players who come by address | `floe-server --rooms 2` and four players. Each two are in one room for a minute and compare at least 50 worlds |
-
-**In real browsers**, `pages_tests`, tag `browser`. The page comes from `out/meeting.exe` on 127.0.0.1. Each ends with `browser.complaints()` empty and `floe.late()` small: at most 1 call into the module over 100 ms alone, 2 with others, 6 in ten minutes.
-
-| Test | Shows |
+| File in `floe/whole/` | Shows |
 |---|---|
-| Chrome computes and paints the known match like the programs | `floe.known(36000)` is `KNOWN` |
-| Edge computes and paints the known match like the programs | |
-| in a page Enter begins, the arrow walks and the space bar dashes | More than 8 px to the right in half a second, and a dash |
-| in a page a tap begins, a thumb walks and the other one dashes | 390 by 844 points with fingers |
-| in a page a gamepad begins, walks and dashes | |
-| in a page Back opens the menu and the match goes on | `history.back()` after the first press: same address with the code behind the `#`, same match, the menu is open |
-| where the browser refuses to copy, the page shows the code | `execCommand` says `false` and `writeText` refuses: "It could not be copied. The code is ..." |
-| a page that cannot start says so | The module is not there: "The game could not be loaded. Please load the page again." Without `AbortSignal.timeout`: "This browser is too old for this game." The words stay 16 points away from the edges of a phone, also in the page of the small game |
-| in Chrome two pages meet by link, and the match goes on when the one that holds it is covered and when it is closed | One copies the link, the other opens it. The first is covered for 10 s: more than 540 ticks. The one that then holds the room is closed: the other goes on, more than 270 ticks in 5 s |
-| in Edge two pages meet by link, and the match goes on when the one that holds it is covered and when it is closed | |
-| in Chrome the page of whoever has sent the link is loaded anew, and their friend still gets in | One copies the link, then its page is loaded anew, as a phone does with a page that it had thrown away, and nobody presses anything there. The other opens the link after that. **Bug:** its door stays shut |
-| in Chrome a page that is covered gives the room to a program, which plays on when the page falls silent | Covered for 60 s: more than 3,540 ticks. Then the page says nothing any more, as if its PC had stopped, and the program goes on for 600 ticks and more. So the room had moved |
-| the small game of the guide meets itself in two pages of Chrome | `out/stars`: Enter in one, the copied link in the other, which walks for half a second. Both canvases show the same 320 by 160 dots with both players on them |
+| `alone_tests` | a match against bots from Enter to a winner, the next one, and back to the lobby. With Steam, with Steam missing and without it the same hands play the same match |
+| `friends_tests` | on made-up time over the Steam stand-in: a friend who accepts is in the match; a link is pasted; one press plays on without the others when the line is down for good; whoever leaves meanwhile is alone |
+| `game_tests` | on made-up time, up to four people over Steam, links and servers: a press is in the picture of the same frame, also for a guest; what is held down (6.1) never reaches the wrong match; who is first at the table; who leaves, is sent out or is not let in; the achievement |
+| `address_tests` | two whole games in one program over real UDP: the copied link brings the other one in, and a match goes to its winner |
+| `window_tests` | a real hidden window, with keys and with a made-up gamepad |
+| `programs_tests` | `whole.exe` twice; `floe-server` with two rooms and four players. They need both programs |
+| `course_tests`, `child_tests` | that the judge of the long matches (below) finds what is wrong with one, and that nothing which another program says is lost |
+| `script_tests` | `page.js` and `index.html` in real Chrome, one thing after the other (5.3), with the made-up game of `bare_tests.blood` in place of the module. They need nothing that was built before |
+| `pages_tests`, `shapes_tests` | the real pages from `out/meeting.exe` in Chrome and Edge: the known match; keys, fingers, gamepad and mouse; two pages that meet by link and go on when the one that holds the room is covered and when it is closed; a page that is loaded anew; a page without WebRTC; a page that gives the room to a program; the small game of the guide, also on a phone |
 
-**The programs of the acceptance.** `whole.exe` is the game without a screen, and each of its proofs stands for a whole piece of the plan. It ends with 0 only if everything in it held. Then its last line begins with fixed words that say what was shown, here in bold, and what was counted follows. The same words stand behind `.Ends` in `tools/accept/floe.blood`: a check whose last line lacks them fails. So whoever changes them here changes them in all three places. `floe/whole/main.blood` lists all commands.
+Every test in `pages_tests` ends with `browser.complaints()` empty and few calls into the module over 100 ms (`floe.late()`): at most 1 alone and 2 with others. A full PC takes the processor away in the middle of a call now and then, so it is not 0.
+
+In a window that nobody sees the strokes count pictures and not the clock, and so does the match: on a busy PC the bots would be there before the keys.
+
+**The programs of the acceptance.** `whole.exe` is the game without a screen, and each of its proofs stands for a whole piece of the plan. It ends with 0 only if everything in it held. Then its last line begins with fixed words that say what was shown, here in bold, and what was counted follows. The same words stand behind `.Ends` in `tools/accept/floe.blood`: a check whose last line lacks them fails. So whoever changes them here changes them in all three places. `floe/whole/main.blood` lists all commands, also those that make `whole.exe` a single player: with hands from a script, in a browser, in a window, by address or by link.
 
 | Command | What runs | Its last line |
 |---|---|---|
@@ -1131,13 +917,33 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | `whole --prove webtransport` | A page without WebRTC. Once it is in, the meeting server ends: 60 s over WebTransport alone, in Chrome and in Edge | **a minute over WebTransport alone in Chrome and a minute in Edge, 0 worlds differ:** Chrome: T ticks, W worlds compared; Edge: ... |
 | `whole --prove play` | Window and page, each with keys and gamepad, the page also with fingers; a whole match against bots with keys, once in the window and once in Chrome, to a winner and into the next one; a window and a page in one match | **played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ:** 400 pictures in a window with keys, N px and a dash; ... |
 | `whole --prove steamless` | One match three times, each time as a program of its own (`whole --alone`): with Steam, with Steam missing, with nothing of Steam in what it is put together from | **one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ:** W worlds of each compared, and in all three seat S won after N s |
-| `b run accept.thousand.main` | Eight rooms of `floe-server` and a thousand players; a thousand whole matches in one process (7.7) | **the memory did not grow over 1,000 matches:** eight rooms of floe-server with 1,000 players, 500 of them over the meeting server, A KB after 200, B KB after 1,000; 1,000 whole matches in one process ... |
+| `b run accept.thousand.main` | Eight rooms of `floe-server` and a thousand players; a thousand whole matches in one process | **the memory did not grow over 1,000 matches:** eight rooms of floe-server with 1,000 players, 500 of them over the meeting server, A KB after 200, B KB after 1,000; 1,000 whole matches in one process ... |
 | `b run accept.stranger.main` | The game of somebody who had nothing but the README and the guide (8.6) | **made with this README and this guide; the game builds; two players meet in it:** 1 passed |
 | `floe-tools rounds 10000` | Bots against bots (7.2) | **10000 rounds each of easy, normal and hard bots are fair to every seat and corner, none is too short or too long, and the stronger ones win:** of 100 between two and two hard bots win A against easy and B against normal ones, normal ones C against easy |
 
-How much is enough: 30,000 packets over each named kind of line in ten minutes (36,000 are sent), at least 500 worlds that two players both looked at in ten minutes, 50 in a minute, 20 in half a minute. **How worlds are compared** (`floe/witness.blood`): each game writes down the sums of the worlds that are sure in the first four ticks of every 64. No two games are asked to do anything for each other, and what they wrote is compared afterwards.
+A check in the acceptance has 30 minutes, and none of these comes near that, also with two others beside it. Each prints its counts line by line to standard error; what they came to is *(measured)*: the known match takes 9 to 14 s in the dev build; `minutes` compared 5,780 and 4,654 worlds and got about 37,000 packets over each line; `everybody` compared 9,783 worlds; `server` 425; `webtransport` 220 in Chrome and 180 in Edge; `steamless` 770; the 20 rounds of the tour take half a minute; the rooms held 27,408 KB after 200 players and 27,540 after 1,000, the one process 27,144 KB after 200 matches and 27,140 after 1,000.
 
-**What `room.md` asks of a page** (its 11.7): (a) the hidden page: "in Chrome a page that is covered ..."; (b) the closed one: "... two pages meet by link ..."; (c) no call over 100 ms: `floe.late()` in every test with a page; (d) the step with 1,000 things has no place in Floe, which has eight: it belongs to `net/lab/page.blood`.
+**How worlds are compared** (`floe/witness.blood`): each game writes down the sums of the worlds that are sure in the first four ticks of every 64. No two games are asked to do anything for each other, and what they wrote is compared afterwards. A single wrong world between two looks can be missed. That does not weaken the proof: rules that compute differently once go on with different worlds, and the room itself compares every tick (`room.md`, part 5.6).
+
+**The judge of a long match** (`floe/whole/course.blood`). It is red if one of these does not hold for anybody in it, in a match of so many seconds:
+
+| | Bound |
+|---|---|
+| everybody was there all the time, and nobody read a trouble | |
+| ticks | at least 55 a second. 60 are due, and a full PC may hold up whoever has the room for a second now and then |
+| the match stood still | never for more than 5 s |
+| a round begins | at least once a minute; none lasts longer than 3,000 ticks |
+| between two rounds | no longer than all pauses of 1.5 and 1.7 together, and 10 s more |
+| a round runs | in at least one tick of eight: whoever presses without looking is soon in the water |
+| a match is won | at least once in 300 s |
+| each of them dashed or threw | at least once in 10 s |
+| worlds that two of them both looked at | at least 5 for every 6 seconds, for every two of them, and never 600 ticks without one |
+| packets over each named kind of line | at least 50 a second. 60 are sent, and the Steam stand-in loses 14 of 100 |
+| calls into a page's module over 100 ms | at most 6 |
+
+The match over WebRTC and WebSocket together runs without WebTransport, because browsers would take it as well and this proof is about the two others. That each of these conditions finds what it is for is shown in `course_tests.blood`, on courses that are made up.
+
+**Memory**: Windows is asked how much each program holds (`accept.thousand.main`). Eight rooms of `floe-server` get 1,000 players who come, play and go, one half by address and the other half over the meeting server (`whole --customers`), and one process plays 1,000 whole matches to their winners (`whole --thousand`). After 200 every list has nearly the size it keeps; at 1,000 it may be 256 KB more, for all together. `BLOOD_RT_NOCACHE=1` is set for both, or Blood keeps what was given back. What Windows itself takes for a minute or two may first go away again: a last look that finds too much is repeated for up to 150 s.
 
 ### 7.5 Looking and listening
 
@@ -1152,52 +958,15 @@ How much is enough: 30,000 packets over each named kind of line in ten minutes (
 7. Does each animal look like itself in all eight directions of the sheet `animals`?
 8. Are the words spelled as in part 6, and does nothing touch the edge?
 
-A real page is seen with `Page.picture()` of `tools/browser`, which writes a PNG. A real window is seen only by a person: agents start none that can be seen, and none that can be heard.
-
-Sound cannot be judged by an agent. The tests say that it is there, does not clip and ends. Whether it is pleasant a person hears (7.8).
+A real page is seen with `Page.picture()` of `tools/browser`, which writes a PNG. A real window that can be seen, and sound that can be heard, only a person starts. The tests say that the sound is there, does not clip and ends. Whether it is pleasant a person hears (10).
 
 ### 7.6 Planted bugs
 
-They stand in `tools/accept`, one file for each part: `rules.blood`, `look.blood`, `window.blood`, `play.blood`, `guide.blood`. Each line says in which file, what is there, what it becomes and which test finds it. The text stands exactly once in its file, the program still compiles with the bug in it, so a test can only fail for the right reason, and the test needs no program that was built before.
-
-What `rules.blood`, `look.blood` and `window.blood` plant is named in 7.2 and 7.3. These are the ones of the menu, the game and the guide:
-
-| File | Planted | Found by |
-|---|---|---|
-| floe/menu.blood | `let pasted = tidy_place(h.text)` becomes `let pasted = h.text.clone()` | a link that is pasted joins at once, however many blanks are around it, and a sentence does not |
-| floe/menu.blood | `if h.yes && !h.button && !f.playing` becomes `if h.yes && !f.playing` | in the lobby the button belongs to the animal and only Enter begins |
-| floe/menu.blood | `if h.mouse != m.pointed {` becomes `if true {` | a mouse that lies still does not take the mark away from the keys |
-| floe/menu.blood | `if key != 0 { m.again = now + 400_000_000; return key }` becomes `if key != 0 { return key }` | a stick moves one row, and again after 0.4 seconds |
-| floe/game.blood | `{ g.start = false; g.stop = false; ... g.menu.close() }` becomes `{}` | nothing meant for the last match is held down in the new one |
-| floe/game.blood | `{ g.menu.close() } // it begins` becomes `{} // it begins` | an open menu closes when the match begins |
-| floe/game.blood | `.Leave => { room.leave(); g.leaves = true }` holds `stop` as well | whoever leaves a server's room is in the lobby, and the others play on |
-| floe/menu.blood | `if f.steam { out.push(.Anybody) }` becomes `out.push(.Anybody)` | the rows of every page are those of the specification |
-| floe/game.blood | whoever is first always holds their own `goal` and `bots` | when the first at the table leaves the lobby, the settings stay |
-| floe/game.blood | the door is never put back to `Friends` | as soon as somebody has come the door is for friends only |
-| games/stars/stars.blood | `if w.runners.len() != SEATS { w = World.new() }` becomes (gone) | rules: no world and no press ends a tick |
-| games/stars/stars.blood | `g.inviting = d.link == "" \|\| screen.Screen.copy(d.link) is .Failed` becomes `g.inviting = d.link == ""` | two players meet, and both see the same |
-| games/stars_more/more.blood | `&& pad.after == w.puts` becomes (gone) | a click that is held down counts once |
+They stand in `tools/accept`, one file for each part: `rules.blood`, `look.blood`, `window.blood`, `play.blood`, `pages.blood`, `floe.blood`, `guide.blood`. Each line says in which file, what is there, what it becomes and which test finds it. The text stands exactly once in its file, and the program still compiles with the bug in it, so a test can only fail for the right reason.
 
 ### 7.7 What stands behind the words of the plan
 
-| Piece of the plan | Proved here by |
-|---|---|
-| 2. The known match gives the same result in the release build, the dev build, Chrome and Edge | `whole --prove known`. The room has its own known match beside it (`room.md`, 11.8) |
-| 4. Invite, Join Game with the game running and closed, lobby, ... all pass through our real Steam code | `whole --tour` |
-| 5. A page in real Chrome and in real Edge ... plays ten minutes | `whole --prove minutes` |
-| 6. One ten-minute match with players over the Steam stand-in, a browser and plain UDP at once | `whole --prove everybody` |
-| 7. A room without a player runs as a program of its own | `whole --prove server` |
-| 7. Its memory does not grow over 1,000 matches | `accept.thousand.main`: Windows is asked how much each program holds. Eight rooms of `floe-server` with 1,000 players who come, play and go, one half by address and the other half over the meeting server (`whole --customers`), and 1,000 whole matches to their winners in one process (`whole --thousand`). After 200 every list has nearly the size it keeps; at 1,000 it may be 256 KB more, for all together. What Windows itself takes for a minute or two may first go away again |
-| 8. A page in Chrome joins over it | `whole --prove webtransport` |
-| 9. Playable in a window and in a browser with keyboard, gamepad and touch, alone against bots or with friends | `whole --prove play` |
-| 9. The same code runs with and without Steam | `whole --prove steamless` |
-| 10. An agent that has never seen this repository ... | `accept.stranger.main` (8.6) |
-
-`floe_checks()` in `tools/accept/floe.blood` has them all, and before them the builds that they need: the pages, `stars.exe`, `stars-friends.exe`, `floe.exe`, `floe-server.exe`, `whole.exe`, `whole-dev.exe` and `floe-tools.exe`. `out/meeting.exe` is built by the checks of the meeting server (`ways.md`), and by nobody else.
-
-### 7.8 Only a person can try
-
-The list is 10.2. Two questions in it matter more than all the others: how the game feels with a friend who is far away, and whether four people laugh.
+`floe_checks()` in `tools/accept/floe.blood` names for each of its checks the sentence of `PLAN.md` that it proves, and before them stand the builds that they need. `out/meeting.exe` is built by the checks of the meeting server (`ways.md`), and by nobody else.
 
 ## 8 The guide
 
