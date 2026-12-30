@@ -21,7 +21,7 @@ struct Pal {
 struct Mate { peer: net.Peer, pal: u64, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
 /// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested.
 struct Round { host: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [] }
-enum Does { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut, Door, Me }
+enum Does { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut, Door, Me, Renew }
 
 const PLAY: str = "https://play.example.org"
 
@@ -79,7 +79,11 @@ fn Cafe.does(mut c: Cafe, me: u64, what: Does) -> Vec<str> needs { Offline } {
     provide {
         pretend.Clock(c.town.clock()), pretend.Dice(c.pals[me].chance), pretend.Drawer(c.pals[me].shelf.share()), net.Ways.None
         pretend.Browser(c.internet.share(), me), web.Live(c.pals[me].desk.share())
-    } { provide { net.Lines(c.pals[me].table.share()) } { c.asks(me, what) } }
+    } {
+        // As if every line that the way has ever given out were quiet.
+        if what is .Renew { for id: u64 in 1..100 { net.Ways.renew(net.Line { way: 2, id }) }; return [] }
+        provide { net.Lines(c.pals[me].table.share()) } { c.asks(me, what) }
+    }
 }
 fn Cafe.asks(mut c: Cafe, me: u64, what: Does) -> Vec<str> needs { net.Net } {
     let (said, turns, now): (Vec<str>, u64, u64) = ([], c.turns, c.now())
@@ -105,6 +109,7 @@ fn Cafe.asks(mut c: Cafe, me: u64, what: Does) -> Vec<str> needs { net.Net } {
         .Shut => { net.Net.shut(.Goodbye); c.pals[me].forgets() }
         .Door => { let d = net.Net.doors()[0].clone(); assert d.way == "Link" && d.open == (d.state == "Whoever has the link can join."); said = [d.state.clone(), d.link.clone()] }
         .Me => { let who = net.Net.who(.None); said.push("${who.start}"); for id in who.ids { said.push(id.clone()) } }
+        .Renew => {}
     }
     said
 }
@@ -294,6 +299,8 @@ fn Cafe.sure(c: Cafe, ok: bool, otherwise: str) -> bool { if !ok { let _ = dbg("
 fn Cafe.knows(c: Cafe, me: u64) -> Vec<u64> { let all = [m.pal for m in c.pals[me].met if m.stands]; all.sort(); all }
 /// How many packets of `from` did not come. What the direct line has lost comes over the server a tenth of a second later: 20 turns are enough for that. And how many have come.
 fn Cafe.missing(c: Cafe, me: u64, from: u64) -> u64 { let n: u64 = 0; for m in c.pals[me].met { if m.pal == from { n += m.holes.count({ h => h + 20 < m.last }) } }; n }
+/// While somebody had no line at all, packets were lost. From now on none may be missing again.
+fn Cafe.counts_anew(mut c: Cafe) { for p in mut c.pals { for m in mut p.met { m.holes = []; m.last = 0 } } }
 fn Cafe.got(c: Cafe, me: u64, from: u64) -> u64 { for m in c.pals[me].met { if m.pal == from { return m.got } }; 0 }
 /// How many direct lines these two have, over WebRTC and over WebTransport.
 fn Cafe.direct(c: Cafe, a: u64, b: u64) -> (u64, u64) { c.internet.with_mutex { mut w => w.lines(a, b) } }
@@ -345,6 +352,183 @@ test "two pages meet by a link" {
         assert c.sure(c.direct(1, 3) == (1, 0) && c.direct(2, 3) == (1, 0), "a direct line for each pair")
         c.wait(20_000)
         assert c.together([1, 2, 3])
+        (move c).end()
+    }
+}
+
+/// 1 holds a match, and 2 has come by its link. They have stood long enough for a direct line. `public`: 1 is a game on a PC with an address of its own.
+fn Cafe.of_two(public: bool) -> Cafe needs { Offline } {
+    let c = Cafe.new(5)
+    if public { c.internet.with_mutex { mut w => w.public.push((1, "FIRST")) } }
+    c.hosts(1)
+    c.wait(1_000)
+    c.joins([2], 1)
+    c.wait(4_000)
+    let lines = c.direct(1, 2)
+    assert c.sure(lines == (1, if public { 1 } else { 0 }), "between 1 and 2 stand $lines direct lines")
+    assert c.heard(1, ["2 came"]) && c.heard(2, ["1 came"]) && c.together([1, 2])
+    c
+}
+/// Nothing gets through between these two directly, and new tries come to nothing, or it does again.
+fn Cafe.parts(c: Cafe, a: u64, b: u64, on: bool) { c.internet.with_mutex { mut w => w.apart.retain({ p => p != (a, b) }); if on { w.apart.push((a, b)) } } }
+/// `me` has no network to the server, or has one again.
+fn Cafe.cuts(c: Cafe, me: u64, on: bool) { c.internet.with_mutex { mut w => w.cut.retain({ x => x != me }); if on { w.cut.push(me) } } }
+/// How many tries there were up to now, over WebRTC and over WebTransport.
+fn Cafe.tries(c: Cafe) -> (u64, u64) { c.internet.with_mutex { mut w => (w.tries.len(), w.reaches.len()) } }
+
+test "the relayed line carries on when there is no direct one" {
+    provide { Offline } {
+        let c = Cafe.new(2)
+        c.parts(1, 2, true)
+        c.hosts(1)
+        c.wait(1_000)
+        c.joins([2], 1)
+        c.wait(40_000)
+        assert c.heard(1, ["2 came"]) && c.heard(2, ["1 came"]) && c.together([1, 2]) && c.got(1, 2) > 2_300 && c.got(2, 1) > 2_300
+        assert c.sure(c.direct(1, 2) == (0, 0) && c.tries().0 >= 3, "tries, but no direct line")
+        (move c).end()
+    }
+}
+
+test "the relayed line carries on when the direct one dies without a word" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.internet.with_mutex { mut w => w.dead = [(1, 2)] }
+        c.wait(30_000)
+        assert c.sure(c.direct(1, 2) == (0, 0), "the direct line is dead") && c.heard(1, []) && c.heard(2, []) && c.together([1, 2])
+        // When there is a road again, there is a line again, and only one.
+        c.internet.with_mutex { mut w => w.dead = [] }
+        c.wait(130_000)
+        assert c.sure(c.direct(1, 2) == (1, 0), "a new direct line") && c.heard(1, []) && c.heard(2, []) && c.together([1, 2])
+        for me: u64 in 1..3 { let lines = c.internet.with_mutex { mut w => w.lines_of(me) }; assert c.sure(lines.len() == 1, "$me has lines $lines") }
+        (move c).end()
+    }
+}
+
+test "a page behind another tab says so" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.internet.with_mutex { mut w => w.hidden = [2] }
+        c.wait(200)
+        assert c.heard(2, ["hidden"]) && c.heard(1, [])
+        c.internet.with_mutex { mut w => w.hidden = [] }
+        c.wait(200)
+        assert c.heard(2, ["shown"]) && c.together([1, 2])
+        (move c).end()
+    }
+}
+
+test "a direct line is tried again until it stands, and not too often" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        c.step = 100
+        c.parts(1, 2, true)
+        c.wait(60_000)
+        assert c.sure(c.direct(1, 2) == (0, 0), "no direct line is left")
+        // For an hour every line is called quiet by both of them every 5 s.
+        let before = c.tries()
+        for _ in 0..720 { c.wait(5_000); for me: u64 in 1..3 { let _ = c.does(me, .Renew) } }
+        let (rtc, transport) = (c.tries().0 - before.0, c.tries().1 - before.1)
+        assert c.sure(rtc >= 25 && rtc <= 40 && transport >= 30 && transport <= 40, "in an hour $rtc tries over WebRTC and $transport over WebTransport")
+        assert c.together([1, 2]) && c.heard(1, []) && c.heard(2, [])
+        c.parts(1, 2, false)
+        c.wait(130_000)
+        assert c.sure(c.direct(1, 2) == (1, 1), "both lines")
+        // When all is well the word of the others is not enough for more lines than one.
+        c.wait(20_000)
+        for _ in 0..12 { c.wait(5_000); for me: u64 in 1..3 { let _ = c.does(me, .Renew) } }
+        assert c.sure(c.direct(1, 2) == (1, 1), "still one of each")
+        (move c).end()
+    }
+}
+
+test "a page is back on its way to a server soon after the road is" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        c.step = 100
+        for whole in [false, true] {
+            for seconds in [30u64, 120, 480, 900] {
+                c.parts(1, 2, true)
+                if whole { c.cuts(2, true) }
+                c.wait(seconds * 1_000)
+                assert c.sure(c.direct(1, 2) == (0, 0), "no direct line is left")
+                c.parts(1, 2, false)
+                c.cuts(2, false)
+                let begun = c.now()
+                while c.direct(1, 2).1 == 0 && c.now() < begun + 200_000_000_000 { c.wait(100) }
+                let took = (c.now() - begun) / 1_000_000
+                assert c.sure(took <= if whole { 10_000 } else { 110_000 }, "after $seconds s without a road, also to the meeting server: $whole, it took $took ms")
+                c.wait(20_000)
+                assert c.sure(c.knows(1) == [2] && c.knows(2) == [1] && c.direct(1, 2).1 == 1, "they are together again")
+            }
+        }
+        (move c).end()
+    }
+}
+
+/// The lines over WebTransport that a program on a PC holds now.
+fn Cafe.guests(c: Cafe, me: u64) -> Vec<u32> { [n for n in c.internet.with_mutex { mut w => w.lines_of(me) } if n >= 0x8000_0000] }
+
+test "whoever comes back has one line to a server, not two" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        // A phone goes from Wi-Fi to mobile. It notices after 6 s that its line is gone, and the program after 9.
+        for _ in 0..3 {
+            c.wait(20_000)
+            let old = c.guests(1)
+            c.internet.with_mutex { mut w => w.roams(2) }
+            let begun = c.now()
+            while c.direct(1, 2).1 == 0 && c.now() < begun + 200_000_000_000 { c.wait(17) }
+            let (took, new) = ((c.now() - begun) / 1_000_000, c.guests(1))
+            assert c.sure(took < 8_000 && old.len() == 1 && new.len() == 1 && new != old, "after $took ms $new for $old")
+            c.counts_anew()
+            c.wait(20_000)
+            assert c.sure(c.guests(1) == new && c.direct(1, 2).1 == 1, "the new line stays") && c.together([1, 2])
+        }
+        assert c.heard(1, []) && c.heard(2, [])
+        (move c).end()
+    }
+}
+
+test "a pass is good for three minutes" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        let (_, link) = c.internet.with_mutex { mut w => w.reaches[0].clone() }
+        let pass = link.split("?")[1].split("#")[0].clone()
+        assert c.sure(pass.len() == 16 && link.starts_with("https://203.0.113.1:4434/FIRST?"), "the link is $link")
+        // Whoever has it is taken for 2, whom it names. Their line goes for this one, as if they had come back.
+        c.wait(160_000)
+        let n = c.internet.with_mutex { mut w => w.intrudes(1, pass) }
+        c.wait(100)
+        assert c.sure(c.guests(1) == [n], "the pass is still good")
+        c.wait(20_000)
+        // Now three minutes are over.
+        let own = c.guests(1)
+        for wrong in [pass.clone(), "ABCDEFGHJKMNPQRS", "", "${pass}A"] {
+            let n = c.internet.with_mutex { mut w => w.intrudes(1, wrong) }
+            c.wait(100)
+            assert c.sure(!c.guests(1).contains(n) && c.guests(1) == own, "'$wrong' is no pass")
+        }
+        (move c).end()
+    }
+}
+
+test "a server whose link changed is found again" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        c.wait(120_000)
+        // No road, and the page calls with the link that it has. Meanwhile the server gets another certificate, and the road is there again.
+        c.parts(1, 2, true)
+        let before = c.tries().1
+        while c.tries().1 == before { c.wait(17) }
+        c.internet.with_mutex { mut w => w.public = [(1, "SECOND")] }
+        c.parts(1, 2, false)
+        let begun = c.now()
+        while c.direct(1, 2).1 == 0 && c.now() < begun + 200_000_000_000 { c.wait(17) }
+        let (took, reaches) = ((c.now() - begun) / 1_000_000, c.internet.with_mutex { mut w => w.reaches.clone() })
+        assert c.sure(took < 8_000 && reaches.len() == before + 2, "after $took ms, and with ${reaches.len()} calls instead of $before")
+        assert c.sure(reaches[before].1.contains("/FIRST?") && reaches[before + 1].1.contains("/SECOND?"), "$reaches")
+        assert c.together([1, 2]) && c.heard(1, []) && c.heard(2, [])
         (move c).end()
     }
 }
