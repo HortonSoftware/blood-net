@@ -2006,7 +2006,7 @@ program(3, ["From three players on the match goes on: after a crash with a freez
 program(3, ["There are never two matches"], .Think, "matches cut in two", "rooms cut 0 20000", .Ends("20000 matches cut in two"))
 ```
 
-`.Ends("..")` asks for these words in the last line, and the program writes them only when all of it was done (`tools/accept/judge.blood`). A build proves nothing and names no piece. A check has 30 minutes. The random matches need about ten of them (11.3).
+`.Ends("..")` asks for these words in the last line, and the program writes them only when all of it was done (`tools/accept/judge.blood`). A build proves nothing and names no piece. A check has 30 minutes; only all tests and all planted bugs together have three hours each. The random matches need about ten of them (11.3).
 
 ## 11.9 Assumed: what only a test can tell
 
