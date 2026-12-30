@@ -349,15 +349,15 @@ fn Program.tell(mut p: Program, line: u64, number: u64) -> bool needs { std.sys.
 /// Whether something was heard in the last two seconds.
 fn Program.hears(p: Program) -> bool { p.talks.any({ t => p.desk.now - t.heard < 2 * SECOND }) }
 
-/// A road that is as bad as a test wants it: whatever comes to `near` leaves from `far` for the program at `to`, and the answers go back, as with a router. Of a
-/// hundred packets `lose` are lost, `twice` come twice and `spoil` are damaged, and each takes up to `late` milliseconds longer. `seen`: when each came, whether
+/// A road that is as bad as a test wants it, from Ben to the program at `to`: whatever he sends to `near` leaves from `far`, and the answers go back to him, as with a
+/// router. Of a hundred packets `lose` are lost, `twice` come twice and `spoil` are damaged, and each takes up to `late` milliseconds longer. `seen`: when each came, whether
 /// from the near end, and its bytes.
 linear struct Road {
-    near: Socket, far: Socket, to: std.sys.SocketAddr, from: Option<std.sys.SocketAddr> = .None, cut: bool = false
+    near: Socket, far: Socket, to: std.sys.SocketAddr, cut: bool = false
     lose: u64 = 0, twice: u64 = 0, spoil: u64 = 0, late: u64 = 0, waiting: Vec<(u64, bool, Vec<u8>)> = [], seen: Vec<(u64, bool, Vec<u8>)> = []
 }
 fn Road.run(mut r: Road, now: u64) needs { std.sys.Net, std.sys.Random } {
-    while r.near.receive() is .Some(from) { r.from = .Some(from); let bytes = r.near.came.view_of().to_vec(); r.take(now, true, bytes) }
+    while r.near.receive() is .Some(from) { if same(from, ben_at()) { let bytes = r.near.came.view_of().to_vec(); r.take(now, true, bytes) } }
     while r.far.receive() is .Some(from) { if same(from, r.to) { let bytes = r.far.came.view_of().to_vec(); r.take(now, false, bytes) } }
     let later: Vec<(u64, bool, Vec<u8>)> = []
     for (at, up, bytes) in r.waiting { if at > now { later.push((at, up, bytes.clone())) } else { r.pass(up, bytes) } }
@@ -378,7 +378,7 @@ fn Road.take(mut r: Road, now: u64, up: bool, bytes: Vec<u8>) needs { std.sys.Ra
     let times: u64 = if chance(r.twice) { 2 } else { 1 }
     for _ in 0..times { r.waiting.push((now + if r.late > 0 { net.draw_number() % (r.late * 1_000_000) } else { 0 }, up, out.clone())) }
 }
-fn Road.pass(r: Road, up: bool, bytes: [u8]) needs { std.sys.Net } { if up { let _ = r.far.send(r.to, bytes) } else if r.from is .Some(back) { let _ = r.near.send(back, bytes) } }
+fn Road.pass(r: Road, up: bool, bytes: [u8]) needs { std.sys.Net } { let _ = if up { r.far.send(r.to, bytes) } else { r.near.send(ben_at(), bytes) } }
 
 /// Ann, who holds the room at 10.0.0.1:4433, Ben, Cat, and a road from 10.0.5.1:6000 to Ann.
 linear struct World { ann: Program, ben: Program, cat: Program, road: Road }
@@ -418,7 +418,8 @@ fn stranger(who: u8, home: str) -> Stranger needs { std.sys.Net, std.sys.Random 
     Stranger { socket: socket_at(home), at: std.sys.SocketAddr.parse(home) ?? far(), keys }
 }
 fn Stranger.end(move s: Stranger) needs { std.sys.Net } { let Stranger { socket, .. } = move s; (move socket).close() }
-fn ann_at() -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 0x0A00_0001 }, 4433) }
+fn ann_at() -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 0x0A00_0001 }, 4_433) }
+fn ben_at() -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 0x0A00_0002 }, 5_002) }
 /// Sends one packet to `p`, who is at 10.0.0.1:4433, and gives everything that comes back.
 fn Stranger.ask(mut s: Stranger, mut p: Program, bytes: [u8]) -> Vec<Vec<u8>> needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl, std.sim.NetCtrl } {
     let _ = s.socket.send(ann_at(), bytes)
@@ -1320,9 +1321,13 @@ test "whatever players do and the road does to them, nothing false is ever heard
         w.road.late = 30
         w.road.cut = false
         w.ann.desk.open(net.Sign { guests: .Nobody, seats: 4, taken: 3, seated: ids.clone() })
+        w.ben.desk.calls = [] // one that has begun before goes its way, and the same place once more changes nothing about it
+        w.cat.desk.calls = []
+        w.ben.dial(w.by_road())
+        w.cat.dial(w.place())
         for guest in 0..2 {
             let sign = net.Sign { guests: .Nobody, seats: 4, taken: 3, seated: ids.clone(), host: .Some(net.Peer { id: 1 }) }
-            if guest == 0 { w.ben.dial(w.by_road()); w.ben.desk.open(sign) } else { w.cat.dial(w.place()); w.cat.desk.open(sign) }
+            if guest == 0 { w.ben.desk.open(sign) } else { w.cat.desk.open(sign) }
         }
         w.run(20_000)
         assert w.ann.whom().len() == 2 && w.ben.whom().len() == 2 && w.cat.whom().len() == 2
