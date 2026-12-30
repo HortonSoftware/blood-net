@@ -905,6 +905,8 @@ At 120 ms round trip a guest is 7 ticks for the way and 2 to 5 for the margin ah
 
 `start` is the first tick of its number. And no machine runs a tick 127 or more beyond the last settled one: with 64, one more for each number and 60 it could be more than that from the fourth number on. The first half is proven (moves). The second half is new. Without it a holder that is cut off and names itself again and again gets 32 fresh ticks for each number: 514 ticks after 10 seconds, about 1,600 after 30, and in 39 of 40 cases all of them were taken back (measured, breaker, `p-lease2`). Now it closes at most 64 beyond the last settled tick, and one more for each number, which a number needs so that it can be settled at all. It cannot do harm: it only forbids something. And going back never needs a whole world.
 
+**So a match keeps the pace only over so far a way** (new). A tick is settled when enough of those with a say have it and the room knows that. That takes a round trip, and the room goes only 32 ticks ahead of it. So the match runs by the clock as long as enough of those with a say, the holder among them, are within 500 ms there and back of whoever holds the room. Beyond that it goes on, but slower: at 570 ms about 93 of 100 ticks. Nobody is thrown out, no world differs, and the others run up to 60 ticks ahead meanwhile. When somebody nearer holds the room, they give that back at one tick in 16 (4.4). After a crash the promise of a quarter of a second is for 120 ms *(plan)*, and beyond 500 ms it may take a press.
+
 ## 4.6 When a room counts as gone, and patience
 
 **Gone after 24 steps**, 0.4 s, in which nothing came forward (2.1). The same piece of a world once more is no sign of life. A silence of 300 ms never replaced a room in 1,200 tries, one of 500 ms did in 118 of 120 (measured, moves). It is shorter than the 60 ticks ahead, so there is time to change the room before anybody stands still.
@@ -1867,10 +1869,17 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | A packet above 1,100 bytes; two of one kind from one machine to another in one step | too much was sent |
 | At the end somebody who runs is in no match that goes on | stands still for good |
 | In the quiet end the holder begins a fourth number with the same rule and the same chief | asks without end |
-| 600 quiet steps are over, and somebody is still `Retrying` although their match can go on: `Term.over` is false for the lives of those who run and are in it, with the words they were given, and with the life of everybody who said goodbye while a whole line led to somebody who is still there; but not if whoever took that word has crashed | goes on too late |
-| At the end of the quiet steps a guest's presses come more than 10 ticks early | still ahead of the room |
+| 600 quiet steps are over, and somebody is still `Retrying` although their match can go on: `Term.over` is false for the lives of those who run and are in it, with the words they were given, and with the word of everybody who said goodbye, if it can be used (see below) | goes on too late |
+| At the end of the quiet steps a guest's presses come more than 10 ticks early, in a match that can keep the pace (see below) | still ahead of the room |
 | At the end the members of one match do not agree about the holder, the list or the last settled world | did not come together |
 | At the end two taken chairs belong to one start, or somebody who runs has no chair | the list is wrong |
+
+**What it does not ask for** (new). It asks for what the text promises, no more and no less. It leaves out these four things, computes each from the truth and not from what the machines believe, and for each a test shows that the sentence comes when the case is one step on the other side.
+
+- **The pace**, when enough of those with a say, the holder among them, are not within 30 steps there and back of the holder (4.5). It takes the middle of what a packet needs on each way. When such a match gets a nearer holder, a guest may be 60 ticks ahead, less one for every 17 steps since then, but never less than 10.
+- **A word that nobody who is there can use** by 6.6. Nobody there knows as much as the one who left. Or its heir is not there: they crashed, came back as another life, or left without it, and the lowest place with a say that has not left without it as well is not there either. Whoever leaves gives on the words that they have, but only if somebody who is there hears their goodbye.
+- **A goodbye of which fewer than two packets came** to anybody who is there. But if a whole line led to them for 12 steps and lost none of its packets, the leaver said too little, and it counts.
+- **Somebody who was sent out for good** and was not told. A room has done it, and nobody is there whose list lacks them. If somebody is, they have to say so (3.3).
 
 **The program** is `rooms.main` in `tools/rooms`, built as `out/rooms.exe`; what its words do are functions in `net/lab/main.blood`. It is a package of its own because Blood lets no package that others depend on hold a program that provides the PC, and because an `@export` in `net` would force `allow_ffi` on every game (both seen while building).
 
