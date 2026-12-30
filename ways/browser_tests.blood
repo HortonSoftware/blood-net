@@ -103,12 +103,19 @@ priv fn Desk.page(mut d: Desk) -> browser.Page needs { browser.Browser, std.sys.
     page.until("typeof look === 'function'", 10_000)?
     page
 }
+/// Lets the host work for so many milliseconds.
+priv fn Desk.work_for(mut d: Desk, ms: u64) needs { std.sys.Clock, std.sys.Net } { for _ in 0..ms { d.work(); std.time.sleep(std.time.millis(1)) } }
+/// Until a packet lies in the socket. The host does not see it yet.
+priv fn Desk.is_called(d: Desk) needs { std.sys.Clock, std.sys.Net } {
+    let late = std.sys.Clock.now() + 10_000 * MS
+    while (std.sys.Net.readable(d.socket) ?? 0) == 0 && std.sys.Clock.now() < late { std.time.sleep(std.time.millis(1)) }
+}
 /// Lets the host work until `script` is true in the page.
 priv fn Desk.until(mut d: Desk, page: browser.Page, script: str) needs { browser.Browser, std.sys.Clock, std.sys.Net } fails { browser.Trouble } {
     let late = std.sys.Clock.now() + 20_000 * MS
     while page.run("!!($script)")? != "true" {
         if std.sys.Clock.now() > late { fail browser.Trouble { what: "not within 20 s: $script; ${d.story}; the page: ${browser.Browser.complaints()}" } }
-        for _ in 0..10 { d.work(); std.time.sleep(std.time.millis(1)) }
+        d.work_for(10)
     }
 }
 /// The page calls with this in its link. Its line has the number `n`.
@@ -127,9 +134,9 @@ priv fn Desk.call(d: Desk, page: browser.Page, n: u64, pass: str) needs { browse
             d.until(page, "came === 1")?
             let sent: u64 = 0
             while (std.num.parse_u64(page.run("came")?) ?? 0) <= 3_000 {
-                for _ in 0..40 { for _ in 0..5 { if d.host.send(1, [(sent + 1 & 255).to_u8(), (sent + 1 >> 8).to_u8()]) { sent += 1 } }; d.work(); std.time.sleep(std.time.millis(1)) }
+                for _ in 0..40 { for _ in 0..5 { if d.host.send(1, [(sent + 1 & 255).to_u8(), (sent + 1 >> 8).to_u8()]) { sent += 1 } }; d.work_for(1) }
             }
-            for _ in 0..200 { d.work(); std.time.sleep(std.time.millis(1)) }
+            d.work_for(200)
             let lost = sent - ((std.num.parse_u64(page.run("came")?) ?? 1) - 1)
             // First that it stands: only packets are left out.
             assert page.run("all = look(), all.shift()")? == "[5,1]"
@@ -152,13 +159,12 @@ priv fn Desk.call(d: Desk, page: browser.Page, n: u64, pass: str) needs { browse
         assert why(try {
             let page = d.page()?
             d.call(page, 1, "?me=first")?
-            // Its first packet lies in the socket, where the host has not seen it yet. Then the page leaves.
-            let late = std.sys.Clock.now() + 10_000 * MS
-            while (std.sys.Net.readable(d.socket) ?? 0) == 0 && std.sys.Clock.now() < late { std.time.sleep(std.time.millis(1)) }
+            // The host has heard nothing yet when the page leaves.
+            d.is_called()
             page.run("web.web_drop(1)")?
             d.call(page, 2, "?me=second")?
             d.until(page, "came === 1")?
-            for _ in 0..500 { d.work(); std.time.sleep(std.time.millis(1)) }
+            d.work_for(500)
             // Chrome finishes the handshake that it has begun, and hangs up at once. So the first one may have come, but is not here any more.
             assert d.host.count() == 1 && d.story.any({ s => s.ends_with(" came: me=second") })
             assert page.run("look()")? == "[[5,2]]"
@@ -660,10 +666,7 @@ priv fn tab_on_a_phone(address: str) -> browser.Page needs { browser.Browser } f
 priv fn newest_tab(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
     let m = trial.browsers.begin(name)?
     let went = try {
-        // A look for the link first, which `join` waits for.
-        let look = m.join("")?
-        let link = look.run("location.href")?
-        let _ = look.run("setTimeout(() => { location.href = 'about:blank' }, 0), 0")?
+        let link = m.link()?
         let one = tab_on_a_phone(link)?
         let key = key_in(one)?
         trial.browsers.must(one.run("matchMedia('(pointer: coarse)').matches")? == "true", "this browser has no fingers")?
