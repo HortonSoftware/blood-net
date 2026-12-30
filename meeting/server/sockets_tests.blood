@@ -90,10 +90,12 @@ fn Caller.close(move c: Caller) needs { std.sys.Net } { let Caller { fd, .. } = 
 
 /// The server's side without its front. Each step is a round, 2 ms of made-up time later.
 linear struct Stage { s: Sockets, now: u64, door: std.os.Fd, port: u16 }
-fn stage() -> Stage needs { std.sys.Net } {
+fn stage() -> Stage needs { std.sys.Net, std.sys.Random } {
     let door = fd_of(try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}))
     let port: Option<u16> = try std.sys.Net.local_port(door)
-    Stage { s: Sockets.new(meeting.Hall.new([5; 32], ["stun:203.0.113.5:3478"])), now: 100 * SECOND, door: move door, port: port ?? 0 }
+    let t = Stage { s: Sockets.new(meeting.Hall.new([5; 32], ["stun:203.0.113.5:3478"])), now: 100 * SECOND, door: move door, port: port ?? 0 }
+    t.step() // so that whoever comes now comes to a server that is awake
+    move t
 }
 fn fd_of(move got: Result<std.os.Fd, std.sys.IoError>) -> std.os.Fd {
     match move got { .Ok(fd) => fd, .Err(e) => { assert "${e.kind}" == "a socket"; std.os.from_raw(-1) } }
@@ -344,8 +346,9 @@ test "whoever spoke while the server stood still, or could not be asked, is not 
         t.now += 46 * SECOND
         t.step()
         assert t.s.hall.rooms() == 1 && t.s.all.len() == 3
+        for i in 0..3 { assert t.s.all[i].over is .None }
         // Now all of them are asked, and hear what has been.
-        assert t.next(mut a) == .Some(.Ping) && t.next(mut a) == .Some(.Said(.From { who: 2, bytes: [2] }))
+        assert t.next(mut a) == .Some(.Ping) && t.next(mut a) == .Some(.Said(.From { who: 2, bytes: [2] })) && t.next(mut a) == .Some(.Said(.Member { who: 3, badge: ann.write() }))
         assert t.next(mut c) == .Some(.Ping) && code_of(t.next(mut c)) == code
         // From here on silence counts as always.
         for _ in 0..460 { t.now += SECOND / 10; t.step() }
