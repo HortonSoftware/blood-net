@@ -1255,7 +1255,7 @@ The names below are the names in the code, word for word. No name stands twice i
 
 | Test | Shows |
 |---|---|
-| the same number and the same presses give the same match | For 8 seeds two worlds get the same 3,600 ticks of random presses for four people: the same sum (`floe.sum_of`) after every 60. One other press in tick 1,800 gives other sums from then on |
+| the same number and the same presses give the same match | For 8 seeds two worlds get the same 3,600 ticks of random presses for four people: the same sum (`floe.sum_of`) after every 60. One other push, in the first tick from 1,800 on in which seat 0 stands in a round, gives another sum at once |
 | every number of a strange world is brought into its bounds, and no other is touched | 1.5, "Numbers of a strange world": at its bound a number stays, one beyond it is cut or counted round. **Bug:** the direction of the last hit is not |
 | the stick moves at 84 pixels a second, halfway at half of it | From rest at -50 px, stick to the right, 90 ticks: 357 units a tick; halfway 179; while it puffs 134. All three to the last unit |
 | a short press dashes about 40 pixels, a full one 100 | From rest at -50 px, stick to the right in the tick of letting go and then nobody pushes: after one tick held 35 to 50 px within 130 ticks, after 45 held 95 to 115 px. Both are at rest then |
