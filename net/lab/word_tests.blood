@@ -150,3 +150,100 @@ test "goodbye: the heir gets the list that it lacks" {
         assert l.machines[1].core.room && l.machines[1].core.list.chairs[2].taken && l.machines[1].core.list.chairs[2].life == life
     }
 }
+
+/// Machine `i` gives the start of `other` for its own from now on. Who its player is it has proven all the same.
+fn Lab.copies(mut l: Lab<Toy, Press, Heard>, i: u64, other: u64) {
+    let start = l.machines[other].start
+    l.machines[i].start = start
+    for m in mut l.machines { m.known[i] = (start, 0) }
+}
+/// The ways have given up the line between two of them.
+fn Lab.lose(mut l: Lab<Toy, Press, Heard>, a: u64, b: u64) {
+    for (x, y) in [(a, b), (b, a)] {
+        l.machines[x].reach ^= l.machines[x].reach & 1 << y
+        l.machines[x].news.push(.Left { peer: net.Peer { id: l.machines[x].known[y].1 }, why: .Silent })
+    }
+}
+
+// D gives B's start for its own and says B's last words all the time. B's line ends, and after a while there is another one.
+test "door: a copied start speaks for nobody, also when its owner was away" {
+    let l = apart(4, Line {}, 1)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    let (life, others) = (l.machines[0].core.list.chairs[1].life, [0u64, 2])
+    l.copies(3, 1)
+    for i in others { l.meet(3, i) }
+    l.crash(3)
+    for step in 0..400 {
+        if step == 100 { for i in others { l.lose(1, i) } }
+        if step == 130 { for i in others { l.meet(1, i) } }
+        l.play(1)
+        let (w, num) = (l.machines[0].core.head(net.PLAYER), l.machines[0].core.term.num)
+        net.Said { heir: .Some(2), fit: 0, ..voice(num, num, l.machines[0].core.confirmed) }.write(mut w)
+        let bytes = w.finish()
+        for to in others { l.flying.push(Flight { from: 3, to, start: l.machines[to].start, due: l.step + 1, bytes: bytes.clone() }) }
+    }
+    assert l.whole() && l.taken(0) == 3 && l.machines[0].core.list.chairs[1].life == life && l.machines[2].core.given.len() == 0
+    assert l.machines[0].core.players()[1].here && l.machines[1].core.settled + 60 > l.machines[0].core.settled
+}
+
+// D knocks with B's start, as if B came back. B is there, or it has crashed and its line is gone, or it has left.
+test "door: whoever gives somebody else's start for their own gets nothing" {
+    for case in 0..3 {
+        let l = apart(4, Line {}, 1)
+        for i in 1..3 { l.join(i, 0); l.play(100) }
+        if case == 1 { l.crash(1); for i in [0u64, 2] { l.lose(1, i) } }
+        if case == 2 { l.machines[1].core.leave() }
+        l.play(100)
+        let (taken, life, sent) = (l.taken(0), l.machines[0].core.list.chairs[1].life, l.machines[0].sent.clone())
+        l.copies(3, 1)
+        l.machines[3].core.visits = 5
+        l.join(3, 0)
+        l.play(700)
+        assert l.machines[3].core.status is .Out(.NoAnswer) && l.taken(0) == taken && l.machines[0].core.list.chairs[1].life == life
+        for kind in [net.NO, net.PIECE, net.STRANGER] { assert l.machines[0].sent[kind] == sent[kind] }
+    }
+}
+
+// Its line is closed as soon as somebody else has its word, and it is back over the next one.
+test "door: whoever left and came back at once has a new life" {
+    let l = started(3, Line {}, 1)
+    let (seat, life) = (l.machines[1].core.me, l.machines[0].core.list.chairs[1].life)
+    l.machines[1].core.leave()
+    while l.machines[1].core.peers.len() > 0 { l.play(1) }
+    l.join(1, 0)
+    l.play(200)
+    assert l.whole() && l.taken(1) == 3 && l.machines[1].core.me == seat && l.machines[0].core.list.chairs[1].life != life
+}
+
+// D gives A's start for its own and has a line to C, who is on the way into A's match. A's world comes in eight pieces, and D sends one of a
+// world that never was. C does not wait for the rest of that one.
+test "door: a copied start brings nobody a world" {
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(1_000), 4, net.Setup { seats: 8 }, Line {}, 1)
+    l.machines[0].core.admit(.Everybody)
+    l.join(1, 0)
+    l.play(100)
+    l.copies(3, 0)
+    l.join(2, 0)
+    l.meet(3, 2)
+    l.crash(3)
+    let nothing: Vec<u8> = Vec.filled(4 * net.PART, 0)
+    for _ in 0..30 {
+        let x = net.Piece { what: 0, num: l.machines[0].core.term.num, mark: 1_000_000_000, index: 0, total: 4 }
+        let bytes = l.machines[0].core.piece(x, nothing)
+        l.flying.push(Flight { from: 3, to: 2, start: l.machines[2].start, due: l.step + 1, bytes })
+        l.play(1)
+    }
+    assert l.taken(2) == 3
+}
+
+// C's line was down. The ways have brought C back over a new one, and have not given up the old one yet.
+test "line: the newest one of somebody counts" {
+    let s = scene(3, 1)
+    let (m, t, new) = (s.num(), s.first(), net.Peer { id: 1_005 })
+    let (w, who) = (s.head(net.PLAYER), net.Who { start: s.lab.machines[2].start, ids: ["key:2"], name: "" })
+    voice(m, m, t + 5).write(mut w)
+    s.lab.machines[1].news.push(.Came { peer: new, who })
+    s.lab.machines[1].news.push(.Packet { from: new, bytes: w.finish() })
+    s.steps(1)
+    assert s.core().others[2].said.first == t + 5 && s.core().line(2) == .Some(new)
+}
