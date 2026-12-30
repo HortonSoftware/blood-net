@@ -114,7 +114,8 @@ pub struct Who {
     /// All that is proven, the strongest first: "steam:7656..." or "key:" and 64 hex letters. Theirs tomorrow too. A seat
     /// belongs to whoever proves one of these. Empty: nobody vouches for them.
     pub ids: Vec<str> = []
-    /// What they call themselves, or what Steam calls them: at most 32 characters, no line breaks. Nobody vouches for it.
+    /// What Steam calls them, as their own machine tells it: at most 32 characters, no line breaks, and nobody vouches for it. ""
+    /// for everybody who comes another way: nobody types a name.
     pub name: str = ""
     /// "steam:..." of the one whose copy of the game this is, if Steam said that it is borrowed; else "".
     pub owner: str = ""
@@ -149,7 +150,7 @@ pub struct Sign {
     pub seek: bool = false
     /// For the list of open matches, at most 32 characters.
     pub name: str = ""
-    /// What friends read beside this player's name, such as "Round 3 of 5".
+    /// What friends read in Steam under "View game info", such as "Round 3 of 5".
     pub words: str = ""
 }
 
@@ -166,7 +167,7 @@ pub enum News {
     Left(Peer, Why)
     /// The place of the last `dial` did not let this player in.
     Refused(Why)
-    /// This machine may be stopped at any moment, or no longer: a page was hidden or shown, a PC is about to sleep or awake.
+    /// This machine may be stopped at any moment, or no longer: a page was hidden or shown.
     Hidden(bool)
 }
 
@@ -179,7 +180,7 @@ pub struct Door {
     pub open: bool
     /// How it stands, as one sentence.
     pub state: str
-    /// What `dial` takes on another machine, ready to be sent to somebody; "" while there is none.
+    /// What `Room.join` takes on another machine, ready to be sent to somebody; "" while there is none.
     pub link: str = ""
 }
 
@@ -189,7 +190,7 @@ pub struct Friend {
     pub id: str
     pub name: str
     pub online: bool
-    /// Where they can be joined now, for `dial`; "" if nowhere.
+    /// Where they can be joined now, for `Room.join`; "" if nowhere.
     pub place: str = ""
 }
 
@@ -218,7 +219,7 @@ pub shareable service Net default Net.Alone {
     fn next(mut into: Vec<u8>) -> Option<News>;
     /// Tells them why and closes every line to them. They do not come back as this peer.
     fn part(peer: Peer, why: Why);
-    /// `.None` asks for this player.
+    /// `.None` asks for this player. A number that is not there, or not any more, is nobody: an empty `Who`, with start 0.
     fn who(peer: Option<Peer>) -> Who;
     fn doors() -> Vec<Door>;
     /// Invites one friend, by their id. "": opens the window in which Steam lets this player pick.
@@ -300,7 +301,7 @@ pub fn Why.told(w: Why) -> str {
         .OlderGame => "Your game is older than theirs. Update it, then join again."
         .NewerGame => "Their game is older than yours. They have to update it."
         .NoAnswer => "Nobody answered."
-        .NoSuchRoom => "This match is over, or the code is wrong."
+        .NoSuchRoom => "Nobody is in this match just now, or the code is wrong."
         .WayDown => "There is no connection just now."
         .NotProven => "Steam could not confirm who you are."
         .Elsewhere => "You joined from another place."
@@ -310,18 +311,6 @@ pub fn Why.told(w: Why) -> str {
     }
 }
 
-/// The sentence for everybody else in the match, about somebody by name.
-pub fn Why.about(w: Why, name: str) -> str {
-    match w {
-        .Goodbye | .Elsewhere | .Closed => "$name left."
-        .Silent | .NoAnswer | .WayDown => "$name lost the connection."
-        .Removed => "$name was removed."
-        .Banned | .NotInvited | .NotProven | .Limited => "$name was not let in."
-        .Full | .Busy => "There was no room for $name."
-        .OtherGame | .OlderGame | .NewerGame | .Differs => "$name has another version of the game."
-        .NoSuchRoom => "$name did not find the match."
-    }
-}
 ```
 
 The numbers travel in three places: in `BYE`, as Steam's end reason (1,000 + number), and in `NO` of the meeting server. Version 1 of all three knows 0 to 17.
@@ -574,13 +563,14 @@ Every `Refused` that the room hears comes with `go_back` and with `Ways.open` fo
 
 **Whoever belongs nowhere is let go.** A peer that has no seat, is not the host and names none of these places for 30 s gets BYE with `NotInvited`, and the room hears `Left(peer, .NotInvited)`. Not while a `dial` is under way. That is for people who were refused and stay at the line.
 
-**Back after a crash.** While somebody else has a seat, `net.Lines` writes the time, the places, and the address if one led into this match, into `last` on the shelf: at every change, and once a minute. `shut`, leaving, and a match in which nobody else has a seat any more empty it. So a program that finds something there, at most 5 minutes old, was ended without a goodbye the last time, and its seat is still kept. Three seconds after the start it gives the first of them as a wish, and the next one if that refuses. It gives none if by then the ways had a wish of their own, the player has dialled or opened the door, or `Sign.seated` does not name this player: a server stays where it is.
+**Back after a crash.** While somebody else has a seat, `net.Lines` writes the time, the places, and the address if one led into this match, into `net-last` on the shelf: at every change, and once a minute. `shut`, leaving, and a match in which nobody else has a seat any more empty it. So a program that finds something there, at most 5 minutes old, was ended without a goodbye the last time, and its seat is still kept. Three seconds after the start it gives the first of them as a wish, and the next one if that refuses. It gives none if by then the ways had a wish of their own, the player has dialled or opened the door, or `Sign.seated` does not name this player: a server stays where it is.
 
 ### What is kept on a machine
 
 ```blood
-/// A few small things that are still there when the program starts again: "key", which proves who this player is, "ticket" for their last room on the meeting
-/// server, "last", where their match can be found, and "secret" of the meeting server itself. `name` is lower-case letters. At most 64 KB each.
+/// A few small things that are still there when the program starts again. A game keeps its save here as well (`Room.sure`). `name` is lower-case letters
+/// and "-". What begins with "net-" belongs to the library: "net-key", which proves who this player is, "net-ticket" for their last room on the meeting
+/// server, "net-last", where their match can be found, and "net-secret" of the meeting server itself. `put` says `false` for more than 65,536 bytes.
 pub shareable service Shelf {
     /// Empty if there is nothing.
     fn get(name: str) -> Vec<u8>;
@@ -607,10 +597,12 @@ pub fn code_in(typed: str) -> Option<str>
 
 | Entry | Bytes | What |
 |---|---|---|
-| `key` | 32 | proves who this player is |
-| `ticket` | 10 + 32 | the code of the match's room on the meeting server and the ticket for it, so that a page that was loaded again gets back in. After a `dial` the new one is written only once it has led in |
-| `last` | text | `1767052800 steam:109775241000000001 web:ABCDEFGHJK`: when it was written, in seconds since 1970, and where the match can be found |
-| `secret` | 32 | only of the meeting server |
+| `net-key` | 32 | proves who this player is |
+| `net-ticket` | 10 + 32 | the code of the match's room on the meeting server and the ticket for it, so that a page that was loaded again gets back in. After a `dial` the new one is written only once it has led in |
+| `net-last` | text | `1767052800 steam:109775241000000001 web:ABCDEFGHJK`: when it was written, in seconds since 1970, and where the match can be found |
+| `net-secret` | 32 | only of the meeting server |
+
+A game takes any other name, and its own never begins with `net-`. Else its save would be written over once a minute, or its player would be a stranger everywhere after the next start.
 
 Banned people are remembered by the game, by their `Player.id`. In a page the same two functions go to `localStorage`, and in a second tab to `sessionStorage` ([The page's JavaScript](#the-pages-javascript)).
 
@@ -636,7 +628,7 @@ pub struct Badge {
 pub fn Badge.read(bytes: [u8]) -> Option<Badge>
 /// "key:" and 64 hex letters: what stands in `Who.ids`.
 pub fn Badge.id(b: Badge) -> str
-/// Takes this player's key from the shelf ("key", 32 bytes), or makes one and keeps it there.
+/// Takes this player's key from the shelf ("net-key", 32 bytes), or makes one and keeps it there.
 pub fn new_keys() -> Keys needs { Shelf, std.sys.Random }
 /// Bytes that sealing adds: the count in front and the tag behind.
 pub const SEAL: u64 = 24
@@ -1069,7 +1061,8 @@ Coming in: `ReceiveMessagesOnPollGroup(group, 64 at a time)`. Each message is co
 
 | Key | Text | Shown |
 |---|---|---|
-| `status` | `Sign.words` | while there is a sign, whatever `guests` says |
+| `status` | `Sign.words` | while there is a sign, whatever `guests` says. Friends read it under "View game info" |
+| `steam_display` | `#words` | the same. Steam shows it beside the player's name, but only if the text `"#words" "%status%"` lies on Valve's site for the number of the game. With 480 it stays invisible *(read: Valve's page on `SetRichPresence`)* |
 | `connect` | in a lobby `+connect_lobby LOBBY`; in a server's match `+join steam:SERVER/WORD`; else, if the way for browsers is in a place, `+join web:CODE` | only for `Friends` and `Everybody` |
 
 `Friends.SetRichPresence(key, value)`, 256 letters at most, only what has changed. An empty text takes a key away. `connect` makes the button "Join Game" appear *(read)*. Every member has it, not only the host.
@@ -1095,7 +1088,7 @@ If the last Steam player leaves, the lobby is gone. If the room's holder is on S
 | `SteamShutdown_t` (704), `IPCFailure_t` (117) | Everything of Steam's is void. `Shut(.WayDown)` for every line, `Client.stop()`, the door: Closed. All other lines of the match go on. Every 5 s `is_running()`; then a whole new start, back into the lobby that this machine belongs to, and a call to everybody wanted |
 | `SteamServersDisconnected_t` (103), `SteamServerConnectFailure_t` (102) | Lines stay and are used as long as they carry. No lobby is made or joined, no call goes out. The door says offline. Steam comes back by itself, mostly within 10 s, seldom after 5 minutes *(read)* |
 | `SteamServersConnected_t` (101) | `GetNumLobbyMembers`: if the lobby has lost us, join it again |
-| `LobbyKicked_t` (512) | Steam has put us out of the lobby, for example because the account began to play elsewhere. Join it again after 1, 2, 4 .. 15 s |
+| `LobbyKicked_t` (512) | This player has lost the connection to Steam *(read: Valve's header 1.65, "can occur if a user loses connection to Steam")*. After 101 join the lobby again; if 101 was there already, after 1, 2, 4 .. 15 s |
 | the lobby is gone (answer 2) | the holder of the room makes a new one; the others learn its number from the holder's greeting |
 
 A match never ends because of any of these.
@@ -1141,7 +1134,7 @@ One search at a time. `Net.rooms()` starts one every 5 s while somebody has aske
 
 `steam.Serve(app, title)` signs in as a game server of its own, without an account.
 
-1. `Opener.open(.Server)` is `SteamInternal_GameServer_Init_V2(0, 0, 65535, 2, "1.0.0.0", names, text)`: no port for Valve's server list, and people are checked by ticket. Then steps 5 to 10 of [Starting](#starting-and-ending).
+1. `Opener.open(.Server)` is `SteamInternal_GameServer_Init_V2(0, 0, 65535, 2, "1.0.0.0", names, text)`: no port for Valve's server list, and people are checked by ticket. Then steps 5 to 10 of [Starting](#starting-and-ending). Before it Valve's library has to know the number of the game *(read: Valve's page on servers)*. With `--steam` the parent starts every room with `SteamAppId` and `SteamGameId` around it, both the number of the game: `house.keep(plan, app: 480)`. No file, so none goes along by mistake.
 2. `GameServer.SetProduct` and `SetGameDescription` with `title`, `SetDedicatedServer(true)`, then `LogOnAnonymous()`. These three must come before it *(read: Valve's header)*.
 3. 101: the server has a number (`GameServer.GetSteamID`) and the door opens with the link `steam:NUMBER/WORD`. 102 and 103 as for a player. The word is a code from `net.new_code`, drawn at the start.
 
@@ -1184,7 +1177,7 @@ The numbers are examples. It makes 20 friends-only lobbies one after the other, 
 
 It fails with "NOT PASSED: ..." and exit code 1 if the relay is not ready after 30 s, a lobby takes more than 5 s, a key comes back different, or a record that we read has another size than declared.
 
-What it prints replaces the assumed values in `pretend.Habits`. **What the real Steam does differently goes into the stand-in first, then into the code.** Then come two people in two homes. **`tools\steam\first.cmd floe.exe`** starts the game after the same `yes`: it runs `steam-first.exe --steam --start floe.exe`, which starts the game with the names around it that Steam gives a game (`SteamAppId`, `SteamGameId`, `SteamClientLaunch`), because the game itself has no terminal to ask at. Ten minutes over Steam, twice; then an accepted invitation, "Join Game", the host leaving, Steam closed in mid-match.
+What it prints replaces the assumed values in `pretend.Habits`. **What the real Steam does differently goes into the stand-in first, then into the code.** Then come two people in two homes. **`tools\steam\first.cmd floe.exe`** starts the game after the same `yes`: it runs `steam-first.exe --steam --start floe.exe`, which starts the game with the names around it that Steam gives a game (`SteamAppId`, `SteamGameId`, `SteamClientLaunch`), because the game itself has no terminal to ask at. Ten minutes over Steam, twice; then an accepted invitation, "Join Game", the host leaving, Steam closed in mid-match. Last, a server: `out\floe-server.exe --rooms 1 --steam` in a terminal, then `yes`. It prints `room 1  Steam: steam:NUMBER/CODE`, and with this link one of the two gets in.
 
 ### No test and no agent opens Steam
 
@@ -1552,7 +1545,7 @@ One WebSocket for each room that a player is in, only binary messages, none abov
 | To the server | Bytes |
 |---|---|
 | 1 ENTER | version 1 (1), badge (128), code (10 letters, or 10 zeros for a new room), ticket (32, or zeros). 172 in all. The first message of a connection, and only the first |
-| 2 PASS | member (2), what they get (1 to 1,197) |
+| 2 PASS | member (2), what they get (1 to 1,197). Also to their own number |
 | 3 DOOR | 1 open, 0 shut |
 | 4 OUT | member (2) |
 
@@ -1649,7 +1642,7 @@ meeting --folder PAGE [--port 8787] [--keep FOLDER] [--stun HOST:PORT]...
 One program, one port, on 127.0.0.1 only. Whatever gives it an address for others runs on the same machine: a tunnel or a web server that speaks https to the outside and hands WebSockets on. TLS 1.3 is needed there, Blood's client knows no older one *(read)*.
 
 - `http.BoundServer.run()` holds the main thread *(measured: in a `fork` it does not work, browser-lines)*. It hands out the page and, on `/meet`, gives each finished WebSocket handshake to the second thread. That one goes round every 2 ms, reads the sockets that `Hall.due` names, asks the `Hall`, and sends what comes out. Whoever has said something within the last second is looked at in every round, everybody else every 50 ms: a thousand quiet visitors are 20,000 looks a second and not 500,000. `DetachedConn.into_fd()` gives the socket, which then never blocks.
-- **The page.** `--folder` holds `index.html`, `page.js`, `web.js` and the `.wasm`. They are read once, at the start: a new build needs a new start, and no path from outside ever reaches the disk. Types: `.html` `text/html; charset=utf-8`, `.js` `text/javascript`, `.wasm` `application/wasm`. Other files are left out. Every answer has `Cache-Control: no-cache` and an `ETag`, the first 16 hex letters of the file's SHA-256 in quotes. `If-None-Match` with the same one gets 304. So a browser asks each time and never runs an old module next to a new page.
+- **The page.** `--folder` holds `index.html`, `page.js`, `web.js`, the `.wasm` and `notices.txt`. They are read once, at the start: a new build needs a new start, and no path from outside ever reaches the disk. Types: `.html` `text/html; charset=utf-8`, `.js` `text/javascript`, `.wasm` `application/wasm`, `.txt` `text/plain; charset=utf-8`. Other files are left out. Every answer has `Cache-Control: no-cache` and an `ETag`, the first 16 hex letters of the file's SHA-256 in quotes. `If-None-Match` with the same one gets 304. A `W/` in front does not count, because whoever compresses the page on the way puts one there *(read: Cloudflare)*; the header may hold several with commas between them, or `*` *(read: RFC 9110, 13.1.2)*. So a browser asks each time and never runs an old module next to a new page.
 - `/meet` without a WebSocket handshake: 400, "This address is for the game."
 - **Its secret**, 32 bytes, is made at the first start and kept in `--keep`, else where this system keeps the data of programs, folder `blood-net-meeting`.
 - `--stun` may stand there several times. The names are looked up once, at the start, and players get the addresses.
@@ -1666,7 +1659,10 @@ One program, one port, on 127.0.0.1 only. Whatever gives it an address for other
 - **Thrown out there although it holds the match**, by a keeper who means harm: it opens a new room, and the others follow its greeting.
 - ENTER goes out as soon as the socket stands. No answer after 5 s: the socket is closed and called again.
 - `dial`: NO is told at once as `Refused` with its reason. If nobody has greeted after 15 s: `Refused(.NoAnswer)`.
+- **After `NoSuchRoom` the way goes on asking for this room by itself**, also after `leave`: every 5 s for 10 minutes, until the next `dial`, or until the sign names somebody else. For a phone loses its room while its player looks into the chat *(read: WebKit 247943)*. When the server lets this machine in, `wish` gives `web:CODE`, once. A mistyped code is asked for 120 times for nothing, and that costs nobody else anything.
+- **When the door of a match without others opens and `net-last` is empty, the way shows the `net-ticket` that is kept.** So the old link is good again, also after the phone has thrown the page away and loaded it anew. Leaving a match that has others in it empties `net-ticket`.
 - With others in the room something comes at least once a second. If nothing comes for 5 s, the socket is called anew, because a dead one often says nothing.
+- **Whoever is alone in the room of their match** sends PASS with one byte to their own number every 10 s, and the server gives it back as FROM like any other. If nothing at all has come for 15 s, the socket is called anew. Else a line that died without a word would stay "open" for the one who waits for friends, and every friend would be told that there is no such match.
 
 **Its door**, "Link", the first line that fits:
 
@@ -1754,7 +1750,7 @@ a=candidate:1 1 udp 2113937151 192.168.1.7 50112 typ host        one line for ea
 
 **Two homes.** A browser knows only its address at home. A STUN server tells it the outer one. **Without `--stun` a pair in two homes stays on the relayed line, unless one of them has a public address.** With it about 7 of 10 pairs find a direct line *(read: fact-check, landscape)*. None is set by default, because each player's address would go to somebody else's server without anybody having decided it. There is no TURN: the relayed line does that work.
 
-**One home.** Browsers give out made-up names that end in `.local` instead of addresses *(measured: pages-together)*. Another browser finds them, a program does not. A page still reaches a program, because the program's card has real addresses. If its firewall lets nothing in, the pair stays on the relayed line.
+**One home.** Browsers give out made-up names that end in `.local` instead of addresses *(measured: pages-together)*. Another browser finds them, a program does not. A page still reaches a program, because the program's card has real addresses. If its firewall lets nothing in, the pair stays on the relayed line. Chrome is going to ask its player first, before a page may reach a PC in the same home *(read: Chrome's guide of 18 May 2026; the switch is off today)*. Until they answer, and after a no, the relayed line does it alone.
 
 ### Direct lines over WebTransport
 
@@ -1838,7 +1834,8 @@ pub layer Browser = { Pipes, Clock, Random, Shelf }
 - **A data channel** is made with `createDataChannel('', { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 })`: no order, no repeats. `send` goes out only on a channel whose own `onopen` has come; that is a moment later than the other end thinks *(measured: churn)*.
 - **Nothing queues.** With more than 16,384 bytes in front of a socket or a line, `send` says no.
 - **The list** keeps 1,024 packets. When one more comes, the oldest is gone, so a page that did not look for a while finds the newest. After 8,192 lost ones without one look the game behind the list is dead, and everything is closed. Nothing but packets is ever left out.
-- **Two tabs are two players.** The first tab takes a lock of the browser (`navigator.locks`, name `blood-net`) and uses `localStorage`. A tab that does not get it within 1 s uses `sessionStorage`: a key of its own, which survives loading the page again. A browser that keeps nothing plays with a key for this one time.
+- **Two tabs are two players**, with a mouse. The first tab takes a lock of the browser (`navigator.locks`, name `blood-net`) and uses `localStorage`. A tab that does not get it within 1 s uses `sessionStorage`: a key of its own, which survives loading the page again. A browser that keeps nothing plays with a key for this one time.
+- **With fingers the newest tab is the player.** A link that is tapped in a chat opens a new tab, and the old one stays behind it with the lock: the same person would take a second seat, or find their match full. If `matchMedia('(pointer: coarse)').matches`, the tab asks for the lock with `{ steal: true }` and without `signal`. The older one, whose request then ends with `AbortError`, says so to `page.js` with `dispatchEvent(new Event('elsewhere'))`. That one does what it does on `pagehide`, shows "This game goes on in another tab.", and asks for the lock no more.
 - **The address** of the page shows the code of the match's room, after a `dial` only once it has led in (`history.replaceState`), so that loading it again leads back. That is told as a link and becomes a wish.
 - **Clock and chance** are `performance.now()`, `Date.now()` and `crypto.getRandomValues`. The clocks of `std` ask for functions that no browser has; the test "the page's module asks for nothing that the two scripts do not offer" finds that before a player does.
 - **No timer for a line.** How long a try may take is decided in Blood, which then calls `web_drop`. That ends a try as well as a line: a page that leaves while Chrome still holds a try back does not come in afterwards.
@@ -1867,7 +1864,7 @@ So the page's own script starts a worker that posts every 16 ms, and runs a fram
 After 10 s without step 5: `Down`, and `web.Live` calls again later. `http.WsConn` is not used: in a loop that does not wait it showed none of 900 answers *(measured)*.
 
 - **Step 1 can take seconds.** Nobody waits for it, and it cannot be stopped. If the socket is no longer wanted meanwhile, its answer is thrown away. Only the end of the program waits for it. How long that is without a network is open.
-- **Roots.** Windows lists only the ones that some program has needed so far, 27 on this PC *(measured)*. So four are brought along as text in `ask.blood`: ISRG Root X1 and X2 (Let's Encrypt), GTS Root R1 and R4 (Google Trust Services), fetched from their makers. A test compares the SHA-256 of each: X1 `96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6`, X2 `69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470`, R1 `D947432ABDE7B7FA90FC2E6B59101B1280E0E1C7E4E40FA3C6887FFF57A7F4CF`, R4 `349DFA4058C5E263123B398AE795573C4E1313C83FE68F93556CD5E8031B3C7D` *(from memory: whoever fetches them compares with the page of the maker)*.
+- **Roots.** Windows lists only the ones that some program has needed so far, 27 on this PC *(measured)*. So six are brought along as text in `ask.blood`: ISRG Root X1 and X2 (Let's Encrypt), GTS Root R1 and R4 (Google Trust Services), SSL.com TLS ECC and RSA Root CA 2022, fetched from their makers. With them a game knows whoever signs for the tunnels and web servers that people use most: often that is not the owner's choice, and it may change at any renewal *(read: Cloudflare, Caddy)*. A test compares the SHA-256 of each: X1 `96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6`, X2 `69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470`, R1 `D947432ABDE7B7FA90FC2E6B59101B1280E0E1C7E4E40FA3C6887FFF57A7F4CF`, R4 `349DFA4058C5E263123B398AE795573C4E1313C83FE68F93556CD5E8031B3C7D`, SSL.com ECC `C32FFD9F46F936D16C3673990959434B9AD60AAFBB9E7CF33654F144CC1BA143`, RSA `8FAF7D2E2CB4709BB8E0B33666BF75A5DD45B5DE480F8EA8D4BFE6BEBC17F2ED` *(measured: all six fetched from their makers)*.
 - **One UDP socket** serves WebRTC and WebTransport. The first byte of a packet tells them apart: below 64 WebRTC, 64 to 127 and 192 to 255 WebTransport *(read: RFC 9443; the two have not run on one socket yet)*. It opens with the first direct line, not before: a game for one never asks for the network. With `shown` it opens at the start.
 - The package `rtc` knows IPv4 only. Over IPv6 a program has the relayed line.
 
@@ -2097,7 +2094,7 @@ It holds one `Host` on the socket that it shares with WebRTC. It gives it what `
 | To this PC or a home network | Chrome refuses until the player allows it *(measured)*. So a program without a public address offers no link |
 | How long a link is good | 12 days, or until the program ends. After 10 days `web.wires` makes a new `Host` as soon as no page is in, after 11 in any case. Whoever loses this line has the others, and gets the new link at once |
 | Lines at once | 32 (`most`), so that a flood has an end |
-| Handshakes at once | 32, 16 of them from one address, 10 s for each |
+| Handshakes at once | 64, 8 of them from one address, 3 s for each |
 | Silence | a page that is closed or loaded again has left at once. One that vanished has left after 8 to 10 s |
 
 A page with a content policy has to name the address under `connect-src` *(read)*. Ours has none.
@@ -2167,18 +2164,22 @@ pub fn Plan.own_folder(p: Plan) -> str
 pub fn Plan.own_port(p: Plan) -> u16
 /// Where pages reach this room directly: the port after that. 0, any, as long as nobody was told an address.
 pub fn Plan.page_port(p: Plan) -> u16
-/// The parent. Starts this same program once for each room with `--room N` behind its own arguments, all of them in one job (`own_group`), and
+/// The parent. `app` is the number of the game on Steam: a server with `--steam` needs it around its rooms before Valve's library starts.
+/// Starts this same program once for each room with `--room N` behind its own arguments, all of them in one job (`own_group`), and
 /// starts one again that has ended: after 1 second, then 2, 4 and so on up to 60, and after 1 second again once a room has stood for 10 minutes. On Ctrl+C, which
 /// the rooms get as well, it waits 5 seconds for their goodbyes and returns. If it ends in any other way, the system ends the rooms with it.
-pub fn keep(_p: Plan) -> u8 needs { std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio }
+pub fn keep(_p: Plan, app: u32 = 0) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio }
 /// What a child does: it holds one room as long as it lives.
 ///
-///     house.hold(plan) { mut life =>
-///         net.play(World.new(), seats: 4, player: false) { mut room =>
+///     house.hold(plan) { mut life => play(mut life) }
+///
+///     fn play(mut life: house.Life) needs { net.Net, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+///         net.play(World.new(), seats: SEATS, player: false) { mut room =>
 ///             room.admit(.Everybody)
 ///             while life.goes_on(room.players().len()) { life.tell(room.doors()); room.step(Pad.default()) }
 ///         }
 ///     }
+/// `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold`.
 pub fn hold<R>(p: Plan, work: (mut Life) -> R from { work }) -> R needs { std.sys.Signals }
 /// Waits until the next tick is due. `false`: Ctrl+C was pressed; or nobody is here and this process holds more than 512 MB, which it never should: then a fresh
 /// one takes over. `players`: how many have a seat.
@@ -2193,7 +2194,7 @@ In Blood a trap, such as a sum that overflows, ends the whole process. So a room
 
 - **The parent** holds no room. It starts itself once for each room with `--room N` behind its arguments, all children in one job, so that Windows ends them with it.
 - **A child that ends** is started again: after 1 s, then 2, 4 and so on up to 60, and after 1 s again once a room has stood for 10 minutes. The parent writes `room 2 ended with 101, again in 4 s`.
-- **Ctrl+C** reaches the parent and the rooms. A room says goodbye, the match goes on among its players, and the process ends. The parent waits 5 s for all.
+- **Ctrl+C** reaches the parent and the rooms. A room says goodbye, the match goes on among its players, and the process ends. The parent waits 5 s for all. The rooms start with `stdout: .Inherit, stderr: .Inherit, own_group: true` and never `detached`: so they are in the parent's console, and Ctrl+C gets there. A child that inherits none of its three streams gets a hidden console of its own *(read: `std/sys/win_process/spawn.blood`)*.
 - **A room lives as long as its process.** One match follows the other in it, and its links stay the same, until somebody is banned: then the meeting server gives it a new code. A new process has a new word, a new code and a new Steam number, and prints them.
 - **The match of a room that fell over** goes on among its players as after any crash of a host. The new process does not go back into it: it opens a new room.
 - **Two folders cannot be one**: each room keeps its key in `FOLDER/room-N`.
@@ -2237,7 +2238,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | Steam | Valve's relay takes the packets. A call from a stranger waits 5 s and is closed; 16 at most, on a server 32, and for one more the oldest goes | "a stranger's call is not answered, and seventeen of them do not keep a friend out" |
 | The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept | "a connection that sends too much loses only its own messages" |
 | UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share | "ten thousand first words leave nothing behind", "whoever has a seat gets in while strangers knock without end" |
-| WebTransport | 32 handshakes at once, 16 from one address, 10 s each; from half of them on newcomers have to prove their address first. Three addresses with 24 packets a second can still keep newcomers out *(theirs: webtransport-review)*. They play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
+| WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Eight addresses with eight each can still keep newcomers out for as long as they go on *(reckoned)*. They play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
 | Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at | "sixteen silent lines at the door, and the next one still gets in", "a way that floods does not starve the others" |
 
 **What nothing here helps against:**
@@ -2288,7 +2289,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | to come back after a ban with another account and the same copy of the game | the owner of the copy is banned as well: the room sends the borrower out as soon as Steam has named them |
 | to come back after a ban with a new browser key | the code is a new one. Whoever gets the new link from a friend is a new person to us |
 
-Two things that nothing prevents and that a game should show plainly: anybody without Steam can call themselves "Ann", and a new key costs nothing.
+Two things that nothing prevents and that a game should show plainly: a changed game can call itself "Ann", and a new key costs nothing.
 
 ### Somebody in the match
 
@@ -2493,6 +2494,9 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a page that was loaded again is back in its place, also through a shut door | |
 | whoever leaves a room says goodbye there first | to a player who can be reached over the meeting server only: they hear `Goodbye`, not silence. **Bug: the old socket ends at `leave`** |
 | a page behind another tab says so | |
+| a link that is opened while its sender is away leads in when they are back | the sender's socket has gone, and their room with it. **Bug: the way asks once** |
+| a door that opens again has its old link, also after the page was loaded anew | Bug: a new room each time |
+| whoever waits alone is back in their room 30 s after their line has died without a word | **Bug: only a room with others asks** |
 
 ### Sockets
 
@@ -2515,10 +2519,12 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a certificate that nobody vouches for is refused on 127.0.0.1 | |
 | the second address of a name is tried on 127.0.0.1 | `::1` first, where nobody listens |
 | looking up a name holds nobody up | a made-up `std.sys.Dns` that takes 300 ms; no call takes more than 20. **Bug: the thread is joined at once** |
-| the four roots are those of their makers | SHA-256 |
+| the six roots are those of their makers | SHA-256 |
 | two games find a direct line over WebRTC on 127.0.0.1 | |
 | a program that runs for twelve days has a new link in time on 127.0.0.1 | the date is made up. Ten days and a second later if no page is in; with one in only after eleven days, and that page has heard it at once. **Bug: it waits until nobody is in** |
 | **`webtransport`**, **`webtransport/visits`** | come with the package: without a socket, and with the real Chrome and Edge on 127.0.0.1 |
+| **`house/house_tests.blood`**, beside those of the command line and of `Life` | |
+| a room of a server with Steam finds the number of the game around it | a child of a plan with `--steam` finds `SteamAppId` and `SteamGameId`, one without finds neither |
 | **`ways/program_tests.blood`** | |
 | a room that falls over takes no other with it on 127.0.0.1 | a server with two rooms, a player in each. The test ends one child by its number. The other player notices nothing, and a new room stands |
 | Ctrl+C lets every room say goodbye on 127.0.0.1 | |
@@ -2541,6 +2547,8 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | WebRTC and WebTransport share one socket in Chrome | both stand to the same `trial.exe` |
 | a wrong build keeps its door shut in Chrome | the same page built without `BLOOD_CPU` |
 | a new build is loaded at once in Chrome | the same address, another folder: the browser asks and gets the new module |
+| with fingers the newest tab is the player in Chrome | the first tab says that the game goes on in another one, and gives up its seat. The second has its key |
+| with Chrome's coming question the relayed line does it alone in Chrome | Chrome with `--enable-features=LocalNetworkAccessChecksWebRTC` and `--ip-address-space-overrides=127.0.0.1:PORT=public`, with the page's port, so that the page counts as one from outside |
 | the page's module asks for nothing that the two scripts do not offer | reads the imports of both modules, that of `trial` and that of Floe. No browser |
 | a page that does not look for a while finds the newest packets in Chrome | for this row and the next two the test calls `web.js` itself, with a memory of its own, and holds a `webtransport.Host` in its own program. 3,000 packets come and nobody looks: then there are the newest 1,024. Bug: the list keeps everything |
 | a page that leaves while a try waits does not come in afterwards in Chrome | the `Host` hears nothing until the page has left. Bug: the try is forgotten, but not closed |
@@ -2622,7 +2630,7 @@ Which tests to run after a change, word by word. Line 4 and what else in the pla
 | `web/pipes.blood`, `web/sums.blood` | stubs | nothing | 4 |
 | `web/page/page.blood`, `web/page/web.js` | stubs | two functions; the script needs its first run | 4 |
 | `web/wires/{road,socket}.blood` | stubs | tests | 4 |
-| `web/wires/{wires,ask}.blood` | stubs. The lead's trial `tlstry` has run the road, the trials `browser-lines` and `churn` the lines | six functions, and the four roots | 4 |
+| `web/wires/{wires,ask}.blood` | stubs. The lead's trial `tlstry` has run the road, the trials `browser-lines` and `churn` the lines | six functions, and the six roots | 4 |
 | `meeting/hall.blood` | stubs | the rules | 4 |
 | `meeting/server/main.blood` | stubs. The trials `browser-lines` and `churn` have run Blood's server in front and the lines on other threads | the page's files, the round | 4 |
 | `udp/socket.blood` | stubs, out of the trial `spike-transports` | tests | 5 |
@@ -2648,7 +2656,7 @@ Which tests to run after a change, word by word. Line 4 and what else in the pla
 | Part | Line |
 |---|---|
 | `bquic` 0.4.0: QUIC, HTTP/3 and WebTransport, in every program that uses `web.wires` | fetched from https://github.com/deepso7/bquic by its tag. MIT License, Copyright (c) 2026 Deepso. Its own `THIRD-PARTY-NOTICES.md` names Blood, whose notice is there already |
-| The four root certificates in `web/wires/ask.blood` | ISRG Root X1 and X2 of Let's Encrypt, from https://letsencrypt.org/certificates/. GTS Root R1 and R4 of Google Trust Services, from https://pki.goog/repository/. Nobody asks for a notice *(assumed)*; the line says where they are from |
+| The six root certificates in `web/wires/ask.blood` | ISRG Root X1 and X2 of Let's Encrypt, from https://letsencrypt.org/certificates/. GTS Root R1 and R4 of Google Trust Services, from https://pki.goog/repository/. SSL.com TLS ECC and RSA Root CA 2022, from https://www.ssl.com/repository/. Nobody asks for a notice *(assumed)*; the line says where they are from |
 
 Whoever gives a game away with Steam in it gets `steam_api64.dll` from Valve and passes it on under Valve's terms. The repository only says so.
 
@@ -2673,6 +2681,10 @@ The first three need `tools\steam\first.cmd` and one account, the others two acc
 | Do lines go on while Steam is offline? | "Go offline" in mid-match | what the door says, `Habits.offline` |
 | Do ten minutes between two homes go well, twice? | Floe over Valve's relay | everything |
 | Which files of Valve's does a server need on a PC without Steam? | `floe-server --steam` there | what the README tells people who run one |
+| May a game server open its door for calls before 101? | the last step of the first session | the order in "A server with tickets" |
+| Can a program start its session a second time after Steam was closed and opened again? | the first session, then end Steam and start it | "a whole new start" at 704 |
+| Are the members of a lobby known at the moment of 504? | `first.cmd` prints `GetNumLobbyMembers` there | step 3 of "Getting in" |
+| Does Valve's relay carry the 512 KB/s that we ask for? | two PCs in two homes, a newcomer gets the world | the rates of step 8, how long a newcomer waits |
 
 ### On this PC, in the first builds
 
@@ -2685,7 +2697,7 @@ The first three need `tools\steam\first.cmd` and one account, the others two acc
 | Do a mutex and its shares outlive the calls of a page in their box? | the first run of `trial` in Chrome | `Kept` in part 0 |
 | Does Chrome take `sdp_of` as an offer? | "a page and a game hear each other for a minute in Chrome", with the game as the one that offers | one line of the text |
 | Do WebRTC and WebTransport get along on one socket? | the test of that name | otherwise two sockets |
-| Does Ctrl+C reach the rooms of a server? | the test of that name | otherwise the parent tells them through their standard input |
+
 | Does Windows ask about its firewall when a game without `--port` calls somebody? | by a person, once | a sentence in the README |
 | How many matches can one meeting server carry if no pair has a direct line? | 100 matches of four `trial` players through `meeting.exe` | the limit of 4,096, or a second server |
 
@@ -2696,4 +2708,5 @@ The first three need `tools\steam\first.cmd` and one account, the others two acc
 | Does everything hold behind a real tunnel with `wss`, for hours? | the meeting server behind it, a page and a PC outside |
 | How many pairs of homes find a direct line, with and without `--stun`? | friends, and what the doors and `trial` say |
 | Firefox and Safari: do both kinds of lines stand? | `trial` by hand |
-| Phones: what happens when the page is put away and taken out again? | by hand: the seat has to be there for five minutes |
+| Phones: what happens when the page is put away and taken out again? | by hand: the seat has to be there for five minutes, and a link that was sent has to lead in once its sender is back |
+| Does an iPhone keep the lock of a tab that it holds still? | tap the same link twice in Messages: one seat or two |
