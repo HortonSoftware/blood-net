@@ -13,6 +13,8 @@ shareable extern service Probe {
     fn close(handle: u64) -> i32 = "CloseHandle"
     /// Comes back when the window's thread has done what the message asks for.
     fn send(window: u64, what: u32, a: u64, b: i64) -> i64 = "SendMessageW"
+    /// The same, but 0 if that takes longer than so many thousandths of a second.
+    fn send_within(window: u64, what: u32, a: u64, b: i64, flags: u32, millis: u32, into: u64) -> i64 = "SendMessageTimeoutW"
     fn stands(window: u64) -> i32 = "IsWindow"
     fn around(window: u64, mut into: Rect) -> i32 = "GetWindowRect"
     fn in_front() -> u64 = "GetForegroundWindow"
@@ -81,6 +83,7 @@ test "what the window shows is what was painted" {
         let thread = start_window(TITLE)
         let d = hidden(thread)
         assert d.context != 0
+        assert Probe.send(d.window, ERASE, 0, 0) == 1 // so Windows paints nothing of its own in between
         // As it opens; with a margin of one pixel on each side; upright.
         for size in [(0i32, 0i32), (1_001, 777), (600, 1_000)] {
             if size.0 > 0 { d.resize(size.0, size.1) }
@@ -176,8 +179,39 @@ test "a hidden window opens no device and asks no clipboard" {
         assert !d.front
         assert User32.get_long(d.window, -16) & VISIBLE == 0
         assert Probe.in_front() != d.window
+        // Where the mouse of the PC is would not matter to it even then.
+        d.front = true
+        d.pointed = .Some(Point { x: -30_000, y: -30_000 })
+        assert d.hands().mouse is .None
         d.shut()
         end_window(move thread)
+    }
+}
+test "a game in a hidden window plays through the service Screen" {
+    provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own } {
+        for _ in 0u64..2 { // the second window finds nothing of the first
+            let strokes: Vec<Stroke> = [Stroke { turn: 2, key: 0x57, down: true }, Stroke { turn: 3, key: 0x57, down: false }, Stroke { turn: 3, key: 0x0D, down: true }]
+            provide { Hidden(TITLE, strokes, [Lean { turn: 5, buttons: 0x0010 }]) } {
+                screen.Screen.typing(true)
+                let p = screen.Picture.new()
+                let (turns, ups, yes, menu, text): (u64, u64, u64, u64, str) = (0, 0, 0, 0, "")
+                while turns < 500 && (yes == 0 || menu == 0) && screen.Screen.next() {
+                    turns += 1
+                    let h = screen.Screen.hands()
+                    if h.up { ups += 1 }
+                    if h.yes { yes += 1 }
+                    if h.menu { menu += 1 }
+                    text = "${text}${h.text}"
+                    p.begin(screen.Screen.view(), 0xFF00_0000)
+                    if screen.Screen.seen() { screen.Screen.show(p) }
+                    assert screen.Screen.hungry() == 0
+                    screen.Screen.sound([1i16, 1])
+                }
+                assert (ups, yes, menu) == (0, 1, 1)
+                assert text == "w"
+                assert screen.Screen.copy("nowhere") is .Copied
+            }
+        }
     }
 }
 test "the records have the sizes of Windows" {
@@ -275,6 +309,16 @@ test "two gamepads count as one" {
             assert h.x > 100 && h.y == 0 && h.menu && h.back && h.right
         }
     }
+}
+test "whoever plays with a gamepad keeps the screen on" {
+    let d = Desk { last: 1_000_000_000_000 }
+    assert !d.wakes(false)
+    assert d.wakes(true)
+    d.last += 29_999_999_999
+    assert !d.wakes(true)
+    d.last += 1
+    assert !d.wakes(false) // it lies on the table, and the screen may go dark
+    assert d.wakes(true)
 }
 test "a made-up gamepad walks and presses in the turn that the test names" {
     provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own } {
@@ -475,6 +519,12 @@ test "no key stays down when the keyboard goes to another window" {
         }
         for _ in 0u64..10 { assert d.next() }
         assert d.hands().x == 0
+        // One that is let go while Alt is down, on the way to another window.
+        for (what, x) in [(KEY_DOWN, 127i32), (ALT_UP, 0)] {
+            let _ = Probe.send(d.window, what, 0x27, 1)
+            for _ in 0u64..10 { assert d.next() }
+            assert d.hands().x == x
+        }
         d.shut()
         end_window(move thread)
     }
@@ -575,6 +625,23 @@ test "F11 fills the screen, and again puts the window back where it was" {
         end_window(move thread)
     }
 }
+test "Alt alone and F10 open no menu in mid-match" {
+    provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own, Probe } {
+        let desktop = unseen()
+        let thread = start_there(desktop)
+        let d = on(desktop, thread)
+        // Only a window that has the keyboard opens a menu.
+        d.show(motley(screen.View { wide: 320, high: 180 }))
+        for _ in 0u64..500 { if !d.front { assert d.next() } }
+        assert d.front
+        // Alt goes down and up, then F10, and last what Windows itself says to a window for each of them. With an open menu there would be no answer.
+        for (what, a, b) in [(ALT_DOWN, 0x12u64, 0x2038_0001i64), (ALT_UP, 0x12, 0xC038_0001), (ALT_DOWN, 0x79, 0x0044_0001), (ALT_UP, 0x79, 0xC044_0001), (COMMAND, 0xF100, 0)] {
+            assert Probe.send_within(d.window, what, a, b, 0, 2_000, 0) != 0
+        }
+        d.shut()
+        end_window(move thread)
+    }
+}
 test "no window is smaller than 480 by 320" {
     provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own, Probe } {
         let thread = start_window(TITLE)
@@ -622,6 +689,11 @@ test "a link goes to the clipboard whole, and comes back with Ctrl and V" {
             assert clipboard(d.window) == link
             if move other is .Ok(t) { let _ = std.sys.Thread.join(move t) }
         }
+        // A hidden window would leave even this one alone.
+        d.hidden = true
+        let _ = Probe.send(d.window, CHARACTER, 22, 1)
+        assert d.next()
+        assert d.hands().text == ""
         d.shut()
         end_window(move thread)
     }
