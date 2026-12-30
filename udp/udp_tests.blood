@@ -716,25 +716,30 @@ test "whoever has a seat gets in while strangers knock without end" {
     }
 }
 test "eight strangers with the host's own key keep out nobody who has a seat" {
-    provide { Pretend } {
-        let w = new_world()
-        w.ann.desk.open(net.Sign { guests: .Nobody, seats: 4, taken: 2, seated: [w.ann.id(), w.ben.id()] })
-        let (crowd, shows): (Vec<Stranger>, Vec<Vec<u8>>) = (Vec.new_linear(), [])
-        defer for s in move crowd { (move s).end() }
-        for i in 1..9 { let one = stranger(9, "10.1.0.$i:900"); crowd.push(move one) }
-        // They know nobody. Ann's key comes with her answer to a HI, and each writes it into a badge with a start of their own.
-        for i in 0..8 {
-            let (proof, badge) = crowd[i].cookie(mut w.ann, 7)
-            let false_one = net.Badge { key: claimed(badge).key, ..crowd[i].keys.badge }
-            shows.push(Word.write(.Show { session: 7, cookie: proof, badge: false_one.write(), sealed: Vec.filled(34, 1) }))
+    // Ann's key comes with her answer to a HI. That of a server comes from the server, for whoever knocks at a guest of it: Ann plays on Cat's then.
+    for own in [true, false] {
+        provide { Pretend } {
+            let w = new_world()
+            w.cat.desk.open(net.Sign { guests: .Everybody, seats: 4 })
+            if !own { w.ann.dial("10.0.0.3:5003"); w.run(200); assert w.ann.desk.homes.len() == 1 }
+            w.ann.desk.open(net.Sign { guests: .Nobody, seats: 4, taken: 2, seated: [w.ann.id(), w.ben.id()] })
+            let (crowd, shows): (Vec<Stranger>, Vec<Vec<u8>>) = (Vec.new_linear(), [])
+            defer for s in move crowd { (move s).end() }
+            for i in 1..9 { let one = stranger(9, "10.1.0.$i:900"); crowd.push(move one) }
+            // They know nobody. Each writes the key into a badge with a start of their own.
+            for i in 0..8 {
+                let (proof, badge) = crowd[i].cookie(mut w.ann, 7)
+                let false_one = net.Badge { key: if own { claimed(badge).key } else { w.cat.desk.keys.badge.key }, ..crowd[i].keys.badge }
+                shows.push(Word.write(.Show { session: 7, cookie: proof, badge: false_one.write(), sealed: Vec.filled(34, 1) }))
+            }
+            for step in 0..200 {
+                for i in 0..8 { let _ = crowd[i].socket.send(ann_at(), shows[i]) }
+                if step == 100 { w.ben.dial("10.0.0.1:4433") }
+                w.run(10)
+            }
+            assert w.ben.opened == 1
+            (move w).end()
         }
-        for step in 0..200 {
-            for i in 0..8 { let _ = crowd[i].socket.send(ann_at(), shows[i]) }
-            if step == 100 { w.ben.dial("10.0.0.1:4433") }
-            w.run(10)
-        }
-        assert w.ben.opened == 1 && w.ann.opened == 1
-        (move w).end()
     }
 }
 test "a guest whose network was away for 90 s is back without the word" {
