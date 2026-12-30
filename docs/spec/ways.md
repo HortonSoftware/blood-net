@@ -2055,7 +2055,7 @@ pub fn Host.take(mut h: Host, now: std.time.Instant, from: std.sys.SocketAddr, p
 pub fn Host.open(h: Host, who: u64) -> bool
 /// Players who are in.
 pub fn Host.count(h: Host) -> u64
-/// One packet, once; `flush` follows it. False: they are not in, it is too long for them, 1,500 bytes wait for them already, or the road to them seems broken.
+/// One packet, once; `flush` follows it. False: they are not in, it is too long for them, or 1,500 bytes wait for them already.
 pub fn Host.send(mut h: Host, who: u64, data: [u8]) -> bool
 /// Ends their line, without a word. Nothing more is told of them.
 pub fn Host.drop(mut h: Host, who: u64)
@@ -2067,7 +2067,6 @@ pub fn Host.wipe(move h: Host)
 
 - **`most` is no number of players.** Chrome gives a line up a second or more before the `Host` does. So whoever comes back is there while their old line still counts. When the `Host` counted players, a full match turned them away for good *(theirs, in a real Chrome)*. That a match is full says the room alone.
 - **`send` keeps little.** What waits goes out before what is fresh. With room for 8 KB 86 old packets came first after 3 s without a road, up to 1.8 s old; with 1,500 bytes it was 14 *(theirs)*. More of them is not worth it: the relayed line carries the same ones.
-- **`send` says `false` while the road seems broken**: nothing has come from the page for 40 ms, and 800 bytes are on their way to it. What a break swallows nobody confirms, and the engine takes it to be still on its way. With more of it a page heard nothing for up to 3 s after a break, and then the old packets first. Now a fresh one is there after 69 to 113 ms with 25 ms each way and after 218 to 238 with 60, and no old one before it. If the road loses 5 of 100 packets as well it takes up to 0.9 s, and with 60 ms each way 1.35 s *(all measured in a real Chrome: build-webtransport)*. Only the engine could mend that: it would have to ask again as soon as it hears the page.
 - **No word travels at the end of a line.** Why somebody has to go, the room has said before.
 - **`Origin` is not looked at**, although draft 02 asks for it. It is meant to keep a foreign page from using what a player is logged in with. Here nobody is logged in: the pass in the link is the key, and it came over the sealed line.
 
@@ -2239,7 +2238,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | Steam | Valve's relay takes the packets. A call from a stranger waits 5 s and is closed; 16 at most, on a server 32, and for one more the oldest goes | "a stranger's call is not answered, and seventeen of them do not keep a friend out" |
 | The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept | "a connection that sends too much loses only its own messages" |
 | UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share | "ten thousand first words leave nothing behind", "whoever has a seat gets in while strangers knock without end" |
-| WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Room for eight times as many connections as one address can have. Eight addresses can still keep newcomers out for as long as they go on, seven cannot; five are enough for somebody who can also write the addresses of others on packets *(measured: build-webtransport)*. Newcomers play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
+| WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Eight addresses with eight each can still keep newcomers out for as long as they go on *(reckoned)*. They play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
 | Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at | "sixteen silent lines at the door, and the next one still gets in", "a way that floods does not starve the others" |
 
 **What nothing here helps against:**
