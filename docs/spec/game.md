@@ -524,11 +524,11 @@ The loop of a game in a window is `while screen.Screen.next() { .. }`. In a page
 | full screen | F11, Alt+Enter | | the browser's own | |
 
 - **By their place**: W A S D are a cross on every keyboard, whatever is printed on them. Windows gives the place as a scan code, 0x11, 0x1E, 0x1F, 0x20, a browser as `event.code`.
-- **A press lasts at least 25 ms**, also if the key was down for one. A tick is 16.7 ms, so no tick misses it. All else in `Hands` that counts presses stands in one answer only: what a game puts into its pad it holds down itself until the match shows it (8.3).
+- **A press lasts at least 25 ms**, also if the key was down for one: in a window every key and button, in a page the button and the fingers. A tick is 16.7 ms, so no tick misses it. All else in `Hands` that counts presses stands in one answer only: what a game puts into its pad it holds down itself until the match shows it (8.3).
 - **While letters are typed** the space bar and W A S D are letters. Arrows, Enter and Escape work on.
 - **The stick's dead zone** is 7,849 of 32,767 *(read: Microsoft, XINPUT_GAMEPAD)*, cut out as a circle, then evenly up to 127. Keys win over the stick.
 - **All gamepads count as one**: every button of each, and the stick that is pushed farthest.
-- **The mouse** is told only when it has moved. A click goes by the last picture that was shown. The wheel gives one row for each call of `hands`; at most ten wait.
+- **The mouse** is told only when it has moved. A click goes by the last picture that was shown. The wheel gives one row for each call of `hands`; at most ten wait. A page counts 60 of the roughly 100 that a browser gives for a notch as a row.
 - `by` is what was used last. The game shows its signs.
 - **Another hand than before**: whether the rows are laid out for fingers (`View.touch`) changes only behind the first tap or click. It was meant for the row that stood there when it came down. A finger that moves on is no tap, and a key points at no row: there it changes at once.
 
@@ -538,11 +538,11 @@ The loop of a game in a window is `while screen.Screen.next() { .. }`. In a page
 
 ### 5.2 A window
 
-`window/window.blood`: the layer `Live(title)`, and for tests `Hidden(title, strokes, leans)`: a real window with a real picture that nobody ever sees. It makes no sound, leaves the clipboard alone and looks neither at the real keyboard nor at real gamepads: `strokes` are posted to the window as Windows posts keys, `leans` stand in for what XInput would say.
+`window/window.blood`: the layer `Live(title)`, and for tests `Hidden(title, strokes, leans)`: a real window with a real picture that nobody ever sees. It makes no sound, leaves the clipboard alone and looks neither at the real keyboard nor at real gamepads: `strokes`, each a `Stroke { turn, key, down }`, are posted to the window as Windows posts keys; `leans`, each a `Lean { turn, buttons, x, y }`, stand in for what XInput would say. `turn` counts the calls of `next`, from 1. What only a window that is shown can prove, the tests of `window` try on a desktop of their own, which Windows never puts on the screen. There the graphics driver refuses `wglMakeCurrent`, so two things stay for a person: that the window comes with its first picture, and the box about a missing driver.
 
-In `main`: `provide { window.Windows, window.Live("Floe") } { floe.play() }`. `window.Windows` is a bundle of all functions of Windows that it uses. In a test of the package `window` itself Blood refuses the bundle, "unsupported construct: provide" *(measured: trial)*; there they are named one by one: `User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own`, and a layer of `Device`, the small service between the 16 blocks and `waveOut`. In the bundle that is `Loudspeaker`. In tests it is `Mute`, with which a test fails if somebody opens it, or a device made of memory.
+In `main`: `provide { window.Windows, window.Live("Floe") } { floe.play() }`. `window.Windows` is a bundle of all functions of Windows that it uses. In a test of the package `window` itself Blood refuses the bundle, "unsupported construct: provide" *(measured)*; there they are named one by one: `User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own`, and a layer of `Device`, the small service between the 16 blocks and `waveOut`. In the bundle that is `Loudspeaker`. In tests it is `Mute`, with which a test fails if somebody opens it, or a device made of memory.
 
-**Two threads, so that a dragged window does not stop the match.** Windows holds on to the thread of a window for as long as somebody drags it, sizes it or has its menu open: it runs a loop of its own in there *(read: Microsoft, WM_ENTERSIZEMOVE)*. So the window has a thread that does nothing else, and the game never runs on it. While the window's thread stood still for five seconds, the game painted on and never waited 100 ms for a picture *(measured: build-window)*.
+**Two threads, so that a dragged window does not stop the match.** Windows holds on to the thread of a window for as long as somebody drags it, sizes it or has its menu open: it runs a loop of its own in there *(read: Microsoft, WM_ENTERSIZEMOVE)*. So the window has a thread that does nothing else, and the game never runs on it. While the window's thread stood still for five seconds, the game painted on and never waited 100 ms for a picture *(measured)*.
 
 | The window's thread | The game's thread |
 |---|---|
@@ -564,25 +564,25 @@ They share no memory. The window's thread tells the game's thread with `PostThre
 1. The game's thread calls `PeekMessageW` once. Only then it has a queue to which others can post *(read: Microsoft, PostThreadMessageW)*.
 2. It starts the window's thread, which registers a class (`CS_OWNDC`), makes a window with a frame, not yet shown, and posts MADE.
 3. The game's thread makes the OpenGL context and keeps it for good.
-4. `show` swaps the first picture, then posts SHOW. So nobody ever sees an empty window. Window and picture are there after 0.3 s *(measured: trial)*.
+4. `show` swaps the first picture, then posts SHOW. So nobody ever sees an empty window. Window and picture are there after 0.3 s *(measured)*.
 
-If Windows makes no window or there is no OpenGL, a box says "This PC cannot show the picture. A newer graphics driver may help.", and the game ends. A hidden window shows no box. A PC without a graphics driver has Windows' own OpenGL 1.1: there the game runs, but a picture takes 18 ms at 1,280 by 720 and 36 ms at 1,920 by 1,080 *(measured: review-window)*.
+If Windows makes no window or there is no OpenGL, a box says "This PC cannot show the picture. A newer graphics driver may help.", and the game ends. A hidden window shows no box. A PC without a graphics driver has Windows' own OpenGL 1.1: there the game runs, but a picture takes 18 ms at 1,280 by 720 and 36 ms at 1,920 by 1,080 *(measured)*.
 
 **Ending.** The cross, Alt+F4: Windows sends WM_CLOSE, the procedure tells the game and says 0, so the window stays. `next` says `false`. The game ends its loop, the room says goodbye while the window still stands, the layer closes: speaker, context, END. The window's thread destroys the window, gets WM_DESTROY, calls `PostQuitMessage`, its loop ends, the game's thread waits for it.
 
 **When the PC shuts down** or somebody signs out, no WM_CLOSE comes. WM_ENDSESSION with `wParam` 1 does the same: it goes to the game's thread, and the procedure returns only when END has come, after 2 s at most. It looks for it with `PeekMessageW` every 10 ms. As soon as it has returned, Windows may end the program *(read: Microsoft)*. Without this a friend's match would stand still as after a crash.
 
-**Its size and place.** At first the largest multiple of 320 by 180 within four fifths of the desk, at least twice. It stays where Windows puts it, so two on one PC are both seen, and only moves in if it would hang over the edge. Never smaller than 480 by 320 with its frame. When it comes to a screen with another scale, it takes the place that Windows proposes. **F11** fills the screen: the frame goes, and the window gets the size of the monitor and 2 px more below its lower edge; again: back to where it was. With exactly the monitor's size some drivers would take the screen for this program alone and switch it over *(read: SDL, issue 12791; Godot, display_server_windows.cpp)*. `size()` takes the 2 px off again, and the picture begins 2 px higher. A window that fills the screen fills it anew whenever it is moved, comes back from being minimised, or the screen gets another scale or resolution: WM_MOVE, WM_SIZE, WM_DPICHANGED and WM_DISPLAYCHANGE, but never WM_WINDOWPOSCHANGED, which would call itself *(measured: review-window)*.
+**Its size and place.** At first the largest multiple of 320 by 180 within four fifths of the desk, at least twice. It stays where Windows puts it, so two on one PC are both seen, and only moves in if it would hang over the edge. Never smaller than 480 by 320 with its frame. When it comes to a screen with another scale, it takes the place that Windows proposes. **F11** fills the screen: the frame goes, and the window gets the size of the monitor and 2 px more below its lower edge; again: back to where it was. With exactly the monitor's size some drivers would take the screen for this program alone and switch it over *(read: SDL, issue 12791; Godot, display_server_windows.cpp)*. `size()` takes the 2 px off again, and the picture begins 2 px higher. A window that fills the screen fills it anew whenever it is moved, comes back from being minimised, or the screen gets another scale or resolution: WM_MOVE, WM_SIZE, WM_DPICHANGED and WM_DISPLAYCHANGE, but never WM_WINDOWPOSCHANGED, which would call itself *(measured)*.
 
-**The picture.** One texture of 1,024 by 1,024 dots, nearest dot, on one square, OpenGL 1.1. That is old and small, and every PC has it. Steam's overlay only lies on a window that is painted through a graphics library, and only while pictures keep coming *(read: steam-map)*. All 4,665,600 dots of a window of 2,880 by 1,620 were right when they were read back *(measured: trial)*. The swap waits for the screen, also while the window is hidden: 60 pictures a second *(measured: trial)*. While the window is minimised `seen` says `false`: nobody paints, no swap makes the game wait, and `next` keeps 4 ms between two calls.
+**The picture.** One texture of 1,024 by 1,024 dots, nearest dot, on one square, OpenGL 1.1. That is old and small, and every PC has it. Steam's overlay only lies on a window that is painted through a graphics library, and only while pictures keep coming *(read: Steamworks, overlay)*. All 4,665,600 dots of a window of 2,880 by 1,620 were right when they were read back *(measured)*. The swap waits for the screen, also while the window is hidden: 60 pictures a second *(measured)*. While the window is minimised `seen` says `false`: nobody paints, no swap makes the game wait, and `next` keeps 4 ms between two calls.
 
 **What must not hang.** A key whose letting go was lost, because another window came to the front, is let go by `GetAsyncKeyState`. A place on the board counts only while bit 24 of the message is 0: the key that mutes the sound has D's number and that bit. A gamepad counts only while the window has the keyboard. An empty place for a gamepad is asked every 2 seconds, because asking costs time *(read: Microsoft, XInput)*. Windows does not count a gamepad as somebody who is there, so while one is used it is told every 30 s that PC and screen stay on. A sound device that plays nothing for a second although something waits in it is given up, and one is tried again 2 s later. If nothing waits, the game is only silent. A block of sound is freed only when `waveOutUnprepareHeader` has said 0.
 
 **No console.** `floe.pc` links with `-Wl,/SUBSYSTEM:WINDOWS`. The icon is group 1 in the program (`floe.ico`), and the window asks for it by that number. Blood's own manifest makes the program aware of each monitor's scale and sets text to UTF-8 *(read: Blood, win_res.blood)*.
 
-**No missing DLL.** Every program of Blood asks Windows for `VCRUNTIME140.dll`, which a fresh Windows does not have *(measured: build-window)*. `ffi: Ffi { windows: Link { libs: ["libvcruntime"] } }` puts that piece of Microsoft's into the program. It stands in `window/package.blood`, and in the packages of the programs without a window: `floe.house`, `meeting.server`, `steam.first`. `b run accept.bare.main` looks into the six programs that people get.
+**No missing DLL.** Every program of Blood asks Windows for `VCRUNTIME140.dll`, which a fresh Windows does not have *(measured)*. `ffi: Ffi { windows: Link { libs: ["libvcruntime"] } }` puts that piece of Microsoft's into the program. It stands in `window/package.blood`, and in the packages of the programs without a window: `floe.house`, `meeting.server`, `steam.first`. `b run accept.bare.main` looks into the six programs that people get.
 
-**The functions of Windows.** Each signature was compared with learn.microsoft.com on 29 and 30 December 2026. The structures are laid out as there: MSG 48 bytes, WNDCLASSEXW 80, WINDOWPLACEMENT 44, MONITORINFO 40, PIXELFORMATDESCRIPTOR 40, WAVEFORMATEX 18, WAVEHDR 48, XINPUT_STATE 16 *(computed)*.
+**The functions of Windows.** Each signature was compared with learn.microsoft.com in December 2026. `Memory` is the C runtime's `memcpy` and `memmove`, for what lies in memory of Windows. The structures are laid out as there: MSG 48 bytes, WNDCLASSEXW 80, WINDOWPLACEMENT 44, MONITORINFO 40, PIXELFORMATDESCRIPTOR 40, WAVEFORMATEX 18, WAVEHDR 48, XINPUT_STATE 16 *(computed)*.
 
 | Library | Functions | What the documentation says that matters here |
 |---|---|---|
@@ -591,7 +591,7 @@ If Windows makes no window or there is no OpenGL, a box says "This PC cannot sho
 | | GetDC, ReleaseDC, GetClientRect, ClientToScreen, GetCursorPos, ShowWindow, SetWindowPos, GetWindowLongPtrW, SetWindowLongPtrW | The first `ShowWindow` may use what the starter of the program asked for. A new style counts after `SetWindowPos` with SWP_FRAMECHANGED |
 | | GetWindowPlacement, SetWindowPlacement, MonitorFromWindow, GetMonitorInfoW, GetDpiForWindow, AdjustWindowRectExForDpi | The size field has to be set. The last two exist since Windows 10 version 1607 |
 | | LoadCursorW, LoadIconW, GetAsyncKeyState, MessageBoxW | The highest bit says that the key is down |
-| | SystemParametersInfoW | With 0x1042 it fills a BOOL: whether animations are switched on. It takes 8 millionths of a second *(measured: mend-page)* |
+| | SystemParametersInfoW | With 0x1042 it fills a BOOL: whether animations are switched on. It takes 8 µs *(measured)* |
 | | OpenClipboard, EmptyClipboard, SetClipboardData, GetClipboardData, CloseClipboard | It needs a window. From SetClipboardData on the memory belongs to Windows. What GetClipboardData gives must be copied at once and never freed |
 | imm32 | ImmDisableIME | No window for writing Chinese or Japanese opens over the keys that steer |
 | kernel32 | GetModuleHandleW, GetCurrentThreadId, SetThreadExecutionState, GetTickCount64, Sleep, GlobalAlloc, GlobalLock, GlobalUnlock, GlobalSize, GlobalFree | Memory for the clipboard has to be movable (2) |
@@ -614,34 +614,37 @@ Messages of Windows that the procedure answers itself: WM_DESTROY 0x0002, WM_MOV
 |---|---|
 | for each picture | `frame` |
 | on a key press, a lifted finger or mouse button, a paste | `frame` at once, too: browsers let only a player's own press open a keyboard, a window for sending, or the sound *(read: MDN, user activation)* |
-| while nobody sees the page: it is hidden, or for 200 ms no picture was due | `frame` on each beat of a worker, every 16 ms, and when something has come in. Behind another tab a page gets no pictures, a worker keeps its beat of 60 a second *(measured: hidden-page)*. In a frame of another page that was scrolled out of sight it gets none either, and does not count as hidden *(measured: look1-page, Chrome 159)*. `seen` says `false`, so nobody paints |
-| on `pagehide` | `leave(game)`: goodbye at once |
+| while nobody sees the page: it is hidden, or for 200 ms no picture was due | `frame` on each beat of a worker, every 16 ms, and when something has come in. Behind another tab a page gets no pictures, a worker keeps its beat of 60 a second *(measured)*. On a PC whose processor is full Windows lets the hidden page wait all the same, as long as it likes (10). In a frame of another page that was scrolled out of sight it gets none either, and does not count as hidden *(measured)*. `seen` says `false`, so nobody paints |
+| on `pagehide` | `leave(game)`: goodbye at once. Chrome and Edge still send what a page hands over in that moment *(measured)* |
 | on `elsewhere`, which `web.js` sends when a newer tab on this phone is the player now (`ways.md`) | `leave(game)`, and "This game goes on in another tab. Tap to play it here." in place of the picture. A tap loads the page anew: it goes back to its match, and the newer tab is the older one now |
 | on `pageshow` from the browser's store | it loads the page anew, because its match is gone |
+| when the page is covered or loses the keyboard | keys, buttons and fingers count as let go |
 
-- **One canvas**, `getContext('2d', { alpha: false })`, `putImageData` with the picture's own memory, made larger by the style with `image-rendering: pixelated`. The margin gets the colour of the picture's first dot.
-- **Sizes** go through `devicePixelRatio`, so one dot of the picture is always a whole number of dots of the glass. Places are rounded down, not towards zero, so a finger just left of the picture is not in its column 0.
-- **`page_copy`**: with rows for fingers and `navigator.share` the phone's own window for sending: `Asked`. Else the text goes into a field of its own, is marked, and `document.execCommand('copy')` is called inside the same press. It answers at once: `Copied` only if it said yes. If it said no, `clipboard.writeText` is tried as well, nobody waits for it, and the answer is `Failed`: the game shows the code. The browser inside a chat app has no window for sending and may refuse the clipboard *(read: MDN and issues of others; not tried on a phone)*.
+- **One canvas**, `getContext('2d', { alpha: false })`, asked for only with the first picture, else a black box stands there while the game loads; `putImageData` with the picture's own memory, made larger by the style with `image-rendering: pixelated`. The margin gets the colour of the picture's first dot.
+- **Sizes** go through `devicePixelRatio`, so one dot of the picture is always a whole number of dots of the glass. Places are rounded down, not towards zero, so a finger just left of the picture is not in its column 0. A picture of any size is shown whole.
+- **`page_copy`**: with rows for fingers and `navigator.share` the phone's own window for sending: `Asked`. If the phone refuses that window (`NotAllowedError`), the next press copies. Else the text goes into a field of its own, is marked, and `document.execCommand('copy')` is called inside the same press. It answers at once: `Copied` only if it said yes. If it said no, `clipboard.writeText` is tried as well, nobody waits for it, and the answer is `Failed`: the game shows the code. The browser inside a chat app has no window for sending and may refuse the clipboard *(read: MDN and issues of others; not tried on a phone)*.
 - **`page_typing`** puts the focus into one field that nobody sees, 1 px, and takes it away again. What the phone's keyboard makes of the text comes as so many characters 8 and the new text. Its Enter is no other hand than the finger before: `by` stays.
 - **No page may leave its own keys to the browser**: arrows and the space bar would move the page. `touch-action: none`, no selecting, no menu for a long press.
-- **A gamepad** counts if its mapping is `standard` and the page has the focus: button 0 `button` and `yes`, 1 `back`, 2 `button`, 9 `menu`, 12 to 15 the D-pad, axes 0 and 1 the stick *(read: MDN and W3C, Gamepad)*. A button that goes down turns on the sound, too. Chrome counts it as a press of the player; Firefox and Safari want one key, click or tap for that *(read: Chromium; the HTML standard)*.
-- **The screen stays on**: `navigator.wakeLock?.request('screen')` at the first press, and again at each `visibilitychange` to visible while none is held. If the browser says no, nothing happens. Without it a phone in the lobby would lock itself.
-- **Back does not leave the match.** On Android a thumb that pulls in from the edge means Back, and the left half of the glass is the stick. So at the first press `page.js` puts an entry of its own into the history: `history.pushState(null, '', location.href)`. On `popstate` it puts it there again, with the present code behind the `#`, and tells the game `menu`, as Escape does. Back twice without a press in between leaves: Chrome passes over entries that were made without a press *(read: Chromium)*. On an iPhone a `touchstart` less than 20 px from the left or right edge gets `preventDefault()`.
+- **A gamepad** counts if the page is allowed to ask for one (in a frame of another page it may not be, and goes on without), if its mapping is `standard` and the page has the focus: button 0 `button` and `yes`, 1 `back`, 2 `button`, 9 `menu`, 12 to 15 the D-pad, axes 0 and 1 the stick *(read: MDN and W3C, Gamepad)*. A button that goes down turns on the sound, too. Chrome counts it as a press of the player; Firefox and Safari want one key, click or tap for that *(read: Chromium; the HTML standard)*.
+- **The screen stays on**: `navigator.wakeLock?.request('screen')` at the first press, and again at each `visibilitychange` to visible while none is held. If the browser says no, the next press asks again. Without it a phone in the lobby would lock itself.
+- **Back does not leave the match.** On Android a thumb that pulls in from the edge means Back, and the left half of the glass is the stick. So at the first press `page.js` puts an entry of its own into the history. The two entries have names, 'below' for the one that was there and 'here' for its own; an entry without a name is an address that somebody typed, which `web.js` hears of. On `popstate` to 'below' it puts its own there again, with the present code behind the `#`, and tells the game `menu`, as Escape does. Back twice without a press in between leaves: Chrome passes over entries that were made without a press *(read: Chromium)*. A `touchstart` less than 20 px from the left or right edge gets `preventDefault()`, on every phone, so that the browser does not take the thumb for its own gesture.
 - **An error** in the module puts "Something went wrong. Please load the page again." in place of the picture and stops for good.
 
-**`floe/page/index.html`.** One `canvas` in one `main`, one `input` that nobody sees, a style of a few lines, the icon as text, `<!-- Whose work is in here: notices.txt -->`, and one script. `viewport` is `width=device-width, initial-scale=1`. The height is `height: 100%; height: 100dvh`, because an older browser does not know the second. `main` has `touch-action: none; user-select: none` and what Safari wants for the same, the `canvas` `image-rendering: pixelated`. Until the first picture is there, the animal of the icon bobs in the middle, and after 15 s "The game is still on its way. If nothing comes, load the page again." stands under it. The style alone does both, and takes both away: with its first picture the `canvas` gets a `style`. The page of the small game says "Loading ..." in the same way, from the beginning.
+**`floe/page/index.html`.** One `canvas` in one `main`, one `input` that nobody sees, a style of a few lines, the icon as text, `<!-- Whose work is in here: notices.txt -->`, a `preload` for the module, and one script. `viewport` is `width=device-width, initial-scale=1`, without `viewport-fit=cover`, so nothing lies under a phone's notch. The height is `height: 100%; height: 100dvh`, because an older browser does not know the second. `main` has `touch-action: none; user-select: none` and what Safari wants for the same, the `canvas` `image-rendering: pixelated`. Until the first picture is there, the animal of the icon bobs in the middle (it stands still for whoever has asked for less motion), and after 15 s "The game is still on its way. If nothing comes, load the page again." stands under it. The style alone does both, and takes both away: with its first picture the `canvas` gets a `style`. The page of the small game says "Loading ..." in the same way, from the beginning.
 
 **A page that cannot start says so.** The script loads `page.js` and `web.js` with `await import(..)` inside one `try`, together with `play`. Whatever fails there puts a sentence in place of the picture: "This browser is too old for this game." if it has no `AbortSignal.timeout`, else "The game could not be loaded. Please load the page again." An `import` at the top of a script would leave an empty blue page. The least versions are Chrome and Edge 108, Firefox 101, Safari and iOS 16 *(read: MDN; not tried)*. With `?known` behind the address the page computes the known match and says "The same." or "DIFFERENT.", and how long it took.
 
+**How large it is.** `floe.wasm` has 876 KB with `--opt=z` and 1,671 without, `page.js` 15, `web.js` 11, `index.html` 3. The first picture is there after 1.0 to 1.2 s on the PC, after 1.4 to 2.2 s over a fast mobile line and 6.6 to 8.0 s over a slow one *(measured, both lines made up by Chrome)*. With `--opt=z` a call into the module takes about a fifth longer, and over a slow line the first picture comes seconds earlier.
+
 **`floe/page/exports.blood`** has what `page.js` calls: `start()` gives the number of a game, `frame(game)` does everything that belongs to one picture, `leave(game)` says goodbye to the others. All that lasts lies in one box between two calls. For tests: `tell(game, what)`, one number about a running game, and `known(ticks)`. What the numbers mean stands in the comments.
 
-The clock, chance and the shelf of a page come from `web.page.Browser` (`ways.md`), because the ones of `std` ask for functions that no browser has: with them the page did not start *(measured: trial)*. The test "the page's module asks for nothing that the two scripts do not offer" (`ways.md`) holds for `floe.wasm` as well.
+The clock, chance and the shelf of a page come from `web.page.Browser` (`ways.md`), because the ones of `std` ask for functions that no browser has: with them the page did not start *(measured)*. The test "the page's module asks for nothing that the two scripts do not offer" (`ways.md`) holds for `floe.wasm` as well.
 
 ### 5.4 Tests
 
 `screen/stage.blood`: `Stage`, what the player will do and what the game did, and the layer `Acted(stage)`.
 
-A test puts hands in, lets the game run and looks at what came out. The hands are taken one after the other, one for each picture. When none is left, the last one stays as it lies, without its presses, taps and text. Painting is nearly all the work of a picture, and a match on made-up time has about 15,000 of them. With `looks: 60` one in a second is painted. Whoever looks less often is away, and a match that they play alone waits (6.1).
+A test puts hands in, lets the game run and looks at what came out. The hands are taken one after the other, one for each picture. When none is left, the last one stays as it lies, without its presses, taps and text. Painting is nearly all the work of a picture, and a match on made-up time has about 15,000 of them. With `looks: 60` one in a second is painted. Whoever looks less often than that is away, and a match that they play alone waits (6.1). `next` waits 8 ms on the clock that the test provides.
 
 ## 6 Screens and words
 
@@ -660,11 +663,11 @@ In a window `floe.play` calls `Game.frame` until the player quits. In a page `fr
 
 **Wishes are held down.** "Play" and "End match" do not do anything by themselves. The game holds `start` or `stop` in the pad until `room.sure()` shows that it has happened. So nothing is lost on a bad line. Both are let go when this player gets into another match.
 
-**`stop` ends the match for everybody in it.** So where only one player is to go back to the lobby, it is held only in a match of their own with nobody else in it: they have `Player.host`, and no other seat is taken. That is the way back to the lobby after "Leave" and for whoever was sent out. Whoever leaves the room of another machine is still in it until the goodbye is through, a second and a half at most (`room.md`, 6.6), and until then what they hold down counts there.
+**`stop` ends the match for everybody in it.** So where only one player is to go back to the lobby, it is held only in a match of their own with nobody else in it: they have `Player.host`, and no other seat is taken. That is the way back to the lobby after "Leave" and for whoever was sent out. Whoever leaves the room of another machine is still in it until the goodbye is through (`room.md`, part 6.6), and until then what they hold down counts there.
 
 - `goal` and `bots`: what the world has. This player's own ones only while they are first at the table and have just changed them or started the game (1.1).
 - `host` is held by the player for whom `Player.host` is true. Who is first at the table the screen finds out in the same way as the rules: whoever is here and has `Player.host`, else the lowest seat that is here.
-- `pause` is held in a match that somebody plays alone: while a menu is open, and once `seen` has said `false` for 60 pictures in a row, about a second. So whoever puts the phone away, looks at another tab or minimises the window finds the round where they left it.
+- `pause` is held in a match that somebody plays alone: while a menu is open, and once `seen` has said `false` for more than 60 pictures in a row, about a second. So whoever puts the phone away, looks at another tab or minimises the window finds the round where they left it.
 - While a menu is open the stick and the button belong to the menu, and the animal stands.
 - When a match begins, an open menu closes: hands on the animal.
 
@@ -674,23 +677,28 @@ In a window `floe.play` calls `Game.frame` until the player quits. In a page `fr
 |---|---|---|
 | Home, in the lobby | **Play** (first at the table only), **Invite**, **Join** (alone only), **Settings**, then **Leave**, or **Quit** when alone (not in a page of a browser) | It is always there, a column at the lower left; upright at the foot, the first row across, the others in pairs |
 | Home, in a match | **Continue**, **Invite**, **Settings**, **End match** (first at the table, with others), **Leave** | Opened with Escape, Start or the sign with three bars |
-| Home, looking or on the way | **Play** or **Continue**, **Stop**, **Settings** | |
+| Home, looking or on the way | **Play** (first at the table) or **Continue** (in a match), **Stop**, **Settings** | |
 | Home, while the line is down | in a match **Wait**, **Play on without them**, **Leave**, **Settings**; in the lobby **Leave**, **Settings** | It comes by itself after three seconds (6.6) |
 | Invite | **Steam friends** (with Steam), **Copy link** or on glass **Send link** (if there is a link), the name of everybody who is here, **Back** | Above the rows the code, twice as large: "ABCDE 23456". Without a code the sentence that says why |
 | Steam friends | the names of friends who are online, **Back** | Without a name in it: "No friend is online.", or as long as nobody can come in over Steam the sentence that says why |
-| Join | a field, **Go** (if something stands in it), friends whose match one can join, **Anybody** (with Steam), **Back** | The field says "Link or code" until something is typed. Upright it stands at the top, because a phone's keyboard covers the foot |
-| Settings | **Sound** and **Music** with four squares, **First to** 3, 5, 7, **Bots** Normal, Easy, Hard, None, **Back** | The last two change only in the lobby, and only for the first at the table |
+| Join | a field, **Go** (if something stands in it), friends whose match one can join, **Anybody** (with Steam), **Back** | The field says "Link or code" until something is typed, and takes up to 200 characters. Upright it stands at the top, because a phone's keyboard covers the foot |
+| Settings | **Sound** and **Music** with four squares, **First to** 3, 5, 7, **Bots** Normal, Easy, Hard, None, **Back** | The last two change only in the lobby, and only for the first at the table; for everybody else they are pale |
 | a person | their name above, **Remove**, **Ban** (for whoever opened the match), **Back** | |
 
 - **Keys, gamepad**: one row up or down, round at the ends; left and right change a setting; `yes` takes the row, `back` goes one page back, `menu` closes. A stick that leans over counts as a press as well (5.1), and still moves one row, not two. One that is held moves on after 0.4 s, then every 0.12 s.
 - **Mouse, finger**: a click or tap takes a row, also in the lobby, where the menu is not open. The mouse marks the row that it is moved to; one that lies still leaves the mark to the keys. The wheel moves the mark.
 - **In the lobby a finger or a click closes the menu when it is back on the first page**: the rows stand there anyway, and thumbs, arrows and space bar are the animal's again. The menu of a phone also closes when somebody else ends the match. Whoever came with keys or a gamepad stays in the menu until `back` or `menu`.
-- **The mark stays with its row** when people come and go. If that row goes away, and when the page of a person opens or closes, no row is taken for half a second: a press that was meant for Robin must not send Alex out.
+- **The mark stays with its row** when people come and go. On Invite it goes from Back to the link as soon as there is one.
+- **Nothing by mistake.** A press that was meant for Robin must not send Alex out. So:
+  - If the marked row goes away, and when the page of a person opens or closes, no row is taken for half a second.
+  - A menu that comes by itself (6.6) takes no row for a second.
+  - When rows have changed without the player's doing, because people came or went, a line broke or a match ended, a tap on a row that cannot be taken back counts for a second only if that row stood there before: Play, Play on without them, End match, Leave, Quit, a friend, Remove, Ban.
+  - If the menu opens while the stick leans, the stick has to rest once before it moves the mark.
 - **Start, Start**: the button of a gamepad that opens the menu on "Play" also takes it. Only a gamepad's: Back on a phone comes as `menu` too, and twice of it begins nothing.
 - **In the lobby the space bar belongs to the animal**, only Enter begins. The row "Play" shows the sign of the Enter key.
 - **In a page the first press also turns on the sound** (4.4).
 
-A sheet lies to the left of the floe, 6 px from the edge, 140 px wide; upright at the foot. Rows are 15 px high, 22 for fingers: 44 points on a usual phone. More rows than fit scroll with the marked one, and only when it would leave the sheet. For fingers all rows of all pages always fit.
+A sheet lies to the left of the floe, 6 px from the edge, 140 px wide; upright at the foot. Rows are 15 px high, 22 for fingers: 44 points on a usual phone. More rows than fit scroll with the marked one, and only when it would leave the sheet; the list fades where it goes on. The name of a person has the colour of their hat. For fingers all rows of all pages always fit.
 
 ### 6.3 What a row does
 
@@ -745,23 +753,23 @@ Every text of the game stands in this part, in 3.11, or comes from the room and 
 
 ### 6.6 When something goes wrong
 
-One line at the foot of the floe, and never more than one: what goes wrong now, else what was told last, else on whom everybody waits.
+One line at the foot of the floe, and never more than one: what goes wrong, else what was told last, else on whom everybody waits. What the open menu says already is not said there again.
 
 | What happens | What the player reads | What they can do |
 |---|---|---|
 | A search, a way to another match | "Looking for other players ...", "On the way to the other match ..." | play on meanwhile; Stop |
 | A search while Steam is not there | what its door says in place of "Looking for other players ...", such as "Steam is not running. Start it and it will be found." The search goes on. Not "Nobody can join just now.": that is Steam's word while this player is on the way to somebody whom the search has found | what the sentence says; Stop |
 | They are not let in, or sent out | for 4 s the sentence of `why.told()`, such as "Nobody is in this match just now, or the code is wrong." (`room.md`) | Whoever was only refused goes on where they were. Whoever was in the match is alone in the lobby |
-| **The line is down** | from the 60th step on "The line is down. Trying to get back in ..." The match stands still. After three seconds the menu comes by itself, with **Wait** marked | wait: the menu goes when the match goes on. Or **Play on without them**, or **Leave** |
+| **The line is down** | as soon as the room says `Retrying` (`room.md`, part 2.1): "The line is down. Trying to get back in ..." The match stands still. After three seconds the menu comes by itself, with **Wait** marked. In the lobby it does not: its rows are there anyhow, and "Leave" would be marked under a thumb that dashes | wait: the menu goes when the match goes on. Or **Play on without them**, or **Leave** |
 | Somebody else's line is down | their name with "...", a bot plays for them | |
 | Somebody leaves | their name is gone, a bot has their animal. No message: everybody can see it | |
-| The host leaves | nothing. The match goes on | |
-| Their own game crashed, and they start it again | within five minutes of the crash the game goes back to the match by itself, three seconds after the start (`ways.md`, "Back after a crash"). If the match is over by then, nothing is said | nothing to do |
+| The host leaves | nothing. The match goes on. After a crash of the machine that held the room it may stand still for a moment: how long says `room.md`, part 6.7 | |
+| Their own game crashed, and they start it again | the game goes back to the match by itself, a few seconds after the start (`ways.md`, "Back after a crash"). If the match is over by then, nothing is said | nothing to do |
 | They open the link in a new tab of their phone | in the old one "This game goes on in another tab. Tap to play it here." | play on in the new one, with the same seat, or tap the old one and play on there |
 | Steam, the meeting server or a port does not work | on the page Invite only: the row is missing, or the sentence of that door stands where the code would be. Steam's stands on the page Steam friends, and at the foot of a search | The game plays on without that way |
 | Two games do not compute the same | "The two games do not compute the same. Are both up to date?" | |
 
-Why the menu comes by itself: the match stands still, and only the player may decide that it goes on without the others (decision 10). They must not have to look for that. "Wait" is marked, so somebody who is just pressing the button gives nothing up.
+Why the menu comes by itself: the match stands still, and only the player may decide that it goes on without the others (`docs/DECISIONS.md`, 10). They must not have to look for that. "Wait" is marked, so somebody who is just pressing the button gives nothing up.
 
 ### 6.7 Fingers
 
@@ -769,9 +777,10 @@ Why the menu comes by itself: the match stands still, and only the player may de
 
 - **The left half is the stick.** It is wherever the thumb comes down, 14 px of the picture to each side; if the thumb slides farther, the stick comes along. Less than 4 px count as nothing.
 - **The right half is the button.** The round sign is only a hint, the whole half counts.
-- **The upper right corner**, 40 by 40 px, is the menu during a match. Floe paints its three bars itself. In the lobby it is neither menu nor button: all rows stand in the picture there.
-- In the lobby a tap on a row is a row, everything else steers.
-- With thumbs on the glass the signs lie at 38 px from the lower corners. They are painted by the game, so they are part of the picture and of the tests.
+- **The upper right corner**, 40 by 40 px, is the menu during a match. Floe paints its three bars itself. In the lobby all rows of the menu stand in the picture anyhow, and the corner is the button like the rest of the right half.
+- **In the lobby a tap on a row is a row.** A finger that comes down on a row on the right half is no button, wherever it slides, or the animal would dash whenever somebody taps. One that comes down on a row on the left half steers as well.
+- **A finger does what it came down for** until it is lifted.
+- In a match the signs rest at 38 px from the lower corners. They are painted by the game, so they are part of the picture and of the tests.
 
 ### 6.8 What is kept
 
@@ -783,17 +792,17 @@ A second Floe on the same PC finds the folder locked. It is another person and k
 
 The service `Prize` in `floe/game.blood` has one call, `won()`: this player has won a match in which at least one other person played. Without a layer nothing happens.
 
-Called once when a match is won in `room.sure()`, by this player, with at least one other person in it. `floe.pc` gives it `ACH_WIN_ONE_GAME`, the achievement of the number 480 that Valve lends to everybody for trying things out *(from memory; the first person with real Steam will see)*. Everywhere else nothing happens.
+Called once when a match is won in `room.sure()`, by this player, with at least one other person in it. `floe.pc` gives it `ACH_WIN_ONE_GAME`, the achievement of the number 480 that Valve lends to everybody for trying things out *(assumed; 10)*. Everywhere else nothing happens.
 
 ### 6.10 Starting the programs
 
 | | |
 |---|---|
-| `floe.exe` | `[--meeting https://play.example.org] [--port 4433]`, in any order: `std.sys.Env.arg(0)` is the first word already. Without anything: the meeting server on this PC, no address. Steam is there if Steam started the game, or a person with `tools\steam\first.cmd floe.exe` (`ways.md`, "The first real session") |
+| `floe.exe` | `[--meeting https://play.example.org] [--port 4433]`, in any order. `std.sys.Env.arg(0)` is the first word behind the program's name, so whoever reads a command line begins at 0. Without anything: the meeting server on this PC, no address. Steam is there if Steam started the game, or a person with `tools\steam\first.cmd floe.exe` (`ways.md`, "The first real session") |
 | the page | the address of the meeting server. With `#CODE` behind it, straight into that match. With `?known` it computes the known match and says "The same. 1234 ms" or "DIFFERENT. 1234 ms" |
 | `floe-server.exe` | see `ways.md`, "The server program". It prints a line for each way in, such as `room 1  Address: 203.0.113.7:4433/ABCDE23456` |
 | `whole.exe` | for tests only: a player without a window, and the proofs (7.4) |
-| `floe-tools.exe` | `pictures`, `match`, `rounds 10000`, `icon`, `page` (3.14, 7.2, 7.5) |
+| `floe-tools.exe` | `pictures`, `match`, `rounds 10000`, `icon`, `page` (3.14, 7.2, 7.5). Without a word it says so and ends with 2 |
 
 ## 7 Tests
 
