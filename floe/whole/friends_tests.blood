@@ -83,6 +83,38 @@ test "whoever leaves while the line is down is alone in the lobby" {
     }
 }
 
+// Kim made the lobby, so Steam takes what Kim's machine writes there until it is out of it. Robin's hears three seconds later that the lobby is Robin's now.
+@timeout(ms: 120_000)
+test "whoever leaves does not shut the door of those who stay" {
+    let (town, valve, kim, robin) = (pretend.Town.new(2), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Robin"])), Place.new(), Place.new())
+    defer { (move town).end(); Shared.release_mutex(move valve); (move kim).end(); (move robin).end() }
+    valve.with_mutex { mut v => v.slow = [(2, 3_000)] }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(valve.share(), 0) } {
+        scope {
+            let one = fork { with_steam(town, valve, 1, kim) }
+            town.enter(1)
+            let two = fork { with_steam(town, valve, 2, robin) }
+            town.enter(2)
+            kim.keys(OPEN_THE_DOOR)
+            town.wait(3_000)
+            valve.with_mutex { mut v => v.accept(2, 1) }
+            assert until(town, 10_000) { => kim.people() == 2 && robin.people() == 2 }
+            town.wait(5_000)
+            let lobby = valve.with_mutex { mut v => v.lobbies(1)[0] }
+            kim.keys("muy")
+            for _ in 0..100 {
+                town.wait(50)
+                assert valve.with_mutex { mut v => (v.lobby(lobby).joinable, v.lobby(lobby).places) } == (true, 4)
+            }
+            assert kim.people() == 1 && robin.people() == 1 && valve.with_mutex { mut v => v.lobby(lobby).members } == [2]
+            town.close(1)
+            town.close(2)
+            (move one).join_ok()
+            (move two).join_ok()
+        }
+    }
+}
+
 /// From `dead` on nothing goes out, not even a goodbye. So it looks to the others when a program falls over.
 layer Dying(move dead: Shared<Mutex<bool>>): net.Net needs { net.Net } {
     fn send(to: net.Peer, bytes: [u8]) -> bool { if (dead.with_mutex { mut d => d }) { false } else { net.Net.send(to, bytes) } }

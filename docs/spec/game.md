@@ -627,6 +627,8 @@ In a window `floe.play` calls `Game.frame` until the player quits. In a page `fr
 
 **Wishes are held down.** "Play" and "End match" do not do anything by themselves. The game holds `start` or `stop` in the pad until `room.sure()` shows that it has happened. So nothing is lost on a bad line. Both are let go when this player gets into another match.
 
+**`stop` ends the match for everybody in it.** So where only one player is to go back to the lobby, it is held only in a match of their own with nobody else in it: they have `Player.host`, and no other seat is taken. That is the way back to the lobby after "Leave" and for whoever was sent out. Whoever leaves the room of another machine is still in it until the goodbye is through, a second and a half at most (`room.md`, 6.6), and until then what they hold down counts there.
+
 - `goal` and `bots`: what the world has. This player's own ones only while they are first at the table and have just changed them or started the game (1.1).
 - `host` is held by the player for whom `Player.host` is true. Who is first at the table the screen finds out in the same way as the rules: whoever is here and has `Player.host`, else the lowest seat that is here.
 - `pause` is held while a menu is open, in a match that somebody plays alone.
@@ -642,13 +644,14 @@ In a window `floe.play` calls `Game.frame` until the player quits. In a page `fr
 | Home, looking or on the way | **Play** or **Continue**, **Stop**, **Settings** | |
 | Home, while the line is down | in a match **Wait**, **Play on without them**, **Leave**, **Settings**; in the lobby **Leave**, **Settings** | It comes by itself after three seconds (6.6) |
 | Invite | **Steam friends** (with Steam), **Copy link** or on glass **Send link** (if there is a link), the name of everybody who is here, **Back** | Above the rows the code, twice as large: "ABCDE 23456". Without a code the sentence that says why |
-| Steam friends | the names of friends who are online, **Back** | |
-| Join | a field, **Go** (if something stands in it), friends whose match one can join, **Anybody**, **Back** | The field says "Link or code" until something is typed. Upright it stands at the top, because a phone's keyboard covers the foot |
+| Steam friends | the names of friends who are online, **Back** | Without a name in it: "No friend is online.", or as long as nobody can come in over Steam the sentence that says why |
+| Join | a field, **Go** (if something stands in it), friends whose match one can join, **Anybody** (with Steam), **Back** | The field says "Link or code" until something is typed. Upright it stands at the top, because a phone's keyboard covers the foot |
 | Settings | **Sound** and **Music** with four squares, **First to** 3, 5, 7, **Bots** Normal, Easy, Hard, None, **Back** | The last two change only in the lobby, and only for the first at the table |
 | a person | their name above, **Remove**, **Ban** (for whoever opened the match), **Back** | |
 
 - **Keys, gamepad**: one row up or down, round at the ends; left and right change a setting; `yes` takes the row, `back` goes one page back, `menu` closes. A stick that leans over counts as a press as well (5.1), and still moves one row, not two. One that is held moves on after 0.4 s, then every 0.12 s.
 - **Mouse, finger**: a click or tap takes a row, also in the lobby, where the menu is not open. The mouse marks the row that it is moved to; one that lies still leaves the mark to the keys. The wheel moves the mark.
+- **In the lobby a finger or a click closes the menu when it is back on the first page**: the rows stand there anyway, and thumbs, arrows and space bar are the animal's again. The menu of a phone also closes when somebody else ends the match. Whoever came with keys or a gamepad stays in the menu until `back` or `menu`.
 - **The mark stays with its row** when people come and go. If that row goes away, and when the page of a person opens or closes, no row is taken for half a second: a press that was meant for Robin must not send Alex out.
 - **Start, Start**: the button of a gamepad that opens the menu on "Play" also takes it. Only a gamepad's: Back on a phone comes as `menu` too, and twice of it begins nothing.
 - **In the lobby the space bar belongs to the animal**, only Enter begins. The row "Play" shows the sign of the Enter key.
@@ -666,9 +669,9 @@ A sheet lies to the left of the floe, 6 px from the edge, 140 px wide; upright a
 | a friend's name | on Steam friends `invite(id)`, "Invited."; on Join `join(place)` | |
 | Copy link, Send link | `Screen.copy`: "Copied.", or the phone's own window, or "It could not be copied. The code is ABCDE 23456." | |
 | Go, or Enter in the field | `join(what stands there)` | |
-| Anybody | `seek()` | A match that somebody else opened to everybody, or this one, opened to everybody. As soon as somebody has come, the door goes back to `admit(.Friends)`: else the next stranger would be there a moment after one was sent out |
+| Anybody | `seek()` | A match that somebody else opened to everybody, or this one, opened to everybody. Only Steam has a list of them (`ways.md`), so without a way over Steam the row is not there. As soon as somebody has come, the door goes back to `admit(.Friends)`: else the next stranger would be there a moment after one was sent out |
 | End match | holds `stop`: everybody is back in the lobby | |
-| Leave | `leave()` and holds `stop`: alone in the lobby. The others play on, and nobody comes along, also while the line is down | |
+| Leave | `leave()`, and once this player is out, `stop` (6.1): alone in the lobby. The others play on, and nobody comes along, also while the line is down | |
 | Stop | `leave()`: no longer looking, or on the way. This player stays where they are, and their own match goes on | |
 | Wait | closes the menu | |
 | Play on without them | `play_on()`: the same world goes on, bots play for the missing. Whoever stood still as well and hears of it comes along (`room.md`) | If the line is back a moment before the press, nothing happens |
@@ -686,6 +689,7 @@ Every text of the game stands in this part, in 3.11, or comes from the room and 
 | rows | those in bold above |
 | headings | "Invite", "Steam friends", "Join", "Settings", a person's name; in a match "Floe" |
 | told for 4 s | "Copied.", "Invited.", "It could not be copied. The code is ABCDE 23456.", and why this player is out of a match, for example "This match is full." |
+| the page Steam friends | "No friend is online." |
 | the foot | "Kim starts the match." for everybody but the first at the table; "Waiting for the others."; "Again?" with the sign of the button |
 | the page, in place of the picture | "Something went wrong. Please load the page again.", "The game could not be loaded. Please load the page again.", "This browser is too old for this game.", "This game goes on in another tab." |
 | a window that cannot be made | "This PC cannot show the picture. A newer graphics driver may help." |
@@ -698,7 +702,7 @@ Every text of the game stands in this part, in 3.11, or comes from the room and 
 | **A PC without Steam** | Invite, Copy link, and paste it into any chat | opens the link: the game is there in the browser, and they are in the match. No name, no account, no download. Or they press Ctrl+V in their own Floe |
 | **A phone** | Invite, Send link: the phone asks where to | opens the link. The first tap also turns on the sound |
 | **Over the phone, by voice** | Invite, and read out the code | Join, type the code, Enter. Small letters, blanks and "-" are fine |
-| **Nobody at hand** | Join, Anybody | the same |
+| **Nobody at hand**, both on Steam | Join, Anybody | the same |
 
 - **A pasted link or code joins from anywhere**, also in mid-match: if a text is pasted that is a code, or has at least 6 characters and no blank in it. The present match goes on until the other one is there, and stays if that fails. Letters that are typed count only in the field, and only after Enter or Go.
 - **The link of a page stays in its address**, so loading it again leads back to the same seat (`ways.md`).
@@ -712,6 +716,7 @@ One line at the foot of the floe, and never more than one: what goes wrong now, 
 | What happens | What the player reads | What they can do |
 |---|---|---|
 | A search, a way to another match | "Looking for other players ...", "On the way to the other match ..." | play on meanwhile; Stop |
+| A search while Steam is not there | what its door says in place of "Looking for other players ...", such as "Steam is not running. Start it and it will be found." The search goes on. Not "Nobody can join just now.": that is Steam's word while this player is on the way to somebody whom the search has found | what the sentence says; Stop |
 | They are not let in, or sent out | for 4 s the sentence of `why.told()`, such as "Nobody is in this match just now, or the code is wrong." (`room.md`) | Whoever was only refused goes on where they were. Whoever was in the match is alone in the lobby |
 | **The line is down** | from the 60th step on "The line is down. Trying to get back in ..." The match stands still. After three seconds the menu comes by itself, with **Wait** marked | wait: the menu goes when the match goes on. Or **Play on without them**, or **Leave** |
 | Somebody else's line is down | their name with "...", a bot plays for them | |
@@ -719,7 +724,7 @@ One line at the foot of the floe, and never more than one: what goes wrong now, 
 | The host leaves | nothing. The match goes on | |
 | Their own game crashed, and they start it again | within five minutes of the crash the game goes back to the match by itself, three seconds after the start (`ways.md`, "Back after a crash"). If the match is over by then, nothing is said | nothing to do |
 | They open the link in a new tab of their phone | in the old one "This game goes on in another tab." | play on in the new one, with the same seat |
-| Steam, the meeting server or a port does not work | on the page Invite only: the row is missing, or the sentence of that door stands where the code would be | The game plays on without that way |
+| Steam, the meeting server or a port does not work | on the page Invite only: the row is missing, or the sentence of that door stands where the code would be. Steam's stands on the page Steam friends, and at the foot of a search | The game plays on without that way |
 | Two games do not compute the same | "The two games do not compute the same. Are both up to date?" | |
 
 Why the menu comes by itself: the match stands still, and only the player may decide that it goes on without the others (decision 10). They must not have to look for that. "Wait" is marked, so somebody who is just pressing the button gives nothing up.
@@ -1033,8 +1038,13 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | | an open menu closes when the match begins | Robin has the menu open while Kim starts: a moment later Robin's stick moves their animal. **Bug:** it stays open |
 | | the menu and the rules agree on who is first at the table | Three people. Kim opened the match, was sent out by a line that broke, and is back on the highest seat: only in Kim's menu do Fish and Bots change something, only Kim's Enter begins. While Kim is away it is the lowest seat |
 | | when the first at the table leaves the lobby, the settings stay | Kim has set "First to 7" and "Hard", Robin's own taste is something else. Kim leaves: it still says so, and Robin's own taste is as it was. **Bug:** Robin's machine holds its own taste as soon as it is first |
-| | as soon as somebody has come the door is for friends only | After Anybody a stranger comes and is sent out: no second one comes, and a friend still can. **Bug:** the door stays open |
+| | as soon as somebody has come the door is for friends only | After Anybody a stranger comes and is sent out: no second one comes, and a friend still can. Until the stranger is in, "Looking for other players ..." stands in their picture. **Bugs:** the door stays open; on the way to Kim they read that nobody can join |
 | | who is not let in plays on, who is sent out is in the lobby | A full match: Robin's own round goes on, "This match is full." stands for 4 s. A removed player: lobby, alone, "You were removed from this match." |
+| | a link over a way that is down is told, and the match goes on | Two play by link, without Steam, and Kim pastes a link to a match on Steam. The no is there in the same picture: Kim reads "There is no connection just now.", and the round goes on for both. **Bug:** it is taken for being sent out |
+| | whoever leaves a match is in the lobby, and the others play on | Four people on Steam. A guest leaves, then Kim, who opened the match, but whose line was down for a while, so that another machine holds it. Each of them stands alone in the lobby, and the round of the others goes on. **Bug:** `stop` is let go before this player is out |
+| | whoever leaves a server's room is in the lobby, and the others play on | The first at the table leaves, whose `stop` counts there as long as they are in. **Bug:** it is held down at once |
+| | whoever was in another tab when a friend came leaves the match, and the others play on | The same in three browsers. The page that opened the match was covered when the second one came, so that one holds it |
+| | a match that somebody else ends leaves the thumbs to the animal, also when the menu was open | The menu is open on Robin's phone when Kim ends the match: a thumb puffs up Robin's animal. **Bug:** only a tap closes the menu |
 | | the achievement comes once, for a match won against another person | Against bots: never. With a second person: `Prize.won()` once, only for whoever won, also when a tick is run again |
 | | a friend is invited from the list and is in the match | Steam without a window of its own (`pretend.Habits { window: pretend.NEVER }`): the page Steam friends, a name, Enter, "Invited."; the friend accepts and is there, and `valve.windows` is empty |
 
@@ -1076,8 +1086,8 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | `whole --prove everybody` | Four players, 600 s from the moment when all four are in: two over the Steam stand-in in one program, a page in Chrome, a program over plain UDP | **ten minutes in one match with two players over Steam, a page in Chrome and a program over plain UDP, 0 worlds differ:** packets over Steam A, a browser's lines B, plain UDP C, W worlds compared |
 | `whole --prove server` | `floe-server` with two rooms, four players by address, a minute | **floe-server held a match in each of 2 rooms, 4 players for a minute, 0 worlds differ:** W worlds compared |
 | `whole --prove webtransport` | A page without WebRTC. Once it is in, the meeting server ends: 60 s over WebTransport alone, in Chrome and in Edge | **a minute over WebTransport alone in Chrome and a minute in Edge, 0 worlds differ:** Chrome: T ticks, W worlds compared; Edge: ... |
-| `whole --prove play` | Window and page, each with keys and gamepad, the page also with fingers; a whole match against bots; a window and a page in one match | **played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ:** 400 pictures in a window with keys, N px and a dash; ... |
-| `whole --prove steamless` | One match three times, with Steam, with Steam missing, in a program that has never heard of it | **one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ:** N s, W worlds compared, seat S won all three |
+| `whole --prove play` | Window and page, each with keys and gamepad, the page also with fingers; a whole match against bots with keys, once in the window and once in Chrome, to a winner and into the next one; a window and a page in one match | **played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ:** 400 pictures in a window with keys, N px and a dash; ... |
+| `whole --prove steamless` | One match three times, each time as a program of its own (`whole --alone`): with Steam, with Steam missing, with nothing of Steam in what it is put together from | **one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ:** W worlds of each compared, and in all three seat S won after N s |
 | `b run accept.thousand.main` | Eight rooms of `floe-server` and a thousand players; a thousand whole matches in one process (7.7) | **the memory did not grow over 1,000 matches:** eight rooms of floe-server with 1,000 players A KB after 200, B KB after 1,000; 1,000 whole matches in one process ... |
 | `b run accept.stranger.main` | The game of somebody who had nothing but the README and the guide (8.6) | **made with this README and this guide; the game builds; two players meet in it:** 1 passed |
 | `floe-tools rounds 10000` | Bots against bots (7.2) | **10000 rounds each of easy, normal and hard bots are fair to every seat and corner, none is too short or too long, and the stronger ones win:** of 100 between two and two hard bots win A against easy and B against normal ones, normal ones C against easy |
@@ -1115,8 +1125,10 @@ What `rules.blood`, `look.blood` and `window.blood` plant is named in 7.2 and 7.
 | floe/menu.blood | `if h.yes && !h.button && !f.playing` becomes `if h.yes && !f.playing` | in the lobby the button belongs to the animal and only Enter begins |
 | floe/menu.blood | `if h.mouse != m.pointed {` becomes `if true {` | a mouse that lies still does not take the mark away from the keys |
 | floe/menu.blood | `if key != 0 { m.again = now + 400_000_000; return key }` becomes `if key != 0 { return key }` | a stick moves one row, and again after 0.4 seconds |
-| floe/game.blood | `{ g.start = false; g.stop = false }` becomes `{}` | nothing meant for the last match is held down in the new one |
-| floe/game.blood | `{ g.menu.open = false } // it begins` becomes `{} // it begins` | an open menu closes when the match begins |
+| floe/game.blood | `{ g.start = false; g.stop = false; ... g.menu.close() }` becomes `{}` | nothing meant for the last match is held down in the new one |
+| floe/game.blood | `{ g.menu.close() } // it begins` becomes `{} // it begins` | an open menu closes when the match begins |
+| floe/game.blood | `.Leave => { room.leave(); g.leaves = true }` holds `stop` as well | whoever leaves a server's room is in the lobby, and the others play on |
+| floe/menu.blood | `if f.steam { out.push(.Anybody) }` becomes `out.push(.Anybody)` | the rows of every page are those of the specification |
 | floe/game.blood | whoever is first always holds their own `goal` and `bots` | when the first at the table leaves the lobby, the settings stay |
 | floe/game.blood | the door is never put back to `Friends` | as soon as somebody has come the door is for friends only |
 | games/stars/stars.blood | `if w.runners.len() != SEATS { w = World.new() }` becomes (gone) | rules: no world and no press ends a tick |

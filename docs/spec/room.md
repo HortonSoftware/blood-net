@@ -481,7 +481,7 @@ pub fn Room.admit‹B›(mut r: Room<W, P, C>, guests: Guests) needs { Net }
 /// invitation of the `host`, for those who were invited. The links for everybody else are at the `doors`.
 pub fn Room.invite‹B›(mut r: Room<W, P, C>, friend: str = "") needs { Net }
 /// Finds others to play with, whoever they are: goes to an open match with a free seat, or opens this one to everybody. It
-/// stays open until the host calls `admit`.
+/// stays open until the host calls `admit`. Only Steam has a list of open matches: without it nobody is found.
 pub fn Room.seek‹B›(mut r: Room<W, P, C>) needs { Net }
 /// Leaves this match for the one at `place`: a link or a code that somebody typed, or the `place` of one of the `friends` or
 /// `matches`. This player's own world goes on until the other one is here, and stays if that fails; `status`
