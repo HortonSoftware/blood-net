@@ -2,6 +2,8 @@
 # inside it. Installs nothing and changes nothing outside that folder. Run it as often as you like: what is there stays.
 param([string]$Into = (Join-Path (Split-Path $PSScriptRoot -Parent) '.tools'))
 $ErrorActionPreference = 'Stop'
+# PowerShell 7 hands its own module folders down to this older one, which cannot use them.
+$env:PSModulePath = "$PSHOME\Modules"
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
@@ -12,7 +14,15 @@ $pins = @(
        From = 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip' }
 )
 
+$wanted = [regex]::Match([IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'workspace.blood')), 'toolchain: "(.+?)"').Groups[1].Value
+if ($pins[0].Name -ne "blood-$wanted") { throw "workspace.blood wants Blood $wanted, but tools\setup.ps1 fetches $($pins[0].Name)." }
 if (-not [Environment]::Is64BitOperatingSystem) { throw 'This needs 64-bit Windows 10 or 11.' }
+if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
+    Write-Host 'Git is missing: Blood fetches packages with it. This installs it:'
+    Write-Host '  winget install Git.Git'
+    Write-Host 'Then open a new window and run this again.'
+    exit 1
+}
 
 # The one thing that cannot be fetched into a folder: Microsoft's C++ libraries and the Windows SDK.
 $finder = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -24,11 +34,10 @@ if (-not $studio -or -not (Test-Path $sdk)) {
     Write-Host 'Then run this again.'
     exit 1
 }
-$version = (Get-Content (Join-Path $studio 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt') -TotalCount 1).Trim()
-$msvc = (Join-Path $studio "VC\Tools\MSVC\$version") + '\'
 
 New-Item -ItemType Directory -Force $Into | Out-Null
 $Into = (Resolve-Path $Into).Path
+Set-Location $Into # so that no program below has to understand every letter in its path
 foreach ($pin in $pins) {
     $home_ = Join-Path $Into $pin.Name
     if (Test-Path (Join-Path $home_ 'complete')) { continue }
@@ -38,7 +47,7 @@ foreach ($pin in $pins) {
     if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $pin.Sum) { Remove-Item $zip; throw "$($pin.Name) is not the file this repository expects. Nothing was unpacked." }
     if (Test-Path $home_) { Remove-Item $home_ -Recurse -Force }
     New-Item -ItemType Directory $home_ | Out-Null
-    & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $home_ --strip-components $pin.Skip
+    & "$env:SystemRoot\System32\tar.exe" -xf "$($pin.Name).zip" -C $pin.Name --strip-components $pin.Skip
     if ($LASTEXITCODE -ne 0) { throw "$($pin.Name) could not be unpacked." }
     Remove-Item $zip
     New-Item -ItemType File (Join-Path $home_ 'complete') | Out-Null
@@ -53,23 +62,31 @@ if (-not (Test-Path (Join-Path $shim 'wasm-ld.exe'))) {
     foreach ($name in 'lld-link.exe', 'wasm-ld.exe') { Copy-Item (Join-Path $shim 'clang.exe') (Join-Path $shim $name) }
 }
 
-# What the two starters, b and b.cmd, read before they start Blood. Blood's cache stays where Blood puts it: it takes none inside a checkout.
+# What the two starters, b and b.cmd, read before they start Blood. The names carry the version, so a new one fetches itself. The
+# folder may be moved, and Visual Studio may update itself: both are looked up at every start. Blood's cache stays where Blood
+# puts it: it takes none inside a checkout.
 $cmd = @"
-set "PATH=%~dp0blood-0.0.26\bin;%~dp0shim;%PATH%"
+set "PATH=%~dp0blood-$wanted\bin;%~dp0shim;%PATH%"
 set "BLOOD_CC=%~dp0shim\clang.exe"
 set "BLOOD_WASM_LD=%~dp0shim\wasm-ld.exe"
-set "VCToolsInstallDir=$msvc"
 set "ZIG_GLOBAL_CACHE_DIR=%~dp0zig-cache"
 set "ZIG_LOCAL_CACHE_DIR=%~dp0zig-cache"
-set "BLOOD_TOOLCHAIN=local"
+set "studio=$studio"
+if not exist "%studio%\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" echo Microsoft's C++ build tools are gone from "%studio%". Delete "%~f0" and start again. 1>&2 & exit /b 1
+for /f "usebackq" %%v in ("%studio%\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt") do set "VCToolsInstallDir=%studio%\VC\Tools\MSVC\%%v\"
 "@
 $sh = @"
-here='$($Into.Replace('\', '/'))'
-export PATH="`$(cygpath "`$here")/blood-0.0.26/bin:`$(cygpath "`$here")/shim:`$PATH"
-export BLOOD_CC="`$here/shim/clang.exe" BLOOD_WASM_LD="`$here/shim/wasm-ld.exe" BLOOD_TOOLCHAIN=local
-export ZIG_GLOBAL_CACHE_DIR="`$here/zig-cache" ZIG_LOCAL_CACHE_DIR="`$here/zig-cache" VCToolsInstallDir='$msvc'
+here=`$(cygpath -m "`$(dirname "`${BASH_SOURCE[0]}")")
+export PATH="`$(cygpath "`$here")/blood-$wanted/bin:`$(cygpath "`$here")/shim:`$PATH"
+export BLOOD_CC="`$here/shim/clang.exe" BLOOD_WASM_LD="`$here/shim/wasm-ld.exe"
+export ZIG_GLOBAL_CACHE_DIR="`$here/zig-cache" ZIG_LOCAL_CACHE_DIR="`$here/zig-cache"
+studio='$studio'
+now="`$studio\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt"
+[ -e "`$now" ] || { echo "Microsoft's C++ build tools are gone from `$studio. Delete `${BASH_SOURCE[0]} and start again." >&2; exit 1; }
+now=`$(tr -d '\r\n ' < "`$now")
+export VCToolsInstallDir="`$studio\VC\Tools\MSVC\\`$now\\"
 "@
 $plain = New-Object Text.UTF8Encoding $false
-[IO.File]::WriteAllText((Join-Path $Into 'env.cmd'), $cmd.Replace("`r`n", "`n").Replace("`n", "`r`n") + "`r`n", $plain)
-[IO.File]::WriteAllText((Join-Path $Into 'env.sh'), $sh.Replace("`r`n", "`n") + "`n", $plain)
+[IO.File]::WriteAllText((Join-Path $Into "env-$wanted.cmd"), $cmd.Replace("`r`n", "`n").Replace("`n", "`r`n") + "`r`n", $plain)
+[IO.File]::WriteAllText((Join-Path $Into "env-$wanted.sh"), $sh.Replace("`r`n", "`n") + "`n", $plain)
 Write-Host 'Ready. Start Blood with .\b, for example: .\b check .'
