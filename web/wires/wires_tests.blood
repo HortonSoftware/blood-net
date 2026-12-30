@@ -255,18 +255,18 @@ test "an address has three seconds to answer before the next one is tried on 127
     provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert three_seconds()? == "" } }
 }
 
-/// What a call to this name comes to, and after how many tenths of a second somebody stood at the door of the server. A tenth passes here while the network has about a
-/// millisecond, so that nobody at `::1` says no in time. Once somebody is there, time stands still.
-fn call_to_name(host: str) -> (str, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
+/// What a call to this name comes to on a day like `wall`, and after how many tenths of a second somebody stood at the door of the server. A tenth passes here while the network has
+/// about a millisecond, so that nobody at `::1` says no in time. Once somebody is there, time stands still.
+fn call_to_name(host: str, wall: std.time.Timestamp) -> (str, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
     let hall = open_hall(.Some(lock_of(host, 1)?))?
-    let (d, told, now, tenths): (Desk, Told, u64, u64) = (new_desk(0, "", TODAY), Told {}, 5_000_000_000, 0)
+    let (d, told, now, tenths): (Desk, Told, u64, u64) = (new_desk(0, "", wall), Told {}, 5_000_000_000, 0)
     provide { Names, Root } { d.call(1, "wss://$host:${hall.port()}/meet", now) }
-    for _ in 0..800 { if !d.is_looking_up() { break }; nap(); told.turn(mut d, now, TODAY) }
+    for _ in 0..800 { if !d.is_looking_up() { break }; nap(); told.turn(mut d, now, wall) }
     for _ in 0..800 {
         if !told.all.is_empty() { break }
         hall.step()
         if hall.visitor is .None { tenths += 1 }
-        told.turn(mut d, now + tenths * 100_000_000, TODAY)
+        told.turn(mut d, now + tenths * 100_000_000, wall)
         nap()
     }
     (move d).close()
@@ -277,10 +277,19 @@ fn Desk.is_looking_up(d: Desk) -> bool { d.calls.len() == 1 && d.calls[0].road i
 test "however many addresses over IPv6 say nothing, the one over IPv4 has its turn on 127.0.0.1" {
     provide { std.sys.Host } {
         provide { std.sys.Threads.Live } {
-            let (told, tenths) = call_to_name("many.example.org")?
+            let (told, tenths) = call_to_name("many.example.org", TODAY)?
             assert told == "[up 1]"
             assert tenths / 10 == 3
-            assert call_to_name("nobody.example.org")?.0 == "[down 1]"
+            assert call_to_name("nobody.example.org", TODAY)?.0 == "[down 1]"
+        }
+    }
+}
+test "a certificate counts from its first second to its last on 127.0.0.1" {
+    provide { std.sys.Host } {
+        provide { std.sys.Threads.Live } {
+            for (day, wanted) in [(ERA.not_before.ns - 1_000_000_000, "[down 1]"), (ERA.not_before.ns + 1_000_000_000, "[up 1]"), (ERA.not_after.ns - 1_000_000_000, "[up 1]"), (ERA.not_after.ns + 1_000_000_000, "[down 1]")] {
+                assert "$day ${call_to_name("play.example.org", std.time.Timestamp { ns: day })?.0}" == "$day $wanted"
+            }
         }
     }
 }
@@ -435,6 +444,30 @@ fn until_the_end() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails
 }
 test "what the server said before it went is told before its end on 127.0.0.1" {
     provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert until_the_end()? == "" } } }
+}
+
+/// The hall says as much in one message as it may, and then these bytes. The lengths of all that is told.
+fn after_the_largest(more: [u8]) -> Vec<u64> needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = plain_hall(1, mut told)?
+    hall.say("x".repeat(4_096))
+    hall.tx.push_bytes(more)
+    let _ = until(mut hall, mut told, "down 1")
+    (move hall).close()
+    [t.len() for t in told]
+}
+test "a message of 4,096 bytes comes, and a longer one ends the socket, on 127.0.0.1" {
+    let wanted = ["up 1".len(), "told 1 ".len() + 4_096, "down 1".len()]
+    let two_halves = std.bytes.Bytes.new()
+    http.ws_encode_frame_into(mut two_halves, false, http.WS_OPCODE_BINARY, std.bytes.of_str("x".repeat(3_000)), .None)
+    http.ws_encode_frame_into(mut two_halves, true, 0, std.bytes.of_str("x".repeat(3_000)), .None)
+    provide { std.sys.Host } {
+        provide { std.sys.Threads.Live } {
+            provide { Live(0, "127.0.0.1") } { assert after_the_largest(two_halves)? == wanted }
+            // Only the beginning of one with 4,097 bytes, which says how long it is. Nobody waits for the rest.
+            provide { Live(0, "127.0.0.1") } { assert after_the_largest([0x82, 126, 0x10, 0x01])? == wanted }
+        }
+    }
 }
 
 fn too_much() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
