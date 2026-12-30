@@ -324,13 +324,13 @@ test "stranger: whoever has left a match and is in it again answers like anybody
     assert l.plays(3, game) && l.at_place(3).me == 2 && l.at_place(2).status is .Out(.Elsewhere) && l.at_place(2).game != game
 }
 
-// D was banned, or its player sits at another PC by now, and D does not know. Whoever holds the room may be somebody whom D has never heard of, but it
+// D was banned or only sent out, or its player sits at another PC by now, and D does not know. Whoever holds the room may be somebody whom D has never heard of, but it
 // believes B. B says it only with the present list, and only to somebody who hears no room.
 test "stranger: a guest tells somebody who is out why, like the room" {
-    for how in 0..6 {
+    for how in 0..7 {
         let s = scene(4, 1)
         let (m, l) = (s.num(), net.World.fresh(s.core().list))
-        if how == 5 { l.chairs[3].start += 1 << 32; l.chairs[3].life += 1 } else { l.chairs[3].taken = false; for id in l.chairs[3].ids.clone() { l.ban(id) } }
+        if how == 5 { l.chairs[3].start += 1 << 32; l.chairs[3].life += 1 } else if how == 6 { l.chairs[3].taken = false; l.sent_out = [l.chairs[3].start] } else { l.chairs[3].taken = false; for id in l.chairs[3].ids.clone() { l.ban(id) } }
         l.changes += 1
         for k in 0..130 {
             let t = s.first()
@@ -341,10 +341,44 @@ test "stranger: a guest tells somebody who is out why, like the room" {
             s.steps(1)
         }
         assert s.core().adrift == (how == 3) && s.core().outdated() == (how == 2)
-        assert s.sent(net.NO) == (if how == 0 || how == 5 { 3 } else { 0 })
+        assert s.sent(net.NO) == (if how == 0 || how >= 5 { 3 } else { 0 })
         if how == 0 { assert s.core().porter.answers[0].why is .Some(.Banned) }
         if how == 5 { assert s.core().porter.answers[0].why is .Some(.Elsewhere) }
+        if how == 6 { assert s.core().porter.answers[0].why is .Some(.Removed) }
     }
+}
+// A holds the room and has sent C out. C's machine knocks at the match that it still takes for its own, and then its player asks for the place. It is sent out
+// once more, and when the line is back much later it speaks as if it still had its chair.
+test "stranger: whoever was sent out gets a chair only for a knock of their player" {
+    let s = scene(3, 0)
+    let start = s.core().list.chairs[2].start
+    s.lab.machines[0].core.send_out(2, false)
+    s.steps(30)
+    for own in [false, true] {
+        let (visit, no) = (s.core().list.chairs[2].visit.to_u64() + 1, s.sent(net.NO))
+        let w = net.Bits.new()
+        net.Head { kind: net.KNOCK, why: 0, game: if own { 0 } else { s.core().game } }.write(mut w)
+        net.Knock { shape: s.core().shape(), house: false, visit }.write(mut w)
+        s.hand(2, w.finish())
+        s.steps(2)
+        assert s.core().list.sent_out == (if own { [] } else { [start] }) && s.taken() == (if own { 3 } else { 2 }) && s.sent(net.NO) == (if own { no } else { no + 1 })
+    }
+    s.lab.machines[0].core.send_out(2, false)
+    s.steps(200)
+    s.lab.meet(0, 2)
+    s.steps(2)
+    let (m, t) = (s.num(), s.first())
+    s.says(2, lost(m, m, t))
+    s.steps(2)
+    assert s.core().porter.answers.len() == 1 && s.core().porter.answers[0].why is .Some(.Removed)
+    // The last eight are remembered, each once.
+    for k in 0..12u64 {
+        s.lab.machines[0].core.list.sit(2, net.Who { start: 5_000 + k / 2 * 2 }, 9, 0)
+        s.lab.machines[0].core.send_out(2, false)
+    }
+    s.lab.machines[0].core.list.sit(2, net.Who { start: 1 }, 9, 0)
+    for k in 0..3 { s.lab.machines[0].core.list.chairs[2].start = [1u64, 2, 3][k]; s.lab.machines[0].core.send_out(2, false) }
+    assert s.core().list.sent_out == [5_002, 5_004, 5_006, 5_008, 5_010, 1, 2, 3]
 }
 // The same among real machines. Nobody reaches D while it is banned and E comes. Later E holds the room, whom D does not know.
 test "stranger: whoever was banned and did not hear it learns it, whoever holds the room by now" (seed: u64) {

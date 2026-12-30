@@ -166,6 +166,8 @@ fn Core.knocked<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     if c.holds_back(n) { return () }
     if k.shape != c.shape() { c.answer(from, .Some(.Differs)); return () }
     if c.list.bars(who) { c.answer(from, .Some(.Banned)); return () }
+    // They were sent out and have not heard it. Only a player who asks for this place names no match.
+    if game != 0 && c.list.sent_out.contains(start) { c.answer(from, .Some(.Removed)); return () }
     // A new room leaves its list alone until the others have come over.
     if !c.followed() { return () }
     if c.list.chair_of(who, k.house) is .Some(i) { c.comes_back(i, who, k.visit, from); return () }
@@ -249,7 +251,7 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
         if head.game != c.game || c.adrift || c.outdated() || !x.adrift || x.heir is .Some(_) { return false }
         if c.porter.answers.any({ a => a.peer == from && a.last + GREET > c.clock }) { return false }
         let who = c.who_of(from)
-        let why: Option<Why> = if c.list.bars(who) { .Some(.Banned) } else { c.plays_elsewhere(who) }
+        let why: Option<Why> = if c.list.bars(who) { .Some(.Banned) } else if c.list.sent_out.contains(start) { .Some(.Removed) } else { c.plays_elsewhere(who) }
         if why is .Some(_) { c.answer(from, why) }
         return false
     }
@@ -258,7 +260,7 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
     let why: Option<Why> = if c.porter.answers.find_index({ x => x.peer == from }) is .Some(k) { c.porter.answers[k].why } else { .None }
     // The match was full, or closed. That may be over by now, so they knock again, and their line stays.
     if why is .Some(x) && !(x is .Removed | .Banned | .Elsewhere) { why = .None }
-    if why is .None { why = c.plays_elsewhere(c.who_of(from)) }
+    if why is .None { why = if c.list.sent_out.contains(start) { .Some(.Removed) } else { c.plays_elsewhere(c.who_of(from)) } }
     // A room that is stuck may be the one that knows too little: this may be somebody who came after it was cut off.
     if why is .Some(_) || !c.stuck() { c.answer(from, why) }
     true
@@ -305,6 +307,7 @@ fn Core.sit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, vis
     if c.list.chairs[i].life == 0 { c.list.chairs[i].life = (mixed(who.start, visit) % 127).to_u8() }
     let life = c.list.next_life(i, lives)
     if life == 0 { return () }
+    c.list.sent_out.retain { x => x != who.start }
     c.list.sit(i, who, life, visit)
     c.changed()
     let p = c.list.place(i)
@@ -1053,6 +1056,11 @@ fn Core.send_out<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, for_good
     if for_good {
         for id in c.list.chairs[i].ids.clone() { c.list.ban(id) }
         if line is .Some(to) && c.peers.find_index({ x => x.peer == to }) is .Some(n) { c.list.ban(c.peers[n].who.owner.clone()) }
+    }
+    let start = c.list.chairs[i].start
+    if !for_good && !c.list.sent_out.contains(start) {
+        if c.list.sent_out.len() == SENT_OUT { let _ = try c.list.sent_out.remove(0) }
+        c.list.sent_out.push(start)
     }
     c.list.chairs[i].taken = false
     c.changed()
