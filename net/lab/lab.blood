@@ -6,40 +6,49 @@ namespace net.lab
 /// 300 steps late. Nothing gets through before step `dead`.
 @derive(Copy, Eq, Show)
 struct Line { way: u64 = 2, more: u64 = 0, lost: u64 = 0, twice: u64 = 0, late: u64 = 0, dead: u64 = 0 }
-/// `start` is the program it was sent to: one that was started again meanwhile does not get it.
-struct Flight { from: u64, to: u64, start: u64, due: u64, bytes: Vec<u8> }
+/// `start` is the program it was sent to: one that was started again meanwhile does not get it. `by` is the number under which they knew the
+/// sender then, 0 for the one that they have on arrival. `over`: no packet, the sender has closed this line.
+struct Flight { from: u64, to: u64, start: u64, due: u64, bytes: Vec<u8>, by: u64 = 0, over: Option<net.Why> = .None }
 struct Machine<W, P, C> {
     core: net.Core<W, P, C>
+    /// Whose machine it is, and this start of its program.
+    person: u64
     start: u64
+    /// What stands at its door, and how many times something was put up there.
     sign: net.Sign
+    signs: u64
     /// It runs, does not sleep before this step, and its game does something else before that one: until then the stand-in steps.
     on: bool
     asleep: u64
     busy: u64
-    /// Mail that is no packet, and the machines that it has a line to, a bit for each.
+    /// Mail that is no packet, and the machines that it has a line to, a bit for each. Under which number it knows them, and which start of
+    /// theirs that is about: another line is another number.
     news: Vec<net.Mail>
     reach: u64
+    known: Vec<(u64, u64)>
     /// Its newest packet to each other machine, as a player and as the room, and how many it has sent of each kind.
     said: Vec<Vec<u8>>
     ruled: Vec<Vec<u8>>
     sent: Vec<u64>
 }
-struct Lab<W, P, C> { step: u64, n: u64, first: W, setup: net.Setup, starts: u64, machines: Vec<Machine<W, P, C>>, lines: Vec<Line>, flying: Vec<Flight>, rng: std.rand.Rng }
+struct Lab<W, P, C> { step: u64, n: u64, first: W, setup: net.Setup, starts: u64, met: u64, machines: Vec<Machine<W, P, C>>, lines: Vec<Line>, flying: Vec<Flight>, rng: std.rand.Rng }
 
 fn Lab.new<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(move first: W, n: u64, setup: net.Setup, line: Line, seed: u64) -> Lab<W, P, C> {
-    let l: Lab<W, P, C> = Lab { step: 0, n, first, setup, starts: 0, machines: [], lines: Vec.filled(n * n, line), flying: [], rng: std.rand.seeded(seed) }
+    let l: Lab<W, P, C> = Lab { step: 0, n, first, setup, starts: 0, met: 0, machines: [], lines: Vec.filled(n * n, line), flying: [], rng: std.rand.seeded(seed) }
     for i in 0..n { let m = l.program(i); l.machines.push(m) }
     l
 }
-/// The program of the person at place `i`, just started. Again is another start of the same person.
-fn Lab.program<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mut l: Lab<W, P, C>, i: u64) -> Machine<W, P, C> {
-    l.starts += 1
-    let who = net.Who { start: l.starts, ids: ["key:$i"], name: "Player $i" }
-    let core: net.Core<W, P, C> = net.Core.new(net.World.fresh(l.first), l.setup, who, l.step * net.TICK)
-    Machine { core, start: l.starts, sign: net.Sign {}, on: true, asleep: 0, busy: 0, news: [], reach: 0, said: [[] for _ in 0..l.n], ruled: [[] for _ in 0..l.n], sent: Vec.filled(6, 0) }
+/// A program of this person, just started. Every start is another number, and they are far enough apart that no two matches get the same one.
+fn Lab.program<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mut l: Lab<W, P, C>, person: u64) -> Machine<W, P, C> {
+    l.starts += 1_000
+    let core: net.Core<W, P, C> = net.Core.new(net.World.fresh(l.first), l.setup, who(person, l.starts), l.step * net.TICK)
+    Machine { core, person, start: l.starts, sign: net.Sign {}, signs: 0, on: true, asleep: 0, busy: 0, news: [], reach: 0, known: Vec.filled(l.n, (0, 0)), said: [[] for _ in 0..l.n], ruled: [[] for _ in 0..l.n], sent: Vec.filled(6, 0) }
 }
+fn who(person: u64, start: u64) -> net.Who { net.Who { start, ids: ["key:$person"], name: "Player $person" } }
 fn Lab.crash<W, P, C>(mut l: Lab<W, P, C>, i: u64) { l.machines[i].on = false }
-fn Lab.again<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mut l: Lab<W, P, C>, i: u64) { let m = l.program(i); l.machines[i] = m }
+fn Lab.again<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mut l: Lab<W, P, C>, i: u64) { l.gives(i, l.machines[i].person) }
+/// Machine `i` is a machine of this person from now on, and its program has just started.
+fn Lab.gives<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mut l: Lab<W, P, C>, i: u64, person: u64) { let m = l.program(person); l.machines[i] = m }
 
 /// `i` sets out for the match of `other`, and the ways bring it together with everybody there.
 fn Lab.join<W, P, C>(mut l: Lab<W, P, C>, i: u64, other: u64) {
@@ -48,15 +57,21 @@ fn Lab.join<W, P, C>(mut l: Lab<W, P, C>, i: u64, other: u64) {
     for k in 0..l.n { if (l.machines[other].reach >> k) & 1 == 1 { l.meet(i, k) } }
 }
 fn Lab.meet<W, P, C>(mut l: Lab<W, P, C>, a: u64, b: u64) {
-    if a == b || (l.machines[a].reach >> b) & 1 == 1 { return () }
+    if a == b || (l.machines[a].reach >> b & l.machines[b].reach >> a) & 1 == 1 { return () }
     for (x, y) in [(a, b), (b, a)] {
+        let (start, (before, old)) = (l.machines[y].start, l.machines[x].known[y])
+        if (l.machines[x].reach >> y) & 1 == 1 && before == start { l.machines[x].news.push(.Left { peer: net.Peer { id: old }, why: .Silent }) }
+        // The first line to a start has its number, so that a test can speak for it.
+        if before == start { l.met += 1 }
+        let id = if before == start { 1_000_000 + l.met } else { start }
         l.machines[x].reach |= 1 << y
-        let start = l.machines[y].start
-        l.machines[x].news.push(.Came { peer: net.Peer { id: start }, who: net.Who { start, ids: ["key:$y"], name: "Player $y" } })
+        l.machines[x].known[y] = (start, id)
+        l.machines[x].news.push(.Came { peer: net.Peer { id }, who: who(l.machines[y].person, start) })
     }
 }
-fn Lab.place_of<W, P, C>(l: Lab<W, P, C>, start: u64) -> Option<u64> {
-    for i in 0..l.n { if l.machines[i].start == start { return .Some(i) } }
+/// Whose program machine `i` knows under this number, if it still runs.
+fn Lab.whom<W, P, C>(l: Lab<W, P, C>, i: u64, peer: net.Peer) -> Option<u64> {
+    for k in 0..l.n { if l.machines[i].known[k] == (l.machines[k].start, peer.id) { return .Some(k) } }
     .None
 }
 
@@ -76,17 +91,30 @@ fn Lab.wake<W: net.World + net.Rules<P, C> + std.Storable, P: net.Pad + Copy + D
     let later: Vec<Flight> = []
     for f in move std.mem.take(mut l.flying) {
         if f.to != i || f.due > l.step { later.push(move f); continue }
-        if f.start == l.machines[i].start { mail.push(.Packet { from: net.Peer { id: l.machines[f.from].start }, bytes: f.bytes }) }
+        if f.start != l.machines[i].start { continue }
+        let peer = net.Peer { id: if f.by == 0 { l.machines[i].known[f.from].1 } else { f.by } }
+        if f.over is .Some(why) {
+            mail.push(.Left { peer, why })
+            if l.whom(i, peer) == .Some(f.from) { l.machines[i].reach ^= l.machines[i].reach & 1 << f.from }
+        } else { mail.push(.Packet { from: peer, bytes: f.bytes }) }
     }
     l.flying = later
     l.machines[i].core.step(l.step * net.TICK, mail, if l.machines[i].busy > l.step { .None } else { .Some(pad) })
     for e in move std.mem.take(mut l.machines[i].core.errands) {
         match e {
-            .Open { sign } => l.machines[i].sign = sign
-            .Part { peer, .. } => if l.place_of(peer.id) is .Some(to) { l.machines[i].reach ^= l.machines[i].reach & 1 << to }
-            .Send { to, bytes } => if l.place_of(to.id) is .Some(to) { l.send(i, to, bytes) }
+            .Open { sign } => { l.machines[i].sign = sign; l.machines[i].signs += 1 }
+            .Part { peer, why } => if l.whom(i, peer) is .Some(to) { l.part(i, to, why) }
+            .Send { to, bytes } => if l.whom(i, to) is .Some(to) { l.send(i, to, bytes) }
         }
     }
+}
+/// Closes the line. The other one hears of it, if anything gets through to them.
+fn Lab.part<W, P, C>(mut l: Lab<W, P, C>, from: u64, to: u64, why: net.Why) {
+    let line = l.lines[from * l.n + to]
+    if (l.machines[from].reach >> to) & 1 == 1 && line.dead <= l.step {
+        l.flying.push(Flight { from, to, start: l.machines[to].start, due: l.step + line.way + line.more, bytes: [], by: l.machines[to].known[from].1, over: .Some(why) })
+    }
+    l.machines[from].reach ^= l.machines[from].reach & 1 << to
 }
 fn Lab.send<W, P, C>(mut l: Lab<W, P, C>, from: u64, to: u64, bytes: Vec<u8>) {
     let at: u64 = 0
@@ -101,7 +129,7 @@ fn Lab.send<W, P, C>(mut l: Lab<W, P, C>, from: u64, to: u64, bytes: Vec<u8>) {
     for _ in 0..times {
         if l.rng.below(100) < line.lost { continue }
         let due = l.step + line.way + l.rng.below(line.more + 1) + if l.rng.below(100) < line.late { l.rng.below(300) } else { 0 }
-        l.flying.push(Flight { from, to, start: l.machines[to].start, due, bytes: bytes.clone() })
+        l.flying.push(Flight { from, to, start: l.machines[to].start, due, bytes: bytes.clone(), by: l.machines[to].known[from].1 })
     }
 }
 
