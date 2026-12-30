@@ -485,7 +485,7 @@ The game asks once a picture how much the machine wants, `Screen.hungry()`, and 
 | A page | 60 ms | one `AudioBufferSourceNode` after the other, at most 4,800 pairs a call |
 | A test | takes 800 pairs each time and throws them away | `screen.Acted` |
 
-75 ms never ran dry on this PC with silence, 50 ms did in every fourth look; in Chrome and Edge 60 ms had no gap in 9 seconds *(measured)*.
+75 ms never ran dry with silence, 50 ms did in every fourth look; in Chrome and Edge 60 ms had no gap in 9 seconds *(measured)*.
 
 **A page may only sound after the player has done something there** *(read: MDN, autoplay)*. So `page.js` makes the `AudioContext` in the first key press, lifted finger or button of a gamepad, and until then `hungry` is 0. That press takes 64 to 115 ms, because the browser makes its sound then *(measured)*. The game asks nobody and explains nothing: the first press is needed anyhow. The lobby is silent until then. With the ring switch of an iPhone on silent the page is silent *(read: WebKit bug 237322)*. That is right: the player wanted silence.
 
