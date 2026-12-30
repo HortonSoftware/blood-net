@@ -84,7 +84,7 @@ linear struct Desk {
     /// The latest time that anybody named, and when to look after calls and people next.
     now: u64, due: u64 = 0
     /// When people were introduced to each other last, and whether somebody has come since then.
-    introduced: u64 = 0, newcomer: bool = false
+    introduced: Option<u64> = .None, newcomer: bool = false
     own_first: bool = false
     /// This machine's address in its own network, and when it was looked up.
     own: str = "", looked: Option<u64> = .None
@@ -251,14 +251,16 @@ priv fn Desk.take_cookie(mut d: Desk, from: std.sys.SocketAddr, session: u64, mo
     d.calls[i].sent = 0
     d.ring(i)
 }
-/// What this program shares with the start behind a badge that was checked.
+/// What this program shares with the holder of a badge that was checked. Not found by the start alone: whoever was on the way once may have signed it as well, and that
+/// must not keep out the one whose it is.
 priv fn Desk.meet(mut d: Desk, badge: net.Badge) -> Option<u64> {
-    if d.met.find_index({ m => m.badge.start == badge.start }) is .Some(i) { return if d.met[i].badge.key == badge.key { d.met[i].used = d.now; .Some(i) } else { .None } }
+    if d.known(badge) is .Some(i) { d.met[i].used = d.now; return .Some(i) }
     let at = d.free_place()?
     let seal = d.keys.seal(badge)?
     d.remember(at, badge, move seal)
     .Some(at)
 }
+fn Desk.known(d: Desk, b: net.Badge) -> Option<u64> { d.met.find_index({ m => m.badge.start == b.start && m.badge.key == b.key && m.badge.sign == b.sign }) }
 /// Where the next start is remembered: behind the others, or in the place of the one that was not needed for the longest time. `.None`: all have a line or are called.
 fn Desk.free_place(d: Desk) -> Option<u64> {
     if d.met.len() < STARTS { return .Some(d.met.len()) }
@@ -278,9 +280,9 @@ priv fn Desk.take_show(mut d: Desk, from: std.sys.SocketAddr, session: u64, proo
     let badge = claimed(bytes)
     if !d.is_cookie(proof, from, session, badge.start) { return }
     let shown: Vec<u8> = []
-    if d.met.find_index({ m => m.badge.start == badge.start }) is .Some(i) {
-        // This start was here before. It costs next to nothing, so it needs no share, and nobody who copied a badge can use that up.
-        if d.met[i].badge.write() != bytes || !d.met[i].seal.unwrap(sealed, mut shown) { return }
+    if d.known(badge) is .Some(i) {
+        // This badge was here before. It costs next to nothing, so it needs no share, and nobody who copied one can use that up.
+        if !d.met[i].seal.unwrap(sealed, mut shown) { return }
         match d.refusal(badge, shown) { .Some(why) => { let no = d.keys.wrap(d.met[i].seal, [why.number()]); d.answer(from, session, 0, move no) }, .None => d.let_in(i, from, session) }
         return
     }
@@ -507,9 +509,8 @@ priv fn Desk.call_told(mut d: Desk) needs { std.sys.Random } {
 /// out before one comes in. At once when somebody has come, but once a second at most: it costs a packet for each two of them, and whoever comes and goes without end
 /// shall not make this machine send without end.
 priv fn Desk.introduce_all(mut d: Desk) needs { std.sys.Net } {
-    if d.sign.host is .Some(_) || d.now - d.introduced < if d.newcomer { SECOND } else { INTRODUCE } { return }
-    d.introduced = d.now
-    d.newcomer = false
+    let ago = if d.introduced is .Some(at) { d.now - at } else { INTRODUCE }
+    if d.sign.host is .Some(_) || ago < if d.newcomer { SECOND } else { INTRODUCE } { return }
     let here: Vec<u64> = [] // of each the line that was heard last
     for i in 0..d.ends.len() {
         let key = d.met[d.ends[i].met].key.clone()
@@ -519,6 +520,9 @@ priv fn Desk.introduce_all(mut d: Desk) needs { std.sys.Net } {
             .None => here.push(i)
         }
     }
+    if here.len() < 2 { return } // nobody was told anything, so whoever comes next need not wait
+    d.introduced = .Some(d.now)
+    d.newcomer = false
     for a in here { for b in here { if a != b { let _ = d.say(a, Note.write(.Meet { address: d.ends[b].address, key: d.met[d.ends[b].met].badge.key })) } } }
 }
 /// The same address and port. An address inside one network only may carry the number of a network card, and that is not always there.

@@ -355,6 +355,8 @@ fn Program.whom(mut p: Program) -> Vec<str> {
     ids.sort()
     ids
 }
+/// Whether every line leads to one of these.
+fn Program.knows_only(p: Program, ids: Vec<str>) -> bool { p.desk.ends.all({ e => ids.contains(p.desk.met[e.met].key) }) }
 /// Says a number on a line, as a packet of the room.
 fn Program.tell(mut p: Program, line: u64, number: u64) -> bool needs { std.sys.Net } {
     let out = std.bytes.Bytes.with_capacity(9)
@@ -367,9 +369,9 @@ fn Program.hears(p: Program) -> bool { p.talks.any({ t => p.desk.now - t.heard <
 
 /// A road that is as bad as a test wants it, from Ben to the program at `to`: whatever he sends to `near` leaves from `far`, and the answers go back to him, as with a
 /// router. Of a hundred packets `lose` are lost, `twice` come twice and `spoil` are damaged, and each takes up to `late` milliseconds longer. `seen`: when each came, whether
-/// from the near end, and its bytes.
+/// from the near end, and its bytes. In the packets that begin with a byte in `swaps` somebody on the way puts their own name on the start key.
 linear struct Road {
-    near: Socket, far: Socket, to: std.sys.SocketAddr, cut: bool = false
+    near: Socket, far: Socket, to: std.sys.SocketAddr, cut: bool = false, swaps: Vec<u8> = []
     lose: u64 = 0, twice: u64 = 0, spoil: u64 = 0, late: u64 = 0, waiting: Vec<(u64, bool, Vec<u8>)> = [], seen: Vec<(u64, bool, Vec<u8>)> = []
 }
 fn Road.run(mut r: Road, now: u64) needs { std.sys.Net, std.sys.Random } {
@@ -384,6 +386,8 @@ fn Road.take(mut r: Road, now: u64, up: bool, bytes: Vec<u8>) needs { std.sys.Ra
     r.seen.push((now, up, bytes.clone()))
     if r.cut || chance(r.lose) { return }
     let out = bytes.clone()
+    // The badge is what comes behind 42 bytes, in COOKIE and in SHOW.
+    if r.swaps.contains(out[0]) { let his = signed_by_another(claimed(out[42..42 + net.BADGE])).write(); for i in 0..net.BADGE { out[42 + i] = his[i] } }
     if chance(r.spoil) {
         match net.draw_number() % 3 {
             0 => { let i = net.draw_number() % out.len(); out[i] ^= (1 + net.draw_number() % 255).to_u8() }
@@ -393,6 +397,13 @@ fn Road.take(mut r: Road, now: u64, up: bool, bytes: Vec<u8>) needs { std.sys.Ra
     }
     let times: u64 = if chance(r.twice) { 2 } else { 1 }
     for _ in 0..times { r.waiting.push((now + if r.late > 0 { net.draw_number() % (r.late * 1_000_000) } else { 0 }, up, out.clone())) }
+}
+/// A true badge with the same start key and another name: whoever sees a start can sign it with a key of their own.
+fn signed_by_another(badge: net.Badge) -> net.Badge {
+    let (seed, signed): ([u8; 32], std.bytes.Bytes) = ([9; 32], std.bytes.Bytes.new())
+    signed.push_str("blood-net badge 1")
+    signed.push_bytes(badge.start)
+    net.Badge { key: std.crypto.ed25519_public(seed), start: badge.start, sign: std.crypto.ed25519_sign_bytes(seed, signed.view_of()) }
 }
 fn Road.pass(r: Road, up: bool, bytes: [u8]) needs { std.sys.Net } { let _ = if up { r.far.send(r.to, bytes) } else { r.near.send(ben_at(), bytes) } }
 
@@ -972,15 +983,18 @@ test "nobody gets in with a badge that somebody else signed, and nobody who was 
         let ann = begin(1, "10.0.0.1:4433")
         let (cat, mallory) = (stranger(3, "10.0.9.3:900"), stranger(9, "10.0.9.9:900"))
         ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
-        // Cat has a seat. Mallory writes her key into his badge, and seals with his own start.
+        // Cat has a seat. Mallory writes her key into his badge. The start in it is his own, so he can seal as he likes, as himself or as her.
         let own = mallory.keys.badge
         let false_one = net.Badge { key: cat.keys.badge.key, start: own.start, sign: own.sign }
         ann.desk.sign.seated = [cat.keys.badge.id()]
         for is_known in [false, true] {
             let (proof, badge) = mallory.cookie(mut ann, 7)
-            mallory.keys.badge = false_one
-            let show = mallory.show(7, proof, badge, "")
-            assert mallory.ask(mut ann, show).is_empty() && ann.opened == if is_known { 1 } else { 0 }
+            for sealed_as in [own, false_one] {
+                mallory.keys.badge = sealed_as
+                let show = mallory.show(7, proof, badge, "")
+                for i in 0..net.BADGE { show[42 + i] = false_one.write()[i] }
+                assert mallory.ask(mut ann, show).is_empty() && ann.opened == if is_known { 1 } else { 0 }
+            }
             mallory.keys.badge = own
             // Then he comes in with the word, as himself. That his start is known now helps him nothing.
             if !is_known {
@@ -991,6 +1005,26 @@ test "nobody gets in with a badge that somebody else signed, and nobody who was 
         (move cat).end()
         (move mallory).end()
         (move ann).end()
+    }
+}
+test "a badge that was swapped on the way lets nobody in, and keeps nobody out" {
+    provide { Pretend } {
+        let three: Vec<Vec<u8>> = [[129], [130], [129, 130]] // Ann's badge, Ben's, and both
+        for swaps in three {
+            let w = new_world()
+            w.ann.desk.open(net.Sign { guests: .Everybody, seats: 3 })
+            w.road.swaps = swaps.clone()
+            w.ben.dial(w.by_road())
+            w.run(7_000)
+            assert w.ann.opened == 0 && w.ben.opened == 0 && w.ben.refused == [net.Why.NoAnswer]
+            for word in swaps { assert w.road.seen.any({ p => p.2[0] == word }) }
+            // As soon as nobody is on the way any more, the two find each other, each by their own name.
+            w.road.swaps = []
+            w.ben.dial(w.by_road())
+            w.run(300)
+            assert w.ann.opened == 1 && w.ben.opened == 1 && w.ann.whom() == [w.ben.id()] && w.ben.whom() == [w.ann.id()]
+            (move w).end()
+        }
     }
 }
 test "whoever is not answered shows themselves four times, sealed anew each time" {
@@ -1121,7 +1155,15 @@ test "the host introduces people to each other, and they call as soon as the roo
         let sign = net.Sign { guests: .Nobody, seats: 4, taken: 3, seated: [w.ann.id(), w.ben.id(), w.cat.id()] }
         w.ann.desk.open(sign)
         w.run(100)
-        assert w.ben.desk.told.len() == 1 && w.cat.desk.told.len() == 1 // at once
+        assert w.ben.desk.told.len() == 1 && w.cat.desk.told.len() == 1
+        // Cat gives up her seat, and a little later she has one again. That is told at once as well.
+        let until = w.ben.desk.told[0].until
+        w.ann.desk.open(net.Sign { guests: .Nobody, seats: 4, taken: 2, seated: [w.ann.id(), w.ben.id()] })
+        w.run(2_000)
+        assert w.ben.desk.told[0].until == until
+        w.ann.desk.open(sign)
+        w.run(100)
+        assert w.ben.desk.told[0].until > until
         // Their own rooms do not know it yet. The host says it every 15 seconds, so that nobody forgets.
         w.run(50_000)
         assert w.ben.desk.told.len() == 1 && w.cat.desk.told.len() == 1
@@ -1136,7 +1178,7 @@ test "the host introduces people to each other, and they call as soon as the roo
         // Whoever is reached is not called, however often they hear of each other.
         let (ben, cat) = (w.ben.opened, w.cat.opened)
         w.run(40_000)
-        assert w.ben.opened == ben && w.cat.opened == cat && w.ben.desk.now - w.ben.desk.introduced > 40 * SECOND // and the guests introduce nobody
+        assert w.ben.opened == ben && w.cat.opened == cat && w.ben.desk.introduced is .None // and the guests introduce nobody
         // The host goes. The two play on.
         w.ann.desk.shut(.Goodbye)
         w.ann.talks = []
@@ -1150,9 +1192,9 @@ test "whoever comes later is introduced at once, and at the address where they a
         let w = new_world()
         w.ann.desk.open(net.Sign { guests: .Nobody, seats: 4, taken: 3, seated: [w.ann.id(), w.ben.id(), w.cat.id()] })
         w.ben.dial(w.place())
-        w.run(5_000)
-        w.cat.dial(w.place())
         w.run(200)
+        w.cat.dial(w.place())
+        w.run(100)
         assert w.ben.desk.told.len() == 1 && w.cat.desk.told.len() == 1 && w.ben.desk.told[0].address.text() == "10.0.0.3:5003"
         // Cat goes to another network. Her old line still stands when the next word about her goes out.
         w.cat.move_to("10.0.0.33:5003")
@@ -1585,15 +1627,16 @@ test "whatever players do and the road does to them, nothing false is ever heard
         let thief = stranger(9, "10.0.9.9:900")
         let ids: Vec<str> = [w.ann.id(), w.ben.id(), w.cat.id()]
         let places: Vec<str> = [w.place(), w.by_road(), "10.0.0.2:5002", "10.0.0.3:5003/ABCDEFGHJK", "10.0.7.7:7000"]
-        for _ in 0..20 + t.pick(20) {
+        for step in 0..20 + t.pick(20) {
             w.road.lose = t.pick(60)
             w.road.twice = t.pick(40)
             w.road.spoil = t.pick(40)
             w.road.late = t.pick(400)
             w.road.cut = t.pick(6) == 0
+            w.road.swaps = match t.pick(4) { 0 => [129], 1 => [129, 130], _ => [] }
             match t.pick(3) { 0 => w.ann.act(ids, places, mut t), 1 => w.ben.act(ids, places, mut t), _ => w.cat.act(ids, places, mut t) }
-            // The program at the other end of the road gets another address, or is the same one as before.
-            if t.pick(8) == 0 { let old: Socket = std.mem.replace(mut w.road.far, socket_at("10.0.5.${3 + t.pick(200)}:${6_100 + t.pick(1_000)}")); (move old).close() }
+            // The router gets another address, never the same one twice.
+            if t.pick(8) == 0 { let old: Socket = std.mem.replace(mut w.road.far, socket_at("10.0.5.${3 + t.pick(200)}:${6_100 + step}")); (move old).close() }
             // Rubbish, true packets from nowhere, and what was on the road once, to anybody and from two addresses.
             for _ in 0..t.pick(6) {
                 let bytes = match t.pick(4) {
@@ -1606,6 +1649,7 @@ test "whatever players do and the road does to them, nothing false is ever heard
                 let _ = if t.bool() { thief.socket.send(to, bytes) } else { w.road.far.send(to, bytes) }
             }
             w.run(10 + t.pick(3_000))
+            assert w.ann.knows_only(ids) && w.ben.knows_only(ids) && w.cat.knows_only(ids)
         }
         // The road is a good one again, and the three agree on who plays.
         w.road.lose = 0
@@ -1613,6 +1657,7 @@ test "whatever players do and the road does to them, nothing false is ever heard
         w.road.spoil = 0
         w.road.late = 30
         w.road.cut = false
+        w.road.swaps = []
         w.ann.desk.open(net.Sign { guests: .Nobody, seats: 4, taken: 3, seated: ids.clone() })
         w.ben.desk.calls = [] // one that has begun before goes its way, and the same place once more changes nothing about it
         w.cat.desk.calls = []
