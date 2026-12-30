@@ -140,27 +140,35 @@ test "a hard bot dashes only where a miss ends on ice, a normal one asks every o
         for way in [29u8, 30, 31, 0, 1, 2, 3] { w.age = std.num.max(w.age, breaks_at(w.ground, piece_under(w.ground, way_x(way) * slide, way_y(way) * slide)) - 90) }
         assert !w.slips(0) && one_of(w.presses().0, one_in)
     }
-    let w = two(HARDLY, (0, 0), (40, 0))
-    w.age = breaks_at(w.ground, piece_under(w.ground, slide * PIXEL, 0)) - 90
-    assert w.presses().0 == 0
-    // A tick earlier it is good ice.
-    w.age -= 1
-    assert one_of(w.presses().0, 8)
-    // Nearer than 26 pixels it does not ask: it can hardly miss.
-    w.age += 1
-    w.put(0, 40 - 25, 0)
-    assert one_of(w.presses().0, 8)
+    for turns: u8 in 0..4 {
+        let (w, there) = (two(HARDLY, (0, 0), spun(turns, 40, 0)), spun(turns, slide * PIXEL, 0))
+        w.age = breaks_at(w.ground, piece_under(w.ground, there.0, there.1)) - 90
+        assert w.presses().0 == 0
+        // A tick earlier it is good ice.
+        w.age -= 1
+        assert one_of(w.presses().0, 8)
+        // Nearer than 26 pixels it does not ask: it can hardly miss.
+        w.age += 1
+        let near = spun(turns, 40 - 25, 0)
+        w.put(0, near.0, near.1)
+        assert one_of(w.presses().0, 8)
+    }
 }
 
 test "a bot that slides off or whose ice goes turns back, and a good one dashes when it hangs over the water" {
     for bots in [EASILY, NORMALLY, HARDLY] {
         // It stands well, but is so fast that it will be in the water. Every sixth tick it looks, however slowly it thinks.
         let w = two(bots, (45, 0), (20, 0))
-        w.animals[0].vx = 900
-        w.tick = 246
-        w.animals[0].puff = 20
-        w.animals[0].press = 9
-        assert w.bot(0) == Pad { stick: 17, ..Pad.default() } && w.animals[0].press == 0
+        for turns in [1u8, 2, 3, 0] {
+            let (at, speed) = (spun(turns, 45, 0), spun(turns, 900, 0))
+            w.put(0, at.0, at.1)
+            w.animals[0].vx = speed.0
+            w.animals[0].vy = speed.1
+            w.tick = 246
+            w.animals[0].puff = 20
+            w.animals[0].press = 9
+            assert w.bot(0) == Pad { stick: (16 + 8 * turns) % 32 + 1, ..Pad.default() } && w.animals[0].press == 0
+        }
         // As long as there is ice under it, it does not dash.
         w.animals[0].puff = 0
         for _ in 0..50 { assert !w.bot(0).button }
@@ -203,6 +211,35 @@ test "a bot that slides off or whose ice goes turns back, and a good one dashes 
         w.tick = 246
         w.animals[0].puff = 20
         assert !w.bot(0).button
+    }
+}
+
+test "what a bot thinks on one side it thinks on every side" (seed: u64) {
+    for bots in [EASILY, NORMALLY, HARDLY] {
+        for n: u64 in 0..100 {
+            // Four who stand or swim anywhere, on whole ice or when all of it is gone. The bot rolls the same dice each time.
+            let plans: Vec<u8> = []
+            for turns: u8 in 0..4 {
+                let (w, dice) = (two(bots, (0, 0), (0, 0)), World.new(seed * 1_000 + n))
+                w.age = if dice.roll(10) == 0 { 4_000 } else { 0 }
+                for i in 0..SEATS {
+                    let (x, y, vx, vy) = (dice.roll(10_000), dice.roll(10_000), dice.roll(480), dice.roll(480))
+                    if dice.roll(3) == 0 { w.sink(i, ((x + 8 * turns.to_u64()) % 32).to_u8()) } else {
+                        let (at, speed) = (spun(turns, x.to_i32() - 5_000, y.to_i32() - 5_000), spun(turns, vx.to_i32() - 240, vy.to_i32() - 240))
+                        w.put(i, 0, 0)
+                        w.animals[i].x = at.0
+                        w.animals[i].y = at.1
+                        w.animals[i].vx = speed.0
+                        w.animals[i].vy = speed.1
+                    }
+                    w.animals[i].fish = dice.roll(3).to_u8()
+                }
+                let way = w.goes()
+                plans.push(if way == 32 { 32 } else { (way + 32 - 8 * turns) % 32 })
+            }
+            // Exactly between two of the 32 directions it takes the lower one, and that is not the same one on every side.
+            for way in plans { assert way == plans[0] || (way < 32 && plans[0] < 32 && (way + 33 - plans[0]) % 32 <= 2) }
+        }
     }
 }
 
