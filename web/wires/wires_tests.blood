@@ -227,7 +227,7 @@ test "the second address of a name is tried on 127.0.0.1" {
 }
 
 /// The longest that anything held us up, in nanoseconds, while a name is looked up that takes 300 ms: the call, the turns after it, and the end of the pipes with
-/// another look-up still under way. A socket that never stands counts as for ever.
+/// another look-up still under way. A socket that never stands, or never ends, counts as for ever.
 fn longest() -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
     let hall = open_hall(.Some(lock_of("slow.example.org", 1)?))?
     let address = "wss://slow.example.org:${hall.port()}/meet"
@@ -244,12 +244,15 @@ fn longest() -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.
             if !told.is_empty() { break }
             nap()
         }
+        web.Pipes.hang_up(1)
+        seen_off(mut hall)
         before = std.sys.Clock.now()
         web.Pipes.call(2, address)
     }
     most = std.num.max(most, std.sys.Clock.now() - before)
+    let hall_gone = hall.gone
     (move hall).close()
-    if told == ["up 1"] { most } else { std.u64.MAX }
+    if told == ["up 1"] && hall_gone == 1 { most } else { std.u64.MAX }
 }
 test "looking up a name holds nobody up" {
     // Whoever else keeps this PC busy may stop us now and then. A look-up that is waited for would hold us up every time.
@@ -287,6 +290,27 @@ fn last_words() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { 
 }
 test "what was told before hanging up still arrives on 127.0.0.1" {
     provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert last_words()? == "" } } }
+}
+
+/// The same at the end of the program. The hall reads it only afterwards, so its answer to the goodbye never comes.
+fn last_of_all() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let (hall, told, sent, end): (Hall, Vec<str>, bool, u64) = (open_hall(.None)?, [], false, 0)
+    provide { Live(0, "127.0.0.1") } {
+        web.Pipes.call(1, "ws://127.0.0.1:${hall.port()}/meet")
+        let _ = until(mut hall, mut told, "up 1")
+        for i in 0..50 { hall.say("news $i") }
+        hall.step()
+        sent = web.Pipes.tell(1, std.bytes.of_str("goodbye"))
+        end = std.sys.Clock.now()
+    }
+    let took = (std.sys.Clock.now() - end) / 1_000_000
+    for _ in 0..800 { if hall.gone > 0 { break }; hall.step(); nap() }
+    let (heard, goodbye) = (hall.heard.clone(), hall.goodbye)
+    (move hall).close()
+    if sent && heard == ["goodbye"] && goodbye && took < 1_500 { "" } else { "sent $sent, heard $heard, goodbye $goodbye, after $took ms" }
+}
+test "what was told right before the program ends still arrives on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert last_of_all()? == "" } }
 }
 
 fn until_the_end() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
