@@ -133,7 +133,9 @@ pub fn window_proc(window: u64, what: u32, a: u64, b: i64) -> i64 needs { User32
         COMMAND if a & 0xFFF0 == 0xF100 && b != 32 => 0
         ERASE => 1
         LEAST_SIZE => {
-            let _ = Memory.put(b.to_u64() + 24, two(LEAST_WIDE, LEAST_HIGH), std.ffi.CSize.from_u64(8))
+            let bytes: Vec<u8> = []
+            for n in [LEAST_WIDE, LEAST_HIGH] { bytes.push_u32_le(n.to_u32()) }
+            let _ = Memory.put(b.to_u64() + 24, bytes, std.ffi.CSize.from_u64(8))
             0
         }
         // The screen has another scale now: the window takes the place that Windows proposes. If it fills the screen, it goes on doing so.
@@ -141,7 +143,8 @@ pub fn window_proc(window: u64, what: u32, a: u64, b: i64) -> i64 needs { User32
             if has_frame(window) {
                 let bytes: [u8; 16] = [0; 16]
                 let _ = Memory.take(mut bytes, b.to_u64(), std.ffi.CSize.from_u64(16))
-                let (left, top, right, bottom) = (four(bytes, 0), four(bytes, 4), four(bytes, 8), four(bytes, 12))
+                let r = std.bytes.Reader.new(bytes)
+                let (left, top, right, bottom) = (r.i32_le() ?? 0, r.i32_le() ?? 0, r.i32_le() ?? 0, r.i32_le() ?? 0)
                 let _ = User32.place(window, 0, left, top, right - left, bottom - top, QUIETLY)
             } else { fill(window) }
             0
@@ -205,17 +208,6 @@ priv fn both(low: i32, high: i32) -> i64 { (low.to_u32().to_u64() | (high.to_u32
 priv fn first(both: i64) -> i32 { (both & 0xFFFF_FFFF).to_u32().to_i32() }
 priv fn second(both: i64) -> i32 { ((both >> 32) & 0xFFFF_FFFF).to_u32().to_i32() }
 
-/// Two or one numbers of four bytes as they lie in memory, the lowest byte first.
-priv fn two(a: i32, b: i32) -> [u8; 8] {
-    let all = both(a, b).to_u64()
-    let bytes: [u8; 8] = [0; 8]
-    for i: u64 in 0..8 { bytes[i] = ((all >> (i * 8)) & 255).to_u8() }
-    bytes
-}
-priv fn four(bytes: [u8], at: u64) -> i32 {
-    (bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8) | (bytes[at + 2].to_u32() << 16) | (bytes[at + 3].to_u32() << 24)).to_i32()
-}
-
 /// Text as Windows takes it, with its closing 0.
 priv fn wide_text(text: str) -> Vec<u16> {
     let units = std.utf16.utf8_to_utf16(text)
@@ -225,7 +217,7 @@ priv fn wide_text(text: str) -> Vec<u16> {
 /// A copy in memory of Windows, which stays where it is until it is given back.
 priv fn kept(units: [u16]) -> u64 needs { Kernel32, Memory } {
     let bytes: Vec<u8> = []
-    for u in units { bytes.push((u & 255).to_u8()); bytes.push((u >> 8).to_u8()) }
+    for u in units { bytes.push_u16_le(u) }
     let size = std.ffi.CSize.from_u64(bytes.len())
     let at = Kernel32.alloc(0, size)
     if at != 0 { let _ = Memory.put(at, bytes, size) }
