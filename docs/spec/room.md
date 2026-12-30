@@ -951,6 +951,8 @@ The `min` stands inside of the shift, because `<<` loses bits without a word and
 
 `gone` is larger after a yes because a new number settles its first tick only when the farthest one it needs has answered. `tries` goes back to 0 when `settled` goes forward in the present term. At 120 ms nothing changes: the first patience is still 24. With five players all 500 ms apart 12 of 12 matches went on after a crash, and 0 of 12 when the patience stayed 24 (measured, core).
 
+**Whoever gives the room up has heard nothing by that** (new). A room counts what is settled, a guest what it has. That a machine counts otherwise from then on is no sign of life: if it was adrift it stays so. Without this it waited up to 192 steps before it said yes to the next one, and the others were not enough without it *(measured: random matches, seeds 82677, 92449)*.
+
 **Whoever would be named again keeps the number** (new). When the patience is over and the choice (6.5) falls on the same machine, nobody asks for another number, unless somebody has spoken of a higher one. That machine hears the last yes in every packet and may have begun with it already, and its first word needs as long as the way is. Under another number that word would count no more (6.3, rule 4); if the new room leaves meanwhile, nobody can use its word *(measured: random matches, seeds 668, 1112, 2171, 8588)*.
 
 ## 4.7 The first steps of a new room
@@ -1779,6 +1781,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | list: a room that asks everybody again keeps its own | 6.4 |
 | list: a new one comes only from whoever the others mean | 3.3. Not before somebody known has named them, not without both of us in it, not with another number or mark |
 | piece: the same one again is no sign of life | 4.6 |
+| stuck: whoever has given the room up for somebody who is gone says yes to the next one at once | 4.6: to give the room up is no sign of life either |
 | line: nobody speaks for somebody else who has a line | 3.1 |
 | sleep: what waited is no sign of life | 4.2, point 3. Also after `Hidden(false)` |
 | lease: a cut-off room stops | 4.5: at most 32 ticks |
@@ -2143,6 +2146,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | A piece of a list that looks older is dropped | 3.7 | - | list: a guest takes every list of its holder, also after 255 changes and one with fewer |
 | The shift of the patience has no end | 4.6 | - | patience: a hundred attempts in vain end nothing |
 | Whoever is named again gets another number | 4.6 | 2 | patience: nobody asks the same one again under a new number, unless somebody spoke of a higher one |
+| To give the room up is a sign of life | 4.6 | random matches, seeds 82677 and 92449 | stuck: whoever has given the room up for somebody who is gone ... |
 | More than one tick in a step only after a change of the room | 4.7 | - | pace: after a second without any line nobody is ahead for long |
 | A new room calls the presses late that went to the one before | 4.4 | 7243 | pace: a new room says how early somebody's presses come once they have said yes to it |
 | Whoever is far away runs the ticks that they miss at every look, until the room speaks of a press after that | 4.4 | 3213 and seven more | pace: whoever is far away runs the ticks that they miss once and not three times |
