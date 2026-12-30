@@ -3,7 +3,7 @@
 namespace floe.whole
 
 /// One look at a match that goes on. `ms`: thousandths of a second on the clock of whoever looks. `tick`: the last one that is sure. `seats`: how many people have a seat.
-/// `here`: how many of them were heard within the last second. `host`: the seat of whoever holds the room, if this one can see that. `did`: for each of them the ticks in which their own hands made their animal
+/// `here`: how many of them were heard within the last second. `host`: the seat of whoever holds the room; nothing if a program without a player holds it, and a page does not tell. `did`: for each of them the ticks in which their own hands made their animal
 /// dash and throw last.
 struct Glance { ms: u64 = 0, tick: u32 = 0, seats: u64 = 0, here: u64 = 0, host: Option<u64> = .None, phase: floe.rules.Phase = .Lobby, did: Vec<(u32, u32)> = [] }
 
@@ -14,7 +14,8 @@ struct Course {
     stood: u64 = 0 // the longest time without a new one, in ms
     gone: u64 = 0 // how often somebody lost their seat or gave it up
     away: u64 = 0 // how often somebody was not heard for a second
-    moved: u64 = 0 // how often somebody else held the room. Nothing is wrong with that: a PC that holds up whoever has it for half a second is enough
+    moved: u64 = 0 // how often the room went to somebody else. Nothing is wrong with that: a PC that holds up whoever has it for half a second is enough
+    held: u64 = 0 // the ticks in which one of the players held it, and no program without a player
     begun: u64 = 0, won: u64 = 0 // how many matches began, and how many found their winner
     rounds: u64 = 0, played: u64 = 0 // how many rounds began, and the ticks in which one ran
     idle: u64 = 0 // the longest time without one, in ticks
@@ -33,11 +34,14 @@ fn Watch.look(mut w: Watch, g: Glance) {
         w.moved = g.ms
         w.course.till = g.tick
         // Another world: this player is not in that match any more.
-        if g.tick < was.tick { w.course.gone += 1 } else if was.phase is .Play { w.course.played += (g.tick - was.tick).to_u64() }
+        if g.tick < was.tick { w.course.gone += 1 } else {
+            if was.phase is .Play { w.course.played += (g.tick - was.tick).to_u64() }
+            if was.host is .Some(_) { w.course.held += (g.tick - was.tick).to_u64() }
+        }
     }
     w.course.gone += was.seats.saturating_sub(g.seats)
     w.course.away += was.here.saturating_sub(g.here)
-    if g.host is .Some(now) && was.host is .Some(then) && now != then { w.course.moved += 1 }
+    if g.host != was.host { w.course.moved += 1 }
     if g.phase is .Ready && was.phase is (.Lobby | .Won) { w.course.begun += 1 }
     if g.phase is .Won && !(was.phase is .Won) { w.course.won += 1 }
     if g.phase is .Play && !(was.phase is .Play) { w.course.rounds += 1 }
@@ -52,9 +56,9 @@ fn Watch.look(mut w: Watch, g: Glance) {
     w.last = now
 }
 
-/// As text and back: "ms 600012 from 600 till 36611 stood 180 gone 0 away 0 moved 1 begun 5 won 5 rounds 21 played 29000 idle 780 late 0 did 120 98 101 77".
+/// As text and back: "ms 600012 from 600 till 36611 stood 180 gone 0 away 0 moved 1 held 36011 begun 5 won 5 rounds 21 played 29000 idle 780 late 0 did 120 98 101 77".
 fn Course.written(c: Course) -> str {
-    "ms ${c.ms} from ${c.from} till ${c.till} stood ${c.stood} gone ${c.gone} away ${c.away} moved ${c.moved} begun ${c.begun} won ${c.won} rounds ${c.rounds} played ${c.played} idle ${c.idle} late ${c.late} did ${std.text.join([("$n") for n in c.did], " ")}"
+    "ms ${c.ms} from ${c.from} till ${c.till} stood ${c.stood} gone ${c.gone} away ${c.away} moved ${c.moved} held ${c.held} begun ${c.begun} won ${c.won} rounds ${c.rounds} played ${c.played} idle ${c.idle} late ${c.late} did ${std.text.join([("$n") for n in c.did], " ")}"
 }
 /// What does not stand there is 0, and a course of nothing is never a good one.
 fn Course.read(text: str) -> Course {
@@ -70,6 +74,7 @@ fn Course.read(text: str) -> Course {
             "gone" => c.gone = n
             "away" => c.away = n
             "moved" => c.moved = n
+            "held" => c.held = n
             "begun" => c.begun = n
             "won" => c.won = n
             "rounds" => c.rounds = n
