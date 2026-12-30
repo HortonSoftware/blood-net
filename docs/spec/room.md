@@ -1140,7 +1140,7 @@ If it is taken and n is newer than `term` and names somebody else, its own room 
 - The old term *counts* if `settled > term.start`, or if both its rules have enough with `had`.
 - It begins if the old rule has enough with `yes`, and, unless the old term counts, the rule before that one too.
 
-The new term: `num = agreed`, `start = confirmed`. If it was the holder already, the history goes on: `line`, `from` and `cut` stay. Else `line = agreed`, `from` = the old `line`, `cut = confirmed`. If the old term counts, `before` = the old rule and `rule` = whom it wants now, with itself as chief: as the old holder 6.4, as a new one all of `yes` who stay. If it does not count, both rules are repeated as they were. Then `least = num`.
+The new term: `num = agreed`, `start = confirmed`. If it was the holder already, the history goes on: `line`, `from` and `cut` stay. Else `line = agreed`, `from` = the old `line`, `cut = confirmed`. If the old term counts, `before` = the old rule and `rule` = whom it wants now, with itself as chief: as the old holder 6.4, as a new one all of `yes` who stay and whoever had a say before and is still heard (new). After a goodbye the heir begins long before the others have said yes. If it alone had a say then, and crashed within the next half second, nobody could ever go on, although all others were there *(measured: build-room-core-1)*. In the model a new room may give a say to anybody, so what it proves holds. If it does not count, both rules are repeated as they were. Then `least = num`.
 
 **6. To settle.** The holder settles tick t when enough have every tick before t: enough of `rule`, and, as long as no tick of this term is settled, enough of `before` too. A guest counts with its `first` if its `state` is this number; the holder with its own closed ticks. t must be after `start`.
 
@@ -1176,7 +1176,8 @@ Every picture moves meanwhile, so nobody notices. But the numbers run out. With 
 
 1. Those who count: heard in the last 8 steps, their life has a say, they are adrift too, and they have not said goodbye. Nobody asks alone: they must be enough together.
 2. Somebody can be named if their `fit` is not 0 and if enough of those both hear them and are heard by them. They need not reach everybody, but enough to settle a tick.
-3. The best of these: first whoever may not be stopped at any moment, then whoever knows most, then the better home (a program without a player, a program, a page), then the lower place.
+3. The best of these: first whoever may not be stopped at any moment, then (new) whoever has the newest list, then whoever knows most, then the better home (a program without a player, a program, a page), then the lower place.
+   Without the second point somebody took over whose list lacked a newcomer, although others had the new one: the newcomer had no chair any more, or stood still for more than two seconds *(measured: build-room-core-1)*.
 4. At the first two attempts the equal best take turns, from the third on all who can. What the chosen one lacks, the others send.
 5. If nobody can, nobody is named. All stay adrift, and look again in every step.
 6. Whoever is named, lacks ticks and may no longer take them by rule 4, names at once the one who has them. Waiting would not help: it could never begin *(measured: build-room-core)*.
@@ -1218,7 +1219,7 @@ Why it is safe: a match with a given word is a match in which the leaver is stil
 
 With two to four players the heir and the leaver are enough, and the new room begins with the packet that brings the goodbye. From five on one more yes is needed, that is a round trip, in which everybody runs ahead.
 
-The chair of whoever left is free from the next change of the list on, and their seat `Empty`. The same when only `Left(peer, .Goodbye)` came and no last words. `Left` for any other reason changes nothing: the chair stays theirs (5.1, line 9).
+The chair of whoever left is free from the next change of the list on, and their seat `Empty` at once. **A new room leaves its list alone until it has settled its first tick** (new), a round trip after it began. Whoever comes over while the marks differ counts nobody until the new list is there (5.8), and if the heir went in that round trip, nobody could be named: with five, six and seven players the match stood still for good every time *(measured: build-room-core-1)*. A knock waits as long. The same when only `Left(peer, .Goodbye)` came and no last words. `Left` for any other reason changes nothing: the chair stays theirs (5.1, line 9).
 
 ## 6.7 What comes out
 
