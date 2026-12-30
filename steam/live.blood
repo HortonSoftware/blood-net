@@ -103,8 +103,8 @@ struct Written { key: str, value: str, at: u64, done: bool }
 @derive(Copy)
 struct Wire {
     id: u64, handle: u32, who: u64, ours: bool
-    /// When it began, and when something came on it last.
-    since: u64, heard: u64
+    /// When it began, or when it came to stand.
+    since: u64
     /// Valve's state. `taken`: we have answered their call. `told`: the ways above know of this line. `said`: a server has our word.
     state: i32 = CONNECTING, taken: bool = false, told: bool = false, said: bool = false
 }
@@ -257,6 +257,7 @@ fn Desk.run(mut d: Desk) needs { net.Ways, Client } {
     d.show()
     d.answer()
     d.call()
+    d.thin_out()
     d.ask_for_tickets()
     d.send_tickets()
     d.send_invitations()
@@ -271,7 +272,6 @@ fn Desk.is_back(mut d: Desk) needs { Client } {
 /// This computer has slept, or stood still. No line can be trusted, so everybody gets a call beside theirs.
 fn Desk.wakes(mut d: Desk) needs { Client } {
     if !d.is_there() { return () }
-    for w in mut d.wires { w.heard = 0 }
     d.is_back()
     for w in d.wires.clone() { if w.told { d.renew(w.id) } }
     d.call_all()
@@ -674,34 +674,33 @@ fn Desk.has_seat(d: Desk, who: u64) -> bool { d.seated.contains(who) || !is_pers
 /// News about a line. What concerns one that is closed already is no news.
 fn Desk.line_says(mut d: Desk, handle: u32, who: u64, state: i32, reason: i32, ours: bool) needs { Client } {
     let .Some(i) = d.wires.find_index({ w => w.handle == handle }) else {
-        if !ours && state == CONNECTING { d.given += 1; d.wires.push(Wire { id: d.given, handle, who, ours, since: d.now, heard: d.now }) }
+        if !ours && state == CONNECTING { d.given += 1; d.wires.push(Wire { id: d.given, handle, who, ours, since: d.now }) }
         return ()
     }
     if state == CLOSED_THERE || state == BROKEN || state == GONE { d.is_over(i, why_of(reason), state == CLOSED_THERE); return () }
     let stood = d.wires[i].state == STANDS
     d.wires[i].state = state
-    if state == STANDS && !stood { d.wires[i].heard = d.now; d.stands(i) }
+    if state == STANDS && !stood { d.stands(i) }
 }
 /// It carries both ways. A server has to be shown its word and a ticket first, and tells us that it is content by saying something.
 fn Desk.stands(mut d: Desk, i: u64) needs { Client } {
     let w = d.wires[i]
     if d.is_banned(w.who) { d.end(i, .Banned) } else if is_person(w.who) { d.tell(i) } else { d.prove(w.who) }
 }
-fn Desk.tell(mut d: Desk, i: u64) needs { Client } {
+fn Desk.tell(mut d: Desk, i: u64) {
     d.wires[i].told = true
+    d.wires[i].since = d.now
     let w = d.wires[i]
     d.tidings.push(.Open(w.line()))
     d.tries.retain({ t => t.who != w.who })
-    d.thin_out(w.who, w.id)
 }
-/// Two lines to one person at most. At a third the one that has been quiet the longest goes. So a player who starts again gets in at once although two dead lines of theirs are
-/// left, and nobody else can do that to them: Steam has proven who they are.
-fn Desk.thin_out(mut d: Desk, who: u64, newest: u64) needs { Client } {
-    let all = [w for w in d.wires if w.who == who && w.counts() && w.id != newest]
-    if all.len() < 2 { return () }
-    let quiet = all[0]
-    for w in all { if w.heard < quiet.heard { quiet = w } }
-    if d.wires.find_index({ w => w.id == quiet.id }) is .Some(i) { d.end(i, .Silent) }
+/// Two lines to one person are enough. An older one goes when two newer ones have stood for a second: by then the ways above have greeted on them, so nothing is missing. Both
+/// sides keep the newest, and between them they cannot end all.
+fn Desk.thin_out(mut d: Desk) needs { Client } {
+    let now = d.now
+    for w in d.wires.clone() {
+        if w.told && d.wires.count({ o => o.who == w.who && o.told && o.id > w.id && now >= o.since + SECOND }) >= 2 && d.wires.find_index({ o => o.id == w.id }) is .Some(i) { d.end(i, .Silent) }
+    }
 }
 /// They have closed it, or it broke. Steam keeps such a line for ever if nobody closes it on this side.
 fn Desk.is_over(mut d: Desk, i: u64, why: net.Why, by_them: bool) needs { Client } {
@@ -763,8 +762,8 @@ fn Desk.take(mut d: Desk, i: u64) needs { Client } {
         return ()
     }
     d.wires[i].taken = true
-    d.wires[i].heard = d.now
-    d.thin_out(w.who, w.id)
+    // Somebody who starts again and again gets in each time, although their dead lines are still here. But nobody can heap them up.
+    if d.wires.count({ o => o.who == w.who && o.counts() }) > 8 && d.wires.find_index({ o => o.who == w.who && o.counts() }) is .Some(oldest) { d.end(oldest, .Silent) }
 }
 /// Calls everybody who is wanted and has no line. Whoever is new has 3 s to call first; where there is no lobby the smaller number does not wait.
 fn Desk.call(mut d: Desk) needs { Client } {
@@ -791,7 +790,7 @@ fn Desk.ring(mut d: Desk, who: u64) needs { Client } {
     let handle = Client.connect(who)
     if handle == 0 { d.try_again(who, false); return () }
     d.given += 1
-    d.wires.push(Wire { id: d.given, handle, who, ours: true, since: d.now, heard: d.now })
+    d.wires.push(Wire { id: d.given, handle, who, ours: true, since: d.now })
 }
 /// Nobody waits for anybody now: this machine has just come in, or its Steam has come back.
 fn Desk.call_all(mut d: Desk) {
@@ -817,7 +816,6 @@ fn Desk.receive(mut d: Desk, mut into: Vec<u8>) -> Option<net.Tiding> needs { Cl
     while Client.receive(mut into) is .Some(handle) {
         let .Some(i) = d.wires.find_index({ w => w.handle == handle }) else { continue }
         if into.is_empty() || !d.wires[i].counts() { continue }
-        d.wires[i].heard = d.now
         let w = d.wires[i]
         if into[0] == ASK { if into.len() == 1 { d.prove(w.who) } }
         else if into[0] == TICKET { if into.len() <= MOST_TICKET + 1 { d.takes_ticket(w.who, into[1..]) } }
