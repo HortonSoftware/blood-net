@@ -2,36 +2,75 @@
 namespace floe.whole
 
 /// Kim, and Robin beside them if `--friend` was said.
-fn both(kim: Place, robin: Place, valve: view Shared<Mutex<pretend.Valve>>, p: Plan) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+fn both(kim: Place, robin: Place, valve: view Shared<Mutex<pretend.Valve>>, counts: view Shared<Mutex<Vec<trial.Count>>>, p: Plan) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     scope {
-        let friend = fork { if p.friend { a_friend(valve, robin, p.seconds) } }
-        play_a_while(kim, p, "Kim", 1)
+        let friend = fork { if p.friend { a_friend(valve, robin, p) } }
+        play_a_while(kim, p, "Kim", own_hands(), counts)
         (move friend).join_ok()
     }
 }
-fn a_friend(valve: view Shared<Mutex<pretend.Valve>>, at: Place, seconds: u64) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+/// No two players do the same with their hands.
+fn own_hands() -> u64 needs { std.sys.Clock } { 1 + std.sys.Clock.now() / 1_000 % 1_000_000 }
+fn a_friend(valve: view Shared<Mutex<pretend.Valve>>, at: Place, p: Plan) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
     // As soon as somebody can join Kim's lobby Robin accepts the invitation.
     let _ = wait_for(20_000) { => valve.with_mutex { mut v => v.lobbies(1).any({ l => v.lobby(l).joinable }) } }
     valve.with_mutex { mut v => v.accept(2, 1) }
-    provide { net.Shelf.Forget, net.Ways.None, pretend.Turns.Uncounted, pretend.Steam(valve.share(), 2), steam.Live(480), net.Lines(net.game("floe", floe.RULES)), screen.Acted(at.stage.share()), floe.Prize.None } {
-        play_a_while(at, Plan { seconds: seconds - std.num.min(seconds, 5) }, "Robin", 2)
+    let counts: Shared<Mutex<Vec<trial.Count>>> = Shared.new_mutex([])
+    provide { net.Shelf.Forget, net.Ways.None, pretend.Turns.Uncounted, pretend.Steam(valve.share(), 2), steam.Live(480), trial.Counted(counts.share()), net.Lines(net.game("floe", floe.RULES)), screen.Acted(at.stage.share()), floe.Prize.None } {
+        play_a_while(at, Plan { people: p.people, seconds: if p.people > 0 { p.seconds } else { p.seconds.saturating_sub(5) } }, "Robin", own_hands(), counts)
     }
+    Shared.release_mutex(move counts)
 }
-/// The whole game for so long. `seed` 0: the hands are those of the machine, that is the keys that are posted to its window. Else they come out of dice.
-fn play_a_while(at: Place, p: Plan, name: str, seed: u64) needs { net.Net, net.Shelf, screen.Screen, floe.Prize, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
-    let end = std.sys.Clock.now() + p.seconds * 1_000_000_000
-    net.play(floe.rules.World.new(net.Net.now())) { mut room =>
-        let (g, told, turn): (floe.Game, Vec<str>, u64) = (floe.Game.new(true), [], 0)
+
+/// Where a player with `--with` stands: waits until everybody is there; looks for so long how it goes; keeps for a moment what there is to say, until nobody else looks any more, for a long line holds up whoever
+/// writes it; and stays, for whoever goes is missing in the match of the others.
+enum Step { Waits, Looks, Keeps, Stays }
+const SECOND: u64 = 1_000_000_000
+const GATHER: u64 = 180 * SECOND
+const KEEP: u64 = 15 * SECOND
+const STAY: u64 = 180 * SECOND
+
+/// The whole game for so long, from the start, or with `--with` from the moment when so many people are in the match. Then it says how it went. `seed` 0: the hands are those of the machine, that is the keys that
+/// are posted to its window. Else they come out of dice.
+fn play_a_while(at: Place, p: Plan, name: str, seed: u64, counts: view Shared<Mutex<Vec<trial.Count>>>) needs { net.Net, net.Shelf, screen.Screen, floe.Prize, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
+    net.play(floe.rules.World.new(net.Net.now()), seats: floe.SEATS) { mut room =>
+        let (g, told, turn, end): (floe.Game, Vec<str>, u64, u64) = (floe.Game.new(true), [], 0, std.sys.Clock.now() + if p.people > 0 { GATHER } else { p.seconds * SECOND })
+        let (step, watch, before, words): (Step, Watch, Vec<trial.Count>, str) = (.Waits, Watch.new(Glance {}), [], "")
         if seed > 0 { room.admit(.Friends) }
         if p.join != "" { room.join(p.join) }
-        while std.sys.Clock.now() < end {
+        loop {
             turn += 1
             if seed > 0 { at.stage.with_mutex { mut s => s.hands = [blind(turn, seed)] } }
             if !screen.Screen.next() || !g.frame(mut room) { break }
             at.seen.with_mutex { mut s => s.note(room) }
             for d in room.doors() { if d.link != "" && !told.contains(d.link) { std.sys.Stdio.eprintln("${d.way} ${d.link}"); told.push(d.link.clone()) } }
+            let (now, look) = (std.sys.Clock.now(), glance(room))
+            if step is .Looks { watch.look(look) }
+            if step is .Waits && p.people > 0 && look.here >= p.people {
+                step = .Looks
+                watch = Watch.new(look)
+                before = counts.with_mutex { mut all => all.clone() }
+                end = now + p.seconds * SECOND
+            }
+            if now < end { continue }
+            // Only what came while it was looking counts.
+            if step is (.Waits | .Looks) { words = "Ways $name ${trial.counted(since(before, counts.with_mutex { mut all => all.clone() }))}\nCourse of $name: ${watch.course.written()}\n$name ${at.seen.with_mutex { mut s => s.written() }}" }
+            match step {
+                .Waits => { std.sys.Stdio.eprintln(words); break }
+                .Looks => { step = .Keeps; end = now + KEEP }
+                .Keeps => { std.sys.Stdio.eprintln(words); step = .Stays; end = now + STAY }
+                .Stays => break
+            }
         }
-        std.sys.Stdio.eprintln("$name ${at.seen.with_mutex { mut s => s.written() }}")
+    }
+}
+/// How the match stands now. What a bot does for somebody whose line is down is not theirs.
+fn glance(room: net.Room<floe.rules.World, floe.rules.Pad, floe.rules.Cue>) -> Glance needs { std.sys.Clock } {
+    let w = room.sure()
+    let people = [p.seat for p in room.players() if p.seat < floe.SEATS]
+    Glance {
+        ms: std.sys.Clock.now() / 1_000_000, tick: w.tick, seats: people.len(), here: [p.seat for p in room.players() if p.here && p.seat < floe.SEATS].len(), phase: w.phase
+        did: [if w.animals[seat].by is .Person { (w.animals[seat].dashed, w.animals[seat].threw) } else { (0, 0) } for seat in people]
     }
 }
 /// Hands that do something else every 24 pictures, and an Enter now and then, which begins a match.

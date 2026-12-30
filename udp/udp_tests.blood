@@ -123,21 +123,24 @@ test "words: a cookie is another one as soon as anything in it is" (seed: u64, m
 
 /// How a machine stands to IPv6, and whether the port is free there: another program has it, or the system keeps it for itself. `Unplugged`: it has no network at all.
 @derive(Copy, Eq) enum Six { Works, Missing, Alone, Taken, Kept, Nowhere, Unplugged }
-/// A made-up machine, for what is not to be tried here: a socket on all addresses would make Windows ask the person in front of this PC. `held` counts the sockets
-/// that are open. Every socket gives `errors` errors, and then packets from ::ffff:203.0.113.7.
-layer Machine(six: Six, errors: u64, move held: Shared<Mutex<u64>>): std.sys.Net {
+/// How many sockets are open on it, and the addresses to which any was bound.
+struct Used { open: u64 = 0, bound: Vec<str> = [] }
+/// A made-up machine, for what is not to be tried here: a socket on all addresses would make Windows ask the person in front of this PC. Every socket gives `errors`
+/// errors, and then packets from ::ffff:203.0.113.7.
+layer Machine(six: Six, errors: u64, move used: Shared<Mutex<Used>>): std.sys.Net {
     let left: Mutex<u64> = Mutex.new(errors)
     fn socket(family: std.sys.IpFamily, _kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } {
         if six == .Unplugged || (family == .V6 && six == .Missing) { fail std.sys.io_of(std.os.EAFNOSUPPORT, "") }
-        held.with_mutex { mut h => h += 1 }
+        used.with_mutex { mut u => u.open += 1 }
         std.os.from_raw(if family == .V6 { 6 } else { 4 })
     }
     fn set_v6_only(_fd: std.os.Fd, on: bool) fails { std.sys.IoError } { if on || six == .Alone { fail std.sys.io_of(std.os.ENOPROTOOPT, "") } }
-    fn bind(fd: std.os.Fd, _addr: std.sys.SocketAddr) fails { std.sys.IoError } {
+    fn bind(fd: std.os.Fd, addr: std.sys.SocketAddr) fails { std.sys.IoError } {
         let no: i32 = match six { .Taken => std.os.EADDRINUSE, .Kept => std.os.EACCES, .Nowhere => std.os.EADDRNOTAVAIL, _ => 0 }
         if fd.borrow().raw_fd() == 6 && no != 0 { fail std.sys.io_of(no, "") }
+        used.with_mutex { mut u => u.bound.push(addr.text()) }
     }
-    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd); held.with_mutex { mut h => h -= 1 } }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd); used.with_mutex { mut u => u.open -= 1 } }
     fn recv_from(_fd: std.os.Fd, mut into: std.bytes.Bytes, _max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } {
         if left.with({ mut n => if n > 0 { n -= 1; true } else { false } }) { fail std.sys.io_of(std.os.ECONNRESET, "") }
         into.push_byte(9)
@@ -164,18 +167,25 @@ layer Machine(six: Six, errors: u64, move held: Shared<Mutex<u64>>): std.sys.Net
 }
 /// What `open_socket` on all addresses makes on such a machine: 6 or 4, or 0 for none. And how many sockets are open in the end.
 fn opened(six: Six) -> (u64, u64) {
-    let held: Shared<Mutex<u64>> = Shared.new_mutex(0)
-    defer Shared.release_mutex(move held)
-    let kind: u64 = provide { Machine(six, 0, held.share()) } {
+    let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
+    defer Shared.release_mutex(move used)
+    let kind: u64 = provide { Machine(six, 0, used.share()) } {
         if move open_socket(4433, "") is .Some(s) { let (k, fd): (u64, i32) = (if s.six { 6 } else { 4 }, s.fd.borrow().raw_fd()); (move s).close(); if fd.to_u64() == k { k } else { 1 } } else { 0 }
     }
-    (kind, held.with_mutex { mut h => h })
+    (kind, used.with_mutex { mut u => u.open })
+}
+/// Where a socket for `shown` hears something.
+fn bound(six: Six, shown: str) -> Vec<str> {
+    let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
+    defer Shared.release_mutex(move used)
+    provide { Machine(six, 0, used.share()) } { if move open_socket(4433, shown) is .Some(s) { (move s).close() } }
+    used.with_mutex { mut u => u.bound.clone() }
 }
 /// The first packet that one call of `receive` finds behind so many errors.
 fn behind(errors: u64) -> Option<std.sys.SocketAddr> {
-    let held: Shared<Mutex<u64>> = Shared.new_mutex(0)
-    defer Shared.release_mutex(move held)
-    provide { Machine(.Works, errors, held.share()) } {
+    let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
+    defer Shared.release_mutex(move used)
+    provide { Machine(.Works, errors, used.share()) } {
         let .Some(s) = move open_socket(4433, "") else { return .None }
         defer (move s).close()
         s.receive()
@@ -188,6 +198,11 @@ test "socket: IPv6 and IPv4 at once, IPv4 alone where there is no IPv6, and none
     assert opened(.Works) == (6, 0)
     for without in [Six.Missing, .Alone, .Nowhere] { assert opened(without) == (4, 0) }
     for no in [Six.Taken, .Kept, .Unplugged] { assert opened(no) == (0, 0) }
+}
+test "socket: for 127.0.0.1 and ::1 nothing outside this PC reaches it, for anything else everybody does" {
+    for six in [Six.Works, .Missing] { assert bound(six, "127.0.0.1") == ["127.0.0.1:4433"] }
+    assert bound(.Works, "::1") == ["[::1]:4433"] && bound(.Missing, "::1").is_empty()
+    for shown in ["", "203.0.113.7", "localhost"] { assert bound(.Works, shown) == ["[::]:4433"] && bound(.Missing, shown) == ["0.0.0.0:4433"] }
 }
 test "socket: a good packet behind many errors is found, and errors without end hold nobody up" {
     assert behind(0) == .Some(far()) && behind(63) == .Some(far()) && behind(std.u64.MAX) is .None
@@ -1615,10 +1630,28 @@ test "one tiding of this way and one from below in turn" {
         end_desk((move desk).into_inner())
     }
 }
+test "without --port nothing listens before the first call" {
+    let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
+    defer Shared.release_mutex(move used)
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimClock, std.sim.SimRandom, net.Shelf.Forget, net.Ways.None, Machine(.Works, 0, used.share()) } {
+        provide { Live(0, "") } {
+            // An ordinary game: its door is open to friends, and it runs for a while.
+            net.Ways.open("floe 1", net.Sign { guests: .Invited, seats: 4 })
+            let into: Vec<u8> = []
+            for _ in 0..100 { std.sim.ClockCtrl.advance(SECOND); assert net.Ways.next(mut into) is .None && !net.Ways.doors()[0].open }
+            assert used.with_mutex { mut u => u.open == 0 && u.bound.is_empty() }
+            // One socket for all calls, on any free port.
+            for place in ["203.0.113.7:4433", "203.0.113.8:4433"] { assert net.Ways.dial(place) == WAY && net.Ways.next(mut into) is .None }
+            assert used.with_mutex { mut u => u.open == 1 && u.bound == ["[::]:0"] }
+        }
+        assert used.with_mutex { mut u => u.open } == 0
+        provide { Live(4_433, "") } { assert used.with_mutex { mut u => u.open == 1 && u.bound == ["[::]:0", "[::]:4433"] } }
+    }
+}
 test "a call without any network comes to nothing at once" {
-    let held: Shared<Mutex<u64>> = Shared.new_mutex(0)
-    defer Shared.release_mutex(move held)
-    provide { std.sim.SimTapeStore, std.sim.SimRandom, net.Shelf.Forget, Machine(.Unplugged, 0, held.share()) } {
+    let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
+    defer Shared.release_mutex(move used)
+    provide { std.sim.SimTapeStore, std.sim.SimRandom, net.Shelf.Forget, Machine(.Unplugged, 0, used.share()) } {
         let desk = new_desk(0, "", 0)
         desk.dial(far(), "", 0)
         let into: Vec<u8> = []

@@ -1,53 +1,71 @@
 /// Eight rooms of the real floe-server and a thousand players who come one after the other, over real sockets on 127.0.0.1. Whoever measures the memory of the rooms from
-/// outside learns from standard error which programs they are and how far it is: "room 1 is 12345", then "100", "200", .. "1000" players in all.
+/// outside learns from standard error which programs they are and how far it is: "room 1 is 12345", then "200", "400", .. "1000" players in all. After each of these numbers
+/// all rooms are empty, and nobody comes until a line on standard input says that somebody has looked.
 namespace floe.whole
 
 const ROOMS: u64 = 8
-const EACH: u64 = 125
+/// So many players or matches for each room between two looks, and so many looks.
+const EACH: u64 = 25
+const LOOKS: u64 = 5
 
 /// The exit code: 1 if a room did not start or a player did not get to play. Why stands on standard error.
 fn customers() -> u8 needs { net.Net, net.Ways, net.Shelf, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
-    let (served, failed) = (Shared.new_mutex(0u64), Shared.new_mutex(0u64))
-    defer { Shared.release_mutex(move served); Shared.release_mutex(move failed) }
-    scope {
-        let rooms = [fork { if (try one_room(k, served)) is .Err(t) { std.sys.Stdio.eprintln("room $k: ${t.what}"); failed.with_mutex { mut n => n += 1 } } } for k: u64 in 1..=ROOMS]
-        let told = 0u64
-        while told < ROOMS * EACH / 100 && failed.with_mutex({ mut n => n }) == 0 {
-            std.sys.Clock.sleep(std.time.millis(100))
-            let so_far = served.with_mutex { mut n => n } / 100
-            if so_far > told { told = so_far; std.sys.Stdio.eprintln("${told * 100}") }
-        }
-        for r in move rooms { (move r).join_ok() }
-    }
-    if failed.with_mutex({ mut n => n }) == 0 { 0 } else { 1 }
+    let rooms = Crew.new()
+    defer (move rooms).end()
+    match try serve_a_thousand(mut rooms) { .Ok(_) => 0, .Err(t) => { std.sys.Stdio.eprintln(t.what); 1 } }
 }
-/// One room, which is started as the parent of a house starts it, and everybody who comes to it.
-fn one_room(k: u64, served: view Shared<Mutex<u64>>) needs { net.Net, net.Ways, net.Shelf, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } fails { browser.Trouble } {
-    let room = start("floe-server", ["--room", "1", "--port", "${free_port(2)}", "--address", "127.0.0.1", "--folder", "out/tests/customers/$k"])?
-    defer (move room).end()
-    std.sys.Stdio.eprintln("room $k is ${room.number()}")
-    let place = room.says("room 1  Address:", 10_000)?
-    for n in 1..=EACH {
-        if !customer(place) { fail browser.Trouble { what: "player $n did not get to play" } }
-        served.with_mutex { mut s => s += 1 }
+fn serve_a_thousand(mut rooms: Crew) needs { net.Net, net.Ways, net.Shelf, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } fails { browser.Trouble } {
+    let (places, whose): (Vec<str>, Vec<u64>) = ([], [])
+    for k in 1..=ROOMS {
+        // As the parent of a house starts it.
+        let (who, place) = rooms.opens("floe-server", ["--room", "1", "--address", "127.0.0.1", "--folder", own_folder("customers")], 2, "room 1  Address:")?
+        std.sys.Stdio.eprintln("room $k is ${rooms.all[who].number()}")
+        places.push(place)
+        whose.push(who)
+    }
+    let sad: Shared<Mutex<Vec<u64>>> = Shared.new_mutex([])
+    defer Shared.release_mutex(move sad)
+    for look in 1..=LOOKS {
+        std.tasks.for_n_bounded(ROOMS, ROOMS) { k => for _ in 0..EACH { if !customer(places[k], own_hands()) { sad.with_mutex { mut all => all.push(k) }; break } } }
+        let _ = rooms.hear()
+        if sad.with_mutex({ mut all => all.get_cloned(0) }) is .Some(k) { fail browser.Trouble { what: "a player did not get to play in room ${k + 1}, which says: ${rooms.all[whose[k]].all()}" } }
+        std.sys.Stdio.eprintln("${look * ROOMS * EACH}")
+        if !looked() { fail browser.Trouble { what: "nobody has looked" } }
     }
 }
+/// Waits for a line from whoever measures. `false`: they are gone.
+fn looked() -> bool needs { std.sys.Stdio } { let line = std.bytes.Bytes.new(); ((try std.sys.Stdio.read_in(mut line)).ok() ?? 0) > 0 }
+
 /// Somebody whom the room has never seen: a key, a socket and a start of their own. Whether they have played.
-fn customer(place: str) -> bool needs { net.Net, net.Ways, net.Shelf, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks } {
-    provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("floe", floe.RULES)) } { come_play_leave(place) }
+fn customer(place: str, seed: u64) -> bool needs { net.Net, net.Ways, net.Shelf, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks } {
+    provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("floe", floe.RULES)) } { come_play_leave(place, seed) }
 }
-/// Comes in, begins the match, plays the first second of it and says goodbye.
-fn come_play_leave(place: str) -> bool needs { net.Net, std.sys.Clock, std.tasks.Tasks } {
-    net.play(floe.rules.World.new(1)) { mut room =>
+/// Comes in, begins a match, plays the first second of it and says goodbye.
+fn come_play_leave(place: str, seed: u64) -> bool needs { net.Net, std.sys.Clock, std.tasks.Tasks } {
+    net.play(floe.rules.World.new(1), seats: floe.SEATS) { mut room =>
         room.join(place)
-        let (played, end, turn) = (false, std.sys.Clock.now() + 20_000_000_000, 0u64)
-        while !played && std.sys.Clock.now() < end {
-            turn += 1
-            let (there, h) = (!room.players().any({ p => p.host }), blind(turn, 3)) // nobody with a seat has the say in a room without a player
-            room.step(floe.rules.Pad { stick: floe.rules.way_of(h.x, h.y) + 1, button: h.button, start: there, ..floe.rules.Pad.default() })
-            played = there && room.sure().phase is .Play && room.sure().clock > 60
+        let (g, end) = (Guest { seed }, std.sys.Clock.now() + 60 * SECOND)
+        while std.sys.Clock.now() < end {
+            room.step(g.pad(room))
+            if g.plays(room) && room.sure().phase is .Play && room.sure().clock > 60 { return true }
             std.sys.Clock.sleep(std.time.millis(8))
         }
-        played
+        false
     }
 }
+
+/// Somebody who comes alone into a room of a program without a player and wants a whole match, whatever they find there. If one still runs they go back to the lobby, and there they begin. So the match that
+/// counts is one whose beginning they have seen themselves.
+struct Guest { seed: u64, turn: u64 = 0, lobby: bool = false, begun: bool = false }
+/// Whether this is that match.
+fn Guest.plays(g: Guest, room: net.Room<floe.rules.World, floe.rules.Pad, floe.rules.Cue>) -> bool { g.begun && on_a_server(room) }
+fn Guest.pad(mut g: Guest, room: net.Room<floe.rules.World, floe.rules.Pad, floe.rules.Cue>) -> floe.rules.Pad {
+    g.turn += 1
+    if !on_a_server(room) { return floe.rules.Pad.default() }
+    let waits = room.sure().phase is .Lobby
+    if waits { g.lobby = true } else if g.lobby { g.begun = true }
+    let h = blind(g.turn, g.seed)
+    floe.rules.Pad { stick: floe.rules.way_of(h.x, h.y) + 1, button: h.button, start: waits && !g.begun, stop: !waits && !g.begun, ..floe.rules.Pad.default() }
+}
+/// In the room of a program without a player nobody with a seat has the say.
+fn on_a_server(room: net.Room<floe.rules.World, floe.rules.Pad, floe.rules.Cue>) -> bool { !room.players().any({ p => p.host }) }

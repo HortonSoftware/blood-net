@@ -2,33 +2,76 @@
 /// read the memory of another program.
 namespace floe.whole
 
+/// The programs of one proof. However it ends, all of them end with it.
+linear struct Crew { all: Vec<Child> }
+fn Crew.new() -> Crew { Crew { all: [] } }
+/// Its number in the crew.
+fn Crew.starts(mut c: Crew, program: str, args: [str]) -> u64 needs { std.sys.Process } fails { browser.Trouble } { c.all.push(start(program, args)?); c.all.len() - 1 }
+/// As `Child.says`. Meanwhile all of them are heard: a program that writes more than Windows keeps for it stands still until somebody reads it, and with it its player.
+fn Crew.says(mut c: Crew, who: u64, name: str, ms: u64) -> str needs { std.sys.Clock } fails { browser.Trouble } {
+    let (end, silent) = (std.sys.Clock.now() + ms * 1_000_000, false)
+    loop {
+        if c.all[who].said(name) is .Some(text) { return text }
+        if silent || std.sys.Clock.now() >= end { break }
+        for i in 0..c.all.len() { let ended = c.all[i].hear(if i == who { 20_000_000 } else { 0 }); if i == who { silent = ended } }
+    }
+    fail browser.Trouble { what: "no line \"$name\" within $ms ms, only: ${c.all[who].all()}" }
+}
+/// What the player called `name` in that program saw. `seconds`: for so long it looks, once everybody is there.
+fn Crew.told(mut c: Crew, who: u64, name: str, seconds: u64) -> Told needs { std.sys.Clock } fails { browser.Trouble } {
+    let line = c.says(who, name, (GATHER + KEEP) / 1_000_000 + seconds * 1_000 + 60_000)?
+    Told { who: name.clone(), report: report(line), course: Course.read(c.says(who, "Course of $name:", 10_000)?) }
+}
+/// Hears what all of them have written. Whether one of them has ended.
+fn Crew.hear(mut c: Crew) -> bool { let ended = false; for i in 0..c.all.len() { ended = c.all[i].hear(0) || ended }; ended }
+fn Crew.end(move c: Crew) needs { std.sys.Process } { let Crew { all } = move c; for one in move all { (move one).end() } }
+
+/// Starts it with the first of `ports` UDP ports in a row, and waits until the line `name` says that people can come in there. Between the moment when a port is found free and the one when the program takes
+/// it another one may have it: then once more with others.
+fn Crew.opens(mut c: Crew, program: str, args: [str], ports: u16, name: str) -> (u64, str) needs { std.sys.Clock, std.sys.Net, std.sys.Process } fails { browser.Trouble } {
+    let last = ""
+    for _ in 0..3 {
+        let all = args.to_vec()
+        all.push("--port"); all.push("${free_port(ports)}")
+        let who = c.starts(program, all)?
+        let place: Result<str, browser.Trouble> = try c.says(who, name, 20_000)
+        match place { .Ok(text) => if !text.contains(" ") { return (who, text) } else { last = text }, .Err(t) => last = t.what.clone() }
+    }
+    fail browser.Trouble { what: "three times nobody could come in: $last" }
+}
+/// Says so if something was not as it has to be.
+fn all_good(wrong: str) fails { browser.Trouble } { if wrong != "" { fail browser.Trouble { what: wrong.clone() } } }
+
 /// Two programs of the game. The second one gets nothing but the address that the first one shows.
-fn two_programs() -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
-    let one = start("whole", ["--port", "${free_port(1)}", "--seconds", "30"])?
-    defer (move one).end()
-    let two = start("whole", ["--join", one.says("Address", 10_000)?, "--seconds", "25"])?
-    defer (move two).end()
-    let (b, a) = (report(two.says("Kim", 40_000)?), report(one.says("Kim", 40_000)?))
-    assert b.people == 2
-    "two programs by address with ${same_worlds([a, b], 20)} worlds compared"
+fn two_programs() -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process } fails { browser.Trouble } {
+    let c = Crew.new()
+    defer (move c).end()
+    let (one, address) = c.opens("whole", ["--with", "2", "--seconds", "25"], 1, "Address")?
+    let two = c.starts("whole", ["--join", address, "--with", "2", "--seconds", "25"])?
+    let all: Vec<Told> = [c.told(one, "Kim", 25)?, c.told(two, "Kim", 25)?]
+    let (worlds, wrong) = one_match(all, 2, 25)
+    all_good(wrong)?
+    all_good(too_few(c.says(two, "Ways Kim", 10_000)?, ["Address"], 25))?
+    "two programs by address with $worlds worlds compared, ${told_shortly(all)}"
 }
 /// Line 7. floe-server as somebody starts it who wants to hold rooms, and two players in each of its two rooms, a minute long.
-fn server_program() -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
-    let house = start("floe-server", ["--rooms", "2", "--port", "${free_port(4)}", "--address", "127.0.0.1", "--folder", own_folder("server")])?
-    defer (move house).end()
-    let (first, second) = (house.says("room 1  Address:", 10_000)?, house.says("room 2  Address:", 10_000)?)
-    let a = start("whole", ["--join", first.clone(), "--seconds", "60"])?
-    defer (move a).end()
-    let b = start("whole", ["--join", first, "--seconds", "60"])?
-    defer (move b).end()
-    let c = start("whole", ["--join", second.clone(), "--seconds", "60"])?
+fn server_program() -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process } fails { browser.Trouble } {
+    let c = Crew.new()
     defer (move c).end()
-    let d = start("whole", ["--join", second, "--seconds", "60"])?
-    defer (move d).end()
-    let (ra, rb) = (report(a.says("Kim", 90_000)?), report(b.says("Kim", 30_000)?))
-    let (rc, rd) = (report(c.says("Kim", 30_000)?), report(d.says("Kim", 30_000)?))
-    let worlds = same_worlds([ra, rb], 50) + same_worlds([rc, rd], 50)
-    "$worlds worlds compared"
+    let (house, first) = c.opens("floe-server", ["--rooms", "2", "--address", "127.0.0.1", "--folder", own_folder("server")], 4, "room 1  Address:")?
+    let second = c.says(house, "room 2  Address:", 20_000)?
+    let guests: Vec<u64> = []
+    for place in [first.clone(), first, second.clone(), second] { guests.push(c.starts("whole", ["--join", place.clone(), "--with", "2", "--seconds", "60"])?) }
+    let (sum, all): (u64, Vec<Told>) = (0, [])
+    for room: u64 in 0..2 {
+        let pair: Vec<Told> = [c.told(guests[2 * room], "Kim", 60)?, c.told(guests[2 * room + 1], "Kim", 60)?]
+        let (worlds, wrong) = one_match(pair, 2, 60)
+        all_good(if wrong == "" { "" } else { "room ${room + 1}: $wrong" })?
+        sum += worlds
+        all.append_move(pair)
+    }
+    for who in guests { all_good(too_few(c.says(who, "Ways Kim", 10_000)?, ["Address"], 60))? }
+    "$sum worlds compared, ${told_shortly(all)}"
 }
 /// What the known match comes to in a build of this program: `whole` is the release build, `whole-dev` the dev build.
 fn known_in(program: str) -> str needs { std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
