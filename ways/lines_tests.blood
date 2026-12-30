@@ -32,7 +32,7 @@ bundle Bare = { net.Ways.None, net.Shelf.Forget, net.Net.Alone, std.sys.Clock.Fi
 fn Stage.new(count: u64) -> Stage {
     let names: Vec<str> = ["", "Ann", "Ben", "Cem", "Dee", "Eve", "Fay"]
     let (steam, keys): (Vec<net.Proof>, Vec<net.Proof>) = ([], [])
-    for i in 0..count + 1 { steam.push(net.Proof { id: "steam:$i", name: names[i % 7].clone(), owner: if i == 2 { "steam:92" } else { "" } }); keys.push(net.Proof { id: "key:$i" }) }
+    for i in 0..count + 1 { steam.push(net.Proof { id: "steam:$i", name: names[i % 7].clone() }); keys.push(net.Proof { id: "key:$i" }) }
     let roads: Vec<Shared<Mutex<pretend.Roads>>> = [pretend.Roads.new(1, "steam:", move steam, 1), pretend.Roads.new(2, "web:", keys.clone(), 2), pretend.Roads.new(3, "10.0.0.", keys, 3)]
     let homes: Vec<Home> = Vec.new()
     for i in 0..count + 1 { homes.push(Home { table: net.game("floe", 3), shelf: Shared.new_mutex(Map.new()), chance: 1_000 * i }) }
@@ -398,15 +398,18 @@ test "a banned player gets in by no way" {
         s.hosts(1)
         s.starts(2)
         s.wait(1_000)
-        // Every id of theirs keeps them out on every way, also the one that this way does not know, and so does the owner of their copy.
-        for (id, ways) in [("key:2", [STEAM, WEB, UDP]), ("steam:2", [STEAM, WEB, UDP]), ("steam:92", [STEAM, STEAM, STEAM])] {
-            s.parties[s.homes[1].party].banned = [id.clone()]
-            for way in ways {
-                s.wait(100)
-                let place = s.link(1, way)
-                s.dials(2, place)
-                s.wait(6_000)
-                assert s.heard(1, []) && s.heard(2, ["refused: Banned"])
+        // Every id of theirs keeps them out on every way, also the one that this way does not know. The ways look at the bans too, or not.
+        for lax in [false, true] {
+            for r in s.roads { r.with_mutex { mut x => x.lax = lax } }
+            for id in ["key:2", "steam:2"] {
+                s.parties[s.homes[1].party].banned = [id.clone()]
+                for way in [STEAM, WEB, UDP] {
+                    s.wait(100)
+                    let place = s.link(1, way)
+                    s.dials(2, place)
+                    s.wait(6_000)
+                    assert s.heard(1, []) && s.heard(2, ["refused: Banned"])
+                }
             }
         }
         // A ban for somebody whose line stands holds after 3 s: the room wants to tell them first.
@@ -419,6 +422,15 @@ test "a banned player gets in by no way" {
         s.wait(2_800)
         assert s.heard(2, []) && s.heard(1, [])
         s.wait(500)
+        assert s.heard(2, ["1 left: Banned"]) && s.heard(1, ["2 left: Banned"])
+        // Whose copy of the game it is, Steam finds out later. Then the room reads it, and has 3 s as well.
+        s.parties[s.homes[1].party].banned = ["steam:92"]
+        s.wait(8_000)
+        assert s.heard(2, ["1 came"]) && s.heard(1, ["2 came"])
+        s.roads[STEAM].with_mutex { mut r => r.lends(2, "steam:92") }
+        s.wait(1_100)
+        assert s.homes[1].met[0].who.owner == "steam:92" && s.heard(1, [])
+        s.wait(3_000)
         assert s.heard(2, ["1 left: Banned"]) && s.heard(1, ["2 left: Banned"])
         (move s).end()
     }
@@ -446,8 +458,10 @@ test "whoever comes back within a minute is the same peer, and later another one
 test "a room that is opened after `shut` is somebody new" {
     provide { Bare } {
         let s = Stage.of_two()
-        let (first, start) = (s.peer(1, 2), s.does(2, .Start))
+        let (first, start, place) = (s.peer(1, 2), s.does(2, .Start), s.link(2, STEAM))
         assert s.heard(2, ["1 came"])
+        // Something waits to be told: that this player is there already.
+        let _ = s.does(2, .Dial(place))
         let _ = s.does(2, .Shut(.Goodbye))
         let next = s.does(2, .Start)
         assert next != start && next == s.does(2, .Start)
@@ -471,11 +485,11 @@ test "a goodbye on one line is a goodbye on all, a closed line is not" {
     provide { Bare } {
         let s = Stage.of_two()
         assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"])
-        // One line of each way goes mute. The way lays another one beside it, and the old one is closed: that is no goodbye.
+        // Of the line of each way only one half carries anything now. The way lays another one beside it, and the old one is closed by whoever hears nothing on it: that is no goodbye.
         for way in 0..3 { s.roads[way].with_mutex { mut r => r.mutes(1, 2) } }
         s.wait(5_000)
         for way in 0..3 { assert s.roads[way].with_mutex { mut r => r.lines(1, 2) } == 2 }
-        assert s.heard(1, ["2 lost", "2 came"]) && s.heard(2, ["1 lost", "1 came"])
+        assert s.heard(1, []) && s.heard(2, ["1 lost", "1 came"])
         s.wait(12_000)
         for way in 0..3 { assert s.roads[way].with_mutex { mut r => r.lines(1, 2) } == 1 }
         assert s.heard(1, []) && s.heard(2, []) && s.ways(1, 2) == [STEAM, WEB, UDP]
