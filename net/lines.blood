@@ -36,9 +36,11 @@ pub struct Table {
     strangers: Share = Share {}
     /// Why the first machine at that place was none for this player, and since when that is known. The others there have 3 s more. With no reason it is 33 s after the `dial`.
     reason: Option<Why> = .None, known: u64 = 0
-    /// Since the last `open` this player has said goodbye to their match, or was sent out of it. The host of the sign that stands, if this machine has given them up: 0, or their number.
-    /// When this player was let into the present match by a host who named no place at that moment, in counted time. Else 0.
-    parted: bool = false, silent: u64 = 0, let_in: u64 = 0
+    /// Since the last `open` this player has said goodbye to their match, or was sent out of it. `freed`: how many others have since then, who had a seat here.
+    parted: bool = false, freed: u64 = 0
+    /// The host of the sign that stands, if this machine has given them up: 0, or their number. When this player was let into the present match by a host who named no place at that
+    /// moment, in counted time. Else 0.
+    silent: u64 = 0, let_in: u64 = 0
     /// "Back after a crash": whether the shelf was read, which places are left to try, whether this `dial` is such a try, of which nobody knows, what stands on the shelf now,
     /// and since when.
     read: bool = false, back: Vec<str> = [], quiet: bool = false, kept: str = "", wrote: u64 = 0
@@ -457,7 +459,7 @@ fn Table.lost(mut t: Table, line: Line, why: Why) needs { Ways } {
 }
 /// They have said that it is over, for all lines at once.
 fn Table.gone(mut t: Table, id: u64, way: u8, why: Why) needs { Ways } {
-    if (why is .Removed | .Banned | .Elsewhere) && t.sits(id) { t.parted = true }
+    if t.sits(id) { t.freed += 1; if why is .Removed | .Banned | .Elsewhere { t.parted = true } }
     if id != 0 && t.forget(id, .Goodbye, false) { t.news.push(.Left(Peer { id }, why)) } else { t.turned_away(way, why) }
 }
 /// A room says goodbye only to the match that it leaves: the one of its sign, or the one before. In that case the places that they name are not those of the present one, whatever
@@ -465,7 +467,7 @@ fn Table.gone(mut t: Table, id: u64, way: u8, why: Why) needs { Ways } {
 fn Table.part(mut t: Table, peer: Peer, why: Why) needs { Ways, std.sys.Random } {
     if why is .Goodbye {
         if t.sign.is_alone() || t.sits(peer.id) { t.parted = true } else if t.index(peer.id) is .Some(n) && t.names_ours(n) { t.leave_all() }
-    }
+    } else if t.sits(peer.id) { t.freed += 1 }
     let _ = t.forget(peer.id, why, true)
     if t.asked == 0 { t.quit_if_left(); t.speak() }
 }
@@ -561,12 +563,14 @@ fn Table.open(mut t: Table, sign: Sign) needs { Ways, std.sys.Random } {
         t.tried = [s.clone() for s in t.tried if t.is_theirs(s.place, n)]
     }
     t.news.retain({ n => !(n is .Refused(_)) })
-    // A guest who is alone all at once has left. If the line to the host has been down for long, there was nobody to whom the room could say goodbye.
-    if t.sign.host is .Some(h) && h.id == t.silent && sign.is_alone() { t.parted = true }
+    // Whoever is alone all at once has left, if the room knows none of the others and not all of them have gone: there was nobody to whom it could say goodbye. Only whoever held
+    // the room and has an open door waits where they are: the time of a kept seat was over.
+    let unheard = t.sign.taken > 1 + t.freed || t.sign.host is .Some(h) && h.id == t.silent
+    if unheard && sign.is_alone() && (t.sign.host is .Some(_) || sign.guests is .Nobody) && !t.peers.any({ r => r.told && t.sits(r.peer.id) }) { t.parted = true }
     t.up = true
     t.sign = sign.clone()
     if led_in { t.move_over() } else { t.quit_if_left(); if t.asked != 0 { t.go_back() } }
-    t.parted = false
+    t.parted = false; t.freed = 0
     t.speak()
     Ways.open(t.tag(), t.sign)
 }
