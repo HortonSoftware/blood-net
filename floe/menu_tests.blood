@@ -154,6 +154,108 @@ test "back leads home from everywhere" {
     }
 }
 
+/// Whether a dot of the picture lies in one of these: left, top, width and height of each.
+priv fn inside(all: Vec<(i32, i32, i32, i32)>, x: i32, y: i32) -> bool { all.any({ b => x >= b.0 && x < b.0 + b.2 && y >= b.1 && y < b.1 + b.3 }) }
+/// The dots that are not blank any more: left, top, and one beyond the right and the lower end.
+priv fn painted(p: screen.Picture, blank: u32) -> (i32, i32, i32, i32) {
+    let (left, top, right, end) = (p.wide.to_i32(), p.high.to_i32(), 0i32, 0i32)
+    for i in 0..p.dots.len() { if p.dots[i] != blank {
+        let (x, y) = ((i % p.wide).to_i32(), (i / p.wide).to_i32())
+        left = std.num.min(left, x); right = std.num.max(right, x + 1); top = std.num.min(top, y); end = std.num.max(end, y + 1)
+    } }
+    (left, top, right, end)
+}
+const SMALL: screen.View = screen.View { wide: 180, high: 320, touch: true }
+const FLAT: screen.View = screen.View { wide: 320, high: 180, touch: true }
+
+test "every text fits where it stands" {
+    let (broad, blank) = ("WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", screen.ink(SEA))
+    let crowd = Facts { people: [(1, broad.clone()), (2, broad.clone()), (3, broad.clone())], code: "WWWWWWWWWW", ..table() }
+    crowd.friends = [Friend { id: "steam:$i", name: broad.clone(), place: "steam:9" } for i in 0..1_000u64]
+    let all: Vec<(Page, Facts)> = all_pages()
+    for page in [Page.Home, .Invite, .Friends, .Join, .Settings, .Person { seat: 1 }] {
+        all.push((page, crowd.clone()))
+        all.push((page, Facts { playing: true, goal: 2, ..crowd.clone() }))
+    }
+    for w in 0..18u8 {
+        let says = net.Why.from(w).told()
+        all.push((.Invite, Facts { code: "", state: says.clone(), ..crowd.clone() }))
+        all.push((.Friends, Facts { friends: [], steam_says: says, ..crowd.clone() }))
+        all.push((.Home, Facts { playing: true, away: true, broken: true, trouble: "${net.Status.Retrying}", ..crowd.clone() }))
+    }
+    for view in [DESK, PHONE, LYING, SMALL, FLAT, screen.View { wide: 640, high: 400 }] {
+        for (page, f) in all {
+            // A browser on a phone knows no Steam, and without a code it has no link.
+            let f = f.clone()
+            if view.touch { f.steam = false; f.friends = []; if f.code == "" { f.link = "" } }
+            let x = somebody(page, f, view)
+            x.m.text = "https://play.example.org/another/place/#ABCDE23456"
+            let (p, rows, spots) = (screen.Picture.new(), x.m.rows(f), x.m.spots(x.p, f, view))
+            p.begin(view, blank)
+            // Two rows never lie on each other, and for fingers all of them are there.
+            for i in 0..spots.len() {
+                let s = spots[i]
+                assert s.x >= 0 && s.y >= 0 && s.x + s.wide <= view.wide.to_i32() && s.y + s.high <= view.high.to_i32()
+                for k in 0..i { let o = spots[k]; assert s.y >= o.y + o.high || s.x >= o.x + o.wide }
+                // The words of ours are never cut, and what stands at the right has its room.
+                let (says, at_right) = (word(s.row, f, view.touch), if s.row is (.Sound | .Music) { 28 } else { p.width(value(s.row, f)) })
+                if !(s.row is (.Friend { .. } | .Person { .. } | .Place)) { assert p.width(says) + if at_right > 0 { at_right + 8 } else { 0 } <= s.wide - 11 }
+            }
+            assert !view.touch || spots.len() == rows.len()
+            // Whatever the menu paints stays on its sheet, or on its rows where it has none.
+            let boxes: Vec<(i32, i32, i32, i32)> = [(s.x, s.y, s.wide, s.high) for s in spots]
+            if !(page is .Home && !f.playing) {
+                let (s, last) = (x.m.sheet(p, f, view), spots[spots.len() - 1])
+                boxes = [(s.x, s.top, s.wide, last.y + last.high + 5 - s.top)]
+                assert s.top >= 0 && last.y + last.high + 5 <= view.high.to_i32()
+                // The heading and what stands under it end above the first row, and no line is wider than the sheet.
+                let lines = wrap(p, x.m.says(f), s.wide - 12)
+                for line in lines { assert p.width(line) <= s.wide - 12 }
+                assert s.top + 18 + lines.len().to_i32() * screen.LINE <= s.rows + 2
+                if page is .Invite && f.code != "" { assert p.width(spaced(f.code)) * 2 <= s.wide - 12 }
+            }
+            x.m.paint(mut p, f, view, .Keys)
+            for i in 0..p.dots.len() { if p.dots[i] != blank && !inside(boxes, (i % p.wide).to_i32(), (i / p.wide).to_i32()) { assert false } }
+        }
+    }
+}
+
+test "the line at the foot lies on nothing else, whatever it says" {
+    let (broad, blank, p) = ("WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", screen.ink(SEA), screen.Picture.new())
+    let told: Vec<str> = [net.Why.from(w).told() for w in 0..18u8]
+    for text in ["Copied.", "Invited.", "It could not be copied. The code is WWWWW WWWWW.", "It could not be copied. The code is [2001:0db8:1234:5678:9abc:def0:1234:5678]:65535/WWWWWWWWWW."] { told.push(text.clone()) }
+    let waits = ["${p.cut(broad, 90)} starts the match.", "Waiting for the others."]
+    let troubles = ["${net.Status.Seeking}", "${net.Status.Joining}", "${net.Status.Retrying}"]
+    let crowd = Facts { people: [(1, broad.clone()), (2, broad.clone()), (3, broad.clone())], ..table() }
+    let round: [bool; 2] = [false, true]
+    for view in [DESK, PHONE, LYING, SMALL, FLAT, screen.View { wide: 640, high: 400 }] {
+        for playing in round {
+            for page in [Option<Page>.None, .Some(.Home), .Some(.Invite), .Some(.Settings), .Some(.Join), .Some(.Person { seat: 1 })] {
+                let m = Menu.new()
+                if page is .Some(at) { m.turn_to(at) }
+                for i in 0..told.len() + waits.len() + troubles.len() {
+                    let f = Facts { playing, steam: !view.touch, ..crowd.clone() }
+                    m.told = ""
+                    if i < told.len() { m.told = told[i].clone() } else if i < told.len() + waits.len() { f.waits = waits[i - told.len()].clone() } else {
+                        f.trouble = troubles[i - told.len() - waits.len()].clone()
+                        f.away = true
+                    }
+                    p.begin(view, blank)
+                    // What is there already: the rows or the sheet, the blocks of the players, and the signs for two thumbs.
+                    let taken: Vec<(i32, i32, i32, i32)> = [(s.x, s.y, s.wide, s.high) for s in m.spots(p, f, view)]
+                    if m.open && (playing || !(m.page is .Home)) { let (s, last) = (m.sheet(p, f, view), taken[taken.len() - 1]); taken = [(s.x, s.top, s.wide, last.1 + last.3 + 5 - s.top)] }
+                    if playing && view.wide >= view.high { for seat in 0..SEATS { let (x, y, wide) = block(p, seat, view.touch); taken.push((x, y, wide, 32)) } }
+                    if playing && view.touch && !m.open { for x in [0i32, view.wide.to_i32() - 54] { taken.push((x, view.high.to_i32() - 54, 54, 54)) } }
+                    paint_foot(mut p, m, f, view, .Keys, 0)
+                    let (left, top, right, end) = painted(p, blank)
+                    assert right > left && left >= 2 && right <= view.wide.to_i32() - 2 && top >= 0 && end <= view.high.to_i32()
+                    for t in taken { std.test.assert_msg(right <= t.0 || t.0 + t.2 <= left || end <= t.1 || t.1 + t.3 <= top, "${view.wide} by ${view.high}, touch ${view.touch}, playing $playing, page $page: ${m.told}${f.waits}${f.trouble}") }
+                }
+            }
+        }
+    }
+}
+
 test "a code that is typed joins only with Go or Enter" {
     for typed in ["ABCDE23456", "abcde23456", "abcde 23456", "ABCDE-23456"] {
         let (enter, go) = (somebody(.Join, Facts {}), somebody(.Join, Facts {}))
@@ -333,6 +435,12 @@ test "the mark stays with its row when people come and go, and what stands in it
     assert x.m.page is .Invite
     let _ = x.does(screen.Hands { yes: true }, 100)
     assert x.m.page == .Person { seat: 3 }
+    // Whoever taps a name twice does not send its person away with the second one.
+    let hasty = somebody(.Invite, table(), PHONE)
+    let at = hasty.place_of(3)
+    assert hasty.does(screen.Hands { taps: [at], by: .Fingers }) == [] && hasty.m.page == .Person { seat: 3 }
+    for ms in [100u64, 300] { for h in [screen.Hands { taps: [hasty.place_of(0)], by: .Fingers }, screen.Hands { yes: true }] { assert hasty.does(h, ms / 2) == [] && hasty.m.page == .Person { seat: 3 } } }
+    assert hasty.does(screen.Hands { taps: [hasty.place_of(0)], by: .Fingers }, 120) == [.Remove { seat: 3 }]
     // Whoever is looked at goes: their page closes, and nobody else is sent out.
     x.f.people = [(0, "Kim")]
     assert x.does(screen.Hands { yes: true }) == [] && x.m.page is .Invite && x.m.open

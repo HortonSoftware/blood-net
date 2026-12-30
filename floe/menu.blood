@@ -26,7 +26,7 @@ struct Facts {
     friends: Vec<Friend> = [] // who is online; `place` is "" if they cannot be joined
     link: str = "" // what to send to somebody
     code: str = "" // the same, short enough to be read out
-    state: str = "" // why there is no link
+    state: str = "" // why there is no code
     steam_says: str = "" // how the way over Steam stands
     trouble: str = "" // what goes wrong now, as a sentence
     waits: str = "" // on whom everybody waits
@@ -88,6 +88,8 @@ fn Menu.step(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (
     let page = m.page
     m.take(p, f, h, stick, view, now, mut out)
     m.mark = if m.page == page { m.mark_of(f) } else { "" }
+    // Whoever taps a name twice must not send its person away with the second one.
+    if m.page != page && m.page is .Person { .. } { m.deaf = now + 500_000_000 }
     out
 }
 /// People come and go, and the rows with them. The mark stays with its own row. If that one is gone, the mark stands on another one, and for half a second that is
@@ -121,7 +123,7 @@ fn Menu.take(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (
     }
     for tap in h.taps {
         if view.touch && f.playing && in_corner(view, tap.0, tap.1) { if m.open { m.close() } else { m.turn_to(.Home) }; m.clicked = true; return }
-        for s in spots { if s.holds(tap) { m.at = s.at; m.press(s.row, 1, f, mut out); return } }
+        for s in spots { if s.holds(tap) { m.at = s.at; if now >= m.deaf { m.press(s.row, 1, f, mut out) }; return } }
     }
     let rows = m.rows(f)
     if !m.open {
@@ -258,6 +260,17 @@ fn Menu.spots(m: Menu, p: screen.Picture, f: Facts, view: screen.View) -> Vec<Bo
 }
 fn row_height(view: screen.View) -> i32 { if view.touch { 22 } else { 15 } }
 
+/// What a page says between its heading and its rows. While the line is down: what goes on, right over what one can do about it. Where there is no code, and
+/// where no friend can be shown: how that way stands.
+fn Menu.says(m: Menu, f: Facts) -> str {
+    match m.page {
+        .Home => if f.playing && f.broken { f.trouble.clone() } else { "" }
+        .Invite => if f.code == "" { f.state.clone() } else { "" }
+        .Friends => if f.friends.len() == 0 { f.steam_says.clone() } else { "" }
+        _ => ""
+    }
+}
+
 /// The sheet of a page: its left edge, its top and its width, where its rows begin and how many fit. It stands to the left of
 /// the floe. Upright it stands at the bottom, where the thumbs are; only the page for joining stands at the top, because the
 /// keyboard of a phone covers the bottom.
@@ -266,8 +279,8 @@ struct Sheet { x: i32, top: i32, wide: i32, rows: i32, fit: u64 }
 fn Menu.sheet(m: Menu, p: screen.Picture, f: Facts, view: screen.View) -> Sheet {
     let (wide, high, tall) = (view.wide.to_i32(), view.high.to_i32(), row_height(view))
     let across = if wide >= high { 140 } else { wide - 12 }
-    // The page for inviting shows the code there, or why there is none.
-    let head = 16 + if !(m.page is .Invite) { 0 } else if f.code != "" { 26 } else { wrap(p, f.state, across - 12).len().to_i32() * screen.LINE + 6 }
+    let lines = wrap(p, m.says(f), across - 12).len().to_i32()
+    let head = 16 + if m.page is .Invite && f.code != "" { 26 } else if lines > 0 { lines * screen.LINE + 6 } else { 0 }
     let fit = std.num.max((if wide >= high { high - 14 } else { high - 46 } - head) / (tall + 2), 1).to_u64()
     let shown = std.num.min(m.rows(f).len(), fit).to_i32()
     let top = if wide >= high { 6 } else if m.page is .Join { 38 } else { high - 9 - head - shown * (tall + 2) }
