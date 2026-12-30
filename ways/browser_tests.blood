@@ -18,10 +18,11 @@ priv const ALONE: str = r#"<!doctype html>
   const memory = new ArrayBuffer(65536)
   globalThis.came = 0
   globalThis.web = lines({ memory: () => memory, soon() { came += 1 } })
-  globalThis.at = text => { const data = new TextEncoder().encode(text); new Uint8Array(memory, 32768).set(data); return [32768, data.length] }
+  globalThis.bytes = new Uint8Array(memory)
+  globalThis.at = text => { const data = new TextEncoder().encode(text); bytes.set(data, 32768); return [32768, data.length] }
   globalThis.look = () => {
     const all = []
-    for (let long; (long = web.web_next(0, 16384));) all.push([new Uint8Array(memory)[0], new DataView(memory).getUint32(1, true), ...new Uint8Array(memory, 5, long - 5)])
+    for (let long; (long = web.web_next(0, 16384));) all.push([bytes[0], new DataView(memory).getUint32(1, true), ...bytes.slice(5, long)])
     return all
   }
 </script>
@@ -29,7 +30,7 @@ priv const ALONE: str = r#"<!doctype html>
 
 /// A host for WebTransport on a real UDP socket, and the page above, which only a server on this machine may hand out. One thread does all of it in turn: so
 /// a test lets it work for a moment and asks the page again.
-priv linear struct Desk { host: webtransport.Host, socket: std.os.Fd, door: std.os.Fd, callers: Vec<std.os.Fd>, link: str, story: Vec<str> = [] }
+priv linear struct Desk { host: webtransport.Host, socket: std.os.Fd, door: std.os.Fd, callers: Vec<std.os.Fd>, link: str, story: Vec<str> = [], has_script: bool = false }
 
 priv fn new_desk() -> Desk needs { std.sys.Clock, std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno, webtransport.BadHost } {
     let socket = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
@@ -68,6 +69,7 @@ priv fn Desk.serve(mut d: Desk) needs { std.sys.Fs, std.sys.Net } {
             let text = if script { std.sys.Fs.read_text("web/page/web.js") ?? "" } else { ALONE.clone() }
             let head = "HTTP/1.1 200 OK\r\nContent-Type: ${if script { "text/javascript" } else { "text/html" }}\r\nContent-Length: ${text.len()}\r\nConnection: close\r\n\r\n"
             let _ = try std.sys.Net.send(caller, std.bytes.of_str("$head$text"))
+            d.has_script = script
             std.sys.Net.close_quiet(move caller)
         }
     }
@@ -97,17 +99,32 @@ priv fn Desk.page(mut d: Desk) -> browser.Page needs { browser.Browser, std.sys.
     // While a page is on its way the browser answers nothing, and it is this thread that hands the page out. So first that, then ask.
     let home = "http://127.0.0.1:${std.sys.Net.local_port(d.door) ?? 0}/"
     page.run("setTimeout(() => { location.href = '$home' }, 0), 0")?
-    let late = std.sys.Clock.now() + 1_000 * MILLIS
-    while std.sys.Clock.now() < late { d.serve(); std.time.sleep(std.time.millis(5)) }
+    let late = std.sys.Clock.now() + 20_000 * MILLIS
+    while !d.has_script && std.sys.Clock.now() < late { d.serve(); std.time.sleep(std.time.millis(5)) }
     page.until("typeof look === 'function'", 10_000)?
     page
+}
+/// Lets the host work for so many milliseconds.
+priv fn Desk.work_for(mut d: Desk, ms: u64) needs { std.sys.Clock, std.sys.Net } { for _ in 0..ms { d.work(); std.time.sleep(std.time.millis(1)) } }
+/// The host sends small numbered packets until more than `many` things have come to the page, or until the page is gone. How many went out.
+priv fn Desk.pour(mut d: Desk, page: browser.Page, many: u64) -> u64 needs { browser.Browser, std.sys.Clock, std.sys.Net } fails { browser.Trouble } {
+    let sent: u64 = 0
+    while d.host.count() == 1 && (std.num.parse_u64(page.run("came")?) ?? 0) <= many {
+        for _ in 0..40 { for _ in 0..5 { if d.host.send(1, [(sent + 1 & 255).to_u8(), (sent + 1 >> 8).to_u8()]) { sent += 1 } }; d.work_for(1) }
+    }
+    sent
+}
+/// Until a packet lies in the socket. The host does not see it yet.
+priv fn Desk.is_called(d: Desk) needs { std.sys.Clock, std.sys.Net } {
+    let late = std.sys.Clock.now() + 10_000 * MILLIS
+    while (std.sys.Net.readable(d.socket) ?? 0) == 0 && std.sys.Clock.now() < late { std.time.sleep(std.time.millis(1)) }
 }
 /// Lets the host work until `script` is true in the page.
 priv fn Desk.until(mut d: Desk, page: browser.Page, script: str) needs { browser.Browser, std.sys.Clock, std.sys.Net } fails { browser.Trouble } {
     let late = std.sys.Clock.now() + 20_000 * MILLIS
     while page.run("!!($script)")? != "true" {
         if std.sys.Clock.now() > late { fail browser.Trouble { what: "not within 20 s: $script; ${d.story}; the page: ${browser.Browser.complaints()}" } }
-        for _ in 0..10 { d.work(); std.time.sleep(std.time.millis(1)) }
+        d.work_for(10)
     }
 }
 /// The page calls with this in its link. Its line has the number `n`.
@@ -124,11 +141,8 @@ priv fn Desk.call(d: Desk, page: browser.Page, n: u64, pass: str) needs { browse
             d.call(page, 1, "")?
             // The line stands, and nobody looks.
             d.until(page, "came === 1")?
-            let sent: u64 = 0
-            while (std.num.parse_u64(page.run("came")?) ?? 0) <= 3_000 {
-                for _ in 0..40 { for _ in 0..5 { if d.host.send(1, [(sent + 1 & 255).to_u8(), (sent + 1 >> 8).to_u8()]) { sent += 1 } }; d.work(); std.time.sleep(std.time.millis(1)) }
-            }
-            for _ in 0..200 { d.work(); std.time.sleep(std.time.millis(1)) }
+            let sent = d.pour(page, 3_000)?
+            d.work_for(200)
             let lost = sent - ((std.num.parse_u64(page.run("came")?) ?? 1) - 1)
             // First that it stands: only packets are left out.
             assert page.run("all = look(), all.shift()")? == "[5,1]"
@@ -151,16 +165,115 @@ priv fn Desk.call(d: Desk, page: browser.Page, n: u64, pass: str) needs { browse
         assert why(try {
             let page = d.page()?
             d.call(page, 1, "?me=first")?
-            // Its first packet lies in the socket, where the host has not seen it yet. Then the page leaves.
-            let late = std.sys.Clock.now() + 10_000 * MILLIS
-            while (std.sys.Net.readable(d.socket) ?? 0) == 0 && std.sys.Clock.now() < late { std.time.sleep(std.time.millis(1)) }
+            // The host has heard nothing yet when the page leaves.
+            d.is_called()
             page.run("web.web_drop(1)")?
             d.call(page, 2, "?me=second")?
             d.until(page, "came === 1")?
-            for _ in 0..500 { d.work(); std.time.sleep(std.time.millis(1)) }
+            d.work_for(500)
             // Chrome finishes the handshake that it has begun, and hangs up at once. So the first one may have come, but is not here any more.
             assert d.host.count() == 1 && d.story.any({ s => s.ends_with(" came: me=second") })
             assert page.run("look()")? == "[[5,2]]"
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+/// The page enters a room of its own at this meeting server. The number of its socket is 9, and its own in the room is 1.
+priv fn enter(page: browser.Page, address: str) needs { browser.Browser, std.sys.Clock, std.sys.Random } fails { browser.Trouble } {
+    let _ = page.run("web.web_call(9, ...at(${browser.quoted("${address.replace("http:", "ws:")}/meet")})), came = 0")?
+    page.until("came === 1", 10_000)?
+    trial.browsers.must(page.run("look()")? == "[[1,9]]", "no socket to $address")?
+    let badge = provide { net.Shelf.Forget } { net.new_keys().badge }
+    let words = web.Ask.write(.Enter { badge: badge.write(), code: "", ticket: [] })
+    let _ = page.run("bytes.set([${std.text.join([("$b") for b in words], ",")}], 32768), web.web_tell(9, 32768, ${words.len()}), came = 0")?
+    page.until("came === 1", 10_000)?
+    trial.browsers.must(page.run("look()[0].slice(0, 5)")? == "[3,9,1,1,1]", "the server at $address did not let the page in")?
+}
+
+@timeout(ms: 120_000) @tag("browser") test "whatever a page has open is closed when its game looks no more, and not before in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            with_a_server("a dead game", trial.browsers.MODULE, { address => try {
+                enter(page, address)?
+                let _ = page.run("came = 0, all = [], 0")?
+                d.call(page, 1, "")?
+                d.until(page, "came === 1")?
+                // A game that looks once in 6,000 packets is slow. One that lets 8,192 go by is dead.
+                for many in [6_000u64, 12_000] {
+                    let _ = d.pour(page, many)?
+                    assert d.host.count() == 1 && page.run("web.web_next(0, 16384) > 0")? == "true"
+                }
+                let _ = d.pour(page, 24_000)?
+                d.until(page, "all.push(...look().filter(([kind]) => kind !== 6)), all.length === 2")?
+                assert page.run("all.sort()")? == "[[2,9],[7,1]]"
+                assert d.story.any({ s => s == "1 left" })
+                assert browser.Browser.complaints() == []
+            } })?
+        }) == ""
+    }
+}
+
+@timeout(ms: 90_000) @tag("browser") test "nothing queues behind 16 KB, neither in front of a line nor of a socket in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            with_a_server("nothing queues", trial.browsers.MODULE, { address => try {
+                enter(page, address)?
+                d.call(page, 1, "")?
+                d.until(page, "look().length === 1")?
+                // 1,000 bytes each, to the host and to one's own number in the room. The 17th still goes, because then there are 16,000 or 16,048 in front of it.
+                assert page.run("many = (send, n = 0) => { while (n < 100 && send()) n++; return n }, many(() => web.web_send(1, 0, 1000))")? == "17"
+                assert page.run("bytes.set([2, 1, 0], 0), many(() => web.web_tell(9, 0, 1003))")? == "17"
+                // As soon as they are out there is room again.
+                d.until(page, "web.web_send(1, 0, 1000) === 1")?
+                d.until(page, "web.web_tell(9, 0, 1003) === 1")?
+                d.until(page, "look().some(([kind, n, back, me]) => kind === 3 && n === 9 && back === 5 && me === 1)")?
+                assert browser.Browser.complaints() == []
+            } })?
+        }) == ""
+    }
+}
+
+/// Two lines of one page, 2 and 3. Each gets the other's description as it is, the second one twice. What was sent before they stood, how long the longest packet is
+/// with its number, what came behind one that is too long, how many of a hundred one could send at once, and what is told when 2 is dropped.
+priv const TO_MYSELF: str = r#"(async () => {
+    const next = async () => { for (;;) { const all = look(); if (all.length) return all; await new Promise(done => setTimeout(done, 5)) } }
+    const meet = (n, [[, , ...card]]) => { const text = at(String.fromCharCode(...card)); web.web_meet(n, ...text, ...text) }
+    const told = [], open = []
+    web.web_begin(2, 1, 0, 0); web.web_begin(3, 0, 0, 0)
+    meet(3, await next())
+    told.push(web.web_send(2, 0, 9))
+    const answer = await next()
+    meet(2, answer); meet(2, answer)
+    while (open.length < 2) open.push(...await next())
+    told.push(open.sort().join(' '))
+    web.web_send(3, 0, 16000)
+    told.push((await next())[0].length)
+    bytes.set([7, 8, 9]); web.web_send(3, 0, 16001); web.web_send(3, 0, 3)
+    told.push((await next()).join(' '))
+    let n = 0
+    while (n < 100 && web.web_send(2, 0, 1000)) n++
+    told.push(n)
+    while (!web.web_send(2, 0, 1)) await new Promise(done => setTimeout(done, 5))
+    web.web_drop(2)
+    told.push(web.web_send(2, 0, 9))
+    const gone = []
+    while (!gone.length) gone.push(...(await next()).filter(([kind]) => kind !== 6))
+    told.push(gone.join(' '))
+    return told.join('; ')
+})()"#
+@timeout(ms: 90_000) @tag("browser") test "a page's lines over WebRTC open, carry, choke and end in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            assert d.page()?.run(TO_MYSELF)? == "0; 5,2 5,3; 16002; 6,2,7,8,9; 17; 0; 7,3"
             assert browser.Browser.complaints() == []
         }) == ""
     }
@@ -181,6 +294,68 @@ priv fn Desk.call(d: Desk, page: browser.Page, n: u64, pass: str) needs { browse
             d.call(page, 7, "")?
             d.until(page, "came === 7")?
             assert page.run("look()")? == "[[5,7]]"
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 90_000) @tag("browser") test "what the browser refuses is told and is no exception in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            // An address that is none, a STUN server that is none, descriptions that are none, for the side that offers and for the other, numbers that
+            // nobody has, and a frame around the page that lets nobody change the address.
+            let _ = page.run(r#"(() => {
+                history.replaceState = () => { throw new DOMException('no', 'SecurityError') }
+                web.web_show(...at('K7QM2X4P9TRB'))
+                web.web_call(1, ...at('mailto:nobody'))
+                web.web_begin(2, 1, ...at('nowhere'))
+                web.web_begin(3, 1, 0, 0)
+                web.web_begin(4, 0, 0, 0)
+                for (const n of [3, 4, 5]) web.web_meet(n, ...at('nothing'), ...at('nothing'))
+                for (const n of [1, 2, 5]) { sent = web.web_send(n, 0, 9) + web.web_tell(n, 0, 9); web.web_drop(n); web.web_hang_up(n) }
+                return sent
+            })()"#)?
+            d.until(page, "came === 4")?
+            assert page.run("look().sort()")? == "[[2,1],[7,2],[7,3],[7,4]]"
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 90_000) @tag("browser") test "another link in the page's address is told, and the page's own code is not in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            let home = page.run("location.href")?
+            // The match has a code, and the address shows it. Then somebody puts another link into this tab, and goes back.
+            assert page.run("web.web_show(...at('K7QM2X4P9T')), location.href")? == "$home#K7QM2X4P9T"
+            page.run("location.hash = '#ABCDEFGHJK', 0")?
+            d.until(page, "came === 1")?
+            assert page.run("look().map(([kind, , ...text]) => kind + String.fromCharCode(...text)).join()")? == "8ABCDEFGHJK"
+            page.run("addEventListener('hashchange', () => { globalThis.back = true }), history.back(), 0")?
+            page.until("globalThis.back && location.hash === '#K7QM2X4P9T'", 10_000)?
+            // Nobody is in a match any more.
+            assert page.run("web.web_show(0, 0), look().length + ' ' + location.href")? == "0 $home"
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 90_000) @tag("browser") test "what a page keeps comes back whole, and its length is told when there is no room for it in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            assert page.run("bytes.set(Array.from({ length: 3000 }, (_, i) => i % 251)), web.web_put(...at('some name'), 0, 3000)")? == "1"
+            assert page.run("bytes.fill(0, 0, 4000), [web.web_get(...at('some name'), 0, 10), bytes[9], bytes[10]].join()")? == "3000,9,0"
+            assert page.run("web.web_get(...at('some name'), 0, 4000) === 3000 && bytes.slice(0, 3001).every((b, i) => b === (i < 3000 ? i % 251 : 0))")? == "true"
+            assert page.run("web.web_get(...at('another'), 0, 4000)")? == "0"
             assert browser.Browser.complaints() == []
         }) == ""
     }
@@ -239,7 +414,7 @@ priv const WHICH_BUILD: str = r#"{
   WebAssembly.instantiateStreaming = async (...all) => { const got = await start(...all); globalThis.build = WebAssembly.Module.customSections(got.module, 'build').length; return got }
 }"#
 priv fn new_build() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
-    let (old, new) = (trial.browsers.lay_out("a new build, before", MODULE)?, trial.browsers.lay_out("a new build", MODULE)?)
+    let (old, new) = (trial.browsers.lay_out("a new build, before", trial.browsers.MODULE)?, trial.browsers.lay_out("a new build", trial.browsers.MODULE)?)
     // The same module with one more section, which every browser passes over.
     let module = std.sys.Fs.read("$new/page/trial.wasm") ?? []
     module.push_bytes([0, 6, 5, 'b', 'u', 'i', 'l', 'd'])
@@ -255,7 +430,6 @@ priv fn new_build() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.
     second?
     assert browser.Browser.complaints() == []
 }
-priv const MODULE: str = "out/trial/trial.wasm"
 @timeout(ms: 120_000) @tag("browser") test "a new build is loaded at once in Chrome" {
     provide { Real, browser.Browser.Live(.Chrome) } { assert why(try new_build()) == "" }
 }
@@ -272,7 +446,7 @@ priv fn a_minute(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, 
         let to = m.minute(page, from)?
         to.went_well(from, 250)?
         let sent = trial.browsers.sent_by(page)?
-        let _ = dbg("$name: the page sent ${sent.socket} packets over its socket, ${sent.rtc} over WebRTC, ${sent.direct} over WebTransport. The program: ${m.told_ways()}")
+        let _ = dbg("$name: the page sent ${sent.socket} packets over its socket, ${sent.rtc} over WebRTC, ${sent.direct} over WebTransport. The program: ${m.told_ways()}. In all ${to.told()}")
         trial.browsers.must(sent.socket >= 3_600 && sent.rtc >= 3_600, "one of the two lines carried too little")?
         at_peace()?
     }
@@ -280,7 +454,14 @@ priv fn a_minute(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, 
     went?
 }
 /// No page has complained.
-priv fn at_peace() needs { browser.Browser } fails { browser.Trouble } { let wrong = browser.Browser.complaints(); trial.browsers.must(wrong.is_empty(), "the pages complained: ${std.text.join(wrong, "\n")}")? }
+priv fn at_peace() needs { browser.Browser } fails { browser.Trouble } { at_peace_but("nothing")? }
+/// `may`: what the browser itself says about something that was done to it on purpose.
+priv fn at_peace_but(may: str) needs { browser.Browser } fails { browser.Trouble } {
+    let wrong = [c.clone() for c in browser.Browser.complaints() if !c.contains(may)]
+    trial.browsers.must(wrong.is_empty(), "the pages complained: ${std.text.join(wrong, "\n")}")?
+}
+/// So it begins about each call to a meeting server that was ended.
+priv const NO_SERVER: str = "WebSocket connection to 'ws://127.0.0.1:"
 
 @timeout(ms: 300_000) @tag("browser") test "a page and a game hear each other for a minute in Chrome" {
     provide { Real, browser.Browser.Live(.Chrome) } { assert why(try a_minute("a minute in Chrome")) == "" }
@@ -305,7 +486,7 @@ priv fn relayed(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, s
 }
 priv fn only_relayed(m: trial.browsers.Match, page: browser.Page, to: trial.browsers.Both) needs { browser.Browser, std.sys.Fs } fails { browser.Trouble } {
     let sent = trial.browsers.sent_by(page)?
-    let _ = dbg("over the socket alone: the page sent ${sent.socket} of the ${to.page.said} packets that it said. The program: ${m.told_ways()}")
+    let _ = dbg("over the socket alone: the page sent ${sent.socket} of the ${to.page.said} packets that it said. The program: ${m.told_ways()}. In all ${to.told()}")
     trial.browsers.must(sent.rtc + sent.direct == 0 && sent.socket >= to.page.said, "the page has sent over something else than its socket")?
     trial.browsers.must(to.page.twice + to.game.twice == 0, "a packet came twice, and there is only one line")?
     trial.browsers.must(to.game.ways.count({ w => w.1 > 0 }) == 1, "the program heard the page over another line")?
@@ -337,9 +518,9 @@ priv fn in_edge(link: str) -> trial.browsers.Stand needs { browser.Browser, std.
     page.until("+document.querySelector('pre').textContent.match(/ twice (\\d+)/)?.[1] > 3600", 150_000)?
     let last = trial.browsers.stand_of(page)?
     at_peace()?
-    // Its player closes it, and it says goodbye.
+    // Its player closes it, and it says goodbye. This browser is ended right afterwards, so its last words get a second to go out.
     let _ = page.run("setTimeout(() => { location.href = 'about:blank' }, 0), 0")?
-    std.time.sleep(std.time.millis(1_000))
+    page.until("location.href === 'about:blank' && performance.now() > 1000", 10_000)?
     last
 }
 @timeout(ms: 300_000) @tag("browser") test "two pages hear each other for a minute, one in Chrome and one in Edge" {
@@ -358,7 +539,8 @@ priv fn in_edge(link: str) -> trial.browsers.Stand needs { browser.Browser, std.
 priv fn server_starts_anew(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
     let m = trial.browsers.begin(name)?
     let went = try {
-        let page = m.join(trial.browsers.COUNTS)?
+        // Two lines, so that one is left: the relayed one and the one over WebRTC.
+        let page = m.join("${trial.browsers.COUNTS}\ndelete globalThis.WebTransport")?
         let from = m.until(page, "second line", { b => b.page.twice > 60 && b.game.twice > 60 })?
         m.stop_server()
         // What was under way may still come. After that there is one line, and both go on over it.
@@ -371,6 +553,7 @@ priv fn server_starts_anew(name: str) needs { browser.Browser, std.sys.Clock, st
         to.went_well(from, 250)?
         let _ = dbg("the server started anew: the page sent ${before.socket} packets over its socket before, ${trial.browsers.sent_by(page)?.socket} in all. The program: ${m.told_ways()}")
         trial.browsers.must(to.page.here && to.game.here && !to.page.news.contains("left") && !to.game.news.contains("left"), "somebody left: ${to.page.news}; ${to.game.news}")?
+        at_peace_but(NO_SERVER)?
     }
     (move m).end()
     went?
@@ -386,7 +569,7 @@ priv fn behind_another_tab(m: trial.browsers.Match, page: browser.Page) needs { 
     page.until("document.hidden", 10_000)?
     let to = m.until(page, "twenty seconds of packets from a hidden page", { b => b.page.got > from.page.got + 1_200 && b.game.got > from.game.got + 1_200 })?
     trial.browsers.must(page.run("document.hidden")? == "true" && to.page.news.contains("hidden"), "the page was not behind another tab: ${to.page.news}")?
-    let _ = dbg("behind another tab: the page got ${to.page.got} of ${to.page.of}, gap ${to.page.gap} ms, pause ${to.page.pause} ms; the program ${to.game.got} of ${to.game.of}, gap ${to.game.gap} ms, pause ${to.game.pause} ms")
+    let _ = dbg("behind another tab: ${to.told()}")
     // What a hidden page stands still is what is looked at here, so no pause of its own is allowed on top.
     trial.browsers.must(to.game.gap <= 1_000 + to.game.pause && to.page.gap <= 1_000 + to.game.pause, "a silence of ${std.num.max(to.game.gap, to.page.gap)} ms")?
     to.went_well(from, 1_000)?
@@ -425,7 +608,7 @@ priv fn host_hides(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs
 /// Over WebTransport alone, in a browser without WebRTC.
 priv fn over_webtransport(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
     let _ = dbg(trial.browsers.directly(name, "delete globalThis.RTCPeerConnection\n")?)
-    at_peace()?
+    at_peace_but(NO_SERVER)?
 }
 @timeout(ms: 400_000) @tag("browser") test "a page joins a program directly over WebTransport in Chrome" {
     provide { Real, browser.Browser.Live(.Chrome) } { assert why(try over_webtransport("directly in Chrome")) == "" }
@@ -479,6 +662,12 @@ priv fn two_tabs(address: str) needs { browser.Browser, std.sys.Clock } fails { 
     let two = browser.open("$address/", "")?
     let second = key_in(two)?
     trial.browsers.must(first.starts_with("key:") && second.starts_with("key:") && first != second, "two tabs are one player: $first and $second")?
+    // Whoever lets the browser copy a tab copies what it keeps.
+    let kept = two.run("JSON.stringify(Object.entries(sessionStorage))")?
+    let copy = browser.open("$address/", "for (const [name, value] of $kept) sessionStorage.setItem(name, value)")?
+    let copied = key_in(copy)?
+    trial.browsers.must(copied.starts_with("key:") && copied != first && copied != second, "the copy of the tab of $second is $copied")?
+    copy.close()?
     load_again(one)?
     load_again(two)?
     let (first_now, second_now) = (key_in(one)?, key_in(two)?)
@@ -504,6 +693,50 @@ priv fn with_a_server(name: str, module: str, visit: (str) -> Result<(), browser
 }
 @timeout(ms: 120_000) @tag("browser") test "two tabs are two players in Chrome" {
     provide { Real, browser.Browser.Live(.Chrome) } { assert why(try with_a_server("two tabs", trial.browsers.MODULE) { address => try two_tabs(address) }) == "" }
+}
+/// The first WebRTC line since a browser was started takes most of a second, and its page stands still meanwhile (measured: 670 to 1,010 ms, and
+/// every later one 1 to 12). So a page makes one for nothing while it is loaded.
+@timeout(ms: 90_000) @tag("browser") test "a page makes its first WebRTC line before anybody comes in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        assert why(try with_a_server("the first line", trial.browsers.MODULE, { address => try {
+            browser.open("$address/", trial.browsers.ROADS)?.until("roads.length === 1 && roads[0].name === 'RTCPeerConnection' && roads[0].road.signalingState === 'closed'", 10_000)?
+            at_peace()?
+        } })) == ""
+    }
+}
+
+@timeout(ms: 120_000) @tag("browser") test "a browser without locks, and one that keeps nothing, play on in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        assert why(try with_a_server("odd browsers", trial.browsers.MODULE, { address => try {
+            // As an older browser, or any on a page that does not come over https.
+            let old = browser.open("$address/", "delete Navigator.prototype.locks; delete Document.prototype.prerendering; delete AbortSignal.timeout")?
+            let first = key_in(old)?
+            load_again(old)?
+            let again = key_in(old)?
+            trial.browsers.must(first.starts_with("key:") && first == again, "without locks $first is $again afterwards")?
+            // As in a frame of somebody else's page, or where a player has forbidden it.
+            let bare = browser.open("$address/", "for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(globalThis, name, { get() { throw new DOMException('no', 'SecurityError') } })")?
+            let once = key_in(bare)?
+            load_again(bare)?
+            let twice = key_in(bare)?
+            trial.browsers.must(once.starts_with("key:") && twice.starts_with("key:") && once != twice, "a browser that keeps nothing kept $once, and has $twice")?
+            at_peace()?
+        } })) == ""
+    }
+}
+/// Chrome may load a page while its address is still being typed. It must not sit down in a match, or take the lock from the tab that plays.
+@timeout(ms: 90_000) @tag("browser") test "a page that is loaded in secret begins when its player comes in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        assert why(try with_a_server("in secret", trial.browsers.MODULE, { address => try {
+            let page = browser.open("$address/", "globalThis.secret = true; Object.defineProperty(Document.prototype, 'prerendering', { get: () => secret })")?
+            page.until("new Promise(done => setTimeout(() => done(true), 1500))", 10_000)?
+            let had = page.run("[document.querySelector('pre').textContent, ...Object.keys(localStorage), ...Object.keys(sessionStorage)].join()")?
+            trial.browsers.must(had == "", "nobody has seen the page yet, and there is $had")?
+            let _ = page.run("secret = false, document.dispatchEvent(new Event('prerenderingchange')), 0")?
+            let _ = key_in(page)?
+            at_peace()?
+        } })) == ""
+    }
 }
 
 /// The page as Blood builds it by itself, without what `b` adds for browsers.
@@ -539,10 +772,7 @@ priv fn tab_on_a_phone(address: str) -> browser.Page needs { browser.Browser } f
 priv fn newest_tab(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
     let m = trial.browsers.begin(name)?
     let went = try {
-        // A look for the link first, which `join` waits for.
-        let look = m.join("")?
-        let link = look.run("location.href")?
-        let _ = look.run("setTimeout(() => { location.href = 'about:blank' }, 0), 0")?
+        let link = m.link()?
         let one = tab_on_a_phone(link)?
         let key = key_in(one)?
         trial.browsers.must(one.run("matchMedia('(pointer: coarse)').matches")? == "true", "this browser has no fingers")?
@@ -578,7 +808,7 @@ priv fn asked_first(m: trial.browsers.Match) needs { browser.Browser, std.sys.Cl
     to.went_well(from, 250)?
     only_relayed(m, page, to)?
     // It has tried, so it is the question that keeps it from the other ways.
-    trial.browsers.must(page.run("roads.some(r => r.name === 'RTCPeerConnection')")? == "true", "the page has not tried WebRTC")?
+    trial.browsers.must(page.run("roads.some(r => r.name === 'RTCPeerConnection' && r.road.localDescription)")? == "true", "the page has not tried WebRTC")?
 }
 @timeout(ms: 300_000) @tag("browser") test "with Chrome's coming question the relayed line does it alone in Chrome" {
     provide { Real } {

@@ -2,14 +2,31 @@
 /// child, and so is every player without a page. Each function ends with what it has counted.
 namespace floe.whole
 
-/// Runs before the page's own scripts. A clipboard that is nobody's, a gamepad that the test holds, and a page that has the keyboard.
-const FIRST: str = """
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => { window.copied = text; return Promise.resolve() } } })
+/// Runs before the page's own scripts. A clipboard and a window for sending that are nobody's, a gamepad that the test holds, and a page that has the keyboard. With
+/// `refuses` nothing can be copied. `place_of` finds the dots of `mask`, in one colour and those between them in others, in the page's picture, and says where their middle
+/// is, in points of the page: "120.5 300", or "" if they are nowhere.
+const FIRST: str = r#"
+    window.refuses = false
+    document.execCommand = () => { if (!refuses) window.copied = document.activeElement.value; return !refuses }
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(Error('no')) } })
+    navigator.share = what => { window.copied = what.url ?? what.text; return Promise.resolve() }
     window.pad = { mapping: 'standard', axes: [0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false })) }
     window.with_pad = false
     navigator.getGamepads = () => with_pad ? [pad] : []
     document.hasFocus = () => true
-    """
+    window.place_of = (mask, wide) => {
+      const canvas = document.querySelector('canvas'), { width, height } = canvas, signs = [...mask], high = signs.length / wide, first = mask.indexOf('#')
+      const copy = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })
+      copy.drawImage(canvas, 0, 0)
+      const dots = new Uint32Array(copy.getImageData(0, 0, width, height).data.buffer), box = canvas.getBoundingClientRect(), times = box.width / width
+      const dot = (x, y, i) => dots[(y + Math.floor(i / wide)) * width + x + i % wide]
+      for (let y = 0; y + high <= height; y++) for (let x = 0; x + wide <= width; x++) {
+        const ink = dot(x, y, first)
+        if (signs.every((sign, i) => (dot(x, y, i) === ink) === (sign === '#'))) return (box.left + (x + wide / 2) * times) + ' ' + (box.top + (y + high / 2) * times)
+      }
+      return ''
+    }
+"#
 
 /// The server with the page that lies in `folder`, and where the page is.
 fn server(folder: str, own: str) -> (Child, str) needs { std.sys.Process, std.sys.Clock } fails { browser.Trouble } {
@@ -18,15 +35,46 @@ fn server(folder: str, own: str) -> (Child, str) needs { std.sys.Process, std.sy
     let at = s.says("The page is at", 5_000)?
     (s, at)
 }
-fn open_floe(address: str) -> browser.Page needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
-    let page = browser.open(address, FIRST)?
-    page.until("!!globalThis.floe", 20_000)?
+/// The same, if the scripts that were laid into `folder` before are still those of the sources: a test of old ones would prove nothing.
+fn server_of_now(folder: str, own: str) -> (Child, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { browser.Trouble } {
+    for (name, file) in [("index.html", if folder == "out/stars" { "games/stars_page/index.html" } else { "floe/page/index.html" }), ("page.js", "page/page.js"), ("web.js", "web/page/web.js")] {
+        let (is, wanted): (Vec<u8>, Vec<u8>) = (std.sys.Fs.read("$folder/$name") ?? [], std.sys.Fs.read(file) ?? [])
+        if is != wanted { fail browser.Trouble { what: "$folder/$name is not the $file of now: b run floe.tools.main -- page" } }
+    }
+    server(folder, own)?
+}
+/// The page on such a screen, once its game has run for half a second: before that nobody hears a press, and the browser itself stands still for a moment after the very
+/// first picture. `more` runs behind FIRST.
+fn open_floe_on(g: Glass, address: str, more: str) -> browser.Page needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let page = open_on(g, address, "$FIRST\n$more")?
+    page.until("!!globalThis.floe && floe.tell(3) > 30", 20_000)?
     page
 }
+fn open_floe(address: str) -> browser.Page needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } { open_floe_on(DESK, address, "")? }
 fn press(page: browser.Page, code: str, key: str, ms: i64) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
     page.key(code, key, true)?
     std.sys.Clock.sleep(std.time.millis(ms))
     page.key(code, key, false)?
+}
+/// Waits until these words can be read in the page's picture, and says where: the middle of them, in points of the page.
+fn reads(page: browser.Page, words: str) -> (f64, f64) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let p = screen.Picture.new()
+    let wide = p.width(words).to_u64()
+    p.begin(screen.View { wide, high: 9 }, screen.ink(0)) // seven rows, and two for what hangs below the line
+    p.write(words, 0, 0, screen.ink(0xFFFFFF))
+    let mask = std.text.join([if dot == screen.ink(0) { "." } else { "#" } for dot in p.dots], "")
+    if (try page.until("place_of('$mask', $wide) !== ''", 3_000)) is .Err(_) { fail browser.Trouble { what: "nowhere in the picture: $words" } }
+    let at = page.run("place_of('$mask', $wide)")?.split(" ")
+    (std.num.parse_f64(at[0]) ?? 0.0, std.num.parse_f64(at[1]) ?? 0.0)
+}
+fn tap(page: browser.Page, words: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let at = reads(page, words)?
+    page.fingers(.Start, [at])?
+    page.fingers(.End, [])?
+}
+fn click(page: browser.Page, words: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let (x, y) = reads(page, words)?
+    for kind in ["mouseMoved", "mousePressed", "mouseReleased"] { mouse(page, kind, x, y, if kind == "mouseMoved" { "" } else { ",\"button\":\"left\",\"clickCount\":1" })? }
 }
 /// Somebody in a page who does something else every half second.
 fn play_along(page: browser.Page, seconds: u64) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
@@ -61,8 +109,8 @@ fn all_well(page: browser.Page, most: u64) needs { browser.Browser } fails { bro
 // ---- the known match
 
 /// What this browser makes of it.
-fn known_in_page() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
-    let (s, address) = server("out/page", "known")?
+fn known_in_page() -> str needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "known")?
     defer (move s).end()
     let page = open_floe(address)?
     let sum = page.run("floe.known(36000)")?
@@ -72,73 +120,134 @@ fn known_in_page() -> str needs { browser.Browser, std.sys.Clock, std.sys.Proces
 
 // ---- alone, with each kind of hands
 
-/// The match has begun and the round runs. Then `hands` push to the right for half a second, and then they hold the button and let it go: the animal has walked and
-/// dashed. How many pixels it came.
-fn walked(page: browser.Page, before: u64) -> u64 needs { browser.Browser } fails { browser.Trouble } {
-    let now = tell(page, 6)?
-    assert now > before + 8
-    now - before
+/// The match has begun and the round runs. Then `hands` push to the side for half a second, and then they hold the button and let it go: the animal has walked and
+/// dashed. It goes to the middle of the floe: 1 to the right, -1 to the left. Every match begins somewhere else, and whoever walks outwards soon swims.
+fn inwards(page: browser.Page) -> (i64, u64) needs { browser.Browser } fails { browser.Trouble } { let at = tell(page, 6)?; (if at > 1_000 { -1 } else { 1 }, at) }
+/// How many pixels it came.
+fn walked(page: browser.Page, from: (i64, u64)) -> i64 needs { browser.Browser } fails { browser.Trouble } {
+    let far = (tell(page, 6)?.to_i64() - from.1.to_i64()) * from.0
+    assert far > 8
+    far
 }
-fn with_keys() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
-    let (s, address) = server("out/page", "keys")?
+fn with_keys() -> str needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "keys")?
     defer (move s).end()
-    let page = open_floe(address)?
+    let page = open_floe_on(DESK, address, HEARD)?
+    says(page, "heard.contexts", "0")? // nothing sounds before the first press
     press(page, "Enter", "Enter", 50)?
     page.until("floe.tell(2) === '2'", 10_000)?
-    let before = tell(page, 6)?
-    press(page, "ArrowRight", "ArrowRight", 500)?
-    let far = walked(page, before)?
+    does(page, "heard.gaps = heard.late = heard.stood = heard.loud = 0")?
+    let from = inwards(page)?
+    let arrow = if from.0 > 0 { "ArrowRight" } else { "ArrowLeft" }
+    press(page, arrow, arrow, 500)?
+    let far = walked(page, from)?
     press(page, "Space", " ", 400)?
     page.until("floe.tell(7) !== '0'", 2_000)?
+    // Music and noises, one piece right behind the other, if the PC did not stand still.
+    says(page, "[heard.contexts, heard.pieces > 100, heard.loud > 0.02, heard.gaps + heard.late > 0 && heard.stood < 45].join()", "1,true,true,false")?
     all_well(page, 1)?
     (move page).close()?
     "keys $far px and a dash"
 }
-/// A phone held upright: 390 by 844 points are a picture of 195 by 422, so a point is half a pixel of the picture.
-fn with_fingers() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
-    let (s, address) = server("out/page", "fingers")?
+/// Upright and lying, small and large, with each number of dots to a point that phones have.
+const PHONES: [Glass; 6] = [
+    PHONE, Glass { wide: 844, high: 390, ratio: 3.0, touch: true }, Glass { wide: 360, high: 640, ratio: 2.0, touch: true }, Glass { wide: 667, high: 375, ratio: 2.0, touch: true }
+    Glass { wide: 412, high: 915, ratio: 2.625, touch: true }, Glass { wide: 820, high: 1180, ratio: 2.0, touch: true }
+]
+fn with_fingers() -> str needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "fingers")?
     defer (move s).end()
-    let page = open_floe(address)?
-    page.size(390, 844, true)?
-    page.fingers(.Start, [(195.0, 688.0)])? // the wide row at the foot is "Play"
-    page.fingers(.End, [])?
-    page.until("floe.tell(2) === '2'", 10_000)?
-    let before = tell(page, 6)?
-    page.fingers(.Start, [(80.0, 700.0)])?
-    page.fingers(.Move, [(130.0, 700.0)])?
-    std.sys.Clock.sleep(std.time.millis(500))
-    let far = walked(page, before)?
-    page.fingers(.Start, [(130.0, 700.0), (320.0, 700.0)])? // the other thumb
-    std.sys.Clock.sleep(std.time.millis(400))
-    page.fingers(.End, [(130.0, 700.0)])?
-    page.until("floe.tell(7) !== '0'", 2_000)?
-    all_well(page, 1)?
-    (move page).close()?
-    "fingers $far px and a dash"
+    let far: Vec<str> = []
+    for g in PHONES {
+        let page = open_floe_on(g, address, "")?
+        tap(page, "Play")?
+        page.until("floe.tell(2) === '2'", 10_000)?
+        let from = inwards(page)?
+        // The left thumb comes down where it likes, and pulls.
+        let (left, right, y) = (g.wide.to_f64() * 0.25, g.wide.to_f64() * 0.8, g.high.to_f64() * 0.8)
+        let pulled = left + from.0.to_f64() * 40.0
+        page.fingers(.Start, [(left, y)])?
+        page.fingers(.Move, [(pulled, y)])?
+        std.sys.Clock.sleep(std.time.millis(500))
+        far.push("${walked(page, from)?}")
+        // The other thumb is the button. It goes when it is let go, while the first one stays.
+        page.fingers(.Start, [(pulled, y), (right, y)])?
+        std.sys.Clock.sleep(std.time.millis(400))
+        lift(page, 1, right, y)?
+        page.until("floe.tell(7) !== '0'", 2_000)?
+        all_well(page, 1)?
+        (move page).close()?
+    }
+    "fingers ${std.text.join(far, ", ")} px and a dash each"
 }
-fn with_gamepad() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
-    let (s, address) = server("out/page", "gamepad")?
+fn with_gamepad() -> str needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "gamepad")?
     defer (move s).end()
     let page = open_floe(address)?
-    let _ = page.run("with_pad = true, 1")?
+    does(page, "with_pad = true")?
     for button in ["9", "0"] { // Start opens the menu on "Play", and A takes it
-        let _ = page.run("pad.buttons[$button].pressed = true, 1")?
+        does(page, "pad.buttons[$button].pressed = true")?
         std.sys.Clock.sleep(std.time.millis(100))
-        let _ = page.run("pad.buttons[$button].pressed = false, 1")?
+        does(page, "pad.buttons[$button].pressed = false")?
         std.sys.Clock.sleep(std.time.millis(100))
     }
     page.until("floe.tell(2) === '2'", 10_000)?
-    let before = tell(page, 6)?
-    let _ = page.run("pad.axes[0] = 1")?
+    let from = inwards(page)?
+    does(page, "pad.axes[0] = ${from.0}")?
     std.sys.Clock.sleep(std.time.millis(500))
-    let far = walked(page, before)?
-    let _ = page.run("pad.axes[0] = 0, pad.buttons[0].pressed = true, 1")?
+    let far = walked(page, from)?
+    does(page, "pad.axes[0] = 0; pad.buttons[0].pressed = true")?
     std.sys.Clock.sleep(std.time.millis(400))
-    let _ = page.run("pad.buttons[0].pressed = false, 1")?
+    does(page, "pad.buttons[0].pressed = false")?
     page.until("floe.tell(7) !== '0'", 2_000)?
     all_well(page, 1)?
     (move page).close()?
     "a gamepad $far px and a dash"
+}
+/// The mouse is for the menus. On a screen where a point is not a whole number of dots, a click still meets the row that is seen there.
+fn with_mouse() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "mouse")?
+    defer (move s).end()
+    let page = open_floe_on(Glass { wide: 1280, high: 720, ratio: 0.0 }, address, "")?
+    click(page, "Settings")?
+    let _ = reads(page, "Music")?
+    click(page, "Back")?
+    click(page, "Play")?
+    page.until("floe.tell(2) === '2'", 10_000)?
+    all_well(page, 1)?
+    (move page).close()?
+}
+
+// ---- alone, and what else a player does with a page
+
+/// Back is the button for the menu, as soon as somebody has pressed something. The page keeps its address, with the code of the match, and its match goes on.
+fn goes_back() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "back")?
+    defer (move s).end()
+    let page = open_floe(address)?
+    let link = invite(page)?
+    press(page, "Enter", "Enter", 50)?
+    page.until("floe.tell(2) === '2'", 10_000)?
+    let before = tell(page, 3)?
+    does(page, "history.back()")?
+    let _ = reads(page, "Continue")?
+    says(page, "location.href", link)?
+    page.until("floe.tell(2) === '2' && floe.tell(0) === '1' && Number(floe.tell(3)) > ${before + 60}", 10_000)?
+    all_well(page, 1)?
+    (move page).close()?
+}
+/// With keys and on a phone: whoever cannot copy the link can still read the code to somebody.
+fn cannot_copy() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "copy")?
+    defer (move s).end()
+    for g in [DESK, PHONE] {
+        let page = open_floe_on(g, address, "window.refuses = true; navigator.share = undefined")?
+        for row in ["Invite", if g.touch { "Send link" } else { "Copy link" }] { if g.touch { tap(page, row)? } else { click(page, row)? } }
+        let code = page.run("location.hash.slice(1)")?
+        for words in ["could", "copied.", "The code is", "${code[..5]} ${code[5..]}."] { let _ = reads(page, words)? }
+        all_well(page, 1)?
+        (move page).close()?
+    }
 }
 
 // ---- with others
@@ -146,8 +255,8 @@ fn with_gamepad() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process
 /// One page invites with keys, the other one opens the link. Then the first one, which holds the room, goes behind another tab for ten seconds. The room moves to
 /// the other page at once, and in the end that one is closed. If its goodbye did not arrive, the first one would stand still for good, because two cannot know who of
 /// them has gone.
-fn two_pages() needs { browser.Browser, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
-    let (s, address) = server("out/page", "two")?
+fn two_pages() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "two")?
     defer (move s).end()
     let one = open_floe(address)?
     let two = open_floe(invite(one)?)?
@@ -178,11 +287,10 @@ const SILENT: str = """
     """
 /// A page opens the match and so holds the room, and a program comes by its link. Then another tab covers the page for a minute, and after that it falls silent. Two
 /// cannot know who of them has gone, so the program only goes on if the room has moved to it long before.
-fn page_and_program() needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
-    let (s, address) = server("out/page", "moves")?
+fn page_and_program() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "moves")?
     defer (move s).end()
-    let page = browser.open(address, "$FIRST\n$SILENT")?
-    page.until("!!globalThis.floe", 20_000)?
+    let page = open_floe_on(DESK, address, SILENT)?
     let program = start("whole", ["--meeting", address.trim_matches("/"), "--join", invite(page)?, "--seconds", "100"])?
     defer (move program).end()
     page.until("floe.tell(1) === '2'", 20_000)?
@@ -191,15 +299,15 @@ fn page_and_program() needs { browser.Browser, std.sys.Clock, std.sys.Process } 
     std.sys.Clock.sleep(std.time.millis(60_000))
     let then = tell(page, 3)?
     assert then > before + 3_540 // 59 of 60 seconds
-    let _ = page.run("silent = true, 1")?
+    does(page, "silent = true")?
     let r = report(program.says("Kim", 120_000)?)
     assert r.people == 1 && r.trouble == "-"
     assert r.seen.seen.len() > 0 && r.seen.seen[r.seen.seen.len() - 1].0.to_u64() > then + 600 // ten seconds more, at least
     (move page).close()?
 }
 /// A program with a real window that nobody sees opens the match, and the page gets nothing but its link. Both play for half a minute.
-fn window_and_page() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
-    let (s, address) = server("out/page", "friends")?
+fn window_and_page() -> str needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "friends")?
     defer (move s).end()
     let host = start("whole", ["--window", "--meeting", address.trim_matches("/"), "--seconds", "60"])?
     defer (move host).end()
@@ -226,8 +334,8 @@ const FIELD: str = """
     }
     """
 /// One page presses Enter, the other one opens the link that the first one copied, and walks. In the end both show the same field with both players on it.
-fn stars_in_pages() needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
-    let (s, address) = server("out/stars", "stars")?
+fn stars_in_pages() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/stars", "stars")?
     defer (move s).end()
     let one = browser.open(address, "$FIRST\n$FIELD")?
     one.until("field() !== ' 0'", 20_000)?
