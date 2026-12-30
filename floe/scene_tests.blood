@@ -168,3 +168,80 @@ fn moved(g: Game, from: Vec<u32>, to: Vec<u32>) -> Vec<(i32, i32)> {
     } }
     out
 }
+test "the picture jumps when the own animal is hit hard, and only then" {
+    let (g, w) = (knowing(), quiet())
+    for way in [0u8, 8, 16, 24] { for ago in 0..13u32 {
+        // 39 and 40 strong differ in nothing but the jump: 4 ticks by 2 pixels, 6 by 1, to and fro on the way the hit came.
+        w.animals[0].bumped = w.tick - ago
+        w.animals[0].hit_from = way
+        w.animals[0].hit = 39
+        let (still, calm) = (g.see(w), g.see(w, 1))
+        w.animals[0].hit = 40
+        let far = if ago < 4 { 2 } else if ago < 10 { 1 } else { 0 } * if ago % 2 == 0 { -1 } else { 1 }
+        std.test.assert_eq("from $way, $ago ticks after it", moved(g, still, g.see(w)), [(rules.way_x(way) / 256 * far, rules.way_y(way) / 256 * far)])
+        // Nobody else's picture jumps.
+        assert g.see(w, 1) == calm
+    } }
+}
+
+/// Whether `text` stands in the middle of a wide picture near its upper edge, twice as large as our letters are: each of its dots white, and none around them.
+fn reads(p: screen.Picture, text: str) -> bool {
+    let (q, half) = (screen.Picture.new(), p.width(text) + 2)
+    q.begin(WIDE, 0)
+    q.write_middle(text, 160, 2, 1, 2)
+    for top in 0..40u64 {
+        let same = true
+        for y in 0..18u64 { for x in (160 - half).to_u64()..(160 + half).to_u64() { if (q.dots[y * 320 + x] == 1) != (p.dots[(top + y) * 320 + x] == screen.ink(SNOW)) { same = false } } }
+        if same { return true }
+    }
+    false
+}
+test "a draw and a win can be read, and whoever has won turns round and laughs" {
+    let (g, w) = (knowing(), quiet())
+    w.phase = .Over
+    for (clock, there) in [(20u32, false), (21, true), (149, true)] {
+        w.clock = clock
+        let _ = g.see(w)
+        assert reads(g.picture, "Draw") == there
+    }
+    w.winner = 1
+    w.animals[1].face = 24
+    let away = g.see(w)
+    assert !reads(g.picture, "Draw")
+    // Standing, the winner looks at whoever looks at the picture, so that one sees them laugh. Walking they look where they go.
+    w.animals[1].face = 8
+    assert g.see(w) == away
+    w.animals[1].vy = -300
+    let walks = g.see(w)
+    w.animals[1].face = 24
+    assert g.see(w) != walks
+    w.phase = .Won
+    for (me, text, other) in [(1u64, "You win!", "Robin wins!"), (0, "Robin wins!", "You win!"), (255, "Robin wins!", "You win!")] {
+        let _ = g.see(w, me)
+        assert reads(g.picture, text) && !reads(g.picture, other)
+    }
+}
+
+test "on a lying phone no thumb lies on the block of a player" {
+    let (g, w) = (knowing(), quiet())
+    for (glass_wide, glass_high) in [(2_400u64, 1_080u64), (1_334, 750), (1_920, 1_200)] {
+        let (view, _) = screen.fit(glass_wide, glass_high)
+        view.touch = true
+        let (all, wide, high, blocks): (Vec<u32>, i32, i32, Vec<(i32, i32, i32, i32)>) = (g.see(w, 0, view), view.wide.to_i32(), view.high.to_i32(), [])
+        for i in 0..rules.SEATS {
+            // What is missing in the picture while nobody has this seat.
+            w.animals[i].by = .Nobody
+            let less = g.see(w, 0, view)
+            w.animals[i].by = .Person
+            let (left, top, right, bottom): (i32, i32, i32, i32) = (wide, high, 0, 0)
+            for k in 0..all.len() { if all[k] != less[k] {
+                let (x, y) = ((k % view.wide).to_i32(), (k / view.wide).to_i32())
+                left = std.num.min(left, x); top = std.num.min(top, y); right = std.num.max(right, x); bottom = std.num.max(bottom, y)
+            } }
+            // The thumbs lie 38 pixels from the lower corners and reach 18 farther, and the sign of the menu ends 20 under the upper edge.
+            std.test.assert_msg(top >= 20 && bottom < high - 56 && if i % 2 == 0 { left >= 2 && right < 74 } else { left > wide - 74 && right < wide - 2 }, "$wide by $high, seat $i: from $left, $top to $right, $bottom")
+            for b in blocks { assert right < b.0 || left > b.2 || bottom < b.1 || top > b.3 }
+            blocks.push((left, top, right, bottom))
+        }
+    }
+}
