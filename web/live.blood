@@ -8,8 +8,9 @@ pub struct Desk {
     keys: Vec<net.Keys> = [], own: str = "", right: Option<bool> = .None
     /// The rooms there that this machine is in or on the way to.
     visits: Vec<Visit> = []
-    /// Everybody who was in one of them, by the start of their program. Places are filled again and never taken out, so an index stays good.
-    met: Vec<Met> = []
+    /// Everybody who is in one of them or was there lately, by the start of their program, and in `past` those before them. Places are filled again and never taken out, so an index stays
+    /// good.
+    met: Vec<Met> = [], past: Vec<Past> = []
     directs: Vec<Direct> = []
     /// The last numbers given out: to a line, to a direct line of the pipes, to a socket.
     given: u64 = 0, direct: u32 = 0, sockets: u32 = 0
@@ -63,6 +64,9 @@ struct Met {
     /// and when the next link goes to them, 0: at once.
     link: str = "", linked: u64 = 0, calls: u64 = 0, passes: Vec<Pass> = [], reach: u64 = 0
 }
+/// What is kept of a start whose place somebody else has taken: the SHA-256 of its badge, and the count of the newest packet that has opened. If it comes back it gets a new seal, under
+/// which nothing opens that came before.
+@derive(Copy) struct Past { who: [u8; 32], last: u64 }
 /// What stood behind the `?` of a link: it names this member for 3 minutes, and nobody else.
 struct Pass { text: str, until: u64 }
 /// Over WebRTC one of the two offers and the other answers. Over WebTransport a page calls and a program is called.
@@ -95,8 +99,10 @@ const PATIENCE: u64 = 8 * SECOND
 /// up sooner, and calls more often, gets in later and later.
 const LINK: u64 = 100 * SECOND
 const PASS: u64 = 180 * SECOND
-/// How many starts of programs are remembered.
+/// How many starts of programs are remembered. Of those that nobody needs any more only the last few whole, of the others 40 bytes: a server that runs for weeks shall not grow with each
+/// player who was there once.
 const STARTS: u64 = 1_024
+const WHOLE: u64 = 16
 /// So much of what tells nothing is looked at in one go.
 const ROUND: u64 = 1_024
 
@@ -559,24 +565,35 @@ fn Desk.speaks(mut d: Desk, i: u64) needs { Pipes } {
 
 // ---- The relayed line ----
 
-/// What this program shares with the holder of a badge that was checked.
+/// What this program shares with the holder of a badge that was checked. If they were here before, it goes on where it stood.
 fn Desk.meet(mut d: Desk, badge: net.Badge) -> Option<u64> {
     let found = d.met.find_index({ m => m.badge.start == badge.start && m.badge.key == badge.key && m.badge.sign == badge.sign })
     if found is .Some(i) { d.met[i].used = d.now; return found }
     let at = d.free_place()?
-    let fresh = Met { badge, key: badge.id(), seal: d.keys[0].seal(badge)?, used: d.now }
-    if at == d.met.len() { d.met.push(move fresh) } else { d.met[at] = move fresh }
+    let (seal, who) = (d.keys[0].seal(badge)?, std.crypto.sha256(badge.write()))
+    if d.past.find_index({ p => p.who == who }) is .Some(i) {
+        seal.go_on_after(d.past[i].last)
+        let _ = d.past.try_remove(i)
+    }
+    let fresh = Met { badge, key: badge.id(), seal: move seal, used: d.now }
+    if at == d.met.len() { d.met.push(move fresh); return .Some(at) }
+    if d.past.len() >= STARTS { let _ = d.past.try_remove(0) } // the oldest first
+    d.past.push(Past { who: std.crypto.sha256(d.met[at].badge.write()), last: d.met[at].seal.last() })
+    d.met[at] = move fresh
     .Some(at)
 }
-/// Behind the others, or in the place of the one that was not needed for the longest time and has neither a seat nor a line.
+/// In the place of the one that was not needed for the longest time, or behind the others if they are few or all are needed: in a room, for a line, with a seat, or by a link that is still
+/// good. Links count only while there is room for more, otherwise a crowd that takes one after the other would keep everybody else out.
 fn Desk.free_place(d: Desk) -> Option<u64> {
-    if d.met.len() < STARTS { return .Some(d.met.len()) }
+    let count = d.met.len()
+    if count < WHOLE { return .Some(count) }
     let oldest: Option<u64> = .None
-    for i in 0..d.met.len() {
+    for i in 0..count {
         if oldest is .Some(o) && d.met[o].used <= d.met[i].used { continue }
-        if !d.visits.any({ v => v.members.any({ m => m.met == i }) }) && !d.directs.any({ x => x.met == i }) && !d.sign.seated.contains(d.met[i].key) { oldest = .Some(i) }
+        if d.visits.any({ v => v.members.any({ m => m.met == i }) }) || d.directs.any({ x => x.met == i }) || d.sign.seated.contains(d.met[i].key) { continue }
+        if count >= STARTS || !d.met[i].passes.any({ p => p.until > d.now }) { oldest = .Some(i) }
     }
-    oldest
+    if oldest is .None && count < STARTS { .Some(count) } else { oldest }
 }
 fn Desk.relayed(d: Desk, id: u64) -> Option<(u64, u64)> {
     for i in 0..d.visits.len() { for k in 0..d.visits[i].members.len() { if id != 0 && d.visits[i].members[k].line == id { return .Some((i, k)) } } }
