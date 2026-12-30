@@ -1,0 +1,141 @@
+/// What a player sees of what has just happened, asked dot by dot. The worlds are made up, so that nothing else happens in them.
+namespace floe
+
+/// A round in which nothing has happened yet: all four stand 40 pixels from the middle, and no ice is about to go.
+fn quiet() -> rules.World {
+    let w = rules.World.new(7)
+    w.phase = .Play
+    w.tick = 10_000
+    w.clock = 100
+    w.age = 100
+    for i in 0..rules.SEATS { w.animals[i].by = .Person; w.animals[i].state = .Stands; stand(mut w, i, (4 + 8 * i).to_u8(), 40) }
+    w
+}
+/// `far` pixels from the middle.
+fn stand(mut w: rules.World, i: u64, way: u8, far: i32) { w.animals[i].x = rules.way_x(way) * far; w.animals[i].y = rules.way_y(way) * far }
+/// Somebody who knows how to play, so no sign lies in the picture.
+fn knowing() -> Game { Game.of(Taste { knows: 3 }, true) }
+/// The whole picture, as the player on the seat `me` has it.
+fn Game.see(mut g: Game, w: rules.World, me: u64 = 0, view: screen.View = WIDE) -> Vec<u32> {
+    g.paint(w, Sight { me, names: ["Kim", "Robin", "", "Alex"], named: false }, ["Kim", "Robin", "Walrus", "Alex"], Facts { playing: !(w.phase is .Lobby) }, view, .Keys)
+    g.picture.dots.clone()
+}
+/// The dots in which two pictures differ, both as large as the last one that was painted. Counted from the middle of the floe, and only up to 100 pixels
+/// from it: beyond are the blocks of the players.
+fn Game.differ(g: Game, one: Vec<u32>, other: Vec<u32>) -> Vec<(i32, i32)> {
+    let (mx, my) = middle(g.picture)
+    let out: Vec<(i32, i32)> = []
+    for i in 0..one.len() { if one[i] != other[i] {
+        let (x, y) = ((i % g.picture.wide).to_i32() - mx, (i / g.picture.wide).to_i32() - my)
+        if rules.far(x, y) <= 100 { out.push((x, y)) }
+    } }
+    out
+}
+
+test "whoever swims is shown the button until they have thrown" {
+    let (g, w) = (Game.of(Taste {}, true), quiet())
+    w.animals[0].state = .Swims
+    w.animals[0].fell = 9_000
+    stand(mut w, 0, 4, 82)
+    // Ticks since the fall, when it last threw, and whether the sign is there: from the tick in which it can throw until it has. What it threw in the round
+    // before does not count, or a bot that had this animal then.
+    for (phase, after, threw, there) in [(rules.Phase.Play, 29u32, 0u32, false), (.Play, 30, 0, true), (.Play, 700, 0, true), (.Play, 700, 8_000, true), (.Play, 700, 9_400, false), (.Over, 700, 0, false), (.Won, 40, 0, false), (.Lobby, 40, 0, false)] {
+        w.phase = phase
+        w.tick = 9_000 + after
+        w.animals[0].threw = threw
+        g.taste.knows = 3
+        let plain = g.see(w)
+        g.taste.knows = 1
+        let walked = g.see(w)
+        for knows in [0u8, 1, 2] {
+            g.taste.knows = knows
+            let now = g.see(w)
+            // The button, and not how to walk. Whoever has dashed knows it.
+            assert (now != plain) == (there && knows != 2) && (knows == 2 || now == walked)
+        }
+        for (x, y) in g.differ(plain, walked) { assert rules.far(x - 58, y - 58) < 48 }
+    }
+}
+
+test "the foam of a piece is gone after forty ticks, also when the round is over by then" {
+    let (g, w) = (knowing(), quiet())
+    let first = std.u32.MAX
+    for piece in 0..rules.PIECES { let end = rules.breaks_at(w.ground, piece); if end != rules.NEVER_THERE { first = std.num.min(first, end) } }
+    // The first piece went five ticks before the round was decided. Only the clock goes on, all else rests.
+    w.phase = .Over
+    w.winner = 0
+    w.age = first + 5
+    let all: Vec<Vec<u32>> = []
+    for clock in 0..rules.OVER { w.clock = clock; all.push(g.see(w)) }
+    for clock in 0..30u64 { assert g.differ(all[clock], all[clock + 1]).len() > 0 }
+    for clock in 35..all.len() { assert all[clock] == all[35] }
+}
+
+test "a match begins without a trace of what was before it" {
+    let (g, w) = (knowing(), quiet())
+    w.phase = .Ready
+    for clock in 0..20u32 {
+        w.clock = clock
+        for i in 0..rules.SEATS { w.animals[i].dashed = 0; w.animals[i].bumped = 0 }
+        let calm = g.see(w)
+        // Each had dashed in the last ticks of the lobby, and had been hit: by a snowball, or hard by another one.
+        for hit in [30u8, 200] {
+            for i in 0..rules.SEATS { w.animals[i].dashed = w.tick - clock - 1; w.animals[i].bumped = w.tick - clock - 1 - i.to_u32() % 2; w.animals[i].hit = hit }
+            assert g.see(w) == calm
+        }
+    }
+}
+
+/// How many pixels behind the animal on seat 0 the snow lies that it threw up ten ticks ago, seen along `way`.
+fn snow_behind(mut g: Game, mut w: rules.World, way: u8) -> i32 {
+    w.animals[0].dashed = 0
+    let calm = g.see(w)
+    w.animals[0].dashed = w.tick - 10
+    let (snow, along): (Vec<(i32, i32)>, i32) = (g.differ(calm, g.see(w)), 0)
+    for (x, y) in snow { along += x * rules.way_x(way) + (y + 6) * rules.way_y(way) }
+    assert snow.len() > 8
+    -along / 256 / snow.len().to_i32()
+}
+test "the snow of a dash lies behind the animal, wherever it looks by then" {
+    let (g, w) = (knowing(), quiet())
+    stand(mut w, 0, 0, 0)
+    for way in 0..32u8 {
+        // It slides towards `way`, and the stick has turned it since the dash.
+        w.animals[0].bumped = 0
+        w.animals[0].vx = rules.way_x(way) * 3
+        w.animals[0].vy = rules.way_y(way) * 3
+        for turn in [0u8, 8, 16, 24] {
+            w.animals[0].face = (way + turn) % 32
+            let behind = snow_behind(mut g, mut w, way)
+            std.test.assert_msg(behind > 6, "It slides to $way and looks to ${(way + turn) % 32}, and the snow is $behind pixels behind it")
+        }
+        // Then it has hit somebody and flies back. The snow stays where it came from.
+        w.animals[0].face = way
+        w.animals[0].vx = rules.way_x(way) * -2
+        w.animals[0].vy = rules.way_y(way) * -2
+        w.animals[0].bumped = w.tick - 3
+        w.animals[0].hit = 100
+        w.animals[0].hit_from = way
+        let behind = snow_behind(mut g, mut w, way)
+        std.test.assert_msg(behind > 6, "It has hit somebody at $way, and the snow is $behind pixels away from them")
+    }
+}
+
+/// How many dots of the last picture belong to a star.
+fn stars(g: Game) -> u64 { let n: u64 = 0; for d in g.picture.dots { if d == screen.ink(STAR[1]) { n += 1 } }; n }
+
+test "a snowball bursts, and two that bump throw up a star" {
+    let (g, w) = (knowing(), quiet())
+    w.animals[1].x = w.animals[0].x + 18 * rules.PIXEL
+    w.animals[1].y = w.animals[0].y
+    let calm = g.see(w)
+    assert stars(g) == 0
+    // Two that bump exactly as hard as a snowball hits: the same star as a little softer.
+    for i in 0..2u64 { w.animals[i].bumped = w.tick - 3; w.animals[i].hit = 29; w.animals[i].hit_from = i.to_u8() * 16 }
+    let softer = g.see(w)
+    for i in 0..2u64 { w.animals[i].hit = 30 }
+    assert g.see(w) == softer && stars(g) > 20
+    // Whoever is hit alone was hit by a snowball: crumbs and no star.
+    w.animals[1].bumped = 0
+    assert g.differ(calm, g.see(w)).len() > 50 && stars(g) == 0
+}

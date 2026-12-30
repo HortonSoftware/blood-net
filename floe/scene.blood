@@ -18,6 +18,11 @@ fn middle(p: screen.Picture) -> (i32, i32) {
 fn wave(t: u32) -> i32 { let k = (t % 16).to_i32(); if k < 4 { k * 64 } else if k < 12 { (8 - k) * 64 } else { (k - 16) * 64 } }
 /// Ticks since something happened, 9,999 if it never has.
 fn since(now: u32, then: u32) -> i32 { if then == 0 { 9_999 } else { std.num.min(now.wrapping_sub(then), 9_999).to_i32() } }
+/// The same for a dash and a hit. The countdown puts everybody into another place, so there nothing counts that was before it.
+fn lately(w: rules.World, then: u32) -> i32 {
+    let t = since(w.tick, then)
+    if w.phase is .Ready && t >= w.clock.to_i32() { 9_999 } else { t }
+}
 
 /// `hint`: what shows them how to play.
 fn Painter.scene(mut d: Painter, mut p: screen.Picture, w: rules.World, sight: Sight, hint: Option<Hint>) {
@@ -27,7 +32,8 @@ fn Painter.scene(mut d: Painter, mut p: screen.Picture, w: rules.World, sight: S
     let (x, y) = (mx + sx, my + sy)
     paint_sea(mut p, x, y, w.tick)
     d.floor.paint(mut p, x, y, w.age, w.tick)
-    d.floor.foam(mut p, x, y, w.age)
+    // After a round the ice grows no older, but the foam goes.
+    d.floor.foam(mut p, x, y, w.age, if w.phase is .Over { w.clock } else { 0 })
     // Rings and shadows lie on the ice; whoever stands farther down in the picture is painted later.
     let order = [0u64, 1, 2, 3]
     for i in 1..rules.SEATS { for k in 0..rules.SEATS - i { if w.animals[order[k]].y > w.animals[order[k + 1]].y { let one = order[k]; order[k] = order[k + 1]; order[k + 1] = one } } }
@@ -48,9 +54,9 @@ fn Painter.scene(mut d: Painter, mut p: screen.Picture, w: rules.World, sight: S
         let (nx, ny) = name_place(p, name, place(w, i, x, y), w.animals[i].state is .Swims, low)
         halo(mut p, name, nx, ny)
     } }
-    for i in order { dash_snow(mut p, w.animals[i], w.tick, place(w, i, x, y), true) }
+    for i in order { dash_snow(mut p, w, i, place(w, i, x, y), true) }
     for i in order { d.animal(mut p, w, i, x, y) }
-    for i in order { dash_snow(mut p, w.animals[i], w.tick, place(w, i, x, y), false); spray(mut p, w, i, place(w, i, x, y)) }
+    for i in order { dash_snow(mut p, w, i, place(w, i, x, y), false); spray(mut p, w, i, place(w, i, x, y)) }
     for i in order { ball(mut p, w.animals[i], x, y) }
 }
 /// Half as high as it is wide.
@@ -67,7 +73,7 @@ fn drop_in(w: rules.World, i: u64) -> i32 {
 /// The picture jumps by 2 pixels at most and for 10 ticks when this player's own animal is hit hard.
 fn shake(w: rules.World, me: u64) -> (i32, i32) {
     if me >= rules.SEATS { return (0, 0) }
-    let t = since(w.tick, w.animals[me].bumped)
+    let t = lately(w, w.animals[me].bumped)
     if t >= 10 || w.animals[me].hit < 40 { return (0, 0) }
     let far = if t < 4 { 2 } else { 1 }
     ((if t % 2 == 0 { -1 } else { 1 }) * rules.way_x(w.animals[me].hit_from) * far / 256, (if t % 2 == 0 { -1 } else { 1 }) * rules.way_y(w.animals[me].hit_from) * far / 256)
@@ -100,7 +106,7 @@ fn Painter.animal(d: Painter, mut p: screen.Picture, w: rules.World, i: u64, mx:
     pose.radius = 9 + 2 * a.puff.to_i32() / rules.FULL.to_i32()
     if a.puff == rules.FULL && t / 2 % 2 == 0 { pose.x += 1 }
     let sideways = a.vx.abs() >= a.vy.abs()
-    let (dashed, bumped) = (since(t, a.dashed), since(t, a.bumped))
+    let (dashed, bumped) = (lately(w, a.dashed), lately(w, a.bumped))
     if dashed < 8 { pose = stretched(pose, (8 - dashed) * 5, sideways) }
     if bumped < 8 { pose = stretched(pose, (bumped - 8) * std.num.min(a.hit.to_i32() / 12 + 2, 7), rules.way_x(a.hit_from).abs() >= 181) }
     if bumped < 14 && a.hit > 30 { pose.eyes = .Squeezed }
