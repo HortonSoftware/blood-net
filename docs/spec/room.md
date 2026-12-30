@@ -77,7 +77,9 @@ pub struct Peer { pub id: u64 }
 
 /// Who somebody is, by the word of the ways and never of a packet.
 pub struct Who {
-    /// The number that their program drew when it started. Another start is another number, also on the same machine.
+    /// The number of this start of their program. Another start is another number, also on the same PC. The upper 32 bits come from the
+    /// player's key, which one running program has at a time: whoever comes back with the same ones has started the game again on the
+    /// same PC, and what ran there before is gone for good (new).
     pub start: u64 = 0
     /// All that is proven, the strongest first: "steam:7656..." or "key:" and 64 hex letters. Theirs tomorrow too. A seat
     /// belongs to whoever proves one of these. Empty: nobody vouches for them.
@@ -817,7 +819,7 @@ A **tick** is due every 16,666,667 nanoseconds of `Net.now()`. A **step** is `(N
 1. `Net.wish()`; if there is one, `join` it.
 2. Fetch at most 256 news, without the lock, and once a second `Net.who` for everybody with a line. Take the lock.
 3. If more than 24 steps passed since the last step, or `Hidden(false)` lies in the queue, what lies there is old: it is taken in, but does not count as "something came forward".
-4. Take in the news: `Came`, `Lost`, `Left`, `Refused`, `Hidden`, players' packets, pieces, and last the room's words, the newest first.
+4. Take in the news: `Came`, `Lost`, `Refused`, `Hidden`, players' packets, pieces, then the room's words, the newest first, and last of all who has gone, `Left` (new). A page that is closed says its last words and ends its line in the same moment: with `Left` first the ticks that the heir lacks counted for nothing, and of two players the other one stood still for good *(measured, on real browsers: pages)*.
 5. If this machine waits to be the holder: begin, if it can (part 6.3).
 6. Decide whether to name somebody (6.4 and 6.5), and whether a new match has to be opened (6.8). Then point 5 once more.
 7. If it is the holder: close the ticks that are due (4.3).
@@ -1140,7 +1142,7 @@ If it is taken and n is newer than `term` and names somebody else, its own room 
 - The old term *counts* if `settled > term.start`, or if both its rules have enough with `had`.
 - It begins if the old rule has enough with `yes`, and, unless the old term counts, the rule before that one too.
 
-The new term: `num = agreed`, `start = confirmed`. If it was the holder already, the history goes on: `line`, `from` and `cut` stay. Else `line = agreed`, `from` = the old `line`, `cut = confirmed`. If the old term counts, `before` = the old rule and `rule` = whom it wants now, with itself as chief: as the old holder 6.4, as a new one all of `yes` who stay. If it does not count, both rules are repeated as they were. Then `least = num`.
+The new term: `num = agreed`, `start = confirmed`. If it was the holder already, the history goes on: `line`, `from` and `cut` stay. Else `line = agreed`, `from` = the old `line`, `cut = confirmed`. If the old term counts, `before` = the old rule and `rule` = whom it wants now, with itself as chief: as the old holder 6.4, as a new one all of `yes` who stay and whoever had a say before and is still heard (new). After a goodbye the heir begins long before the others have said yes. If it alone had a say then, and crashed within the next half second, nobody could ever go on, although all others were there *(measured: build-room-core-1)*. In the model a new room may give a say to anybody, so what it proves holds. If it does not count, both rules are repeated as they were. Then `least = num`.
 
 **6. To settle.** The holder settles tick t when enough have every tick before t: enough of `rule`, and, as long as no tick of this term is settled, enough of `before` too. A guest counts with its `first` if its `state` is this number; the holder with its own closed ticks. t must be after `start`.
 
@@ -1176,7 +1178,8 @@ Every picture moves meanwhile, so nobody notices. But the numbers run out. With 
 
 1. Those who count: heard in the last 8 steps, their life has a say, they are adrift too, and they have not said goodbye. Nobody asks alone: they must be enough together.
 2. Somebody can be named if their `fit` is not 0 and if enough of those both hear them and are heard by them. They need not reach everybody, but enough to settle a tick.
-3. The best of these: first whoever may not be stopped at any moment, then whoever knows most, then the better home (a program without a player, a program, a page), then the lower place.
+3. The best of these: first whoever may not be stopped at any moment, then (new) whoever has the newest list, then whoever knows most, then the better home (a program without a player, a program, a page), then the lower place.
+   Without the second point somebody took over whose list lacked a newcomer, although others had the new one: the newcomer had no chair any more, or stood still for more than two seconds *(measured: build-room-core-1)*.
 4. At the first two attempts the equal best take turns, from the third on all who can. What the chosen one lacks, the others send.
 5. If nobody can, nobody is named. All stay adrift, and look again in every step.
 6. Whoever is named, lacks ticks and may no longer take them by rule 4, names at once the one who has them. Waiting would not help: it could never begin *(measured: build-room-core)*.
@@ -1218,7 +1221,7 @@ Why it is safe: a match with a given word is a match in which the leaver is stil
 
 With two to four players the heir and the leaver are enough, and the new room begins with the packet that brings the goodbye. From five on one more yes is needed, that is a round trip, in which everybody runs ahead.
 
-The chair of whoever left is free from the next change of the list on, and their seat `Empty`. The same when only `Left(peer, .Goodbye)` came and no last words. `Left` for any other reason changes nothing: the chair stays theirs (5.1, line 9).
+The chair of whoever left is free from the next change of the list on, and their seat `Empty` at once. **A new room leaves its list alone until it has settled its first tick** (new), a round trip after it began. Whoever comes over while the marks differ counts nobody until the new list is there (5.8), and if the heir went in that round trip, nobody could be named: with five, six and seven players the match stood still for good every time *(measured: build-room-core-1)*. A knock waits as long. The same when only `Left(peer, .Goodbye)` came and no last words. `Left` for any other reason changes nothing: the chair stays theirs (5.1, line 9).
 
 ## 6.7 What comes out
 
@@ -1250,12 +1253,12 @@ A match in which not enough are left can never go on. But whoever is cut off can
 **When a new match is opened:**
 
 1. **The player says so.** The game offers "Play on without them" while the status is `Retrying`, and calls `play_on`. It happens at once. If the line is back by then, nothing happens. `leave` is something else: whoever leaves goes alone, stuck or not.
-2. **It is certain that the old one is over.** Somebody who has a chair started their game again, so their old program is gone for good, and its word with it. Now they knock here with another `start`. `there` is, for each place, the life that the list knows last, also when the chair is free by now (the word of whoever left may be with somebody), but not that of somebody who knocks like this. If `term.over(settled, there)`, this machine opens a new match by itself. Five conditions:
+2. **It is certain that the old one is over.** Somebody who has a chair started their game again on the same PC, so their old program is gone for good, and its word with it. Now they knock here with another `start`, of which the upper half is the old one (new). With another upper half too, only the person is the same: they sit down at a second PC, and the first may be asleep with its word. That proves nothing, and a player has to press. `there` is, for each place, the life that the list knows last, also when the chair is free by now (the word of whoever left may be with somebody), but not that of somebody who knocks like this. If `term.over(settled, there)`, this machine opens a new match by itself. Five conditions:
    - It is stuck.
    - Its list is the right one.
    - The knocks have gone on for 60 steps.
    - It has waited 60 steps more for each stuck machine with a lower place that it hears, so that one of them goes first.
-   - Nobody is missing (new). Each life of the rule, and of the rule before, is mine, or one whose word I hold; or that of a machine that is stuck and that I heard in the last 8 steps, or one whose word it holds; or its owner knocks here with another `start`. Without this it is not certain: the match may have gone on to smaller rules meanwhile, with somebody whom this machine does not reach. The price: if three of four crash and two of them come back, the one who is left has to press once.
+   - Nobody is missing (new). Each life of the rule, and of the rule before, is mine, or one whose word I hold; or that of a machine that is stuck and that I heard in the last 8 steps, or one whose word it holds; or its owner started again and knocks here, as above. Without this it is not certain: the match may have gone on to smaller rules meanwhile, with somebody whom this machine does not reach. The price: if three of four crash and two of them come back, the one who is left has to press once.
 3. **A program without a player** has heard nobody with a seat for 600 steps. It begins again with the first world and an empty list. Its door stays as it was. A player who was away for longer hears `STRANGER` and comes in again (3.3).
 
 ```blood
@@ -1705,6 +1708,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | stuck: one press takes along whoever is left | 6.8: within a second, and whoever crashed keeps their chair |
 | stuck: two who press at once end in one match | 6.8 |
 | stuck: somebody who may come back is waited for | 6.8: the holder has started again, the fourth has only lost their line |
+| stuck: a second PC of the same person proves nothing | 6.8: the PC with the word sleeps, its player knocks from another one. Nobody opens a match until somebody presses |
 | stuck: a match that runs elsewhere after all is not opened again | 6.8: two old members knock at somebody who was cut off, and find the room elsewhere |
 | stuck: one of four plays on alone, and nobody opens a match | 6.8, the fifth condition |
 | cue: over a real line each of my own sounds is heard once | 8.4 |
@@ -1795,8 +1799,8 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | the holder says goodbye; a guest does | |
 | whoever has just begun crashes, sleeps or leaves | 1 to 30 steps after it began |
 | somebody comes late | also while the holder crashes |
-| somebody who crashed starts the game again and comes back | they have whole lines to everybody for 120 steps (part 0, point 13), in one of four cases to all but one |
-| the same person comes from a second machine | with an id that has a chair, and another `start` |
+| somebody who crashed starts the game again and comes back | another `start` with the same upper half; they have whole lines to everybody for 120 steps (part 0, point 13), in one of four cases to all but one |
+| the same person comes from a second machine | with an id that has a chair, and a `start` of which both halves are others |
 | a third one comes while a guest sleeps, and then the holder leaves | the guest has to find back to a holder that is not on its list (3.3) |
 | somebody leaves and is back at once | 1 to 60 steps |
 | a knock comes late or twice | up to 330 steps |
@@ -1909,6 +1913,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever has a chair here is not knocked at | 5.1 | - | door: two halves get together again by the old link |
 | Stuck machines open a match by themselves after 600 steps | 6.8 | - | stuck: two and two for 40 seconds, and nobody opens a match |
 | A knock with another start opens a match, and `Term.over` is not asked | 6.8 | - | stuck: somebody who may come back is waited for |
+| A knock from a second PC of the same person counts like a new start on the first | 6.8 | the first one sleeps and goes on alone when it wakes up: two matches (random matches, seeds 543, 779, 1902) | stuck: a second PC of the same person proves nothing |
 | The list of the new match is not followed | 6.8 | - | stuck: one press takes along whoever is left |
 | The fifth condition is left out | 6.8 | - | stuck: one of four plays on alone, and nobody opens a match |
 

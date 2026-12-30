@@ -109,7 +109,9 @@ pub struct Peer { pub id: u64 }
 
 /// Who somebody is, by the word of the ways and never of a packet.
 pub struct Who {
-    /// The number that their program drew when it started. Another start is another number, also on the same machine.
+    /// The number of this start of their program. Another start is another number, also on the same PC. The upper 32 bits come from the
+    /// player's key, which one running program has at a time: whoever comes back with the same ones has started the game again on the
+    /// same PC, and what ran there before is gone for good (new).
     pub start: u64 = 0
     /// All that is proven, the strongest first: "steam:7656..." or "key:" and 64 hex letters. Theirs tomorrow too. A seat
     /// belongs to whoever proves one of these. Empty: nobody vouches for them.
@@ -308,7 +310,7 @@ Anything else is dropped.
 | 1 | 1 | `GREETING` = 1, the version of this table |
 | 2 | 1 | `mine`: the number of this greeting. It starts with 1 and goes up by one when anything after byte 3 changes. After 255 comes 1 |
 | 3 | 1 | `yours`: the newest greeting of the other side that was taken; 0: none |
-| 4 | 8 | `start`: the number that this program drew when it began, or after its last `shut`; never 0 |
+| 4 | 8 | `start`: the number of this start of the program, another one after each `shut`; never 0. Lower 32 bits: drawn. Upper 32 bits: the first four bytes of the player's public key (`net-key`), little-endian (new). So the room can tell the same PC, started again, from a second PC of the same person (`room.md` 6.8) |
 | 12 | 4 | the number of the game's rules |
 | 16 | 1 + up to 32 | the game's name |
 | then | 1 + up to 64 | the player's name |
@@ -391,7 +393,7 @@ The same file has `net.draw(n)`, random bytes, and the code that people read alo
 
 | Entry | Bytes | What |
 |---|---|---|
-| `net-key` | 32 | proves who this player is |
+| `net-key` | 32 | proves who this player is. The upper half of `Who.start` comes from it, over every way |
 | `net-ticket` | 10 + 32 | the code of the match's room on the meeting server and the ticket for it, so that a page that was loaded again gets back in. After a `dial` the new one is written only once it has led in |
 | `net-last` | text | `1767052800 steam:109775241000000001 web:ABCDEFGHJK`: when it was written, in seconds since 1970, and where the match can be found |
 | `net-secret` | 32 | only of the meeting server |
@@ -1623,6 +1625,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | somebody with another version in the lobby keeps nobody out | their greeting fails first, the host's comes 2 s later |
 | a banned player gets in by no way | three ways, two ids. **Bug: only the first id is compared** |
 | whoever comes back within a minute is the same peer, and later another one | |
+| a program that is started again says so in its number | the upper half of the number stays as long as the shelf does; a second program beside the first has another one, and so has another PC. Bug: all 64 bits are drawn |
 | a room that is opened after `shut` is somebody new | another start number, also before the first `next`, and the others see another peer. Nothing from before the end comes up. Bug: the number stays |
 | a goodbye on one line is a goodbye on all, a closed line is not | Bug: the old line of a pair is closed with `Goodbye` |
 | a program that stood still does not take its own pause for silence | 90 s of sleep. **Bug: the pause is counted whole** |
