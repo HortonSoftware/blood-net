@@ -1,0 +1,36 @@
+/// Two games on one PC, over real sockets that nobody outside of this PC reaches.
+namespace floe.whole
+
+/// Floe in real time and with the room's second thread, as in a window: until the screen is closed.
+fn by_address(at: Place, port: u16) needs { net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } {
+    provide { net.Shelf.Forget, net.Ways.None, udp.Live(port, "127.0.0.1"), net.Lines(net.game("floe", floe.RULES)), screen.Acted(at.stage.share()), floe.Prize.None } { sit_for_real(at.seen) }
+}
+fn sit_for_real(seen: view Shared<Mutex<Seen>>) needs { net.Net, net.Shelf, screen.Screen, floe.Prize, std.tasks.Tasks } {
+    net.play(floe.rules.World.new(net.Net.now())) { mut room =>
+        let g = floe.Game.new(true)
+        while screen.Screen.next() && g.frame(mut room) { seen.with_mutex { mut s => s.note(room) } }
+    }
+}
+
+@timeout(ms: 60_000)
+test "without Steam the link that one copies brings the other one in" {
+    let (kim, robin) = (Place.new(), Place.new())
+    defer { (move kim).end(); (move robin).end() }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None } {
+        scope {
+            let port = free_port(1)
+            let one = fork { by_address(kim, port) }
+            let two = fork { by_address(robin, 0) }
+            kim.keys("mdy")
+            assert wait_for(10_000) { => kim.seen.with_mutex { mut s => s.doors.any({ d => d.link != "" }) } }
+            kim.keys("y")
+            assert wait_for(5_000) { => kim.link() != "" }
+            robin.does(screen.Hands { text: kim.link() })
+            assert wait_for(10_000) { => robin.people() == 2 }
+            kim.leaves()
+            robin.leaves()
+            (move one).join_ok()
+            (move two).join_ok()
+        }
+    }
+}

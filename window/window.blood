@@ -1,0 +1,253 @@
+/// The screen of a PC with Windows. In `main`: `provide { window.Windows, window.Live("The game's name") } { ... }`.
+namespace window
+
+/// One window, its picture, its presses and its sound. `title` stands above the window.
+pub layer Live(title: str): screen.Screen needs { Windows, std.sys.Threads, std.sys.Clock } {
+    let thread: Option<std.sys.Thread<u32>> = start_window(title)
+    let desk: Mutex<Desk> = open_desk(title, thread)
+    defer end_window(move thread)
+    defer shut_desk(desk)
+    fn next() -> bool { desk.with { mut d => d.next() } }
+    fn view() -> screen.View { desk.with { mut d => d.fit().0 } }
+    fn hands() -> screen.Hands { desk.with { mut d => d.hands() } }
+    fn seen() -> bool { desk.with { mut d => d.size().0 > 0 } }
+    fn show(picture: screen.Picture) { desk.with { mut d => d.show(picture) } }
+    fn hungry() -> u64 { desk.with { mut d => d.hungry() } }
+    fn sound(pairs: [i16]) { desk.with { mut d => d.sound(pairs) } }
+    fn copy(text: str) -> screen.Sent { desk.with { mut d => copy(d.window, text) } }
+    fn typing(on: bool) { desk.with { mut d => d.typing = on } }
+}
+/// A key that a test presses or lets go: in which turn of `Screen.next`, counted from 1, and its number at Windows, 0x0D for Enter.
+@derive(Copy)
+pub struct Stroke { pub turn: u64, pub key: i32, pub down: bool }
+/// How a made-up gamepad stands from this turn on: its buttons and its left stick in the numbers of XINPUT_GAMEPAD, 0x0010 for Start, 0x1000 for A, up is
+/// above 0.
+@derive(Copy)
+pub struct Lean { pub turn: u64, pub buttons: u16 = 0, pub x: i16 = 0, pub y: i16 = 0 }
+/// The same for tests: a real window with a real picture, but nobody ever sees it. It makes no sound, leaves the clipboard alone and looks neither at the
+/// real keyboard nor at real gamepads: `strokes` are posted to the window as Windows posts keys, and `leans` stand in for what XInput would say.
+pub layer Hidden(title: str, strokes: Vec<Stroke>, leans: Vec<Lean>): screen.Screen needs { Windows, std.sys.Threads, std.sys.Clock } {
+    let thread: Option<std.sys.Thread<u32>> = start_window(title)
+    let desk: Mutex<Desk> = open_hidden(title, thread, strokes, leans)
+    defer end_window(move thread)
+    defer shut_desk(desk)
+    fn next() -> bool { desk.with { mut d => d.next() } }
+    fn view() -> screen.View { desk.with { mut d => d.fit().0 } }
+    fn hands() -> screen.Hands { desk.with { mut d => d.hands() } }
+    fn show(picture: screen.Picture) { desk.with { mut d => d.show(picture) } }
+    fn hungry() -> u64 { desk.with { mut d => d.hungry() } }
+    fn sound(pairs: [i16]) { desk.with { mut d => d.sound(pairs) } }
+    fn copy(_text: str) -> screen.Sent { .Copied }
+    fn typing(on: bool) { desk.with { mut d => d.typing = on } }
+}
+
+/// What the game's thread knows of the window.
+struct Desk {
+    window: u64 = 0 // 0: there is none, and the game ends
+    canvas: u64 = 0
+    context: u64 = 0
+    texture: u32 = 0
+    to_show: bool = true // it is shown once its first picture stands in it
+    hidden: bool = false // it never is, see `Hidden`
+    strokes: Vec<Stroke> = []
+    leans: Vec<Lean> = []
+    turn: u64 = 0
+    closed: bool = false
+    front: bool = false // this window has the keyboard
+    down: Vec<Key> = [] // the keys that are down
+    struck: u32 = 0 // what went down since the last call of `hands`, in the numbers of hands.blood
+    pressed: u64 = 0 // when the button was pressed last
+    typing: bool = false
+    pad: u32 = 0 // what the gamepad holds down
+    lean: u32 = 0
+    stick_x: i32 = 0
+    stick_y: i32 = 0
+    ask_again: [u64; 4] = [0; 4] // when an empty place for a gamepad is asked again
+    awake: u64 = 0 // when Windows was told last that somebody plays
+    by: screen.By = .Keys
+    taps: Vec<(i32, i32)> = []
+    wheel: i32 = 0 // how far the wheel has turned since its last whole notch
+    units: Vec<u16> = [] // what was typed
+    last: u64 = 0 // when `next` was called last
+    speaker: Option<Speaker> = .None
+    speak_again: u64 = 0
+    stock: u64 = STOCK
+}
+
+/// Starts the window's thread. The first call of `peek` gives the game's thread the queue that the window will post to.
+fn start_window(title: str) -> Option<std.sys.Thread<u32>> needs { Windows, std.sys.Threads } {
+    let letter = blank()
+    let _ = User32.peek(mut letter, 0, 0x0400, 0x0400, 0)
+    let (wide, high) = first_size()
+    let order = Order { title: title.clone(), wide, high, game: Kernel32.thread() }
+    match std.sys.Thread.spawn(move order, std.sys.Thread.Options { name: .Some("window") }, { move order => keep_window(order) }) {
+        .Ok(thread) => .Some(move thread)
+        .Err(_) => .None
+    }
+}
+fn end_window(move thread: Option<std.sys.Thread<u32>>) { if move thread is .Some(t) { let _ = std.sys.Thread.join(move t) } }
+fn blank() -> Letter { Letter { window: 0, what: 0, a: 0, b: 0, time: 0, at: Point { x: 0, y: 0 }, _private: 0 } }
+
+/// The largest whole multiple of 320 by 180 that leaves a fifth of the desk free, twice at least.
+fn first_size() -> (i32, i32) needs { User32 } {
+    let none = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    let screen = Monitor { size: 40, all: none, work: none, flags: 0 }
+    let _ = User32.monitor_info(User32.monitor(0, 1), mut screen)
+    let (wide, high) = ((screen.work.right - screen.work.left) * 4 / 5, (screen.work.bottom - screen.work.top) * 4 / 5)
+    let times = std.num.max(std.num.min(wide / 320, high / 180), 2)
+    (320 * times, 180 * times)
+}
+
+fn open_desk(title: str, thread: view Option<std.sys.Thread<u32>>) -> Mutex<Desk> needs { Windows } { set_up(title, thread, Desk {}) }
+fn open_hidden(title: str, thread: view Option<std.sys.Thread<u32>>, strokes: Vec<Stroke>, leans: Vec<Lean>) -> Mutex<Desk> needs { Windows } {
+    set_up(title, thread, Desk { to_show: false, hidden: true, strokes: strokes.clone(), leans: leans.clone() })
+}
+fn set_up(title: str, thread: view Option<std.sys.Thread<u32>>, move d: Desk) -> Mutex<Desk> needs { Windows } {
+    let letter = blank()
+    while thread is .Some(_) && d.window == 0 && User32.wait(mut letter, 0, MADE, MADE) > 0 { if letter.a == 0 { break } else { d.window = letter.a } }
+    if d.window != 0 && !d.open_picture() {
+        let _ = User32.message_box(d.window, wide_text("This PC cannot show the picture. A newer graphics driver may help."), wide_text(title), 0x10)
+        d.closed = true
+    }
+    Mutex.new(d)
+}
+fn shut_desk(desk: view Mutex<Desk>) needs { Windows } {
+    desk.with { mut d =>
+        d.shut_speaker()
+        if d.context != 0 { let _ = OpenGl.current(0, 0); let _ = OpenGl.delete(d.context) }
+        if d.window != 0 { let _ = User32.release(d.window, d.canvas); let _ = User32.post(d.window, END, 0, 0) }
+    }
+}
+
+/// Reads what the window's thread has posted, then keys and gamepads. When nothing has made the game wait since the last
+/// call, a hidden window for example, it sleeps, so that no core runs hot.
+fn Desk.next(mut d: Desk) -> bool needs { Windows, std.sys.Clock } {
+    if d.window == 0 || d.closed { return false }
+    let now = std.sys.Clock.now()
+    if now < d.last + 4_000_000 { std.sys.Clock.sleep(std.time.nanos(d.last + 4_000_000 - now)) }
+    d.last = std.sys.Clock.now()
+    d.turn += 1
+    for s in d.strokes { if s.turn == d.turn { let _ = User32.post(d.window, if s.down { KEY_DOWN } else { KEY_UP }, s.key.to_u64(), 0) } }
+    let letter = blank()
+    while User32.peek(mut letter, 0, OURS, 0xBFFF, 1) != 0 {
+        match letter.what - OURS {
+            KEY_DOWN => d.press(letter.a.to_i32(), ((letter.b >> 16) & 0xFF).to_u32())
+            KEY_UP => d.lift(letter.a.to_i32())
+            CHARACTER => if letter.a == 22 && !d.hidden { d.units.append_move(clipboard(d.window)) } else if d.typing && (letter.a >= 32 || letter.a == 8) { d.units.push(letter.a.to_u16()) }
+            PRESSED => { d.by = .Keys; let at = d.inside((letter.b & 0xFFFF).to_i32(), ((letter.b >> 16) & 0xFFFF).to_i32()); d.taps.push(at) }
+            WHEEL => d.roll(((letter.a >> 16) & 0xFFFF).to_u16().to_i16().to_i32())
+            FOCUS => d.front = true
+            NO_FOCUS => { d.front = false; d.down = [] }
+            CLOSE => d.closed = true
+            _ => {}
+        }
+    }
+    // A key whose letting go was lost, for example while another window came to the front, is let go now.
+    if !d.hidden { for k in d.down.clone() { if User32.key(k.key) >= 0 { d.lift(k.key) } } }
+    d.ask_gamepads()
+    !d.closed
+}
+
+/// A key that is down, by its number at Windows, and what it stands for in the numbers of hands.blood.
+@derive(Copy) struct Key { key: i32, means: u32 }
+
+/// What a key stands for. The four letters go by their place on the board, so they are a cross on every keyboard.
+fn meaning(key: i32, place: u32, typing: bool) -> u32 {
+    let way = match place { 0x11 => screen.UP, 0x1F => screen.DOWN, 0x1E => screen.LEFT, 0x20 => screen.RIGHT, _ => 0 }
+    match key {
+        0x26 => screen.UP
+        0x28 => screen.DOWN
+        0x25 => screen.LEFT
+        0x27 => screen.RIGHT
+        0x20 => if typing { 0 } else { screen.BUTTON | screen.YES }
+        0x0D => screen.YES
+        0x1B => screen.BACK | screen.MENU
+        _ => if typing { 0 } else { way }
+    }
+}
+fn Desk.press(mut d: Desk, key: i32, place: u32) {
+    let means = meaning(key, place, d.typing)
+    d.down.push(Key { key, means })
+    d.struck |= means
+    if means & screen.BUTTON != 0 { d.pressed = d.last }
+    d.by = .Keys
+}
+/// Each notch of the wheel is a press of up or down. A notch is 120; fine wheels report it in parts.
+fn Desk.roll(mut d: Desk, by: i32) {
+    d.wheel += by
+    if d.wheel >= 120 { d.struck |= screen.UP; d.wheel = 0 } else if d.wheel <= -120 { d.struck |= screen.DOWN; d.wheel = 0 }
+}
+fn Desk.lift(mut d: Desk, key: i32) { d.down.retain({ k => k.key != key }) }
+/// The first gamepad that is there. An empty place is asked every two seconds and no more often: asking costs time.
+fn Desk.ask_gamepads(mut d: Desk) needs { XInput, Kernel32 } {
+    let (was, leant) = (d.pad, d.lean)
+    d.pad = 0
+    d.lean = 0
+    d.stick_x = 0
+    d.stick_y = 0
+    if !d.front && !d.hidden { return }
+    for i: u64 in 0..4 {
+        if d.last < d.ask_again[i] { continue }
+        let .Some(s) = d.gamepad(i) else { d.ask_again[i] = d.last + 2_000_000_000; continue }
+        d.pad = from_gamepad(s.buttons)
+        let (x, y) = screen.cut_dead_zone(s.left_x.to_i32(), -s.left_y.to_i32())
+        d.stick_x = x
+        d.stick_y = y
+        d.lean = screen.lean(x, y)
+        d.struck |= (d.pad & ~was) | (d.lean & ~leant)
+        if d.pad & ~was & screen.BUTTON != 0 { d.pressed = d.last }
+        if d.pad != 0 || x != 0 || y != 0 {
+            d.by = .Gamepad
+            // Windows does not count a gamepad as somebody who is there, and would turn the screen off.
+            if !d.hidden && d.last >= d.awake + 30_000_000_000 { d.awake = d.last; let _ = Kernel32.stay_awake(0x2) }
+        }
+        return
+    }
+}
+/// What gamepad `i` says now. `.None`: there is none. In a hidden window it is the made-up one, as number 0.
+fn Desk.gamepad(d: Desk, i: u64) -> Option<PadState> needs { XInput } {
+    let s = PadState { packet: 0, buttons: 0, left_trigger: 0, right_trigger: 0, left_x: 0, left_y: 0, right_x: 0, right_y: 0 }
+    if !d.hidden { return if XInput.state(i.to_u32(), mut s) == 0 { .Some(s) } else { .None } }
+    if i > 0 || d.leans.len() == 0 { return .None }
+    for l in d.leans { if l.turn <= d.turn { s.buttons = l.buttons; s.left_x = l.x; s.left_y = l.y } }
+    .Some(s)
+}
+fn from_gamepad(buttons: u16) -> u32 {
+    let b = buttons.to_u32()
+    has(b, 1, screen.UP) | has(b, 2, screen.DOWN) | has(b, 4, screen.LEFT) | has(b, 8, screen.RIGHT) | has(b, 0x10, screen.MENU) | has(b, 0x1000, screen.BUTTON | screen.YES) | has(b, 0x2000, screen.BACK) | has(b, 0x4000, screen.BUTTON)
+}
+fn Desk.hands(mut d: Desk) -> screen.Hands needs { User32 } {
+    let held = d.pad
+    for k in d.down { held |= k.means }
+    if d.pressed != 0 && d.last < d.pressed + 25_000_000 { held |= screen.BUTTON } // a tap lasts until a tick has seen it
+    let h = screen.Hands.of(held, d.struck, (d.stick_x, d.stick_y), d.by)
+    h.taps = std.mem.take(mut d.taps)
+    h.text = std.utf16.utf16_to_utf8_lossy(d.units)
+    h.mouse = d.mouse()
+    d.units = []
+    d.struck = 0
+    h
+}
+fn Desk.size(d: Desk) -> (i32, i32) needs { User32 } {
+    let r = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    let _ = User32.inside(d.window, mut r)
+    (r.right, r.bottom)
+}
+fn Desk.fit(d: Desk) -> (screen.View, u64) needs { User32 } {
+    let (wide, high) = d.size()
+    if wide <= 0 || high <= 0 { return (screen.View { wide: 320, high: 180 }, 1) } // minimised, see `seen`
+    screen.fit(wide.to_u64(), high.to_u64())
+}
+/// From a point on the glass of the window to the picture.
+fn Desk.inside(d: Desk, x: i32, y: i32) -> (i32, i32) needs { User32 } {
+    let (view, times) = d.fit()
+    let (wide, high) = d.size()
+    let t = times.to_i32()
+    ((x - (wide - view.wide.to_i32() * t) / 2) / t, (y - (high - view.high.to_i32() * t) / 2) / t)
+}
+fn Desk.mouse(d: Desk) -> Option<(i32, i32)> needs { User32 } {
+    let (at, corner) = (Point { x: 0, y: 0 }, Point { x: 0, y: 0 })
+    if !d.front || User32.mouse(mut at) == 0 || User32.to_screen(d.window, mut corner) == 0 { return .None }
+    .Some(d.inside(at.x - corner.x, at.y - corner.y))
+}
+fn has(b: u32, bits: u32, meaning: u32) -> u32 { if b & bits != 0 { meaning } else { 0 } }
