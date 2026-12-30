@@ -1,0 +1,148 @@
+/// Whoever changed their program, or stands in between: a card with somebody else's address in it, spoiled packets, and a meeting server that says odd things.
+namespace web.wires
+
+/// Two programs talk to each other, or are still finding each other if it is `early`. A third member of their room sends the first one a card with the address of the second.
+/// How many of 40 words each come to the first, and how many to the second.
+fn stolen(early: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    let card = p.offer(1)
+    if !early { p.answer(1, card); p.run(500) }
+    p.a.begin(2, false, [], p.now, p.wall)
+    let thief = rtc.Peer.new(rtc.Identity.new(entropy()), true, entropy())
+    thief.place(.Own, 0x7F00_0001, p.b.direct[0].socket.port().to_u32())
+    p.a.meet(2, thief.card().pack(), p.now)
+    p.run(5)
+    if early { p.answer(1, card); p.run(500) }
+    let came = p.chat(1, 40)
+    (move p).close()
+    "$came"
+}
+test "a card with somebody else's address takes nothing from others on 127.0.0.1" {
+    provide { std.sys.Host } {
+        assert stolen(false) == "(40, 40)"
+        assert stolen(true) == "(40, 40)"
+    }
+}
+
+/// The same with some bytes changed, cut off or added, or something else altogether.
+fn spoil(bytes: [u8], mut t: std.Tape) -> Vec<u8> {
+    let twin = bytes.to_vec()
+    for _ in 0..1 + t.pick(3) {
+        match t.pick(6) {
+            0 => twin.truncate(t.pick(twin.len() + 1))
+            1 => twin.append_move(t.bytes(40))
+            2 => twin = t.bytes(1_300)
+            _ => if !twin.is_empty() { let at = t.pick(twin.len()); twin[at] = twin[at] ^ (1 + t.pick(255)).to_u8() }
+        }
+    }
+    twin
+}
+
+/// A line, a page and a try that waits for its other half stand. Whatever comes to the first program brings spoiled twins of itself along, from the same place or from another. What is
+/// told besides the 60 words that each of the two says, and how many of these words are missing.
+fn spoiled_twins(mut t: std.Tape) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    p.visit(p.a.reachable(), "PAGE")
+    p.join(1)
+    p.a.begin(2, false, [], p.now, p.wall)
+    p.a.meet(2, rtc.Peer.new(rtc.Identity.new(entropy()), true, entropy()).card().pack(), p.now)
+    p.run(500)
+    p.to_a.all.sort()
+    if p.to_a.all != ["card 1", "card 2", "guest 2147483648 PAGE", "open 1"] { let first = "${p.to_a.all}"; (move p).close(); return first }
+    p.to_a.all = []
+    // A card comes from another player, and the servers to ask from the meeting server. Neither has to be one.
+    let ended: Vec<u32> = []
+    for n in 3u32..7 {
+        p.a.begin(n, t.bool(), ["stun:${t.ascii(30)}", t.utf8(30)], p.now, p.wall)
+        let card = spoil(p.to_b.card, mut t)
+        // Every other one only has some wrong digits, and may still be a card.
+        if n % 2 == 0 {
+            card = p.to_b.card.clone()
+            for _ in 0..8 { let at = t.pick(card.len()); if card[at] >= '0' && card[at] <= '9' { card[at] = '0' + t.pick(10).to_u8() } }
+        }
+        p.a.meet(n, card, p.now)
+        if (try rtc.Card.read(card)).is_err() { ended.push(n) }
+    }
+    for step in 0..60 {
+        p.now += 5_000_000
+        let _ = p.b.send(1, std.bytes.of_str("word $step"), p.now)
+        let _ = p.pages[0].send("word $step")
+        p.to_b.turn(mut p.b, p.now, p.wall)
+        p.pages[0].turn(p.now)
+        let came: Vec<(std.sys.SocketAddr, Vec<u8>)> = []
+        while p.a.direct[0].socket.receive() is .Some(from) { came.push((from, p.a.direct[0].socket.came.view_of().to_vec())) }
+        for (from, whole) in came {
+            for _ in 0..3 { p.a.sort(if t.pick(4) == 0 { std.sys.SocketAddr.localhost(9) } else { from }, spoil(whole, mut t), p.now) }
+            // The true one comes twice.
+            for _ in 0..2 { p.a.sort(from, whole, p.now) }
+        }
+        p.to_a.turn(mut p.a, p.now, p.wall)
+    }
+    p.run(100)
+    let missing: Vec<str> = []
+    for n in [1u64, 2_147_483_648] { for step in 0..60 { let word = "packet $n word $step"; if p.to_a.all.count({ told => told == word }) != 1 { missing.push(word) } } }
+    let wanted: Vec<str> = ["shut $n" for n in ended]
+    let others: Vec<str> = [w.clone() for w in p.to_a.all if !w.contains(" word ") && !w.starts_with("card ")]
+    others.sort()
+    (move p).close()
+    if missing.is_empty() && others == wanted { "" } else { "not told once: $missing; told besides: $others, and not $wanted" }
+}
+test "spoiled packets and cards disturb no line that stands on 127.0.0.1" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    provide { std.sys.Host } { assert spoiled_twins(mut t) == "" }
+}
+
+/// What a meeting server might say to a visitor with these first lines: the right answer, some messages of all kinds, and then a part of it is spoiled.
+fn odd_words(asked: str, mut t: std.Tape) -> Vec<u8> {
+    let said = std.bytes.Bytes.new()
+    said.push_str(welcome(asked))
+    let answer = said.len()
+    for _ in 0..t.pick(6) {
+        let words = t.bytes(300)
+        match t.pick(6) {
+            0 => http.ws_encode_frame_into(mut said, true, http.WS_OPCODE_PING, words.view_of()[..std.num.min(words.len(), 125)], .None)
+            1 => http.ws_encode_frame_into(mut said, true, http.WS_OPCODE_CLOSE, b"\x03\xe8bye", .None)
+            2 => { http.ws_encode_frame_into(mut said, false, http.WS_OPCODE_BINARY, words, .None); http.ws_encode_frame_into(mut said, true, 0, words, .None) }
+            // Of any kind, and masked, as only a visitor does it.
+            3 => http.ws_encode_frame_into(mut said, t.bool(), t.pick(16).to_u8(), words, .Some([1, 2, 3, 4]))
+            _ => http.ws_encode_frame_into(mut said, true, http.WS_OPCODE_BINARY, words, .None)
+        }
+    }
+    // Mostly behind the answer: nobody looks any further if that is wrong.
+    let from = if t.pick(4) == 0 { 0 } else { answer }
+    let (odd, rest) = (said.view_of()[..from].to_vec(), said.view_of()[from..].to_vec())
+    odd.append_move(if t.pick(5) == 0 { rest } else { spoil(rest, mut t) })
+    odd
+}
+/// Five times in a row a server says such things and goes. What is told of each, if it is not what it should be. Then somebody calls a good one.
+fn odd_servers(mut t: std.Tape) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let hall = open_hall(.None)?
+    let (d, told, now, wrong): (Desk, Told, u64, Vec<str>) = (new_desk(0, "", TODAY), Told {}, 5_000_000_000, [])
+    let address = "ws://127.0.0.1:${hall.port()}/meet"
+    hall.dumb = true
+    for n in 1u32..6 {
+        hall.asked = ""
+        d.call(n, address, now)
+        for _ in 0..800 { if hall.asked != "" { break }; hall.step(); told.turn(mut d, now, TODAY); nap() }
+        hall.tx.push_bytes(odd_words(hall.asked, mut t))
+        for _ in 0..800 { if hall.tx.is_empty() || hall.visitor is .None { break }; hall.step(); told.turn(mut d, now, TODAY); nap() }
+        if move std.mem.replace(mut hall.visitor, .None) is .Some(road) { leave(move road) }
+        for _ in 0..800 { if told.all.contains("down $n") { break }; told.turn(mut d, now, TODAY); nap() }
+        told.turn(mut d, now, TODAY)
+        // It stood or it did not, then it said something or nothing, and then it is down, once.
+        for i in 0..told.all.len() { if !(told.all[i] == "down $n" && i == told.all.len() - 1 || told.all[i] == "up $n" && i == 0 || told.all[i].starts_with("told $n ") && i > 0) { wrong.push(told.all[i].clone()) } }
+        if told.all.is_empty() { wrong.push("nothing of $n") }
+        told.all = []
+    }
+    hall.dumb = false
+    d.call(6, address, now)
+    for _ in 0..800 { if !told.all.is_empty() { break }; hall.step(); told.turn(mut d, now, TODAY); nap() }
+    if told.all != ["up 6"] || !d.calls.any({ c => c.n == 6 }) || d.calls.len() != 1 { wrong.push("in the end ${told.all}, ${d.calls.len()} sockets") }
+    (move d).close()
+    (move hall).close()
+    "$wrong"
+}
+test "whatever a meeting server says, its socket is down once, and the next one stands, on 127.0.0.1" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert odd_servers(mut t)? == "[]" } }
+}
