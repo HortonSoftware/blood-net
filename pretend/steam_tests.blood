@@ -1188,6 +1188,59 @@ impl Scene for Slept {
     }
 }
 
+test "standin: Steam closes while the computer sleeps, and the program hears of both" { provide { Bare, Steam(nobody(), 0) } { assert play<ClosesAsleep>(two()) == "" } }
+struct ClosesAsleep {}
+impl Scene for ClosesAsleep {
+    fn plays(s: Stage) {
+        s.ready()
+        s.valve.with_mutex { mut v => v.closed.push(1) }
+        s.town.sleep(1, 3_000); s.turn()
+        s.is(s.heard(1), "woke; gone")
+        s.tell(1, .Stop)
+    }
+}
+
+// ---- on a real clock ----
+
+/// A clock whose next answers stand in a list, the last one for good: what a program reads, in the order in which it comes to Steam with it.
+layer Read(move times: Shared<Mutex<Vec<u64>>>): std.sys.Clock {
+    fn now() -> u64 { times.with_mutex { mut t => if t.len() > 1 { t.try_remove(0) ?? 0 } else { t[0] } } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+fn reads(times: Shared<Mutex<Vec<u64>>>, ms: Vec<u64>) { times.with_mutex { mut t => t = [m * MS for m in ms] } }
+fn blames(valve: Shared<Mutex<Valve>>) -> str { valve.with_mutex { mut v => std.text.join(v.broken.clone(), "; ") } }
+
+test "standin: of two threads the one that read the clock first may come second" {
+    let (times, valve) = (Shared.new_mutex(Vec.filled(1, 1_000 * MS)), Shared.new_mutex(two()))
+    provide { Read(times.share()), Turns.Uncounted } { provide { Steam(valve.share(), 1) } {
+        assert steam.Client.start(.Player, 480) is .None
+        reads(times, [1_020, 1_010])
+        assert steam.Client.word() is .Some(_)
+        assert steam.Client.me() == person(1)
+        steam.Client.stop()
+    } }
+    assert blames(valve) == ""
+    Shared.release_mutex(move times); Shared.release_mutex(move valve)
+}
+
+test "standin: rule 2 holds on a real clock too, and the pause before stop is no silence" {
+    let (times, valve) = (Shared.new_mutex(Vec.filled(1, 0u64)), Shared.new_mutex(two()))
+    provide { Read(times.share()), Turns.Uncounted } { provide { Steam(valve.share(), 1) } {
+        assert steam.Client.start(.Player, 480) is .None
+        reads(times, [100]); let _ = steam.Client.me()
+        assert blames(valve) == ""
+        reads(times, [101]); let _ = steam.Client.me()
+        assert blames(valve) == "101 ms: Ann asks for no news for longer than 100 ms"
+        valve.with_mutex { mut v => v.broken = [] }
+        // Whoever ends lets the last words go out first. That is a pause of 100 ms, and Windows makes it a little longer.
+        let _ = steam.Client.word(); reads(times, [220]); steam.Client.stop()
+        assert blames(valve) == ""
+    } }
+    Shared.release_mutex(move times); Shared.release_mutex(move valve)
+}
+
 // ---- tickets, achievements, servers ----
 
 fn Stage.paper(s: Stage, who: u64) -> Vec<u8> { s.parts.with_mutex { mut p => p[who].ticket.clone() } }
@@ -1322,6 +1375,21 @@ impl Scene for Server {
         s.is((s.heard(1), s.ask(1, .Me)), ("offline 3; offline 3", "0"))
         s.valve.with_mutex { mut v => v.offline = [] }; s.town.wait(600)
         s.is(s.heard(1), "relay 100; online")
+    }
+}
+
+test "standin: a server needs no Steam that runs" {
+    let v = two()
+    v.closed = [1]
+    provide { Bare, Steam(nobody(), 0) } { assert play<NeedsNone>(move v) == "" }
+}
+struct NeedsNone {}
+impl Scene for NeedsNone {
+    fn plays(s: Stage) {
+        s.is(s.ask(1, .Start(.Player)), "NoSteam.NotRunning")
+        s.is(s.ask(1, .Start(.Server)), ""); s.forget()
+        s.tell(1, .SignIn); s.town.wait(1_200)
+        s.is(s.heard(1), "online; relay 100")
     }
 }
 

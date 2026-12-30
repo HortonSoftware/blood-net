@@ -60,7 +60,7 @@ pub struct Valve {
     pub no_file: Vec<u64> = [], pub wrong_file: Vec<u64> = [], pub by_hand: Vec<u64> = []
     /// Whose Steam does not open this game, and what it says instead.
     pub says_no: Vec<(u64, steam.NoSteam)> = []
-    /// Whose Steam is not running. Taken out again, it runs; whoever had a session meanwhile has lost it.
+    /// Whose Steam is not running. Taken out again, it runs; whoever had a session meanwhile has lost it. A server needs none.
     pub closed: Vec<u64> = []
     /// Whose Steam runs and does not reach its servers: 103, and nothing new works, while the lines go on.
     pub offline: Vec<u64> = []
@@ -276,7 +276,7 @@ fn Valve.carries(v: Valve, from: u64, to: u64) -> bool { !v.cut.contains(from) &
 /// The switches that concern a whole Steam, and whoever has been out of reach for too long.
 fn Valve.looks_after(mut v: Valve, who: u64) {
     if v.steams[who].session == 0 || v.steams[who].gone { return }
-    if v.closed.contains(who) { v.wipes(who); v.steams[who].gone = true; v.tells(who, .Gone); return }
+    if v.steams[who].role is .Player && v.closed.contains(who) { v.wipes(who); v.steams[who].gone = true; v.tells(who, .Gone); return }
     // An answer that comes late can bring somebody into a second lobby. Then one of the two is left at once.
     let both = [LOBBY + r for r in 0..v.rooms.len() if v.rooms[r].seats.any({ s => s.who == who && s.told is .Some(at) && v.now - at > SECOND })]
     if both.len() > 1 { v.blames(who, "stays in lobby ${both[0]} and in lobby ${both[1]}") }
@@ -312,7 +312,7 @@ fn Valve.starts(mut v: Valve, me: u64, role: steam.Role, app: u32, now: Moment) 
     if v.steams[me].session != 0 { v.blames(me, "calls start twice"); return .None }
     if v.no_file.contains(me) { return .Some(.NoFile) }
     if v.wrong_file.contains(me) { return .Some(.WrongFile) }
-    if v.closed.contains(me) { return .Some(.NotRunning) }
+    if role is .Player && v.closed.contains(me) { return .Some(.NotRunning) }
     if v.by_hand.contains(me) { return .Some(.ByHand) }
     if of(v.says_no, me) is .Some(no) { return .Some(no) }
     let own = Own { role, app, session: v.number(), since: v.now, online: role is .Player && !v.offline.contains(me), signs: role is .Player, tried: v.now, called: v.now, asked: now }
@@ -326,7 +326,8 @@ fn Valve.starts(mut v: Valve, me: u64, role: steam.Role, app: u32, now: Moment) 
 fn Valve.stops(mut v: Valve, me: u64, now: Moment) {
     v.goes_on(now.at)
     if v.steams[me].session == 0 { v.blames(me, "calls stop without a session"); return }
-    v.is_patient(me, now)
+    // On a real clock the pause in which the last words go out cannot be told from silence.
+    if now.turns is .Some(_) { v.is_patient(me, now) }
     for what in v.still_has(me, true) { v.blames(me, what); v.steams[me].left = true }
     v.wipes(me)
     v.steams[me].session = 0
@@ -360,10 +361,11 @@ fn Valve.calls(mut v: Valve, me: u64, now: Moment, what: str) -> bool {
     v.is_patient(me, now)
     !v.steams[me].gone
 }
-/// Whoever has turns asks for news. A computer that stands still has none, so nothing is wrong with its silence.
+/// Whoever has turns asks for news. A computer that stands still has none, so nothing is wrong with its silence. Each thread of a real program reads the clock before it waits
+/// for the others here, so an older time can come after a newer one.
 fn Valve.is_patient(mut v: Valve, me: u64, now: Moment) {
     let last = v.steams[me].asked
-    let ms = if now.turns is .Some(n) && last.turns is .Some(l) { (n - l) * 1_000 / 60 } else { (now.at - last.at) / MS }
+    let ms = if now.turns is .Some(n) && last.turns is .Some(l) { n.saturating_sub(l) * 1_000 / 60 } else { now.at.saturating_sub(last.at) / MS }
     if v.steams[me].told || ms <= v.habits.patience { return }
     v.blames(me, "asks for no news for longer than ${v.habits.patience} ms")
     v.steams[me].asked = now
@@ -376,8 +378,8 @@ fn Valve.plays(mut v: Valve, me: u64, now: Moment, what: str) -> bool {
 fn Valve.word(mut v: Valve, me: u64, now: Moment) -> Option<steam.Word> {
     if !v.calls(me, now, "word") && (v.steams[me].session == 0 || v.steams[me].told) { return .None }
     v.steams[me].asked = now
-    if v.steams[me].gone { v.steams[me].told = true }
     let word = v.steams[me].news.try_remove(0)?
+    if word is .Gone { v.steams[me].told = true }
     // From here on the program knows what it has to give back.
     match word {
         .Entered { answer: 1, lobby, .. } | .Created { result: 1, lobby, .. } => if v.seat(me, lobby) is .Some((r, s)) && v.rooms[r].seats[s].told is .None { v.rooms[r].seats[s].told = .Some(v.now) }
