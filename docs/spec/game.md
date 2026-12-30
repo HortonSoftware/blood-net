@@ -1130,7 +1130,7 @@ What `rules.blood`, `look.blood` and `window.blood` plant is named in 7.2 and 7.
 | 5. A page in real Chrome and in real Edge ... plays ten minutes | `whole --prove minutes` |
 | 6. One ten-minute match with players over the Steam stand-in, a browser and plain UDP at once | `whole --prove everybody` |
 | 7. A room without a player runs as a program of its own | `whole --prove server` |
-| 7. Its memory does not grow over 1,000 matches | `accept.thousand.main`: Windows is asked how much each program holds. Eight rooms of `floe-server` with 1,000 players who come, play and go, one half by address and the other half over the meeting server (`whole --customers`), and 1,000 whole matches to their winners in one process (`whole --thousand`). After 200 every list has nearly the size it keeps; at 1,000 it may be 256 KB more, for all together |
+| 7. Its memory does not grow over 1,000 matches | `accept.thousand.main`: Windows is asked how much each program holds. Eight rooms of `floe-server` with 1,000 players who come, play and go, one half by address and the other half over the meeting server (`whole --customers`), and 1,000 whole matches to their winners in one process (`whole --thousand`). After 200 every list has nearly the size it keeps; at 1,000 it may be 256 KB more, for all together. What Windows itself takes for a minute or two may first go away again |
 | 8. A page in Chrome joins over it | `whole --prove webtransport` |
 | 9. Playable in a window and in a browser with keyboard, gamepad and touch, alone against bots or with friends | `whole --prove play` |
 | 9. The same code runs with and without Steam | `whole --prove steamless` |

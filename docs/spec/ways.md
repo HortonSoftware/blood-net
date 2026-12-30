@@ -1454,7 +1454,7 @@ Steam players are checked by ticket ([A server with tickets](#a-server-with-tick
 
 - Nothing below the room keeps anything of somebody who has left: lines, peers, members, tickets and calls go with them. What stays, so that a packet from before opens nothing: over plain UDP and on the web way the last sixteen seals, about 500 bytes each, and 40 bytes for each of up to 1,024 starts before them *(measured: build-proofs, mend-meeting)*. And the bans of the match.
 - Blood's own server and the package `rtc` hold still: 3,156 KB after 400 visitors and 3,288 KB after 4,000; 4,028 KB after 100 WebRTC players and 4,112 KB after 500 *(measured: churn)*.
-- An empty room whose process holds more than 512 MB ends, and a fresh one takes over. That is a net under a mistake, not a way to hide one: the acceptance run reads from outside how much eight rooms hold after every 100 of 1,000 players, of whom one half comes by address and the other half over the meeting server, and how much one process holds after every 100 of 1,000 matches. The last number may be at most 256 KB above the one after 200.
+- An empty room whose process holds more than 512 MB ends, and a fresh one takes over. That is a net under a mistake, not a way to hide one: the acceptance run reads from outside how much eight rooms hold after every 100 of 1,000 players, of whom one half comes by address and the other half over the meeting server, and how much one process holds after every 100 of 1,000 matches. The last number may be at most 256 KB above the one after 200. If it is more, the last look is repeated for up to 150 s: every five minutes Windows wakes threads of its own in each program, 30 to 70 KB for each room, and lets them go again *(measured: mend-meeting)*.
 
 ## 8 Strangers
 
