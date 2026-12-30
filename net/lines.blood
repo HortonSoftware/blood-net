@@ -80,8 +80,8 @@ struct Reached {
     /// How many more packets are taken from them now, as long as they have no seat here.
     share: Share = Share {}
 }
-/// A place, and the way that was sent there; 0: a way went there by itself, or has given it up. `since` is when it was denied.
-struct Stay { place: str, way: u8 = 0, since: u64 = 0 }
+/// A place, and the way that was sent there; 0: a way went there by itself, or has given it up. `seen`: this machine has been in it since. `since` is when it was denied.
+struct Stay { place: str, way: u8 = 0, seen: bool = false, since: u64 = 0 }
 
 /// So many things a second are taken from one line, and twice as many at once.
 const PACE_IN: u64 = 1_000
@@ -632,7 +632,10 @@ fn Table.go_back(mut t: Table) needs { Ways } {
     for s in t.tried { Ways.leave(s.place) }
     t.asked = 0; t.quiet = false; t.tried = []
     let there = Ways.places()
-    for s in mut t.places { if there.find({ p => Stay.kind(p) == Stay.kind(s.place) }) is .Some(place) { s.place = place; s.way = 0 } else { s.way = Ways.dial(s.place) } }
+    for s in mut t.places {
+        if there.contains(s.place) { continue }
+        if there.find({ p => Stay.kind(p) == Stay.kind(s.place) }) is .Some(place) { s.place = place; s.way = 0 } else { s.way = Ways.dial(s.place); s.seen = false }
+    }
 }
 fn Table.give_up(mut t: Table) needs { Ways, std.sys.Random } {
     t.go_back()
@@ -684,13 +687,15 @@ fn Table.look_around(mut t: Table) needs { Ways, Shelf, std.sys.Clock, std.sys.R
     t.speak()
     t.remember()
 }
-/// The machine that holds the room takes over where the ways are. A place to which it was sent back and that it has not reached yet stays.
+/// The machine that holds the room takes over where the ways are. A place to which it was sent and that it has not reached yet stays. Once there, a way can still give the place
+/// up, if nobody answers it: so its number stays as well.
 fn Table.take_places(mut t: Table) needs { Ways } {
     if t.sign.host is .Some(_) { return () }
     let (there, places): (Vec<str>, Vec<Stay>) = (Ways.places(), [])
     for kind: u64 in 1..3 {
-        if there.find({ p => Stay.kind(p) == kind }) is .Some(place) { places.push(Stay { place }) }
-        else { for s in t.places { if Stay.kind(s.place) == kind && s.way != 0 { places.push(Stay { place: s.place.clone(), way: s.way }) } } }
+        let old = t.places.find({ s => Stay.kind(s.place) == kind }) ?? Stay { place: "" }
+        if there.find({ p => Stay.kind(p) == kind }) is .Some(place) { places.push(Stay { way: if place == old.place { old.way } else { 0 }, seen: true, place }) }
+        else if old.way != 0 && !old.seen { places.push(old) }
     }
     t.places = places
 }
