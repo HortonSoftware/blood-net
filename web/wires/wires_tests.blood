@@ -74,9 +74,7 @@ fn Hall.talk(mut h: Hall, move r: Road) needs { std.sys.Net } {
     if h.asked == "" && std.text.from_utf8_lossy(h.rx).ends_with("\r\n\r\n") {
         h.asked = std.text.from_utf8_lossy(h.rx)
         h.rx.clear()
-        let key = ""
-        for line in h.asked.split("\r\n") { if line.lower().starts_with("sec-websocket-key: ") { key = line[19..].trim().clone() } }
-        if h.lost { h.tx.push_str("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n") } else if !h.dumb { h.tx.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${http.websocket_accept_key(key)}\r\n\r\n") }
+        if h.lost { h.tx.push_str("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n") } else if !h.dumb { h.tx.push_str(welcome(h.asked)) }
     }
     while h.asked != "" && !h.goodbye {
         let .Frame { frame, consumed } = http.ws_decode_frame(h.rx, 65_536) else { break }
@@ -90,6 +88,12 @@ fn Hall.talk(mut h: Hall, move r: Road) needs { std.sys.Net } {
         if went is .Some(n) { h.tx.consume(n) } else { stands = false }
     }
     if stands && !h.goodbye { h.seat(move road) } else { leave(move road); h.gone += 1 }
+}
+/// What a server says to a visitor with these first lines, if it speaks WebSocket.
+fn welcome(asked: str) -> str {
+    let key = ""
+    for line in asked.split("\r\n") { if line.lower().starts_with("sec-websocket-key: ") { key = line[19..].trim().clone() } }
+    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${http.websocket_accept_key(key)}\r\n\r\n"
 }
 
 /// Time that passes for the network, whatever clock the test has.
@@ -150,10 +154,10 @@ priv layer Root: std.sys.TlsRoots { fn system_roots() -> std.sys.RootSource fail
 layer Made(port: u16, shown: str): web.Pipes needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } {
     let desk: Mutex<Desk> = open_desk(port, shown)
     defer shut_desk(move desk)
-    fn call(n: u32, address: str) { let now = std.sys.Clock.now(); provide { Names, Root } { desk.with { mut d => d.call(n, address, now) } } }
-    fn hang_up(n: u32) { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); desk.with { mut d => d.hang_up(n, now, wall) } }
-    fn tell(n: u32, bytes: [u8]) -> bool { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); desk.with { mut d => d.tell(n, bytes, now, wall) } }
-    fn next(mut into: Vec<u8>) -> Option<web.Heard> { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); desk.with { mut d => d.next(mut into, now, wall) } }
+    fn call(n: u32, address: str) { provide { Names, Root } { desk.with { mut d => d.call(n, address, std.sys.Clock.now()) } } }
+    fn hang_up(n: u32) { desk.with { mut d => d.hang_up(n, std.sys.Clock.now(), std.sys.Clock.wall()) } }
+    fn tell(n: u32, bytes: [u8]) -> bool { desk.with { mut d => d.tell(n, bytes, std.sys.Clock.now(), std.sys.Clock.wall()) } }
+    fn next(mut into: Vec<u8>) -> Option<web.Heard> { desk.with { mut d => d.next(mut into, std.sys.Clock.now(), std.sys.Clock.wall()) } }
     fn begin(_n: u32, _offers: bool, _stun: Vec<str>) {}
     fn meet(_n: u32, _card: [u8]) {}
     fn reach(_n: u32, _link: str) {}
@@ -446,12 +450,13 @@ test "what the server said before it went is told before its end on 127.0.0.1" {
     provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert until_the_end()? == "" } } }
 }
 
-/// The hall says as much in one message as it may, and then these bytes. The lengths of all that is told.
+/// The hall says as much in one message as it may, then these bytes, and stays, but listens no more. The lengths of all that is told.
 fn after_the_largest(more: [u8]) -> Vec<u64> needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
     let told: Vec<str> = []
     let hall = plain_hall(1, mut told)?
     hall.say("x".repeat(4_096))
     hall.tx.push_bytes(more)
+    hall.deaf = true
     let _ = until(mut hall, mut told, "down 1")
     (move hall).close()
     [t.len() for t in told]
@@ -466,6 +471,15 @@ test "a message of 4,096 bytes comes, and a longer one ends the socket, on 127.0
             provide { Live(0, "127.0.0.1") } { assert after_the_largest(two_halves)? == wanted }
             // Only the beginning of one with 4,097 bytes, which says how long it is. Nobody waits for the rest.
             provide { Live(0, "127.0.0.1") } { assert after_the_largest([0x82, 126, 0x10, 0x01])? == wanted }
+        }
+    }
+}
+test "a server that says goodbye, or nonsense, is down at once, even if it stays, on 127.0.0.1" {
+    let wanted = ["up 1".len(), "told 1 ".len() + 4_096, "down 1".len()]
+    let (goodbye, masked, unknown): (Vec<u8>, Vec<u8>, Vec<u8>) = ([0x88, 2, 0x03, 0xe8], [0x82, 0x81, 1, 2, 3, 4, 5], [0x83, 0])
+    provide { std.sys.Host } {
+        provide { std.sys.Threads.Live } {
+            for words in [goodbye, masked, unknown] { provide { Live(0, "127.0.0.1") } { assert after_the_largest(words)? == wanted } }
         }
     }
 }
