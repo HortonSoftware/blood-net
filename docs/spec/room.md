@@ -628,7 +628,7 @@ A match for one is ROOM with one seat taken. It closes a tick with the player's 
 | ROOM, alone and seeking | `wish()` gives the place of a match that a way has found | KNOCKING beside it | the same. If that match refuses, the search goes on and nothing is said (5.9) |
 | ROOM | A knock that passes part 5.1 | ROOM; the knocker has a chair | The name appears, `here` is false |
 | ROOM | The first press of a newcomer is in time | ROOM; asks everybody again under a new number with them in the rule | `here` is true, the seat is `Here` |
-| any | `join(place)`; or what the ways' `wish()` gives: an accepted invitation, "Join Game", an opened link | KNOCKING beside it | "On the way to the other match ..." |
+| any | `join(place)`; or what the ways' `wish()` gives: an accepted invitation, "Join Game", an opened link. Whoever still waits to leave (6.6) has left first (new): else they would knock at the match that they want to be out of | KNOCKING beside it | "On the way to the other match ..." |
 | KNOCKING, LOADING, seeking | `leave` | back: only the way there, or the search, has ended | what it was before |
 | ROOM, alone, with an open door | `leave` | ROOM; the door is `Nobody` | "You are playing alone." |
 | KNOCKING | `dial` gave `false` | back | `Out(NoSuchRoom)` |
@@ -982,7 +982,6 @@ A machine that is more than 250 ms behind does not make up for it: the next tick
 | `REFUSE` | 120 steps | 6 times `NO`, so that one arrives. As long until a machine knocks once more at its own match (3.3) |
 | `PIECE_AGAIN`, `PIECES`, `PIECES_ALL` | 20 steps, 3, 6 | 3 is proven. 6 for all: 400 KB/s at the most, for a third of a second |
 | `PACK_OLD` | 480 ticks | A little less than `KEPT` |
-| `RUN` | 128 ticks | A step must end: 128 ticks of 1,000 things are 7 ms (reckoned) |
 | `BUSY` | 50 ms | Three ticks. The guests hold a margin of 2 to 5 (part 7) |
 | `FETCH` | 256 news | 8 machines on two lines are 960 a second |
 | `KEEP`, `NEAR`, `STALE` | 0.85, 12, 30 ticks | Part 8. Assumed, to be judged by eye and ear |
@@ -1808,6 +1807,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | door: two halves get together again by the old link | 5.1. Two friends, the line breaks for two minutes, one of them presses "Play on without them". Then they open the other one's link |
 | leave: nobody comes along, also when the line is down | 1.6. Two are stuck, one leaves: that one is alone on their seat, all others empty; the other one still reads `Retrying` |
 | leave: during a search and on the way it ends only that | 1.6 |
+| leave: whoever goes to another match right after it comes there, and not back into the one that they left | 2.3. At once, after 100 and after 500 ms; the line to the holder is whole, or has just broken |
 | stuck: a press that comes after the line is back does nothing | 1.6. `play_on` one step after the first new tick: the same match, everybody in it |
 | door: two who knock at each other end in one match | 5.1. Neither of them reads "Nobody answered." |
 | door: whoever only stands at the door neither ends the way to somebody else nor leads it to themselves | 5.1. An honest match that is closed or open, and a changed program that says `NO`, `STRANGER` and `KNOCK` in every step. The line to the right one stands after 1, 30 or 240 steps |
@@ -2040,6 +2040,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | A program without a player ends in a match for one like anybody else; or with the door that a guest left | 6.8, 4 | it turns everybody away until it is started again | the three tests house: a server that was wrong twice ..., a server that a guest sends out ..., a guest who had the say for a while ... |
 | Whoever has the say sends a program without a player out | 5.7 | the same | house: a guest cannot send a server out of its own match |
 | The last chair is given to somebody who plays; an empty ban counts; a world of tick 4,294,967,000 is taken | 3.7 | the review of the door | door: nobody who plays gets the chair of the house ...; list: an empty word among the bans bars nobody; door: a match near the end of the count ... |
+| A `join` leaves a leave under way as it is | 2.3 | a game on made-up Steam: whoever left was back in the match that they had left | leave: whoever goes to another match right after it comes there, and not back into the one that they left |
 | Only whoever holds the room ends their search | 5.9 | the review of the door | search: a guest's search on a server ends when somebody else sits down |
 
 Four more of the breaker's 18 are planted in the ground: half is enough (random matches: seed 24), an old life has a say (seed 594), the same one is named again and again (nobody), a room without a lease (seed 0). One is found by "pack: a world is read back the same ...": a whole world without the presses of the tick before (a small test, seed 0). One is a rule that nothing needs: `least = max(least, n)` at the end of rule 4. Nobody found it missing, nor did the model in 20 million states, and it can do nothing, because rule 4 begins with `n >= term.num`. It stays as a second lock. One more cannot happen here: ticks known under another number of the same history (seed 3,300). In the proven code a new number could begin below the last closed tick; here it begins at it.
@@ -2189,7 +2190,7 @@ What is moved keeps its order of lines: the model and 38,000 matches speak for t
 | `Client` 5, `new` 48 | `Core`, `Core.new` | `now` is `tick`, `snaps` is `ring`, `used` is `rows` with 512 rows of `Seat<P>`. What it counted for the lab goes away; the lab looks at the core |
 | `Client.step` 63, `pace` 77 | the last two lines of `Core.step` | A tick has a length now: 1/16 longer or shorter (4.4). Only a jump of 3 and more is made at once, at most 6 |
 | `guess` 86 | `guess` | The last known word for each seat, `Away` and `Empty` too |
-| `run` 97, `roll_back` 105 | `Core.run` (there), `back` | At most 128 ticks in one step (`RUN`) |
+| `run` 97, `roll_back` 105 | `Core.run` (there), `back` | At most 127 ticks for one word, because it has no more rows; 127 ticks of 1,000 things are 7 ms (reckoned) |
 | `oldest` 117, `world_at` 162 | `oldest`, `Core.before` (there) | - |
 | `receive` 122 | `take_word` | `Word.read` has read it all already. Rows of the same tick are compared seat by seat, `Empty` and `Away` too. The sum is that of the bytes. When it is wrong: 5.6 |
 | `collect` 167, `adopt` 193 | `take_piece`, `adopt` | `below` and `have` instead of a list of `bool`; the world is taken only when `unpack` accepts it |
