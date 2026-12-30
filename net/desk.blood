@@ -103,6 +103,8 @@ fn Core.knocked<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
         // The visit that has ended, or a knock from before it that comes late.
         if later == 0 || later > 127 { return () }
     }
+    // A new room leaves its list alone until the others have come over.
+    if !c.followed() { return () }
     if c.list.chair_of(who, k.house) is .Some(i) { c.comes_back(i, who, k.visit, from); return () }
     // The last chair is no seat. It belongs to the program without a player that opened the match, and nobody can check whether somebody is one.
     if c.list.guests == 0 || k.house { c.answer(from, .Some(.Closed)); return () }
@@ -229,13 +231,17 @@ fn Core.read_list<W, P, C>(mut c: Core<W, P, C>, x: Piece, bytes: [u8]) -> Optio
     let .Ok(l) = (try List.of(all)) else { return .None }
     if l.mark() == x.mark && l.chairs.len() == c.list.chairs.len() { .Some(l) } else { .None }
 }
+/// Whether the others have come over into this room: it has settled a tick in its first number. Until then it leaves its list alone.
+/// Whoever comes over while the marks differ counts nobody until the new list is there, and with this room gone by then, nobody could
+/// be named.
+fn Core.followed<W, P, C>(c: Core<W, P, C>) -> bool { c.term.num != c.term.line || c.settled > c.term.start }
 /// What the room sees to in every step: the chairs of those who have left, or never came.
 fn Core.tidy<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
     let (rule, before, now) = (c.term.rule, c.term.before, c.clock)
     c.given.retain { g => rule.of(g) != 0 || before.of(g) != 0 }
     // After two seconds everybody has heard why. But not while this machine is on its way itself: it may be the place where it wants to go.
     if !c.visit.on && c.porter.answers.find_index({ x => now >= x.since + REFUSE }) is .Some(k) { c.forget(k) }
-    if !c.room { return () }
+    if !c.room || !c.followed() { return () }
     let (free, last): (Vec<u64>, Vec<Seat<P>>) = ([], c.row(c.confirmed + KEPT - 1))
     for i in 0..c.list.chairs.len() {
         let o = c.others[c.list.place(i)]
