@@ -6,9 +6,9 @@ const SECOND: u64 = 1_000_000_000
 const ROUND: u64 = SECOND / 500
 /// One look at a socket takes at most this much out of it, so that nobody who sends a heap keeps the others waiting. What is left comes with the next rounds.
 const LOOK: u64 = 16 * 1024
-/// The first messages that a round listens to. Each takes a tenth of a millisecond, because of the badge in it, and everybody's packets wait meanwhile. The others
-/// wait in their sockets.
-const NEWCOMERS: u64 = 4
+/// So many badges a round checks. Each takes a tenth of a millisecond, and everybody's packets wait meanwhile. Whoever is left stands in the queue until the next
+/// round. It is more than twice as many as the front can bring in, so the queue is soon empty again, however many come.
+const BADGES: u64 = 16
 const PING: u64 = 15 * SECOND
 /// So long a socket stays after the last word to it. If it were closed while something of theirs lies in it unread, the system would take that word back.
 const LINGER: u64 = SECOND
@@ -43,14 +43,18 @@ fn Ear.hear(mut e: Ear, bytes: [u8]) -> Vec<Said> {
     said
 }
 
-/// `new`: they have said nothing yet. `tx`: what their socket has not taken yet. `named`: they stand in the list of those who have something there. `stuck`: their
-/// socket took only a part of it, so the next try is at the next tick. `over`: since when the hall knows them no more; only their last word is on its way.
-linear struct Line { who: u64, fd: std.os.Fd, new: bool, ear: Ear, tx: std.bytes.Bytes, pinged: u64, named: bool, stuck: bool, over: Option<u64> }
-/// `hall`: the rules. `out`: what it has said and nobody has got yet. `places`: where each of them stands in `all`. `full`: who has something in `tx`. `read`: what
-/// the last look at a socket brought. `ticked`: the last tick. `newcomers`: how many first messages this round has listened to.
-linear struct Sockets { hall: meeting.Hall, out: Vec<meeting.Post>, all: Vec<Line>, places: Map<u64, u64>, full: Vec<u64>, read: std.bytes.Bytes, ticked: u64, newcomers: u64 }
+/// `new`: nobody here has listened to them yet. `waits`: they have said something, it lies in `ear`, and they stand in the queue. `tx`: what their socket has not
+/// taken yet. `named`: they stand in the list of those who have something there. `stuck`: their socket took only a part of it, so the next try is at the next tick.
+/// `over`: since when the hall knows them no more; only their last word is on its way.
+linear struct Line { who: u64, fd: std.os.Fd, new: bool, waits: bool, ear: Ear, tx: std.bytes.Bytes, pinged: u64, named: bool, stuck: bool, over: Option<u64> }
+/// `hall`: the rules. `out`: what it has said and nobody has got yet. `places`: where each of them stands in `all`. `queue`: who has said their first word and waits
+/// for their turn, the first who came first. `badges`: how many this round has checked. `full`: who has something in `tx`. `read`: what the last look at a socket
+/// brought. `ticked`: the last tick.
+linear struct Sockets {
+    hall: meeting.Hall, out: Vec<meeting.Post>, all: Vec<Line>, places: Map<u64, u64>, queue: Vec<u64>, badges: u64, full: Vec<u64>, read: std.bytes.Bytes, ticked: u64
+}
 fn Sockets.new(move hall: meeting.Hall) -> Sockets {
-    Sockets { hall, out: [], all: [], places: Map.new(), full: [], read: std.bytes.Bytes.with_capacity(LOOK), ticked: 0, newcomers: 0 }
+    Sockets { hall, out: [], all: [], places: Map.new(), queue: [], badges: 0, full: [], read: std.bytes.Bytes.with_capacity(LOOK), ticked: 0 }
 }
 
 /// The second thread of the program, until `joined` is closed. With nobody here it sleeps.
@@ -69,26 +73,51 @@ fn attend(joined: std.sync.Channel<http.DetachedConn>, move hall: meeting.Hall) 
     (move s).close_all()
 }
 fn Sockets.round(mut s: Sockets, now: u64) needs { std.sys.Net, std.sys.Random } {
-    if now - s.ticked >= SECOND / 10 { s.ticked = now; s.hall.tick(now, mut s.out); s.tidy(now) }
-    s.newcomers = 0
     for who in s.hall.due(now) { s.look(who, now) }
+    s.take_turns(now)
+    if now - s.ticked >= SECOND / 10 {
+        // Whoever nobody listened to has not been silent: they stand in the queue, or this program stood still.
+        let stood = now - s.ticked > SECOND
+        for i in 0..s.all.len() { if stood || s.all[i].waits { s.hall.excuse(s.all[i].who, now) } }
+        s.ticked = now
+        s.hall.tick(now, mut s.out)
+        s.tidy(now)
+    }
     for post in std.mem.replace(mut s.out, []) { s.put(post, now) }
     s.send(now)
 }
 /// `rx`: what came right behind the handshake.
-fn Sockets.arrive(mut s: Sockets, move fd: std.os.Fd, rx: [u8], now: u64) needs { std.sys.Net, std.sys.Random } {
+fn Sockets.arrive(mut s: Sockets, move fd: std.os.Fd, rx: [u8], now: u64) needs { std.sys.Net } {
     let .Some(who) = s.hall.open(now) else { return std.sys.Net.close_quiet(move fd) }
     s.places.insert(who, s.all.len())
-    s.all.push(Line { who, fd: move fd, new: true, ear: Ear {}, tx: std.bytes.Bytes.new(), pinged: now, named: false, stuck: false, over: .None })
-    s.hear(s.all.len() - 1, rx, now)
+    s.all.push(Line { who, fd: move fd, new: true, waits: false, ear: Ear {}, tx: std.bytes.Bytes.new(), pinged: now, named: false, stuck: false, over: .None })
+    if !rx.is_empty() { s.queue_up(s.all.len() - 1, rx) }
+}
+/// Somebody new has said something. It is listened to when their turn comes.
+fn Sockets.queue_up(mut s: Sockets, i: u64, bytes: [u8]) {
+    s.all[i].ear.rest.push_bytes(bytes)
+    s.all[i].waits = true
+    s.queue.push(s.all[i].who)
+}
+/// Listens to those in the queue, one after the other. Whose first message is not whole yet comes again with the rest of it.
+fn Sockets.take_turns(mut s: Sockets, now: u64) needs { std.sys.Random } {
+    let next = 0
+    s.badges = 0
+    while next < s.queue.len() && s.badges < BADGES {
+        if s.places.get_cloned(s.queue[next]) is .Some(i) { s.all[i].waits = false; s.hear(i, [], now) }
+        next += 1
+    }
+    if next > 0 { s.queue = s.queue[next..].to_vec() }
 }
 /// The hall may name somebody whose socket has gone: they hung up on the answer to a wrong code.
 fn Sockets.look(mut s: Sockets, who: u64, now: u64) needs { std.sys.Net, std.sys.Random } {
     let .Some(i) = s.places.get_cloned(who) else { return }
-    if s.all[i].new && s.newcomers >= NEWCOMERS { return }
+    if s.all[i].waits { return }
     s.read.clear()
-    match (try std.sys.Net.recv_upto(s.all[i].fd, mut s.read, LOOK)) {
-        .Ok(n) if n > 0 => { let bytes = s.read.view_of().to_vec(); s.hear(i, bytes, now) }
+    let new = s.all[i].new
+    // Of whoever goes into the queue no more than a message is kept here.
+    match (try std.sys.Net.recv_upto(s.all[i].fd, mut s.read, if new { web.MESSAGE } else { LOOK })) {
+        .Ok(n) if n > 0 => { let bytes = s.read.view_of().to_vec(); if new { s.queue_up(i, bytes) } else { s.hear(i, bytes, now) } }
         .Err(e) if e.kind == .WouldBlock => {}
         _ => s.lose(i, now)
     }
@@ -97,7 +126,11 @@ fn Sockets.hear(mut s: Sockets, i: u64, bytes: [u8], now: u64) needs { std.sys.R
     let who = s.all[i].who
     for said in s.all[i].ear.hear(bytes) {
         match said {
-            .Message(m) => { if s.all[i].new { s.all[i].new = false; s.newcomers += 1 }; s.hall.heard(who, m, now, mut s.out) }
+            .Message(m) => {
+                if s.all[i].new && web.Ask.read(m) is .Some(.Enter { .. }) { s.badges += 1 }
+                s.all[i].new = false
+                s.hall.heard(who, m, now, mut s.out)
+            }
             .Alive => s.hall.alive(who, now)
             .Ping(p) => { s.hall.alive(who, now); s.say(i, http.WS_OPCODE_PONG, p) }
             .End => { s.hall.gone(who, now, mut s.out); s.end(i, 0) }

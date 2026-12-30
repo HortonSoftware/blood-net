@@ -116,6 +116,8 @@ fn Stage.next(mut t: Stage, mut c: Caller) -> Option<Heard> needs { std.sys.Cloc
 fn Stage.close(move t: Stage) needs { std.sys.Net } { let Stage { s, door, .. } = move t; s.close_all(); std.sys.Net.close_quiet(move door) }
 /// How many bytes lie in front of the server in its `i`th socket.
 fn Stage.before_us(t: Stage, i: u64) -> u64 needs { std.sys.Net } { let n: Option<u64> = try std.sys.Net.readable(t.s.all[i].fd); n ?? 0 }
+/// They have said nothing yet that anybody here has heard.
+fn Stage.is_new(t: Stage, who: u64) -> bool { t.s.all[t.s.places.get_cloned(who) ?? 0].new }
 fn Stage.wait_for(t: Stage, i: u64, n: u64) needs { std.sys.Clock, std.sys.Net } {
     let far = std.sys.Clock.now() + 10 * SECOND
     while t.before_us(i) < n { assert std.sys.Clock.now() < far; std.sys.Clock.sleep(std.time.millis(1)) }
@@ -277,24 +279,80 @@ test "a socket too many is closed at once" {
         t.close()
     }
 }
-test "a crowd at the door is let in four at a time, and whoever says nothing takes nobody's turn" {
+test "nobody goes because others stand before them in the queue" {
     provide { std.sys.Host } {
         let (t, ann, all): (Stage, net.Badge, Vec<Caller>) = (stage(), somebody(), [])
-        // Every other one of 80 says nothing.
-        for i in 0..80 {
+        // 110 say ENTER in one moment and 10 say nothing. A round takes 0.9 seconds here, so the last of the 110 wait longer than the 5 seconds of those who say nothing.
+        for i in 0..120 {
             let c = t.comes([])
-            if i % 2 == 1 { c.sends(enter(ann, "", [])); t.wait_for(i, 172) }
+            if i < 110 { c.sends(enter(ann, "", [])); t.wait_for(i, 180) }
             all.push(move c)
         }
-        let let_in: Vec<u64> = [] // after each of twelve rounds that look at everybody, because so much time has passed
-        for _ in 0..12 { t.now += SECOND / 20; t.step(); let_in.push(t.s.hall.rooms()) }
-        assert let_in == [4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 40, 40]
-        // Whoever is in is no newcomer any more: what all 40 say now is heard in one round.
-        for i in 0..80 { if i % 2 == 1 { all[i].says(.Door { open: true }); t.wait_for(i, 1) } }
+        let let_in: Vec<u64> = []
+        for round in 1..9 {
+            // One of the silent ones comes out with it at last.
+            if round == 6 { let i = t.s.places.get_cloned(120) ?? 0; all[119].sends(enter(ann, "", [])); t.wait_for(i, 180) }
+            t.now += SECOND * 9 / 10
+            t.step()
+            let_in.push(t.s.hall.rooms())
+        }
+        assert let_in == [16, 32, 48, 64, 80, 96, 111, 111]
+        assert t.s.all.len() == 111
+        // Whoever is in stands in no queue any more: what all of them say now is heard in one round.
+        for i in 0..110 { let at = t.s.places.get_cloned(i + 1) ?? 0; all[i].says(.Door { open: true }); t.wait_for(at, 1) }
         t.now += SECOND / 20
         t.step()
-        for i in 0..80 { assert t.before_us(i) == 0 }
+        for i in 0..111 { assert t.before_us(i) == 0 }
         for c in move all { c.close() }
+        t.close()
+    }
+}
+test "who comes first is let in first, and whoever costs nothing takes nobody's turn" {
+    provide { std.sys.Host } {
+        let (t, ann, all): (Stage, net.Badge, Vec<Caller>) = (stage(), somebody(), [])
+        let (first, second): (Vec<u64>, Vec<u64>) = ([], [])
+        for _ in 0..20 { all.push(t.comes(enter(ann, "", []))); first.push(t.s.all[t.s.all.len() - 1].who) }
+        t.step()
+        for _ in 0..40 { all.push(t.comes(enter(ann, "", []))); second.push(t.s.all[t.s.all.len() - 1].who) }
+        // An older game: the answer is known without a look at a badge.
+        for _ in 0..100 { all.push(t.comes(frame(true, http.WS_OPCODE_BINARY, [1, 0]))) }
+        all.push(t.comes(enter(ann, "", [])))
+        assert [w for w in first if !t.is_new(w)].len() == 16
+        t.step()
+        assert [w for w in first if !t.is_new(w)].len() == 20 && [w for w in second if !t.is_new(w)] == second[..12]
+        t.step()
+        t.step()
+        t.step()
+        assert t.s.hall.rooms() == 61 && [i for i in 0..t.s.all.len() if t.s.all[i].over is .Some(_)].len() == 100
+        for c in move all { c.close() }
+        t.close()
+    }
+}
+test "whoever spoke while the server stood still, or could not be asked, is not taken for silent" {
+    provide { std.sys.Host } {
+        let (t, ann) = (stage(), somebody())
+        let a = t.comes(enter(ann, "", []))
+        let code = code_of(t.next(mut a))
+        let b = t.comes(enter(ann, code, []))
+        for _ in 0..2 { let _ = t.next(mut b) }
+        let _ = t.next(mut a)
+        // One has said something, one wants to come in, and one says nothing: nobody has asked them.
+        let c = t.comes([])
+        b.says(.Pass { to: 1, bytes: [2] })
+        c.sends(enter(ann, code, []))
+        for i in 1..3 { t.wait_for(i, 1) }
+        t.now += 46 * SECOND
+        t.step()
+        assert t.s.hall.rooms() == 1 && t.s.all.len() == 3
+        // Now all of them are asked, and hear what has been.
+        assert t.next(mut a) == .Some(.Ping) && t.next(mut a) == .Some(.Said(.From { who: 2, bytes: [2] }))
+        assert t.next(mut c) == .Some(.Ping) && code_of(t.next(mut c)) == code
+        // From here on silence counts as always.
+        for _ in 0..460 { t.now += SECOND / 10; t.step() }
+        assert t.s.all.is_empty() && t.s.hall.rooms() == 0
+        a.close()
+        b.close()
+        c.close()
         t.close()
     }
 }
