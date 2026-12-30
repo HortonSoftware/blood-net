@@ -934,10 +934,11 @@ A page gives `web.at` the address from which it was loaded (`location.origin`) a
 | Text | Meaning |
 |---|---|
 | `https://play.example.org/#ABCDEFGHJK` | the link of a room: the door's `link`, what players send each other |
+| `https://play.example.org/?utm_source=chat#ABCDEFGHJK` | the same, after a chat has put something of its own into it |
 | `web:ABCDEFGHJK` | the same as a place, in greetings and in Steam's status |
 | `abcde-fghjk`, `ABCDE FGHJK` | the code as somebody types it |
 
-A link to another server is no place: `dial` says `false`. The code is what follows `#`, so the browser never sends it to anybody as part of an address.
+A link to another server is no place: `dial` says `false`. Nor is one to another page of this server. The code is what follows `#`, so the browser never sends it to anybody as part of an address. A page that was opened with something else behind the `#`, a link that has lost a letter for example, gives it as a wish all the same: `dial` says `false`, and the player reads that the code is wrong instead of standing in the lobby without a word.
 
 ### The meeting server's messages
 
@@ -1730,6 +1731,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | whoever leaves a room says goodbye there first | to a player who can be reached over the meeting server only: they hear `Goodbye`, not silence. **Bug: the old socket ends at `leave`** |
 | a page behind another tab says so | |
 | a link that is opened while its sender is away leads in when they are back | the sender's socket has gone, and their room with it. **Bug: the way asks once** |
+| a link that was damaged on its way says so | the page is loaded with it, or has a match already: that goes on, and its code stands in the address again |
 | a door that opens again has its old link, also after the page was loaded anew | after that it opens by itself, and one that was shut stays shut. Bug: a new room each time. **Bug: the page that was loaded anew sets out for its own room**, and finds nobody. Bug: the code stays in the address when the door is shut |
 | whoever waits alone is back in their room 30 s after their line has died without a word | **Bug: only a room with others asks** |
 
