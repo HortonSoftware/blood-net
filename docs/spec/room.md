@@ -1733,7 +1733,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | goodbye: the heir takes the last ticks before it says yes | 6.6, point 4 |
 | goodbye: the heir waits for the last ticks only as long as it hears whoever left | 6.6, point 4. Then the word is a lent one |
 | goodbye: whoever hears that they are out gives their word to the one who says so | 6.6, point 1. Not to somebody who is lost and speaks in every step |
-| goodbye: whoever cannot wait gives its word to somebody who is there | 6.6, point 1. Five cases: who has more ticks, who was heard last, who speaks only every half second, who is lost, who is lost and silent while somebody has just got a chair |
+| goodbye: whoever cannot wait gives its word to somebody who is there | 6.6, point 1. Six cases: who has more ticks, who was heard last, also after more than a second, who speaks only every half second, who is lost, who is lost and silent while somebody has just got a chair |
 | goodbye: whoever comes back with another life gives the word of the one that they had | 6.6, point 1. The first tick of the room's number still needs it |
 | goodbye: nobody tells ticks that they have no more | 6.6, point 2: B held the room and sent C a world, then it followed D, who had parted from it before that world, and now it leaves |
 | goodbye: the heir answers once in a step, however many last words are there | 6.6, point 2: 40 last words wait for whoever wakes up |
