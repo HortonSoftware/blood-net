@@ -73,13 +73,14 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<World, Pad, ()>) needs { net.N
     // Enter. The space bar and a gamepad's A say yes as well, but they are the button.
     if hands.yes && !hands.button { if room.status() is .Retrying { room.play_on() } else { room.invite(); g.inviting = true } }
     if hands.back { room.leave(); g.inviting = false } // Escape
-    if hands.text != "" { room.join(hands.text.trim()) } // what was pasted
-    // An invitation is a link, and it goes into the clipboard as soon as there is one. Steam has a window of its own, any other link is for everybody.
-    let hint = "Enter: invite   Ctrl+V: join"
+    if hands.text != "" { room.join(hands.text.trim()); g.inviting = false } // what was pasted
+    // The first link goes into the clipboard as soon as there is one. Until then the foot says how that way stands. Steam invites in a window of its own.
+    let ask = "Enter: invite   Ctrl+V: join"
+    let hint = ask.clone()
     for d in room.doors() {
         if !g.inviting || d.way == "Steam" { continue }
         g.inviting = d.link == "" || screen.Screen.copy(d.link) is .Failed
-        if g.inviting { hint = if d.link == "" { d.state.clone() } else { "Press a key: it copies the link" } }
+        if g.inviting && hint == ask { hint = if d.link == "" { d.state.clone() } else { "Press a key: it copies the link" } }
     }
     let w = room.world()
     let colours: [u32; 8] = [0xE4572E, 0x2B7FD4, 0x3FA34D, 0xD25FB0, 0x7A5AC8, 0x1F9E9E, 0xB8860B, 0x5C6470] // one for each seat
@@ -231,6 +232,8 @@ start out\mine.exe
 start out\mine.exe
 ```
 
+The build ends with `ok: built`. A warning about `xinput.lib` above it means nothing.
+
 1. Two windows open, and each plays alone. The black window beside each belongs to it: leave it open.
 2. Click the **first** window and press Enter. Its foot says "Others can come in.", and the link is in the clipboard. Only the first one can invite, because it has the port 4433. In the second one the foot would say "The port 4433 is not free. Try another one."
 3. Click the second window and press Ctrl+V. Its foot says "You are in the match.", and both windows show two discs.
@@ -251,6 +254,8 @@ If `out\mine.exe` is missing although the build said nothing, Windows Defender m
 .\b test games/mine
 ```
 
+The last line counts: `passed=3 failed=0`. What it calls `refused` did not even start, and why stands above.
+
 - **two players meet, and both see the same** plays what you did in part 4, with two players in one program, real packets and no window. Nobody sees or hears it.
 - **rules: a tick takes nothing but its world and the presses** plays ten seconds. Type `.\b test games/mine --engine vm --tag rules` as well: then Blood refuses rules that take the time, chance or anything else from outside, also where the first check cannot see it.
 - **rules: no world and no press ends a tick** throws worlds with wild numbers at the rules. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program.
@@ -264,7 +269,7 @@ It stops at the first thing it does not like, says where, and mostly how to put 
 | It says | You wrote | Write |
 |---|---|---|
 | `.clone()` on a type parameter needs `std.Clone` in its bounds | `let r = w.runners[0]`, or `for r in w.runners` | `w.runners[0].points += 1`, `for r in mut w.runners { r.points += 1 }`, or `for i in 0..w.runners.len()` and `w.runners[i]`. A thing with a mark is never copied |
-| a cell view argument that is not a place cannot be expanded yet | `w.runners.any { r => r.points > 3 }` | a loop: `for i in 0..w.runners.len() { if w.runners[i].points > 3 { .. } }` |
+| a cell view argument that is not a place cannot be expanded yet | `if w.runners.any({ r => r.points > 3 })` | a loop: `for i in 0..w.runners.len() { if w.runners[i].points > 3 { .. } }` |
 | this call needs `std.sys.Clock`, which the enclosing definition does not hold | the time in a rule | count ticks in the world, 60 are a second |
 | the same with `std.sys.Random` | chance from outside in a rule | `w.rng.below(6)`: the world has its own chance |
 | Runner: a change to a copy would be lost without a word | a struct in the world without a mark | `mark: net.Mark = net.Mark.new()` in it |
@@ -272,19 +277,20 @@ It stops at the first thing it does not like, says where, and mostly how to put 
 | cells: a world keeps lists, not arrays | `cells: [u8; 9]` in the world | `@net.World(value: true) cells: Vec<u8>` |
 | home: give what is in it names | `home: (i32, i32)` in the world | `home: Spot`, and `@derive(net.World) @net.World(value: true) pub struct Spot { x: i32, y: i32 }` |
 | seen: two equal maps can have different orders | a `Map` in the world, here with the name `seen` | a `Vec`, and let things name each other by their number in it |
+| missing_struct_field: run | a new field in `Pad`, `Runner` or `World` | the field wherever one is made: Blood lists the places, in the tests too |
 | x: a pad holds whole numbers and `bool`s | a fraction or an enum in the pad | a stick as two `i8`, an angle as a `u16`, a choice as a `u8` |
 | expected `i32`, found `u64` | two kinds of numbers in one sum | `.to_i32()`, `.to_u64()`. Lists count in `u64`, places on the picture are `i32` |
 | untyped_literal | `let points = 0` | `let points: u32 = 0`, or `0u32` |
 | expected `()`, found another type | the rules have a `Cue` now, and `frame` or `play` does not know it | the same three types everywhere: `net.Rules<Pad, Cue>`, `Vec<Cue>`, `net.Room<World, Pad, Cue>` |
 | cannot mutate or move `room` while view `w` borrows it | `let w = room.world()`, and `room.step(..)` or `room.leave()` below it | take the world after them |
 
-Some mistakes show only when they happen, and then they end the program of everybody, because everybody runs the same tick: a `u32` or `u64` that goes below zero, a place in a list that is not there, a sum that does not fit into its type, a division by zero. So let every tick begin as this one does: first the right length for every list, then every number into its bounds.
+Some mistakes show only when they happen, and then they end the program of everybody, because everybody runs the same tick: a `u32` or `u64` that goes below zero, a sum that does not fit into its type (both are `blood trap: integer_overflow`), a place in a list that is not there (`bounds_check`), a division by zero. Blood names the file and the line. So let every tick begin as this one does: first the right length for every list, then every number into its bounds.
 
 ## 7. Make it yours
 
 Change something, raise `RULES` in `mine.blood`, and build again. All of these changes together stand in `games\stars_more`, with a test for each rule.
 
-**A button.** Whoever holds the space bar runs twice as fast. In `Pad` another field `run: bool`; in `frame`, where the pad is made, `run: hands.button || thumb.2`, so that on a phone the right thumb does it; in the tests `run: false`; and in `tick`:
+**A button.** Whoever holds the space bar runs twice as fast. In `Pad` another field `run: bool`; in `frame`, where the pad is made, `run: hands.button || thumb.2`, so that on a phone the right thumb does it; in the tests `run: false`; and in `tick`, in place of the two lines that move the runner:
 
 ```
 let fast = if pad.run { 2 } else { 1 }

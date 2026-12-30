@@ -32,7 +32,7 @@ The last one says where the page is, and runs until you press Ctrl+C. Open the p
 
 ## Make your own
 
-1. [Your first game](docs/first-game.md): from an empty folder to two players in one match. The whole game with its program has 77 lines, and they are all there.
+1. [Your first game](docs/first-game.md): from an empty folder to two players in one match. The whole game with its program has 78 lines, and they are all there.
 2. [Going on](docs/going-on.md): friends elsewhere, your game as a page, Steam, a server, and what keeps every machine computing the same.
 
 ## How it works
