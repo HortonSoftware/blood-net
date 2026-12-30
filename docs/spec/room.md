@@ -869,7 +869,7 @@ Reading before deciding and closing matters after a sleep: 2 worlds had to be se
 | ROOM, HELD | every other guest | `ROOM` | every step |
 | HELD and adrift, or waiting for its own new number | everybody on the list | `PLAYER`, beside the lines above | every step |
 | GUEST | the holder | `PLAYER` | every step |
-| GUEST | every other guest | `PLAYER` | every 30 steps, at another step for each place |
+| GUEST | every other guest, also one who has just come from another match | `PLAYER` | every 30 steps, at another step for each place |
 | ADRIFT, WAITING, no world yet | everybody on the list, and everybody with a line while the others mean somebody unknown, or while it misses the list of a holder that is gone (3.3) | `PLAYER` | every step |
 | ADRIFT, or has said yes to them, and has the list that the last holder named | whoever was heard in the last 8 steps and says that they miss it, or stands in an older number | its pieces, beside the lines above | with the yes, then every 20 steps, all at once |
 | WAITING | somebody who names the same number and has fewer ticks | a `ROOM` under the old number with those ticks, beside the line above | every step |
@@ -1937,6 +1937,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | list: a newer one goes out soon, however lately the last one did | 5.8: the door is shut and opened again within six steps |
 | stuck: whoever is stuck takes the ticks that somebody else hands on | 3.3. In its own number and in a newer one of somebody it knows. An unknown room is still knocked at |
 | stranger: whoever has left a match and is in it again answers like anybody else | 3.3, 5.4 |
+| stranger: whoever has just come from another match is greeted like everybody else | 4.2. In 60 steps in which all is well each guest gets two packets, whichever of them was last heard in another match |
 | stranger: whoever is in another match hears little from somebody who is stuck | 4.2. Six times a second, and a knock three times: one who is not on the list, one who is, and, once the player has set out, one who has said nothing yet |
 | stranger: a guest tells somebody who is out why, like the room | 3.3. Banned, or at another PC; three times in 90 steps. Not to somebody who hears a room, not after last words, not while it lacks the list. While it is adrift only to whoever says the life that they had here before this list came |
 | stranger: whoever is stuck believes anybody in the match that they are out | 3.3. Somebody without a chair in B's list says `Banned` and `Elsewhere`: nothing in the first second, the end of the match for B after it. `Full`, `Goodbye` and another match's number change nothing |
@@ -2130,6 +2131,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Only the room says why somebody is out; or a guest says it without the present list, or to somebody who is not adrift; while it is adrift to nobody, or also to somebody whom it never knew | 3.3 | random matches, seeds 402, 455, 1806, 3752 | stranger: a guest tells somebody who is out why, like the room; stranger: whoever was banned and did not hear it learns it ... |
 | The room sends its list only to somebody with another life who says that they miss it; or also after last words; or whoever is stuck leaves the list of a holder whose number they passed over; or takes it before they are stuck | 3.1, 3.3 | the match goes on, and one of them stands still for good (random matches, seed 12414) | list: whoever speaks with the life that they had before gets it, also when they do not say that they miss it; stranger: a list under a number that counts no more tells whoever is stuck that they have another life |
 | Whoever is stuck believes a late `STRANGER` of somebody who has said yes to them since then; or none of theirs any more, however long they are silent | 3.3 | random matches, seed 16932 | stranger: a late one of somebody who has said yes to this machine changes nothing |
+| A guest greets nobody at seven of the nine places who was last heard in another match | 4.2 | random matches, seed 19241 | stranger: whoever has just come from another match is greeted like everybody else |
 | Whoever is stuck believes only those on their list that they are out | 3.3 | random matches, seeds 9856, 13459, 17961 | stranger: whoever is stuck believes anybody in the match that they are out |
 | A room that is adrift carries out an order, says it in its packets, or keeps it when somebody else holds the room | 5.7 | random matches, seeds 492, 1899 | the three tests host: whoever is cut off carries out no order ..., a room that is adrift keeps the order ..., whoever turns to somebody else ... |
 | A machine keeps silent towards strangers in a match that it had left once | 5.4 | random matches, seed 1913 | stranger: whoever has left a match and is in it again answers like anybody else |
