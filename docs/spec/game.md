@@ -1151,7 +1151,7 @@ One line at the foot of the floe, and never more than one: what goes wrong now, 
 | What happens | What the player reads | What they can do |
 |---|---|---|
 | A search, a way to another match | "Looking for other players ...", "On the way to the other match ..." | play on meanwhile; Stop |
-| They are not let in, or sent out | for 4 s the sentence of `why.told()`, such as "This match is over, or the code is wrong." (`room.md`) | Whoever was only refused goes on where they were. Whoever was in the match is alone in the lobby |
+| They are not let in, or sent out | for 4 s the sentence of `why.told()`, such as "Nobody is in this match just now, or the code is wrong." (`room.md`) | Whoever was only refused goes on where they were. Whoever was in the match is alone in the lobby |
 | **The line is down** | from the 60th step on "The line is down. Trying to get back in ..." The match stands still. After three seconds the menu comes by itself, with **Wait** marked | wait: the menu goes when the match goes on. Or **Play on without them**, or **Leave** |
 | Somebody else's line is down | their name with "...", a bot plays for them | |
 | Somebody leaves | their name is gone, a bot has their animal. No message: everybody can see it | |
