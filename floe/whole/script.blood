@@ -1,7 +1,7 @@
 /// What page.js and index.html do, one thing after the other, seen with the made-up game of bare.blood.
 namespace floe.whole
 
-enum Act { Keys, Mouse, Fingers, Dots, Sound, Gamepads, Typing, Sending, Light, Back, Covered, Again, Elsewhere, Unable, Broken }
+enum Act { Keys, Mouse, Fingers, Dots, Sound, Gamepads, Typing, Sending, Light, Back, Covered, Again, Elsewhere, Coming, Unable, Broken }
 
 /// Starts a browser and hands out the page beside it. What went wrong, "" if nothing.
 fn bare(act: Act) -> str needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Net, std.tasks.Tasks } {
@@ -20,7 +20,7 @@ priv fn Act.run(act: Act, desk: view Shared<Mutex<Desk>>) needs { browser.Browse
     match act {
         .Keys => keys(home)?, .Mouse => a_mouse(home)?, .Fingers => some_fingers(home)?, .Dots => whole_dots(home)?, .Sound => sounds(home)?, .Gamepads => some_gamepads(home)?
         .Typing => typed(home)?, .Sending => sending(home)?, .Light => light(home)?, .Back => back(home)?, .Covered => covered(home)?, .Again => again(home)?
-        .Elsewhere => elsewhere(home)?, .Unable => { unable(home, desk)?; return }, .Broken => { broken(home)?; return }
+        .Elsewhere => elsewhere(home)?, .Coming => coming(home)?, .Unable => { unable(home, desk)?; return }, .Broken => { broken(home)?; return }
     }
     let nothing: Vec<str> = []
     same("complaints", "${browser.Browser.complaints()}", "$nothing")?
@@ -220,10 +220,13 @@ priv fn some_gamepads(home: str) needs { browser.Browser, std.sys.Clock } fails 
 
 /// Compares each dot of the glass with what lies there: the picture's dot, or around it the colour of its corner.
 const LOOKED_AT: str = r#"
-  globalThis.looked_at = async png => {
+  globalThis.dots_of = async png => {
     const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob()), paint = new OffscreenCanvas(image.width, image.height).getContext('2d')
     paint.drawImage(image, 0, 0)
-    const dots = new Uint32Array(paint.getImageData(0, 0, image.width, image.height).data.buffer), [wide, high, times] = seen.picture
+    return [image, new Uint32Array(paint.getImageData(0, 0, image.width, image.height).data.buffer)]
+  }
+  globalThis.looked_at = async png => {
+    const [image, dots] = await dots_of(png), [wide, high, times] = seen.picture
     const [left, top] = [image.width - wide * times, image.height - high * times].map(rest => Math.floor(rest / 2))
     let wrong = 0, where = ''
     for (let y = 0; y < image.height; y++) for (let x = 0; x < image.width; x++) {
@@ -233,14 +236,14 @@ const LOOKED_AT: str = r#"
     return `${image.width} by ${image.height}, ${wrong} wrong${where}`
   }
 "#
+priv fn glass_of(p: browser.Page) -> str needs { browser.Browser } fails { browser.Trouble } { (p.ask("Page.captureScreenshot", "{\"format\":\"png\"}")?.get("data") ?? std.json.Value.Null).encode() }
 /// Gives the page the picture that fits on its glass, and looks at it.
 priv fn looks(p: browser.Page, what: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
     let glass = p.run("seen.glass.join(' ')")?.split(" ")
     let (view, times) = screen.fit(std.num.parse_u64(glass[0]) ?? 0, std.num.parse_u64(glass[1]) ?? 0)
     does(p, "seen.picture = [${view.wide}, ${view.high}, $times]")?
     pictures(p, 3)?
-    let png = p.ask("Page.captureScreenshot", "{\"format\":\"png\"}")?.get("data") ?? std.json.Value.Null
-    same(what, p.run("looked_at(${png.encode()})")?, "${glass[0]} by ${glass[1]}, 0 wrong")?
+    same(what, p.run("looked_at(${glass_of(p)?})")?, "${glass[0]} by ${glass[1]}, 0 wrong")?
 }
 priv fn whole_dots(home: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
     let p = open_bare(Glass { wide: 800, high: 600, ratio: 0.0 }, home)?
@@ -267,6 +270,34 @@ priv fn whole_dots(home: str) needs { browser.Browser, std.sys.Clock } fails { b
     // What a browser says of 2560 by 1440 dots at 150 %. A dot less would make the picture an eighth smaller.
     does(p, "document.querySelector('main').getBoundingClientRect = () => new DOMRect(0, 0, 1706.6666259765625, 960); Object.defineProperty(window, 'devicePixelRatio', { value: 1.5 })")?
     p.until("seen.glass.join() === '2560,1440'", 2_000)?
+    (move p).close()?
+}
+
+/// The module arrives when the test says so.
+const ON_ITS_WAY: str = r#"
+  { const { fetch } = globalThis; globalThis.fetch = (what, ...more) => /wasm$/.test(what) ? new Promise(done => { globalThis.arrives = () => done(fetch(what, ...more)) }) : fetch(what, ...more) }
+  globalThis.coming_at = ms => { for (const move of document.getAnimations()) { move.pause(); move.currentTime = ms } }
+  // How many colours there are besides that of the corner, and how many of their dots are farther than 45 points from the middle.
+  globalThis.on_the_sea = async png => {
+    const [{ width, height }, dots] = await dots_of(png), colours = new Set()
+    let apart = 0
+    dots.forEach((dot, i) => { if (dot !== dots[0]) { colours.add(dot); if (Math.hypot(i % width - width / 2, Math.floor(i / width) - height / 2) > 45 * devicePixelRatio) apart++ } })
+    return colours.size + ' ' + apart
+  }
+"#
+/// Before the first picture there is no empty one, which would be a black box on the sea. Whoever waits for longer than half a second sees the animal of the icon.
+priv fn coming(home: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let p = open_on(PHONE, home, "$HEARD\n$MADE_UP\n$ON_ITS_WAY\n$LOOKED_AT")?
+    p.until("!!globalThis.arrives", 20_000)?
+    does(p, "coming_at(400)")?
+    same("after 0.4 s", p.run("on_the_sea(${glass_of(p)?})")?, "0 0")?
+    does(p, "coming_at(2_000)")?
+    let seen = p.run("on_the_sea(${glass_of(p)?})")?
+    if (std.num.parse_u64(seen.split(" ")[0]) ?? 0) < 8 || !seen.ends_with(" 0") { fail browser.Trouble { what: "after two seconds: $seen" } }
+    does(p, "arrives()")?
+    p.until("!!globalThis.floe && seen.frames > 3", 20_000)?
+    looks(p, "the first picture")?
+    says(p, "document.getAnimations().length", "0")? // nothing goes on moving under the picture
     (move p).close()?
 }
 

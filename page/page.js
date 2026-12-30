@@ -19,12 +19,11 @@ const [BELOW, HERE] = ['below', 'here'] // our two entries in the history: Back 
 
 export async function play(address, ...parts) {
   const main = document.querySelector('main'), canvas = document.querySelector('canvas'), field = document.querySelector('input')
-  const paint = canvas.getContext('2d', { alpha: false })
   const down = new Map(), fingers = new Map()
   let e = null, game = 0n, busy = false, over = false, late = 0
   let struck = 0, held = 0, leant = 0, pressed = -TAP, by = matchMedia('(pointer: coarse)').matches ? 2 : 0
   let mouse = null, moved = false, turned = 0, rows = 0, taps = [], text = '', typing = false, sent = 0
-  let glass = [0, 0], times = 1, sea = -1, audio = null, ends = 0, lit = null, begun = false, here = ''
+  let paint = null, glass = [0, 0], times = 1, sea = -1, audio = null, ends = 0, lit = null, begun = false, here = ''
 
   const ratio = () => devicePixelRatio || 1
   const bytes = (at, count) => new Uint8Array(e.memory.buffer, at >>> 0, count >>> 0)
@@ -91,6 +90,8 @@ export async function play(address, ...parts) {
     },
     page_text(at, room) { const now = text; text = ''; return put(now, at, room) },
     page_show(wide, high, size, at, count) {
+      // Not before: a canvas that nothing shines through is a black box until something is painted on it.
+      paint ??= canvas.getContext('2d', { alpha: false })
       if (canvas.width !== wide || canvas.height !== high) { canvas.width = wide; canvas.height = high }
       times = size
       // In the middle, but on whole dots of the glass: else some dots of the picture would be wider than others.
