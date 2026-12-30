@@ -611,8 +611,8 @@ impl Scene for NewestLast {
         for n in 0..15u64 {
             s.cuts(2)
             s.tell(1, .Write(LOBBY, "a", "old $n")); s.turns(1 + n / 3 * 2)
-            // Both changes lie in the gap, or the second one is on its way when it ends.
-            s.tell(1, .Write(LOBBY, "a", "new $n")); s.turns(if n < 6 { 30 + n } else { 12 + n % 3 })
+            // Both changes lie in the gap, or the second one is on its way when it ends, up to the very turn in which it arrives.
+            s.tell(1, .Write(LOBBY, "a", "new $n")); s.turns(if n < 6 { 30 + n } else { 13 + n % 3 })
             s.heals(); s.town.wait(1_000)
             s.is(s.ask(2, .Read(LOBBY, "a")), "new $n")
         }
@@ -735,9 +735,9 @@ impl Scene for OldText {
         s.is((s.ask(2, .TextOf(person(1))), s.valve.with_mutex { mut v => v.invited.len() }), ("+join steam:7", 0))
         s.heals(); s.turn()
         s.is((s.ask(2, .TextOf(person(1))), s.valve.with_mutex { mut v => v.invited.clone() }), ("+join steam:8", ["2 by 1"]))
-        // Not even taking it away helps, until Valve has given them up.
-        s.cuts(1); s.tell(1, .Hide); s.town.wait(1_000)
-        s.is((s.clean(1), s.ask(2, .TextOf(person(1)))), (false, "+join steam:8"))
+        // Not even taking it away helps, nor a new program, until Valve has given them up.
+        s.cuts(1); s.tell(1, .Hide); s.tell(1, .Leave(LOBBY)); s.tell(1, .Stop); s.turn(); s.tell(1, .Start(.Player)); s.town.wait(1_000)
+        s.is((s.clean(1), s.ask(2, .TextOf(person(1))), s.ask(2, .LobbyOf(person(1)))), (true, "+join steam:8", "L0"))
         s.town.wait(30_000)
         s.is((s.ask(2, .TextOf(person(1))), s.ask(2, .LobbyOf(person(1)))), ("", "0"))
         s.heals(); s.tell(1, .Show("connect", "+join steam:9")); s.turn()
@@ -1018,6 +1018,26 @@ impl Scene for Lossy {
         s.tell(1, .Send(LINE, packet(1), false)); s.town.wait(100)
         s.is((s.mail(2)[0].0 - at) / 10, 6) // sent in the next turn, read in the first one after 40 ms: 67 ms
         s.tell(1, .Close(LINE, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false))
+    }
+}
+
+/// Says which of 200 packets came.
+struct Which {}
+impl Scene for Which {
+    fn plays(s: Stage) {
+        s.ready(); s.line(0)
+        for n in 0..200u32 { s.tell(1, .Send(LINE, packet(n), false)) }
+        s.town.wait(200)
+        let came = s.got(2)
+        s.wrong.with_mutex { mut w => w.push("$came") }
+        s.tell(1, .Close(LINE, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false))
+    }
+}
+fn seeded(seed: u64) -> Valve { let v = two(); v.dice = std.rand.seeded(seed); v }
+test "standin: the same seed loses the same packets, and another one others" {
+    provide { Bare, Steam(nobody(), 0) } {
+        let came = play<Which>(seeded(1))
+        assert came == play<Which>(two()) && came != play<Which>(seeded(2))
     }
 }
 
