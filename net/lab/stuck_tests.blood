@@ -156,7 +156,8 @@ test "list: whoever misses the list of a room that is gone takes it from anybody
         let (m, l) = (s.num(), s.missed_d())
         let (other, out) = (net.World.fresh(l), net.World.fresh(l))
         s.lab.machines[1].core.spoken = if how == 4 { s.core().listed } else { l.mark() }
-        other.changes += 1
+        // If B has heard a word of that room, only a list that has changed more often is newer than the one it named.
+        other.changes = if how == 6 { l.changes - 1 } else { l.changes + 1 }
         out.chairs[3].taken = false
         // A newer number than any that B has heard a word of. But only when nothing has come forward for a second.
         let newer = s.names(m, 2)
@@ -586,6 +587,41 @@ test "stranger: the room is with somebody who came while nothing was heard" {
         s.rules(3, net.Word { term: .Some(term), ..s.word(num, t, 2) })
         s.steps(1)
         assert s.num() == num && s.first() == t + 2 && s.core().fit() == 3 && s.core().status is .Joined
+    }
+}
+// B slept while D came in and A, who held the room, went. Nobody has begun a new number since then, so B and D stand in the same one, and only the list
+// that D has shows B who that is. It has changed more often than B's. But one that has changed less often is older, or older than the one of which B has heard
+// in A's last words, or under an older number; and one without D is not D's to give, and by one without B this player is out.
+test "list: under the same number whoever is stuck takes the one that has changed more often, from whoever is in it" {
+    for how in 0..7 {
+        let s = scene(4, 1)
+        let (m, l) = (s.num(), s.missed_d())
+        let mine = s.core().list.changes
+        // It may be the number of a room of which B has heard a word without going over.
+        if how >= 5 { s.lab.machines[1].core.newest = (s.names(m, 2), 0) }
+        if how == 5 { m = s.names(m, 2) }
+        l.changes = if how == 1 { mine - 1 } else { mine + 1 }
+        if how == 2 { s.lab.machines[1].core.spoken = l.mark() + (1 << 16) }
+        if how == 3 { l.chairs[3].start += 1 << 32 }
+        if how == 4 { l.chairs[1].life += 1 }
+        for _ in 0..net.TOLD - 4 { s.lists(s.peer(3), m, l.mark(), l); s.steps(1) }
+        assert s.core().list.changes == mine
+        for _ in 0..10 { s.lists(s.peer(3), m, l.mark(), l); s.steps(1) }
+        assert if how == 0 || how == 5 { s.core().list.mark() == l.mark() && s.core().spoken == l.mark() && s.core().strange == (how == 5) } else { s.core().list.changes == mine }
+    }
+}
+// Nobody holds the room. C stands in B's number and does not know that it lacks a list. But it does not hear B: by the list that it has B may be somebody else,
+// or nobody. So once B is stuck it gets the list, every 20 steps, like whoever says that they lack it.
+test "list: whoever does not hear this machine gets it, once nothing has come forward for a second" {
+    for hears in [511u64, 509] {
+        let s = scene(3, 1)
+        let (m, t) = (s.num(), s.first())
+        for k in 0..net.TOLD + 101 {
+            s.says(2, net.Said { hears, ..lost(m, m, t) })
+            s.steps(1)
+            assert k + 4 > net.TOLD || s.sent(net.PIECE) == 0
+        }
+        assert s.sent(net.PIECE) == if hears == 511 { 0 } else { 6 }
     }
 }
 // The same, but by D's list this player's chair is another one, or theirs with another life.
