@@ -449,6 +449,7 @@ fn Evening.link(e: Evening, me: u64) -> str { "steam:${e.lobbies(me).get(0) ?? 0
 /// Where `me` is on the second way.
 fn Evening.web_link(e: Evening, me: u64) -> str { e.web.with_mutex { mut r => r.places_of(me).get(0) ?? "" } }
 
+fn Evening.notes(e: Evening, what: str) { let now = e.now(); e.world.with_mutex { mut w => w.story.push("$now ms: $what") } }
 fn Evening.wrong(e: Evening, what: str) { let now = e.now(); e.world.with_mutex { mut w => w.wrong.push("at $now ms: $what") } }
 fn Evening.is<T: std.Eq + std.Show>(e: Evening, got: T, wanted: T, what: str) { if got != wanted { e.wrong("$what: $got, not $wanted") } }
 
@@ -629,13 +630,22 @@ impl Story for OneClick {
         e.accepts(2, 1)
         e.wait(1_000)
         e.is(e.wishes(2), [e.link(1), e.link(1)], "the wishes after a second click")
-        // Where somebody is already is no wish.
-        e.tells(2, .Dial(e.link(1)))
+        // Ann's door is shut. It opens a moment later, and Ben does not have to wait before he tries once more.
+        e.world.with_mutex { mut w => w.players[2].stays = false }
+        e.agrees(1, .Nobody)
+        e.wait(5_000)
+        e.accepts(2, 1)
+        e.wait(1_200)
+        e.is(e.no(2), "This match is only for people who were invited.", "what Ben reads at a shut door")
+        e.agrees(1, .Friends)
+        e.wait(1_200)
+        e.accepts(2, 1)
         let _ = e.meet([1, 2], 6_000)
+        // Where somebody is already is no wish.
         e.wait(5_000)
         e.accepts(2, 1)
         e.wait(1_000)
-        e.is(e.wishes(2).len(), 2, "the wishes after a click on one's own match")
+        e.is(e.wishes(2).len(), 4, "the wishes after a click on one's own match")
     }
 }
 
@@ -1775,28 +1785,35 @@ impl Story for Chance {
         for _ in 0..3 + dice.below(8) {
             let (who, other) = (1 + dice.below(count), 1 + dice.below(count))
             let (what, ms) = (dice.below(14), if dice.below(3) == 0 { dice.below(45_001) } else { dice.below(6_001) })
-            if what < 5 { if who != other && e.does_run(other) { e.accepts(who, other) } }
+            if what < 5 { if who != other && e.does_run(other) { e.notes("$who accepts an invitation of $other"); e.accepts_soon(who, other) } }
             else if !e.does_run(who) { e.starts(who, .Friends) }
-            else if what == 5 { e.agrees(who, match dice.below(4) { 0 => .Invited, 1 => .Everybody, 2 => .Nobody, _ => .Friends }) }
+            else if what == 5 { let guests: net.Guests = match dice.below(4) { 0 => .Invited, 1 => .Everybody, 2 => .Nobody, _ => .Friends }; e.notes("the match of $who is open for $guests"); e.agrees(who, guests) }
             else if what == 6 { e.tells(who, .End) }
-            else if what == 7 { e.tells(who, .Leave) }
+            else if what == 7 { e.notes("$who leaves"); e.tells(who, .Leave) }
             else if what < 10 { e.crashes(who) }
-            else if what == 10 { e.valve.with_mutex { mut v => v.closed = [who] }; e.wait(ms); e.valve.with_mutex { mut v => v.closed = [] } }
-            else if what == 11 { e.valve.with_mutex { mut v => v.offline = [who] }; e.wait(ms); e.valve.with_mutex { mut v => v.offline = [] } }
-            else if what == 12 { e.valve.with_mutex { mut v => v.cut = [who] }; e.wait(ms); e.valve.with_mutex { mut v => v.cut = [] } }
-            else { e.town.sleep(who, ms) }
+            else if what == 10 { e.notes("the Steam of $who is closed for $ms ms"); e.valve.with_mutex { mut v => v.closed = [who] }; e.wait(ms); e.valve.with_mutex { mut v => v.closed = [] } }
+            else if what == 11 { e.notes("the Steam of $who is offline for $ms ms"); e.valve.with_mutex { mut v => v.offline = [who] }; e.wait(ms); e.valve.with_mutex { mut v => v.offline = [] } }
+            else if what == 12 { e.notes("the computer of $who reaches nobody for $ms ms"); e.valve.with_mutex { mut v => v.cut = [who] }; e.wait(ms); e.valve.with_mutex { mut v => v.cut = [] } }
+            else { e.notes("the computer of $who sleeps for $ms ms"); e.town.sleep(who, ms) }
             e.wait(dice.below(3_001))
         }
         let host = 1 + dice.below(count)
+        e.notes("now it is quiet, and all of them shall join $host")
         if e.does_run(host) { e.agrees(host, .Friends) } else { e.starts(host, .Friends) }
         let since = e.now()
         while !(e.door(host).open || e.door(host).state == "The match is full.") && e.now() < since + 45_000 { e.wait(17) }
         e.is(e.door(host).state.contains("ull.") || e.door(host).open, true, "whether the door of $host has opened: ${e.door(host).state}")
-        for who in 1..count + 1 { if who != host && !e.is_together([who, host]) { e.accepts(who, host) }; if dice.below(2) == 0 { e.wait(dice.below(2_001)) } }
+        for who in 1..count + 1 { if who != host && !e.is_together([who, host]) { e.accepts_soon(who, host) }; if dice.below(2) == 0 { e.wait(dice.below(2_001)) } }
         let all: Vec<u64> = [who for who in 1..count + 1]
         let _ = e.meet(all, 45_000)
         e.wait(20_000)
         e.is(e.is_together(all), true, "whether they stay together")
         for who in 1..count + 1 { e.is((e.lobbies(who).len(), e.lobbies(who)), (1, e.lobbies(host)), "the lobbies of $who"); e.is(e.door(who).link, e.link(host), "the link at the door of $who, at which stands: ${e.door(who).state}") }
     }
+}
+/// A Steam that has been opened again does not know at once of the game that runs. Until then it would start it once more.
+fn Evening.accepts_soon(e: Evening, who: u64, host: u64) {
+    let since = e.now()
+    while e.does_run(who) && (e.door(who).state.starts_with("Steam was closed.") || e.door(who).state.starts_with("Steam is not running.")) && e.now() < since + 6_000 { e.wait(17) }
+    e.accepts(who, host)
 }
