@@ -364,7 +364,7 @@ When the new line is greeted, the old one is closed after 10 more seconds of sil
 
 **Limits.** At most 16 lines that have not greeted yet, 5 s for each. The oldest goes for a new one, with `Busy`. Lines whose proven id stands in `Sign.seated` or `Sign.house` do not count among the 16 and are never the one that goes, so a flood of new lines does not keep out a player who is just coming back. At most 128 lines in all. Of one line 1,000 packets a second are taken, twice as many at once; the rest is dropped. A room sends 240 at most: three pieces of a world and a packet in each step.
 
-**Strangers share one small allowance.** Of all peers together that do not sit in this match (below) and were not met at the place of the last `dial`, 120 packets a second are taken; the rest is dropped. A knock every 20 steps and a greeting every 100 ms are 13 a second, so eight newcomers at once fit. Without this a crowd of strangers fills the 256 packets that a room fetches in a step, and the presses of the players come too late.
+**Strangers share one small allowance.** Of all peers together that do not sit in this match (below) and were not met at the place of the last `dial`, 120 packets a second are taken, and from each of them ten; the rest is dropped. Greetings do not count. A room keeps to it: it says no more than nine things a second to somebody who is in another match (room.md, 4.2), or its own words would push out its knock. Without this a crowd of strangers fills the 256 packets that a room fetches in a step, and the presses of the players come too late.
 
 ### Where a match can be found
 
