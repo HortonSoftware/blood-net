@@ -23,7 +23,7 @@ The same game as a page:
 
 ```
 .\b run floe.tools.main -- page
-.\b build --release --target wasm32-unknown-unknown --emit cdylib floe.page -o out\page\floe.wasm
+.\b build --release --target wasm32-unknown-unknown --emit cdylib --opt=z floe.page -o out\page\floe.wasm
 .\b build meeting.server.main -o out\meeting.exe
 out\meeting.exe --folder out\page
 ```

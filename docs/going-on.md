@@ -68,7 +68,7 @@ It listens on `127.0.0.1:8787` and speaks plain http, so for now only this PC re
 
 ```
 .\b run floe.tools.main -- page
-.\b build --release --target wasm32-unknown-unknown --emit cdylib mine.page -o out\mine\mine.wasm
+.\b build --release --target wasm32-unknown-unknown --emit cdylib --opt=z mine.page -o out\mine\mine.wasm
 copy games\mine_page\index.html out\mine
 copy page\page.js out\mine
 copy web\page\web.js out\mine
@@ -76,7 +76,7 @@ copy out\page\notices.txt out\mine
 out\meeting.exe --folder out\mine
 ```
 
-It says where the page is. The server reads the files when it starts, so start it again after a new build. Build only with `.\b`: it sets a switch without which Blood computes some loops differently in a browser. The first line writes `notices.txt`, which says whose work is in the page. It goes along with every page that others can reach.
+It says where the page is. The server reads the files when it starts, so start it again after a new build. Build only with `.\b`: it sets a switch without which Blood computes some loops differently in a browser. `--opt=z` halves what a phone has to load. The first line writes `notices.txt`, which says whose work is in the page. It goes along with every page that others can reach.
 
 - **Whoever opens the link is in the match.** Enter invites here as well. A browser lets a page copy only while a key goes down, and the link comes a moment later: the foot says when to press a key once more.
 - **A phone has no keys.** The left thumb is the stick. The game has that from `screen.Touch`, in three places: `touch` in `Game`, `read` before `step`, `paint` before `show`. The right thumb is a button, `thumb.2`. From a phone nobody can invite in the small game.
