@@ -211,6 +211,8 @@ fn Core.sit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, vis
     let lives: Vec<u64> = [c.term.rule.members, c.term.before.members]
     lives.append_copy(c.given)
     for k in 0..PLACES { lives.push(c.others[k].said.speaks) }
+    // Two histories seldom give the same life to different people.
+    if c.list.chairs[i].life == 0 { c.list.chairs[i].life = (mixed(who.start, visit) % 127).to_u8() }
     let life = c.list.next_life(i, lives)
     c.list.sit(i, who, life, visit)
     c.changed()
@@ -229,15 +231,17 @@ fn Core.changed<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
     c.list.changes = ((c.list.changes.to_u64() + 1) & 255).to_u8()
     c.take_list()
 }
-/// A list is new here: whoever has another life than before is somebody of whom nothing is known.
+/// A list is new here: whoever has another life than before is somebody of whom nothing is known. In a list of another history somebody else can
+/// have the same life.
 fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
     c.listed = c.list.mark()
     if c.room { c.spoken = c.listed }
     if c.listed == c.spoken { c.strange = false }
     for i in 0..c.list.chairs.len() {
-        let (p, life) = (c.list.place(i), c.list.chairs[i].life.to_u64())
-        if i == c.me || c.others[p].life == life { continue }
+        let (p, life, start) = (c.list.place(i), c.list.chairs[i].life.to_u64(), c.list.chairs[i].start)
+        if i == c.me || (c.others[p].life == life && c.others[p].start == start) { continue }
         c.others[p] = Other.new(life)
+        c.others[p].start = start
         if c.list.chairs[i].taken { c.out = .None }
     }
 }
@@ -371,9 +375,10 @@ fn Core.adopt<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C:
     // Never back into an older number, except into a tick of the same history.
     let term = if got.term.num >= c.term.num { got.term } else { c.term }
     if got.term.line != term.line || term.start > got.tick { return () }
-    let (at, was) = (got.tick, c.tick)
+    let (at, was, same) = (got.tick, c.tick, term.line == c.term.line)
     if c.compare(at, got.world) { c.quit(); c.turn_away(.Differs); return () }
     c.term = term
+    c.goes_over(same)
     for t in was..std.num.min(at, was + RING) { c.heard[t % RING].clear() }
     c.put_row(at + KEPT - 1, got.last)
     World.become(mut c.world, got.world)
@@ -381,7 +386,6 @@ fn Core.adopt<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C:
     c.confirmed = at
     c.floor = at
     c.sums = Vec.filled(KEPT, NO_SUM)
-    c.strange = c.spoken != c.listed
     c.lacks = false
     if got.settled > c.settled {
         c.settled = got.settled
