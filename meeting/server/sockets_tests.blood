@@ -52,7 +52,7 @@ test "what no game would send ends the connection" {
         frame(true, http.WS_OPCODE_CLOSE, [])
         frame(true, http.WS_OPCODE_CONTINUATION, [1])
         both(frame(false, http.WS_OPCODE_BINARY, [1]), frame(true, http.WS_OPCODE_BINARY, [2]))
-        frame(true, http.WS_OPCODE_BINARY, Vec.filled<u8>(web.MESSAGE + 1, 0))
+        frame(true, http.WS_OPCODE_BINARY, Vec.filled<u8>(web.MESSAGE + 1, 0))[..14].to_vec() // whoever announces too much is not listened to until it is there
         both(frame(false, http.WS_OPCODE_BINARY, long), frame(true, http.WS_OPCODE_CONTINUATION, long))
         std.bytes.of_str("GET / HTTP/1.1\r\n\r\n")
     ] {
@@ -175,19 +175,24 @@ test "a ping goes out every 15 seconds, and whoever answers none for 45 is gone"
         t.close()
     }
 }
-test "the last word gets through, also to somebody who goes on talking" {
+test "the last word gets through, also to somebody who goes on talking and listens late" {
     provide { std.sys.Host } {
         let (t, ann) = (stage(), somebody())
         let a = t.comes(enter(ann, "AAAAAAAAAA", []))
-        // They look only after 1.5 seconds, and talk all the time.
-        for _ in 0..750 { a.says(.Pass { to: 1, bytes: Vec.filled(400, 0) }); t.step(); if t.now % (SECOND / 100) == 0 { std.sys.Clock.sleep(std.time.millis(1)) } }
-        assert t.next(mut a) == .Some(.Said(.No { why: .NoSuchRoom })) && t.next(mut a) == .Some(.Bye) && t.next(mut a) == .Some(.Ended)
+        // The answer comes after a second, and a second later their socket is closed here. They talk nearly as long, and listen only when all is over.
+        for i in 0..1_250 {
+            if i < 950 { a.says(.Pass { to: 1, bytes: Vec.filled(400, 0) }) }
+            t.step()
+            if i % 5 == 0 { std.sys.Clock.sleep(std.time.millis(1)) }
+            if i == 900 { assert t.s.all.len() == 1 }
+        }
         assert t.s.all.is_empty() && t.s.places.is_empty()
+        assert t.next(mut a) == .Some(.Said(.No { why: .NoSuchRoom })) && t.next(mut a) == .Some(.Bye) && t.next(mut a) == .Some(.Ended)
         a.close()
         t.close()
     }
 }
-test "whoever reads nothing loses packets and holds up nobody" {
+test "whoever reads nothing loses packets, hears of everybody all the same, and holds up nobody" {
     provide { std.sys.Host } {
         let (t, ann) = (stage(), somebody())
         let a = t.comes(enter(ann, "", []))
@@ -211,24 +216,42 @@ test "whoever reads nothing loses packets and holds up nobody" {
             n += 1
         }
         assert stuck == 250
-        // Now they read: at first what waited, in order, then a gap, and then what is new.
-        let (last, came): (u64, u64) = (0, 0)
+        let d = t.comes(enter(ann, code, []))
+        assert t.next(mut c) == .Some(.Said(.Member { who: 4, badge: ann.write() }))
+        // Now they read: what waited, in order, and behind it who has come. Then something new gets through at once.
         for _ in 0..3 { let _ = t.next(mut b) }
-        a.says(.Pass { to: 2, bytes: [255, 255, 1] })
-        while t.next(mut b) is .Some(.Said(.From { bytes, .. })) {
+        let (last, came, heard): (u64, u64, Option<Heard>) = (0, 0, t.next(mut b))
+        while heard is .Some(.Said(.From { bytes, .. })) {
             let k = bytes[0].to_u64() + bytes[1].to_u64() * 256
             assert came == 0 || k > last
             last = k
             came += 1
-            if bytes.len() == 1_000 && k + 1 == n.to_u64() || bytes.len() == 3 { break }
+            heard = t.next(mut b)
         }
+        assert heard == .Some(.Said(.Member { who: 4, badge: ann.write() })) && came > 60 && came < n.to_u64()
         a.says(.Pass { to: 2, bytes: [9, 9, 9] })
-        let after = t.next(mut b)
-        while after is .Some(.Said(.From { bytes, .. })) && bytes != [9, 9, 9] { after = t.next(mut b) }
-        assert after == .Some(.Said(.From { who: 1, bytes: [9, 9, 9] })) && came < n.to_u64() && t.s.all[1].tx.is_empty()
+        assert t.next(mut b) == .Some(.Said(.From { who: 1, bytes: [9, 9, 9] })) && t.s.all[1].tx.is_empty()
         a.close()
         b.close()
         c.close()
+        d.close()
+        t.close()
+    }
+}
+test "whoever asks without end and never reads the answers goes" {
+    provide { std.sys.Host } {
+        let (t, ann) = (stage(), somebody())
+        let a = t.comes(enter(ann, "", []))
+        let _ = t.next(mut a)
+        let (n, most) = (0u32, 0u64)
+        while !t.s.all.is_empty() && n < 60_000 {
+            a.sends(frame(true, http.WS_OPCODE_PING, Vec.filled<u8>(125, 7)))
+            t.step()
+            if !t.s.all.is_empty() { most = std.num.max(most, t.s.all[0].tx.len()) }
+            n += 1
+        }
+        assert t.s.all.is_empty() && t.s.places.is_empty() && t.s.hall.rooms() == 0 && most > meeting.WAITING && most <= 2 * meeting.WAITING
+        a.close()
         t.close()
     }
 }
