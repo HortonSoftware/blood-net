@@ -404,6 +404,8 @@ Banned people are remembered by the game, by their `Player.id`. In a page the sa
 
 A lock file, `in-use`, belongs to the first program that opens the folder (`std.sys.Fs.try_lock_path`; `LockFileEx` on Windows *(read: Blood's `std/sys`)*). A second one beside it is another player with a key for this one time. All its ways get the same key, because what it puts there stays until it ends: a room knows somebody by their key (`room.md` 3.1). If the first one crashes, the system lets go of the lock.
 
+What is there and cannot be read just now, because a scanner or a backup has the file, is not written over. `get` gives nothing then, and what is put under that name lasts until the program ends. So for one time this player is a stranger, or starts a game without their save, and the next time everything is there again. Written over is only what is missing, too long, or a key of the wrong length.
+
 ### Keys
 
 For ways where no Steam says who somebody is: the meeting server and plain UDP.
@@ -1586,6 +1588,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | **`net/shelf_tests.blood`** | |
 | two programs in one folder are two players | the lock. **Bug: it is not looked at** |
 | the key is the same at the next start | |
+| what cannot be read for a moment is not written over | the file is refused once; half a key and 70,000 bytes are written over. **Bugs:** it is written over after all; too much counts as "not just now" |
 | a code is read as people type it | lower case, spaces, "-"; not with an O, not with 9 letters |
 | **`steam/letters_tests.blood`** | |
 | every record that we read comes out of Valve's bytes | for each number in `steam.knows`, filled at Valve's places for both packings. Bug: two neighbours swapped |
