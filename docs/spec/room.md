@@ -1275,7 +1275,7 @@ The chair of whoever left is free from the next change of the list on, and their
 | What happens | What follows | Basis |
 |---|---|---|
 | The holder crashes, 3 or 4 players | The match goes on, after 43 to 55 steps at 120 ms. No picture stands still up to 200 ms round trip | measured, breaker, `p-distance` |
-| The holder crashes, 5 to 8 players | The same in 94 to 97 of 100 crashes. In the others the room changes twice, and a picture can stand still, for at most 45 steps | measured with 32 ticks ahead, breaker, `p-stand`: 600 crashes with 1, 5 and 20% loss, at most 72 steps. 28 more ticks ahead make 44 of that (reckoned) |
+| The holder crashes, 5 to 8 players | The same in 94 to 97 of 100 crashes. In the others the room changes twice, and a picture can stand still, for at most 45 steps | measured with 32 ticks ahead, breaker, `p-stand`: 600 crashes with 1, 5 and 20% loss, at most 72 steps. 28 more ticks ahead make 44 of that (reckoned). At 120 ms with 1% loss all of 400 matches went on, and nobody's picture stood still for more than 2 steps (measured, the rows of 11.7) |
 | The holder says goodbye, 2 to 8 players | The match goes on, no picture stands still | measured with a given word, 150 seeds for each test of 11.2 (core). With the old way of leaving: 1,200 hand-overs (moves), 2 to 8 players (breaker, `p-farewell`) |
 | Everybody leaves, one after another; or all but one of 8 in the same step | Goes on with the rest until one is left | measured with a given word (core). With the old way 899 of 900 (breaker, `p-exodus`) and 60 of 60 (`p-atonce`) |
 | Somebody leaves, and the machine that took their word crashes before a rule without them is settled, one or two round trips later | Their word is lost with it, so one more is missing: of four, two are left. They stand still, and one press of either takes both on (6.8). The same when two leave at once and the machine that is to have the word has crashed | measured, core: 13 of 75 matches of four in which the holder crashed within half a second of a goodbye. No rule can give it |
@@ -1924,6 +1924,12 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | memory: a thousand matches need no more than two hundred | A room without a player; `std.perf.heap_bytes()` after 200 and after 1,000 matches: at most 64 KB apart |
 | still: while the world stands still the picture does too | 8.1. A guest whose room is silent, 200 pictures after its 60 ticks are used up: all alike |
 
+| `net/lab/measure_tests.blood` | What it shows |
+|---|---|
+| still: with five players a crash or a goodbye of the holder stops nobody's picture either | At 120 ms: never more than 2 steps without a tick, and all who are left have the same world |
+| still: every number of players is judged, and so is a fifth of a second | 11.7: one bad number in any of the judged rows, and `rooms still` does not end with 0 |
+| random matches count only if their worlds were compared | 11.3: 500 for each match at least |
+
 ## 11.3 The random matches
 
 New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, `net/lab/main.blood` plays many. Take `play`, `mishap` and `post` of moves (`lab.blood:255-400`) and `storm`, `set_out` and `blow` of the breaker (`F/room-breaker/rollback/storm.blood`), and add what is new here.
@@ -2020,11 +2026,11 @@ It writes first how many matches each kind of trouble struck, how many changes o
 
     100000 matches, N worlds compared, 0 differ, C changes of the room, P new matches by a press, R by a restart, K kinds of trouble, each in at least 5000 matches
 
-It ends with 0 only if that many matches were played, none went wrong, every kind struck in at least 5 of 100 matches, and P and R are not 0. `cut` ends with
+It ends with 0 only if that many matches were played, none went wrong, N is at least 500 for each match, every kind struck in at least 5 of 100 matches, and P and R are not 0. A usual match has about 7,000 worlds to compare, the shortest of 400 had 977 (measured). `cut` ends with
 
     20000 matches cut in two: in A both parts closed ticks, in B the part without the old holder went on, in 0 both did for good, P new matches by a press
 
-and with 0 only if A and B are at least one in ten.
+and with 0 only if A and B are at least one in ten and as many worlds were compared, which it writes in the line before.
 
 The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 100,000 take about seven minutes on 16, and ten with the longer quiet end (reckoned). `blood test` plays eight: "storm: a random match goes on when it can, and all worlds are right". Eight find only the coarsest bugs, such as a room without a lease. What random matches ever found in the proven code is found by 10,000 (reckoned from the first seed that showed it, times three); for what they never found the scenes and the model are there.
 
@@ -2196,11 +2202,13 @@ A changed number means that Blood computes differently or that somebody changed 
 
 ## 11.7 Other checks
 
-- **How long a picture stands still**: `rooms still 1000`. 3 and 4 players at 120 ms there and back with 1% loss, 1,000 crashes and 1,000 goodbyes of the holder each. For every player who is left it takes the longest row of steps without a new tick, and beside it how long the room's word was missing. Its last line:
+- **How long a picture stands still**: `rooms still 1000`. 3 and 4 players at 120 ms there and back with 1% loss, 1,000 crashes and 1,000 goodbyes of the holder each. For every player who is left it takes the longest row of steps without a new tick, and beside it how long the room's word was missing. Beside that it plays a tenth as many matches with each of 5, 6, 7 and 8 players, and with 3 and 4 who are a fifth of a second apart. Its last line:
 
-      2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on. A picture stood still for A steps in the middle and B at most after a crash, for C and D after a goodbye. The room's word was missing for E and F, and for G and H
+      400 crashes and 400 goodbyes with 5 to 8 players, and every time the match went on; 200 crashes and 200 goodbyes with 3 and 4 players at 217 ms, and every time the match went on; 2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on. A picture stood still for A steps in the middle and B at most after a crash, for C and D after a goodbye. The room's word was missing for E and F, and for G and H
 
-  It ends with 0 only if every match went on, A is at most 15 (a quarter of a second, line 3 of the plan), C is 0, B is at most 60 and D at most 2: a guest that slows down a little leaves out one tick now and then. Expected are 0 for A to D, and 43 to 55 steps for E (4.5, 6.7). It also plays 5 to 8 players and writes their numbers before that line.
+  It ends with 0 only if every match went on, A is at most 15 (a quarter of a second, line 3 of the plan), C is 0, B is at most 60 and D at most 2: a guest that slows down a little leaves out one tick now and then. The same is asked of each of the other rows, which stand before that line, but that with 5 to 8 players C may be 1: of so many somebody leaves out a tick at nearly every goodbye. If one of them fails, the row says so, and the last line begins with "NOT GOOD ENOUGH".
+
+  It also writes, and does not judge, how it is farther away: with one of those who are left at 350 ms and the others near, and with everybody at 350, 417, 517 and 617 ms. A way there takes so many steps or one more, and the number is what a packet and its answer need in the middle.
 - **What the compiler refuses**: the folder `tools/refused`, outside of `workspace.blood`. `accept.refused.main` copies it beside `net` into `out/refused`, runs `blood check` there, and passes if every line of `messages.txt` that begins with `[` comes out word for word: 33 of 33 (run). The folder has a `package.blood` of its own, and `accept.clean` knows that it lies outside of the workspace on purpose. A new version of Blood may word them differently; then part 9.6 has to follow.
 - **The guard for rules**: `blood test --engine vm --tag rules`. Every game tags that one test with `rules`. For what it does not see, `accept.refused.main` looks into Floe's rules too: the words `target_os` and `to_bits` must not stand there.
 - **A page.** `net` has none of its own, so these belong to the game (`game.md`), with `tools/browser`. (a) A page holds the room and is hidden for 60 s: the others get 60 ticks a second all the time; and when a program is in the match, the room moves there. (b) A page that holds the room is closed: the others go on without 24 silent steps, so its last words arrived. (c) No call into the page takes longer than 100 ms, from its start to the end of a match. (d) The match with 1,000 things: the middle value of a step below 3 ms.
@@ -2223,7 +2231,7 @@ A changed number means that Blood computes differently or that somebody changed 
 
 ```blood
 program(1, ["100,000 random matches on a bad made-up network (loss, delay, duplicates, cut lines, late joins, sleeping and crashing machines) with 0 differing worlds"], .Think, "random matches", "rooms match 0 100000", .Ends("100000 matches, "))
-program(3, ["From three players on the match goes on: after a crash with a freeze of at most 0.25 s (middle value at 120 ms round trip), after a goodbye with none"], .Think, "how long a picture stands still", "rooms still 1000", .Ends("2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on"))
+program(3, ["From three players on the match goes on: after a crash with a freeze of at most 0.25 s (middle value at 120 ms round trip), after a goodbye with none"], .Think, "how long a picture stands still", "rooms still 1000", .Ends("400 crashes and 400 goodbyes with 5 to 8 players, and every time the match went on; 200 crashes and 200 goodbyes with 3 and 4 players at 217 ms, and every time the match went on; 2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on"))
 program(3, ["There are never two matches"], .Think, "matches cut in two", "rooms cut 0 20000", .Ends("20000 matches cut in two"))
 ```
 
@@ -2240,7 +2248,7 @@ program(3, ["There are never two matches"], .Think, "matches cut in two", "rooms
 | Reading a packet costs a few microseconds | `rooms time` reads 256 of the largest rows |
 | 100,000 random matches take ten minutes, and the planted bugs of all parts together, more than 300, less than the 30 that a check may take | `accept.main` writes how long each check took. If the bugs take too long, `WORKERS` in `tools/accept/bugs.blood` is the number to raise |
 | No match asks without end (6.4), and with patience that doubles (4.6) none stands still although enough are there | 20,000 matches of 11.3: none ends with "asks without end", "goes on too late" or "did not come together". With the proven code 4 of 100 did the first (breaker, `s-why`) |
-| Players 400 to 600 ms away can play | `rooms still` with 24 to 36 steps: it writes how many matches go on and after how long |
+| Players 400 to 600 ms away can play | `rooms still`, its rows from 350 to 617 ms: it writes how many matches go on and after how long |
 | `STALL`, `REPEAT`, `TOLD`, `OUT`, `PARTING`, `STEADY`, `KEEP_SEAT`, `HOST_GONE`, `GIVE_UP`, `TURN`, `TOGETHER`, `STRANGERS` | They are matters of taste or of rare cases. The random matches show that they do no harm; Floe's ten-minute matches show whether they annoy |
 | `blood build` takes what `blood check` takes | Not always: what may go to another thread is asked only by `blood test` and `blood build` (issue 552; seen again while the sockets and the ground were built). So whoever writes a layer or a task builds one test of it at once |
 
