@@ -86,7 +86,8 @@ test "who has nothing to say for a minute stays in" {
     r.pace = 10
     r.visit("/kiwi")?
     r.run(60_000)
-    assert r.story() == ["1 came: "] && r.guests[0].is_in
+    // To know that costs one packet a second, both ways together.
+    assert r.story() == ["1 came: "] && r.guests[0].is_in && r.launched < 100
 }
 
 test "one page too many is refused, and one comes in as soon as there is room" {
@@ -193,6 +194,34 @@ test "a link is good for twelve days, and the certificate for less than fourteen
     assert r.host.link("203.0.113.7:4433") == "https://203.0.113.7:4433/kiwi#${std.enc.hex_32(r.host.print)}"
 }
 
+test "every host has secrets of its own" {
+    let r = new_road(8)?
+    defer (move r).wipe()
+    let caller = new_guest(r, 0, "/kiwi", WALL)?
+    let first = caller.turn(r.now())
+    (move caller).wipe()
+    let (keys, names): (Vec<Vec<u8>>, Vec<Vec<u8>>) = ([], [])
+    for secret in [7u8, 8] {
+        let Papers { identity, print } = new_papers([secret; 32], WALL)?
+        let certificate = identity.chain[0].clone()
+        (move identity).wipe()
+        // These bytes stand before the key in every certificate for the curve P-256.
+        let at = std.bytes.rfind(certificate, [3, 66, 0, 4]) ?? 0
+        keys.push(certificate[at..at + 68].to_vec())
+        // Two hosts get the same packet. The name that a host gives the connection comes from the random numbers that also make its keys.
+        let h = Host.new([secret; 32], WALL, "kiwi", 8)?
+        defer (move h).wipe()
+        assert h.print == print
+        for data in first { h.take(r.now(), home(0), data) }
+        let out: Vec<Packet> = []
+        h.flush(r.now(), mut out)
+        let name = 6 + out[0].data[5].to_u64()
+        names.push(out[0].data[name..name + 9].to_vec())
+    }
+    assert keys[0].len() == 68 && keys[0] != keys[1]
+    assert names[0][0] == 8 && names[1][0] == 8 && names[0] != names[1]
+}
+
 test "a word that would break the link makes no host" {
     for (word, fits) in [("Kiwi-7_x", true), ("", false), ("ki wi", false), ("kiwi/", false), ("kiwi?", false), ("kiwi#", false), ("kiw\u{ef}", false)] {
         let made = match move (try Host.new([7; 32], WALL, word, 8)) {
@@ -214,12 +243,14 @@ test "hundreds of packets from one page arrive, a few in each step" {
     defer (move r).wipe()
     r.visit("/kiwi")?
     r.run(100)
-    for n in 0..400 {
-        r.guests[0].send(letter(1, n))
-        r.run(5)
+    // Three in each step, and short ones of them travel together.
+    r.pace = 16
+    for n in 0..140 {
+        for k in 0..3 { r.guests[0].send(letter(1, 3 * n + k)) }
+        r.step()
     }
     r.run(100)
-    assert numbers(r.packets(1), 1).len() == 400
+    assert numbers(r.packets(1), 1).len() == 420
 }
 
 test "a clock that jumps ends no match, and after a long sleep pages come in again" {
