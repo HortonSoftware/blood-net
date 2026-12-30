@@ -1061,6 +1061,7 @@ If more are taken back, `Splash` waits for `room.sure()` as `Won` does. It then 
 | a page that cannot start says so | The module is not there: "The game could not be loaded. Please load the page again." Without `AbortSignal.timeout`: "This browser is too old for this game." |
 | in Chrome two pages meet by link, and the match goes on when the one that holds it is covered and when it is closed | One copies the link, the other opens it. The first is covered for 10 s: more than 540 ticks. The one that then holds the room is closed: the other goes on, more than 270 ticks in 5 s |
 | in Edge two pages meet by link, and the match goes on when the one that holds it is covered and when it is closed | |
+| in Chrome the page of whoever has sent the link is loaded anew, and their friend still gets in | One copies the link, then its page is loaded anew, as a phone does with a page that it had thrown away, and nobody presses anything there. The other opens the link after that. **Bug:** its door stays shut |
 | in Chrome a page that is covered gives the room to a program, which plays on when the page falls silent | Covered for 60 s: more than 3,540 ticks. Then the page says nothing any more, as if its PC had stopped, and the program goes on for 600 ticks and more. So the room had moved |
 | the small game of the guide meets itself in two pages of Chrome | `out/stars`: Enter in one, the copied link in the other, which walks for half a second. Both canvases show the same 320 by 160 dots with both players on them |
 
