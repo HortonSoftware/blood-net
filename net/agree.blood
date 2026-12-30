@@ -169,12 +169,18 @@ fn Core.inherit<W, P: Copy, C>(mut c: Core<W, P, C>) {
     if c.strange { return () }
     for (p, _, x) in c.leavers() {
         if c.given.contains(one(p, x.life)) || !c.meant(p, x) { continue }
-        // The ticks are here for which its yes had to wait, or it can never get them.
-        if x.num > c.agreed && c.follows(p, x) && !(c.behind(x) && c.takes(x.state)) { c.promise(x.num) }
+        // The ticks are here for which its yes had to wait, or they do not come any more: it may not take them, or whoever left is not heard any more. Then nobody
+        // sends them before somebody holds the room, and for that the others may need the word.
+        if x.num > c.agreed && c.follows(p, x) && !(c.behind(x) && c.takes(x.state) && c.hears_life(p, x.life)) { c.promise(x.num) }
         if x.num > c.agreed { continue }
         c.receives(one(p, x.life), rank(x.state, x.first))
         for k in 0..PLACES { if life_of(x.speaks, k) > 0 { c.receives(one(k, life_of(x.speaks, k)), if x.less >> k & 1 == 1 { x.need } else { rank(x.state, x.first) }) } }
     }
+}
+/// Whether this life was heard just now, also when somebody else has the chair by now.
+fn Core.hears_life<W, P, C>(c: Core<W, P, C>, p: u64, life: u64) -> bool {
+    let since = c.clock.saturating_sub(LATELY)
+    (c.others[p].life == life && c.others[p].heard >= since) || c.former.any({ f => f.place == p && f.said.life == life && f.heard >= since })
 }
 /// The word of somebody who knew so much. What it has already it had from somebody else who knew as much.
 fn Core.receives<W, P, C>(mut c: Core<W, P, C>, word: u64, known: u64) {
@@ -342,7 +348,11 @@ fn Core.decide<W, P: Copy, C>(mut c: Core<W, P, C>) {
     if c.adrift && c.above() is .Some(p) { c.promise(number_above(c.top, p, c.others[p].life)); return () }
     if c.clock < c.said + c.patience() { return () }
     if c.adrift {
-        if pick(c.term.rule, c.voices(), true, c.term.num, c.tries) is .Some(p) { c.promise(number_above(c.top, p, if p == c.place() { c.life } else { c.others[p].life })) }
+        let .Some(p) = pick(c.term.rule, c.voices(), true, c.term.num, c.tries) else { return () }
+        let life = if p == c.place() { c.life } else { c.others[p].life }
+        // They hear the last yes in every packet, and may have begun with it: their first word needs as long as the way is. Under a new number for the same one it
+        // would count no more. Only if somebody spoke of a higher number they cannot begin with it any more.
+        if c.agreed > c.term.num && c.agreed == c.top && c.agreed & WHO == (life << 4 | p) { c.said = c.clock; c.tries += 1 } else { c.promise(number_above(c.top, p, life)) }
     } else if c.room && c.settled > c.term.start {
         let again = Rule { members: c.wanted(SILENT), chief: c.place() }
         if c.top > c.agreed || (c.agreed == c.term.num && again != c.term.rule) { c.promise(number_above(c.top, c.place(), c.life)) }
