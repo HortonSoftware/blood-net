@@ -563,9 +563,52 @@ test "goodbye: the holder and another one leave in the same step" (seed: u64) {
     let l = started(5 + seed % 2 * 3, Line { way: 4 + seed % 3, more: 1, lost: 2 }, seed)
     for i in 0..2 { l.machines[i].core.leave() }
     assert l.still(200) <= 2
-    // Both play alone by now. The match is with the others.
-    for i in 0..2 { l.crash(i) }
+    // Both play alone by now, and have no line any more. The match is with the others.
+    for i in 0..2 { assert l.taken(i) == 1 && l.machines[i].core.peers.len() == 0; l.crash(i) }
     assert l.whole()
+}
+
+// C wants to come back at once. Its last words are still on their way, and a knock over the same line would come between them: then they
+// would count for its next stay. So it waits for a new line.
+test "goodbye: nobody knocks over a line on which they have said goodbye" (seed: u64) {
+    let l = started(3, Line { way: 12, more: 1 }, seed)
+    let before = l.machines[2].sent[net.KNOCK]
+    l.machines[2].core.leave()
+    l.join(2, 0)
+    l.play(100)
+    assert l.machines[2].sent[net.KNOCK] == before && l.taken(0) == 2
+    // The ways have connected them again.
+    l.join(2, 0)
+    l.play(200)
+    assert l.whole() && l.taken(2) == 3
+}
+
+// Two threads hand in news, and one of them may have been held up in between. So something can come after what was newer.
+test "line: whoever has left does not come back under the same number" {
+    let l = started(2, Line {}, 1)
+    let (early, late) = (net.Peer { id: 1_005 }, net.Peer { id: 1_006 })
+    let eve = net.Who { start: 1_005, ids: ["key:eve"], name: "Eve" }
+    for news in [net.Mail.Left { peer: early, why: .Silent }, .Came { peer: early, who: eve.clone() }, .Came { peer: late, who: eve.clone() }, .Left { peer: late, why: .Silent }, .Came { peer: late, who: eve.clone() }] {
+        l.machines[0].news.push(news.clone())
+        l.play(1)
+    }
+    assert l.machines[0].core.peers.len() == 1
+}
+
+// B's room is gone. When its 60 ticks are used up its world stands still, and the picture with it, at whatever pace the game draws.
+test "still: while the world stands still the picture does too" {
+    let (l, pads) = (started(2, Line {}, 1), [Press { x: 5, push: false }, Press { x: 5, push: false }])
+    l.crash(0)
+    for _ in 0..100 { l.turn(pads) }
+    let (now, pictures): (u64, Vec<Vec<u8>>) = (l.step * net.TICK, [])
+    for _ in 0..200 {
+        now += net.TICK * 2 / 5
+        l.machines[1].core.step(now, [], .Some(pads[1]))
+        let (part, bytes): (f64, Vec<u8>) = (l.machines[1].core.part(now), [])
+        net.World.write(l.machines[1].core.paint(part), mut bytes)
+        if !pictures.contains(bytes) { pictures.push(bytes) }
+    }
+    assert pictures.len() == 1
 }
 
 // Each guest gives its word to the holder, and the holder gives its own to one of them. All of these are gone when the words arrive.
@@ -609,7 +652,7 @@ test "hostile: no packet ends a machine, and the match is whole afterwards" (see
     for step in 0..300 {
         if step == 150 { l.join(4, 0) }
         l.play(1)
-        for _ in 0..1 + rng.below(4) {
+        for _ in 0..4 + rng.below(8) {
             let k = rng.below(l.flying.len() + 1)
             let (from, to, real) = if k < l.flying.len() { (l.flying[k].from, l.flying[k].to, l.flying[k].bytes.clone()) } else { (3u64, rng.below(3), knock.clone()) }
             let at: u64 = 0
