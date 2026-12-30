@@ -1,0 +1,97 @@
+/// The frame of the game with nobody else in the match. What it does with others is in `floe/whole`.
+namespace floe
+
+/// What the ways would say. Nobody ever comes.
+layer Porch(move doors: Shared<Mutex<Vec<net.Door>>>, friends: Vec<net.Friend>): net.Net needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn open(_sign: net.Sign) {}
+    fn dial(_place: str) -> bool { false }
+    fn wish() -> Option<str> { .None }
+    fn shut(_why: net.Why) {}
+    fn send(_to: net.Peer, _bytes: [u8]) -> bool { false }
+    fn next(mut _into: Vec<u8>) -> Option<net.News> { .None }
+    fn part(_peer: net.Peer, _why: net.Why) {}
+    fn who(_peer: Option<net.Peer>) -> net.Who { net.Who {} }
+    fn doors() -> Vec<net.Door> { doors.with_mutex { mut d => d.clone() } }
+    fn invite(_friend: str) {}
+    fn friends() -> Vec<net.Friend> { friends.clone() }
+    fn rooms() -> Vec<net.Found> { [] }
+}
+priv fn door(way: str, state: str, link: str) -> net.Door { net.Door { way: way.clone(), open: link != "", state: state.clone(), link: link.clone() } }
+
+test "what the doors say stands in the menu" {
+    let doors: Shared<Mutex<Vec<net.Door>>> = Shared.new_mutex([])
+    defer { Shared.release_mutex(move doors) }
+    let friends: Vec<net.Friend> = [net.Friend { id: "steam:7", name: "Sam", online: true, place: "steam:99" }, net.Friend { id: "steam:8", name: "Ida", online: false }, net.Friend { id: "steam:9", name: "Lou", online: true }]
+    let (steam, link) = (door("Steam", "Friends can join.", ""), door("Link", "The link is ready.", "https://play.example.org/#ABCDE23456"))
+    let address = door("Address", "Whoever has the address can join.", "192.168.1.5:4242")
+    provide { std.sys.Clock.Test, Porch(doors.share(), friends) } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.of(Taste {}, true)
+        g.menu.turn_to(.Friends)
+        let cases: Vec<(Vec<net.Door>, bool, str, str, str)> = [
+            // A link opens the game in a browser, so it is what one sends, in whatever order the doors stand. Its code is short enough to be read out.
+            ([steam.clone(), link.clone(), address.clone()], true, "https://play.example.org/#ABCDE23456", "ABCDE23456", "The link is ready.")
+            ([address.clone(), link.clone(), steam.clone()], true, "https://play.example.org/#ABCDE23456", "ABCDE23456", "The link is ready.")
+            // An address is a link as well, but no code.
+            ([address.clone()], false, "192.168.1.5:4242", "", "Whoever has the address can join.")
+            // As long as the link is not there the address is what one sends, and the sentence tells about the link.
+            ([door("Link", "The link is on its way.", ""), address.clone()], false, "192.168.1.5:4242", "", "The link is on its way.")
+            // How Steam stands is said on the page of its friends, and not where a code would be.
+            ([steam.clone()], true, "", "", "")
+            ([], false, "", "", "")
+        ]
+        for (stand, has_steam, link, code, state) in cases {
+            doors.with_mutex { mut d => d.clear(); for x in stand { d.push(x.clone()) } }
+            let f = g.facts(room)
+            assert f.steam == has_steam && f.steam_says == if has_steam { "Friends can join." } else { "" }
+            assert f.link == link && f.code == code && f.state == state
+            // Only who is online stands in the list, and only some of them can be joined.
+            assert [x.name.clone() for x in f.friends] == ["Sam", "Lou"] && f.friends[0].place == "steam:99" && f.friends[1].place == ""
+        }
+        room.close()
+    }
+}
+
+test "what cannot be copied is told, so that one can read it out" {
+    let stage = Shared.new_mutex(screen.Stage { hungry: 0 })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()) } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.new(true)
+        for (sent, link, code, told) in [
+            (screen.Sent.Copied, "https://play.example.org/#ABCDE23456", "ABCDE23456", "Copied.")
+            (.Failed, "https://play.example.org/#ABCDE23456", "ABCDE23456", "It could not be copied. The code is ABCDE 23456.")
+            (.Failed, "192.168.1.5:4242", "", "It could not be copied. The code is 192.168.1.5:4242.")
+            // The phone asks where to send it: there is nothing to add.
+            (.Asked, "192.168.1.5:4242", "", "")
+        ] {
+            stage.with_mutex { mut s => s.sends = sent }
+            g.menu.told = ""
+            assert g.act(.Send, Facts { link: link.clone(), code: code.clone(), ..Facts {} }, mut room, 0)
+            std.test.assert_eq(link, g.menu.told, told)
+            assert stage.with_mutex({ mut s => s.copied[s.copied.len() - 1].clone() }) == link
+        }
+        room.close()
+    }
+}
+
+test "the game and the rules take the same one for the first at the table" {
+    // Each seat is free, its player is away, or here. Whoever opened the match sits on any of them, or on none: then a program without a player holds the room.
+    for how in 0..81u64 { for opened in 0..=SEATS {
+        let (seats, players): (Vec<net.Seat<rules.Pad>>, Vec<net.Player>) = ([], [])
+        let rest = how
+        for seat in 0..SEATS {
+            let host = seat == opened
+            if rest % 3 > 0 { players.push(net.Player { seat, id: "", name: "", here: rest % 3 == 2, host }) }
+            seats.push(match rest % 3 { 0 => .Empty, 1 => .Away, _ => .Here(rules.Pad { bots: seat.to_u8(), host, ..rules.Pad.default() }) })
+            rest /= 3
+        }
+        // Everybody holds down another setting. It becomes that of the first, and if nobody is here it stays.
+        let (w, cues): (rules.World, Vec<rules.Cue>) = (rules.World.new(7), [])
+        w.goal = 2
+        w.tick(seats, mut cues)
+        let first = first_of(players)
+        if first == SEATS { assert w.goal == 2 } else { assert w.goal == 0 && w.bots.to_u64() == first }
+    } }
+}
