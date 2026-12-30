@@ -463,6 +463,8 @@ fn Desk.minds_visit(mut d: Desk, i: u64) -> bool needs { Pipes, std.sys.Random }
     let still = !d.visits[i].members.any({ m => m.says & HOME != 0 && m.last > lost && age - m.last < 2 * WHILE })
     let quiet = still && if lost != 0 { age - lost >= WHILE / 2 } else if d.visits[i].me != 0 { d.has_been(i) } else { over }
     if aim == .Dial && d.visits[i].greeted && (slept || quiet) { d.visits[i].greeted = false; over = true }
+    // The same for whoever was sent to somebody in the room of their own match. They stay there, and let others in again.
+    if aim == .Match && d.over && d.visits[i].greeted && d.visits[i].me != 0 && quiet { d.visits[i].greeted = false; d.tidings.push((.Refused(WAY, .NoAnswer), [])) }
     if aim == .Dial && (over || first) && !d.visits[i].greeted {
         // Whoever is in the room and says nothing has a page that stands still, as on a phone that shows something else. While the socket is down nobody knows who is there.
         let (been, unsure) = (d.visits[i].been, !d.has_been(i) || !d.visits[i].members.is_empty())
@@ -503,15 +505,17 @@ fn Desk.is_first(d: Desk, i: u64) -> bool {
     d.has_been(i) && d.may_stay(i) && !d.visits[i].members.any({ m => age - m.last >= WHILE || m.says & HOME != 0 || m.says & WAITS != 0 && m.number < me })
 }
 /// Two can be at home in one room and not play together: one slept until their line was dead, and meanwhile the other one opened the link. Whoever plays alone goes to whoever does not, and of
-/// two who play alone the one with the larger number goes. Nobody goes who has shut their door, and nobody who plays with somebody else. A seat here is no company if its player is at home
-/// in another match in this room.
+/// two who play alone the one with the larger number goes. Nobody goes who has shut their door, and nobody who plays with somebody else, or with a server without a player. A seat here is no
+/// company if its player is at home in another match in this room. What comes in the first second after a new sign was said before it, maybe by somebody whose goodbye comes next.
 fn Desk.turns_to_others(mut d: Desk, i: u64) {
     if d.sign.guests is .Nobody || !d.sign.seated.contains(d.own) || d.age - d.moved < 10 * SECOND || !d.wishes.is_empty() { return }
     let (me, age, single) = (d.visits[i].me, d.age, d.is_single())
     let gone = d.visits[i].members.count({ m => m.says & APART != 0 && d.belongs(m.met) })
-    if !single && (!(d.sign.host is .None) || d.sign.taken > 1 + gone) { return }
+    let crew = d.sign.taken + if d.sign.house.is_empty() { 0 } else { 1 }
+    if !single && (!(d.sign.host is .None) || crew > 1 + gone) { return }
     let there = d.visits[i].members.any({ m =>
-        age - m.last < WHILE && m.says & OPEN != 0 && (m.says & OTHERS != 0 || single && m.number < me) && !d.sign.banned.contains(d.met[m.met].key)
+        age - m.last < WHILE && m.last >= d.signed + SECOND && m.says & OPEN != 0
+            && (m.says & OTHERS != 0 || single && m.number < me) && !d.sign.banned.contains(d.met[m.met].key)
     })
     if there { d.moved = d.age; d.wishes = ["web:${d.visits[i].code}"] }
 }

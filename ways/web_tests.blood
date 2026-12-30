@@ -21,8 +21,8 @@ struct Pal {
 }
 /// Everybody sends their number and their count of turns to all that they know, in every turn. `last` is the highest count that came, and `holes` are those below it that did not.
 struct Mate { peer: net.Peer, pal: u64, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
-/// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested.
-struct Round { host: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [] }
+/// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested. `house`: a program without a player has opened it, whoever holds it now.
+struct Round { host: u64 = 0, house: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [] }
 enum Does { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut, Door, Me, Renew, Strays(str), Returns(str), Say(str), Forge(Vec<u8>), Tell(web.Ask) }
 
 const PLAY: str = "https://play.example.org"
@@ -249,8 +249,7 @@ fn Cafe.sign_of(mut c: Cafe, me: u64) -> Option<net.Sign> {
     }
     let seated: Vec<str> = []
     for x in c.rounds[r].seated { for id in c.pals[x].ids { seated.push(id.clone()) } }
-    // Whoever holds the match without a seat is a program without a player.
-    let house = if c.rounds[r].seated.contains(c.rounds[r].host) { [] } else { c.pals[c.rounds[r].host].ids.clone() }
+    let house: Vec<str> = if c.rounds[r].house == 0 { [] } else { c.pals[c.rounds[r].house].ids.clone() }
     c.pals[me].last = net.Sign { guests: c.rounds[r].guests, seats: c.rounds[r].seats, taken: c.rounds[r].seated.len(), seated, house, banned: c.rounds[r].banned.clone(), host }
     .Some(c.pals[me].last.clone())
 }
@@ -263,7 +262,7 @@ fn Cafe.plays(mut c: Cafe, me: u64) needs { Offline } {
 }
 fn Cafe.puts_up_sign(mut c: Cafe, me: u64) needs { Offline } {
     let .Some(sign) = c.sign_of(me) else { return }
-    let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.banned} ${sign.host}"
+    let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.house} ${sign.banned} ${sign.host}"
     if text != c.pals[me].sign { let _ = c.does(me, .Open(sign)); c.pals[me].sign = text }
 }
 /// Whether `q` answers `me`, who knocks. Whoever is on the way themselves does so only to somebody who knocks at them as well, after a second: the one of all those whose program has
@@ -299,7 +298,7 @@ fn Cafe.knocks(mut c: Cafe, me: u64) needs { Offline } {
 fn Cafe.says_goodbye(mut c: Cafe, me: u64) needs { Offline } {
     let old = c.pals[me].old
     c.pals[me].goodbye = 0
-    for m in c.pals[me].met.clone() { if c.rounds[old].seated.contains(m.pal) && !c.rounds[c.pals[me].round].seated.contains(m.pal) { let _ = c.does(me, .Part(m.peer, .Goodbye)) } }
+    for m in c.pals[me].met.clone() { if (c.rounds[old].seated.contains(m.pal) || c.rounds[old].house == m.pal) && !c.rounds[c.pals[me].round].seated.contains(m.pal) { let _ = c.does(me, .Part(m.peer, .Goodbye)) } }
     c.gives_up_seat(old, me)
 }
 /// Leaves its match to be alone. The goodbye comes before the new sign or after it.
@@ -564,6 +563,7 @@ test "whoever has got a seat has direct lines a few seconds later, also to a ser
             let others: Vec<u64> = [1]
             c.internet.with_mutex { mut w => w.public.push((1, "FIRST")) }
             c.hosts(1)
+            c.rounds[c.pals[1].round].house = 1
             c.rounds[c.pals[1].round].seated = []
             c.wait(1_000)
             for me: u64 in [2u64, 3, 5] {
@@ -1246,6 +1246,39 @@ test "whoever gives up the way to somebody in the room of their own match is sti
         c.wait(20_000)
         assert c.together([1, 2, 4])
         (move c).end()
+        // Those to whom they were sent have gone meanwhile, with a goodbye or without one. Whoever comes next does not have to wait until 1 has given up.
+        for says: bool in [true, false] {
+            let c = Cafe.of_parts([1], [2, 4], "ended")
+            let link = c.link(2)
+            c.answers = 6_000
+            c.wakes(1)
+            for _ in 0..200 { if c.pals[1].out == 0 { c.wait(100) } }
+            for me: u64 in [2u64, 4] { if says { c.closes(me) } else { c.dies(me) } }
+            c.wait(3_000)
+            assert c.sure(c.pals[1].out == 0 && c.link(1) == link, "1 is still on the way, and their link is '${c.link(1)}'")
+            c.answers = 100
+            c.joins([3], 1)
+            c.wait(3_000)
+            c.counts_anew()
+            c.wait(2_000)
+            assert c.sure(c.pals[1].round == c.pals[3].round && c.knows(1) == [3] && c.link(3) == link, "3 knows ${c.knows(3)} and has the link '${c.link(3)}'")
+            (move c).end()
+        }
+    }
+}
+
+test "what somebody has said before their goodbye sends nobody after them" {
+    provide { Offline } {
+        let c = Cafe.new(3)
+        c.hosts(1)
+        c.wait(1_000)
+        for late: u64 in 0..15 {
+            c.joins([2], 1)
+            c.wait(17 * late)
+            c.closes(2)
+            for _ in 0..30 { c.wait(100); assert c.sure(c.pals[1].out == 0, "$late steps: 1 has gone after 2") }
+        }
+        (move c).end()
     }
 }
 
@@ -1273,6 +1306,21 @@ test "nobody leaves somebody they play with for others in their room" {
             assert c.together([1, 2, 4]) && c.sure(c.rounds[c.pals[1].round].host == 2, "2 left the match with 4")
             (move c).end()
         }
+        // Nor the server without a player in whose match they are, when it comes in anew while they hold the match.
+        let c = Cafe.new(3)
+        c.hosts(1)
+        let round = c.pals[1].round
+        c.rounds[round].house = 1
+        c.rounds[round].seated = []
+        c.wait(1_000)
+        c.joins([2], 1)
+        c.wait(2_000)
+        c.rounds[round].host = 2
+        c.wait(2_000)
+        c.internet.with_mutex { mut w => w.unplugs(1) }
+        for _ in 0..80 { c.wait(100); assert c.sure(c.pals[2].out == 0, "2 has set out for the server in whose match they are") }
+        assert c.sure(c.knows(1) == [2] && c.knows(2) == [1] && c.link(1) == c.link(2), "1 has not come back: ${c.knows(1)}, ${c.knows(2)}")
+        (move c).end()
     }
 }
 
