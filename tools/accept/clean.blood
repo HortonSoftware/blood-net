@@ -1,5 +1,5 @@
-/// Whether the licences and notices are there, nothing lies in the repository that must not be given away, and the last review
-/// saw this very source. It ends with 0 if so, and its last line says what it found.
+/// Whether the licences and notices are there, nothing lies in the repository that must not be given away, every package is tested,
+/// and the last review saw this very source. It ends with 0 if so, and its last line says what it found.
 namespace accept.clean
 
 /// Folders with work by others, and git's own hash of each as its author has it. The same hash means not one byte was changed.
@@ -7,51 +7,116 @@ const COPIED: [(str, str); 2] = [
     ("vendor/p256", "98dbb18945b76553d965fb5d574b41a760689d98"),
     ("vendor/rtc", "6fff424d94dcfdc027e64f8aa3ab7d006c85127d"),
 ]
+/// Our own licence, by git's hash.
+const LICENCE: str = "f078d214c9667954ebcdb510d05cb0922316430f"
+/// What THIRD_PARTY.md says in one line about each part: where it is, and whose.
+const PARTS: [(str, str); 6] = [
+    ("`vendor/rtc`", "Copyright (c) 2026 spacemandev"),
+    ("`vendor/p256`", "Copyright (c) 2026 spacemandev; Copyright (c) 2026 Anomaly"),
+    ("`vendor/p256/ecdsa_tests.blood`", "Copyright (c) Google LLC and Project Wycheproof contributors"),
+    ("`vendor/rtc/stun_tests.blood`", "Copyright (c) 2010 IETF Trust and the persons identified as the document authors"),
+    ("Blood's standard library, runtime and packages", "Copyright (c) 2026 Anomaly"),
+    ("Zig 0.17.0", "Zig contributors, LLVM project"),
+]
+/// The licences those parts are under, and the SHA-256 of the text that stands below each heading.
+const TEXTS: [(str, str); 3] = [
+    ("## MIT License", "f9c4c77baa3828004ee54b8a4f2db2e88ed44a6237a493965bf551fac0fcb62d"),
+    ("## Simplified BSD License", "fc3b632cd09c7809eae4403b127debda18c1038d8f6e470eff713c5c16e2dcbe"),
+    ("## Apache License 2.0", "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"),
+]
 /// What may change after the last review: the review itself, and texts for people that no program reads.
 const AFTER_REVIEW: [str; 3] = ["docs/REVIEW.md", "PLAN.md", "NEEDS-STEPHEN.md"]
-/// Files of Valve's that a game gets from Valve, and what a build leaves behind.
-const NEVER: [str; 8] = [".dll", ".lib", ".exe", ".pdb", "steam_appid.txt", "steam_api.json", "steam_api.h", "steam_api_flat.h"]
+/// What a game gets from Valve, what a build leaves behind, and what would silence the linter. Valve's headers are named in
+/// `tools/steam/headers.txt`.
+const NEVER: [str; 11] = [".dll", ".lib", ".so", ".dylib", ".exe", ".pdb", ".zip", "steam_appid.txt", "blood-lint.json", ".vdf", ".a"]
 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host } {
+        let files = git(["ls-files"])?.lines()
         let wrong: Vec<str> = []
-        notices(mut wrong)?
-        review(mut wrong)?
+        if git(["rev-parse", "HEAD:LICENSE"])?.trim() != LICENCE { wrong.push("LICENSE is not the licence that was agreed on") }
+        for (folder, hash) in COPIED { if git(["rev-parse", "HEAD:$folder"])?.trim() != hash { wrong.push("$folder is not as its author has it") } }
+        notices(std.sys.Fs.read_text("THIRD_PARTY.md")?, std.sys.Fs.read_text("package.lock")?, mut wrong)
+        forbidden(files, std.sys.Fs.read_text("tools/steam/headers.txt")?, mut wrong)
+        outsiders(files, std.sys.Fs.read_text("workspace.blood")?, mut wrong)
+        let review: Option<str> = try std.sys.Fs.read_text("docs/REVIEW.md")
+        match review {
+            .None => wrong.push("docs/REVIEW.md, the last review, is missing")
+            .Some(text) => if reviewed(text, mut wrong) is .Some(commit) {
+                if git(["cat-file", "-t", commit.clone()])?.trim() != "commit" { wrong.push("the commit that was reviewed is not in this repository") }
+                else {
+                    for file in git(["diff", "--name-only", commit, "HEAD"])?.lines() {
+                        if !file.is_empty() && !AFTER_REVIEW.any({ f => file == f }) { wrong.push("$file changed after the last review") }
+                    }
+                }
+            }
+        }
         for w in wrong { std.sys.Stdio.eprintln(w) }
         std.sys.Stdio.write_out(if wrong.is_empty() { "licences, notices and the last review are in order\n" } else { "${wrong.len()} things are wrong: ${wrong[0]}\n" })?
         if wrong.is_empty() { 0 } else { 1 }
     }
 }
 
-priv fn notices(mut wrong: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
-    if !std.sys.Fs.read_text("LICENSE")?.starts_with("MIT License") { wrong.push("LICENSE does not hold the MIT licence") }
-    let others = std.sys.Fs.read_text("THIRD_PARTY.md")?
-    for (folder, hash) in COPIED {
-        if git(["rev-parse", "HEAD:$folder"])?.trim() != hash { wrong.push("$folder is not as its author has it") }
-        if !others.contains("`$folder`") { wrong.push("THIRD_PARTY.md does not name $folder") }
+/// Every part with its author, every licence word for word, and where every fetched package comes from.
+pub fn notices(others: str, lock: str, mut wrong: Vec<str>) {
+    let lines = others.lines()
+    for (place, by) in PARTS { if !lines.any({ l => l.contains(place) && l.contains(by) }) { wrong.push("THIRD_PARTY.md does not say about $place: $by") } }
+    for (folder, _) in COPIED { if !PARTS.any({ p => p.0 == "`$folder`" }) { wrong.push("nobody checks what THIRD_PARTY.md says about $folder") } }
+    for (heading, sum) in TEXTS {
+        let text = below(lines, heading)
+        if std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text))) != sum { wrong.push("THIRD_PARTY.md does not hold the whole text of ${heading[3..]}") }
     }
-    for file in git(["ls-files"])?.lines() {
+    for line in lock.lines() {
+        if !line.trim().starts_with("url: \"") { continue }
+        let from = std.text.split(line, "\"")[1].replace(".git", "")
+        if !others.contains(from) { wrong.push("THIRD_PARTY.md does not name $from") }
+    }
+}
+/// What stands between the first two ``` below a heading.
+priv fn below(lines: Vec<str>, heading: str) -> str {
+    let (seen, inside, text) = (false, false, "")
+    for line in lines {
+        if line.trim() == heading { seen = true; continue }
+        if !seen { continue }
+        if line.trim() == "```" { if inside { return text }; inside = true; continue }
+        if inside { text.push(line.trim_end().clone()); text.push("\n") }
+    }
+    ""
+}
+
+pub fn forbidden(files: Vec<str>, headers: str, mut wrong: Vec<str>) {
+    let valves = [line[65..].trim().clone() for line in headers.lines() if line.len() > 65]
+    for file in files {
         if file.starts_with("vendor/") && !COPIED.any({ c => file.starts_with("${c.0}/") }) { wrong.push("$file belongs to no copy that is known") }
-        if NEVER.any({ end => file.ends_with(end) }) { wrong.push("$file must not be in the repository") }
+        let small = std.text.ascii_lower_str(file)
+        let name = std.text.split(small, "/")[std.text.split(small, "/").len() - 1].clone()
+        if NEVER.any({ end => name.ends_with(end) }) || valves.contains(name) { wrong.push("$file must not be in the repository") }
     }
 }
 
-priv fn review(mut wrong: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let found: Option<str> = try std.sys.Fs.read_text("docs/REVIEW.md")
-    let .Some(text) = found else { wrong.push("docs/REVIEW.md, the last review, is missing"); return }
-    let .Some(commit) = value(text, "Commit: ") else { wrong.push("docs/REVIEW.md names no commit"); return }
-    if value(text, "Serious findings open: ") != .Some("0") { wrong.push("docs/REVIEW.md does not say that no serious finding is open") }
-    if git(["cat-file", "-t", commit.clone()])?.trim() != "commit" { wrong.push("the commit that was reviewed is not in this repository"); return }
-    for file in git(["diff", "--name-only", commit, "HEAD"])?.lines() {
-        if !file.is_empty() && !AFTER_REVIEW.any({ f => file == f }) { wrong.push("$file changed after the last review") }
+/// Packages that no member of the workspace covers: nobody would test them or look at them, and nobody would say so.
+pub fn outsiders(files: Vec<str>, workspace: str, mut wrong: Vec<str>) {
+    for file in files {
+        if !file.ends_with("/package.blood") { continue }
+        let folder = file[..file.len() - "/package.blood".len()].clone()
+        let around = match try std.text.rfind(folder, "/") { .Ok(at) => "${folder[..at]}/*", .Err(_) => "*" }
+        if !workspace.contains("\"$folder\"") && !workspace.contains("\"$around\"") { wrong.push("$folder is no member in workspace.blood") }
     }
 }
 
-/// What stands behind `name` at the beginning of a line.
-priv fn value(text: str, name: str) -> Option<str> {
-    for line in text.lines() { if line.starts_with(name) { return .Some(line[name.len()..].trim().clone()) } }
-    .None
+/// The commit that a review saw, if it says so and has nothing open. A file may hold several reviews: each says both, and all of the
+/// same commit.
+pub fn reviewed(text: str, mut wrong: Vec<str>) -> Option<str> {
+    let (commits, open) = (values(text, "Commit:"), values(text, "Serious findings open:"))
+    if commits.is_empty() || commits.len() != open.len() { wrong.push("docs/REVIEW.md does not say for every review its commit and how many serious findings are open"); return .None }
+    if !open.all({ n => n == "0" }) { wrong.push("docs/REVIEW.md names serious findings that are open") }
+    let commit = commits[0].clone()
+    if commit.len() != 40 || !std.bytes.of_str(commit).all({ c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f' }) { wrong.push("docs/REVIEW.md needs the full hash of its commit, not $commit"); return .None }
+    if !commits.all({ c => c == commit }) { wrong.push("docs/REVIEW.md speaks of more than one commit"); return .None }
+    .Some(commit)
 }
+/// What stands behind `name` wherever a line begins with it.
+priv fn values(text: str, name: str) -> Vec<str> { [line[name.len()..].trim().clone() for line in text.lines() if line.starts_with(name)] }
 
 priv fn git(args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let run = std.sys.command("git")

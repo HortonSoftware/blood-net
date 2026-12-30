@@ -1,0 +1,64 @@
+namespace accept.clean
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+
+test "a notice, a licence or the home of a package that gets lost is missed" {
+    provide { std.sys.Host } {
+        let (others, lock) = (read("THIRD_PARTY.md"), read("package.lock"))
+        let none: Vec<str> = []
+        notices(others, lock, mut none)
+        assert none == []
+        for (was, now) in [("Copyright (c) 2026 spacemandev |", "|"), ("furnished to do so", "furnished"), ("END OF TERMS AND CONDITIONS", ""), ("WHETHER IN CONTRACT, STRICT", "WHETHER IN CONTRACT")] {
+            let lost: Vec<str> = []
+            assert others.contains(was)
+            notices(others.replace(was, now), lock, mut lost)
+            assert lost.len() == 1
+        }
+        let stranger: Vec<str> = []
+        notices(others, "$lock\n      url: \"https://example.com/someone/else.git\"", mut stranger)
+        assert stranger == ["THIRD_PARTY.md does not name https://example.com/someone/else"]
+    }
+}
+
+test "what may not be given away is found by its name" {
+    provide { std.sys.Host } {
+        let headers = read("tools/steam/headers.txt")
+        let fine: Vec<str> = []
+        forbidden(["steam/valve/structs.blood", "vendor/rtc/dtls.blood", "tools/steam/headers.txt", "docs/also.md"], headers, mut fine)
+        assert fine == []
+        for file in ["sdk/isteamuser.h", "sdk/SteamTypes.h", "steam_api.json", "libsteam_api.so", "x/libsteam_api.dylib", "steam_api64.dll", "steamworks_sdk_161.zip", "blood-lint.json", "steam_appid.txt", "vendor/other/a.blood"] {
+            let found: Vec<str> = []
+            forbidden([file.clone()], headers, mut found)
+            assert found.len() == 1
+        }
+    }
+}
+
+test "a package outside the workspace is found" {
+    let workspace = "members: [\"vendor/*\", \"steam\", \"tools/accept\"]"
+    let wrong: Vec<str> = []
+    outsiders(["vendor/rtc/package.blood", "steam/package.blood", "tools/accept/package.blood", "net/room.blood"], workspace, mut wrong)
+    assert wrong == []
+    outsiders(["net/package.blood", "tools/other/package.blood", "games/floe/package.blood"], workspace, mut wrong)
+    assert wrong.len() == 3
+}
+
+test "a review counts only with its full commit and nothing serious open, in every part of it" {
+    let a = "0123456789abcdef0123456789abcdef01234567"
+    let good: Vec<str> = []
+    assert reviewed("# The room\nCommit: $a\nSerious findings open: 0\n# The ways\nCommit: $a\nSerious findings open: 0\n", mut good) == .Some(a.clone())
+    assert good == []
+    for text in [
+        ""
+        "Commit: $a"
+        "Commit: HEAD\nSerious findings open: 0"
+        "Commit: $a\nSerious findings open: 0\n# The ways\nCommit: $a\nSerious findings open: 3 - two matches after a crash"
+        "Commit: $a\nSerious findings open: 0\n# The ways\nSerious findings open: 0"
+        "Commit: $a\nSerious findings open: 0\nCommit: ${a.replace("0", "1")}\nSerious findings open: 0"
+        "Commit: $a\nSerious findings open: 0 of the first kind"
+    ] {
+        let wrong: Vec<str> = []
+        let _ = reviewed(text, mut wrong)
+        assert wrong.len() == 1
+    }
+}
