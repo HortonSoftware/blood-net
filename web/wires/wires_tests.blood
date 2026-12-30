@@ -14,6 +14,8 @@ linear struct Hall {
     heard: Vec<str> = []
     goodbye: bool = false
     gone: u64 = 0
+    /// Answers to its pings.
+    pongs: u64 = 0
     /// Tests turn these: it reads nothing, or never answers the first lines.
     deaf: bool = false
     dumb: bool = false
@@ -37,6 +39,7 @@ fn Hall.close(move h: Hall) needs { std.sys.Net } {
 fn leave(move r: Road) needs { std.sys.Net } { if move (move r).end() is .Some(q) { (move q).leave() } }
 fn Hall.seat(mut h: Hall, move r: Road) needs { std.sys.Net } { if move std.mem.replace(mut h.visitor, .Some(move r)) is .Some(old) { leave(move old) } }
 fn Hall.say(mut h: Hall, words: str) { http.ws_encode_frame_into(mut h.tx, true, http.WS_OPCODE_BINARY, std.bytes.of_str(words), .None) }
+fn Hall.ping(mut h: Hall) { http.ws_encode_frame_into(mut h.tx, true, http.WS_OPCODE_PING, b"still there?", .None) }
 fn Hall.step(mut h: Hall) needs { std.sys.Net, std.sys.Random } {
     let visitor: Option<Road> = std.mem.replace(mut h.visitor, .None)
     if move visitor is .Some(r) { h.serve(move r); return () }
@@ -76,7 +79,7 @@ fn Hall.talk(mut h: Hall, move r: Road) needs { std.sys.Net } {
     }
     while h.asked != "" && !h.goodbye {
         let .Frame { frame, consumed } = http.ws_decode_frame(h.rx, 65_536) else { break }
-        if frame.opcode == http.WS_OPCODE_CLOSE { h.goodbye = true } else { h.heard.push(std.text.from_utf8_lossy(frame.payload)) }
+        if frame.opcode == http.WS_OPCODE_CLOSE { h.goodbye = true } else if frame.opcode == http.WS_OPCODE_PONG { h.pongs += 1 } else { h.heard.push(std.text.from_utf8_lossy(frame.payload)) }
         h.rx.consume(consumed)
     }
     while stands && h.tx.len() > 0 {
@@ -313,15 +316,17 @@ fn too_much() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { st
     let refused: u64 = 0
     // The system takes a few megabytes before it says that the other end is slow.
     for i in 0..10_000 { if refused < 10 { if web.Pipes.tell(1, std.bytes.of_str("$i $big")) { taken.push("$i $big") } else { refused += 1 } } }
+    // Nor do answers to its pings pile up in front of it.
+    for _ in 0..300 { hall.ping(); hall.step(); turn(mut told) }
     hall.deaf = false
     for _ in 0..800 { if hall.heard.len() >= taken.len() { break }; hall.step(); turn(mut told); nap() }
     // It was slow, and that is all: now it hears again.
     let again = web.Pipes.tell(1, std.bytes.of_str("again"))
     taken.push("again")
     for _ in 0..800 { if hall.heard.len() >= taken.len() { break }; hall.step(); turn(mut told); nap() }
-    let heard = hall.heard.clone()
+    let (heard, pongs) = (hall.heard.clone(), hall.pongs)
     (move hall).close()
-    if refused == 10 && again && heard == taken && told == ["up 1"] { "" } else { "refused $refused, again $again, taken ${taken.len()}, heard ${heard.len()}, told $told" }
+    if refused == 10 && again && heard == taken && told == ["up 1"] && pongs > 0 && pongs < 10 { "" } else { "refused $refused, again $again, taken ${taken.len()}, heard ${heard.len()}, told $told, $pongs answers to pings" }
 }
 test "what would come late to the meeting server is left out, and nothing else" {
     provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert too_much()? == "" } } }
@@ -504,6 +509,12 @@ fn cards() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Rand
     if p.to_a.all.contains("card 3") || mute.asked < 3 { wrong.push("within a second: ${p.to_a.all}, asked ${mute.asked} times") }
     p.run(10)
     if !p.to_a.all.contains("card 3") || !std.text.from_utf8_lossy(p.to_a.card).contains("\ns 203.0.113.7 4434") { wrong.push("after a second: ${p.to_a.all}") }
+    // However many it is given, it asks three: nobody shall be able to turn all visitors of a meeting server on somebody.
+    let before = mute.asked
+    p.a.begin(4, true, [mute.address() for _ in 0..9], p.now, p.wall)
+    p.run(5)
+    mute.turn(false)
+    if mute.asked != before + 3 { wrong.push("asked ${mute.asked - before} at once") }
     // What is no card ends the line.
     p.a.meet(3, std.bytes.of_str("1 no card"), p.now)
     p.run(5)
@@ -579,4 +590,16 @@ fn alone() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Rand
 }
 test "a game for one never opens a UDP socket" {
     provide { std.sys.Host } { assert alone() == "" }
+}
+
+fn no_page() -> str needs { web.Pipes } {
+    let told: Vec<str> = []
+    web.Pipes.reach(3, "https://203.0.113.7:4434/ABCDEFGHJK#0123?pass")
+    web.Pipes.show("ABCDEFGHJK")
+    turn(mut told)
+    turn(mut told)
+    if told == ["shut 3"] { "" } else { "$told" }
+}
+test "a program calls nobody over WebTransport, and has no page to show a code in" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "") } { assert no_page() == "" } } }
 }
