@@ -38,7 +38,8 @@ struct Visit {
     /// Until when: for a dial somebody of the match there has to greet, a quest is given up, the last goodbye is out. `greeted`: somebody has.
     until: u64 = 0, greeted: bool = false
     /// "" until a new room has got one. `ticket`: with it the server lets this machine in again. `been`: it was in there. `company`: when somebody else had a seat in its match last.
-    code: str = "", ticket: Vec<u8> = [], stun: Vec<str> = [], been: bool = false, company: u64 = 0
+    /// `moved`: that match had another room before, and nobody else has a ticket for this one.
+    code: str = "", ticket: Vec<u8> = [], stun: Vec<str> = [], been: bool = false, company: u64 = 0, moved: bool = false
     /// The socket, 0: none now, and since when it is called, or ENTER is out. How many calls in a row came to nothing, and when the next one is due.
     n: u32 = 0, up: bool = false, called: u64 = 0, tries: u64 = 0, next: u64 = 0
     /// This machine's number in the room, 0: it is not in there over this socket. When the server said something last, and when it was asked for a word.
@@ -57,7 +58,7 @@ struct Visit {
 struct Met {
     badge: net.Badge, key: str, seal: net.Seal, used: u64
     /// WebRTC. `tries`: how many have begun since a line has proven itself, and when the next one may. `wants`: when another one was asked for last, because the line that stands is quiet.
-    /// `begged`: when they were asked for one. `theirs`: the number of their last try. `offers`: see `takes_turn`.
+    /// `begged`: when they were asked for one. `theirs`: the number of their last try. `offers`: for the cards or the wishes that come from them, see `takes_turn`.
     tries: u64 = 0, next: u64 = 0, wants: u64 = 0, begged: u64 = 0, theirs: u32 = 0, offers: u64 = 0
     /// WebTransport. On a page: the newest link of theirs that is not tried yet, when it came, and `calls`, see `takes_turn`. On the program with that link: the passes that are out,
     /// and when the next link goes to them, 0: at once.
@@ -68,9 +69,9 @@ struct Pass { text: str, until: u64 }
 /// Over WebRTC one of the two offers and the other answers. Over WebTransport a page calls and a program is called.
 @derive(Copy, Eq) enum Road { Offer, Answer, Call, Guest }
 /// A direct line, from the first try on. It belongs to two programs and to no room. `n` is its number for the pipes, `line` that of the `net.Line`, 0: it does not stand yet. `began`:
-/// the try, or the line. `heard`: when something came on it last.
+/// the try, or the line. `heard`: when something came on it last. `proven`: it has stood for ten seconds, and something still came.
 struct Direct {
-    n: u32, met: u64, road: Road, line: u64 = 0, began: u64, heard: u64 = 0
+    n: u32, met: u64, road: Road, line: u64 = 0, began: u64, heard: u64 = 0, proven: bool = false
     /// WebRTC. The number of the try, this end's card, how often and when it went out, and whether theirs has come.
     number: u32 = 0, card: Vec<u8> = [], times: u64 = 0, said: u64 = 0, answered: bool = false
 }
@@ -438,7 +439,7 @@ fn Desk.waits(mut d: Desk, i: u64) needs { std.sys.Random } {
 fn Desk.cut(mut d: Desk, i: u64) {
     for m in d.visits[i].members.clone() { d.breaks(m.line, .WayDown) }
     let v = d.visits[i].clone()
-    d.visits[i] = Visit { aim: v.aim, until: v.until, greeted: v.greeted, code: v.code, ticket: v.ticket, stun: v.stun, been: v.been, company: v.company, tries: v.tries, next: v.next }
+    d.visits[i] = Visit { aim: v.aim, until: v.until, greeted: v.greeted, code: v.code, ticket: v.ticket, stun: v.stun, been: v.been, company: v.company, moved: v.moved, tries: v.tries, next: v.next }
 }
 /// A phone loses its room, or stands still, while its player looks into the chat, where they have just sent the link.
 fn Desk.asks_on(mut d: Desk, i: u64) {
@@ -520,7 +521,7 @@ fn Desk.refused(mut d: Desk, i: u64, why: net.Why) needs { Pipes, std.sys.Random
                 return d.end(i)
             }
             // Whoever holds the match opens another room, and the others follow its greeting.
-            if d.visits[i].code != "" { d.visits[i] = Visit { aim: .Match } } else { d.state = .Some(why); d.visits[i].next = d.now + 60 * SECOND }
+            if d.visits[i].code != "" { d.visits[i] = Visit { aim: .Match, moved: !d.owns_room() } } else { d.state = .Some(why); d.visits[i].next = d.now + 60 * SECOND }
         }
     }
 }
@@ -531,7 +532,9 @@ fn Desk.speaks(mut d: Desk, i: u64) needs { Pipes } {
     if d.owns_room() && d.sign.guests is .Nobody && d.age - d.signed < SECOND { return }
     let seated = [m.number for m in d.visits[i].members if m.known && d.sign.seated.contains(d.met[m.met].key)]
     if d.sign.host is .None || d.sign.seated.contains(d.own) { seated.push(d.visits[i].me) }
-    let door = Ask.Door { open: !(d.sign.guests is .Nobody), seated }.write()
+    // Until everybody of the match has moved here the server lets in whoever knows the code, also with a shut door. The room itself lets in nobody else.
+    let lacks = d.visits[i].moved && d.sign.seated.any({ id => id != d.own && id.starts_with("key:") && !d.visits[i].members.any({ m => d.met[m.met].key == id }) })
+    let door = Ask.Door { open: lacks || !(d.sign.guests is .Nobody), seated }.write()
     if d.visits[i].anew && d.age - d.visits[i].said >= SECOND { d.visits[i].anew = false; d.visits[i].door = []; d.visits[i].outs = [] }
     if door != d.visits[i].door && d.age - d.visits[i].said >= SECOND / 10 && Pipes.tell(d.visits[i].n, door) { d.visits[i].door = door; d.visits[i].said = d.age }
     // The room tells them first, and 3 s are enough for that.
@@ -629,7 +632,7 @@ fn Desk.takes(mut d: Desk, i: u64, k: u64, bytes: Vec<u8>) needs { Pipes } {
     let line = d.visits[i].members[k].line
     match plain[0] {
         HERE => {}
-        AGAIN => if d.offers(m.met) { d.met[m.met].wants = d.age }
+        AGAIN => if d.offers(m.met) && takes_turn(mut d.met[m.met].offers, d.age, 10 * SECOND, 80 * SECOND) { d.met[m.met].wants = d.age }
         CARD => if plain.len() > 5 && plain.len() <= 1_105 { d.takes_card(i, k, std.bytes.load_u32_le(plain, 1), plain[5..].to_vec()) }
         REACH => { let link = std.text.from_utf8_lossy(plain[1..]); if may_reach(d.address, link) { d.met[m.met].link = link; d.met[m.met].linked = d.now } }
         _ => if plain.len() <= net.LINE { d.tidings.push((.Packet(net.Line { way: WAY, id: line }), move plain)) }
@@ -698,7 +701,7 @@ fn Desk.takes_card(mut d: Desk, i: u64, member: u64, number: u32, card: Vec<u8>)
         if d.directs.find_index({ x => x.met == m && x.road == .Answer && x.number == number && !x.card.is_empty() && age - x.said >= SECOND / 2 }) is .Some(k) { d.shows_card(k) }
         return
     }
-    // The pauses between their tries grow. Somebody who sends one after the other uses up the lines that Chrome allows a page.
+    // The pauses between their tries grow. Somebody who sends one after the other, or asks for one after the other, uses up the lines that Chrome allows a page.
     if number < d.met[m].theirs || !takes_turn(mut d.met[m].offers, age, 10 * SECOND, 80 * SECOND) { return }
     d.met[m].theirs = number
     // They have begun anew, so the older try is over.
@@ -746,8 +749,8 @@ fn Direct.is_good(x: Direct, age: u64) -> bool { x.line != 0 && age - x.began >=
 fn Desk.minds_direct(mut d: Desk, k: u64) -> bool needs { Pipes } {
     let (m, road, line, age) = (d.directs[k].met, d.directs[k].road, d.directs[k].line, d.age)
     if line != 0 {
-        // It has proven itself, so another one may begin at once when it is needed, and the pauses begin again with the shortest.
-        if road == .Offer && d.met[m].tries > 0 && d.directs[k].is_good(age) { d.met[m].tries = 0; d.met[m].next = d.now }
+        // Another one may begin at once when it is needed, and the pauses begin again with the shortest. An older line says nothing of the tries that came after it.
+        if road == .Offer && !d.directs[k].proven && d.directs[k].is_good(age) { d.directs[k].proven = true; d.met[m].tries = 0; d.met[m].next = d.now }
         // A line that was laid because this one was quiet takes its place, also when it is not quiet any more.
         if !d.directs.any({ x => x.met == m && x.road == road && x.line > line && x.is_good(age) }) { return true }
         d.ends_direct(k)
