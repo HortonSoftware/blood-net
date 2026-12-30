@@ -24,7 +24,7 @@ fn Crew.says(mut c: Crew, who: u64, name: str, ms: u64) -> str needs { std.sys.C
 /// What the player called `name` in that program saw. `seconds`: for so long it looks, once everybody is there.
 fn Crew.told(mut c: Crew, who: u64, name: str, seconds: u64) -> Told needs { std.sys.Clock } fails { browser.Trouble } {
     let line = c.says(who, name, (GATHER + KEEP) / 1_000_000 + seconds * 1_000 + 60_000)?
-    Told { who: name.clone(), report: report(line), course: Course.read(c.says(who, "Course of $name:", 10_000)?) }
+    Told { who: name.clone(), report: report(line), course: Course.read(c.says(who, "Course of $name:", 10_000)?), ways: c.says(who, "Ways $name", 10_000)? }
 }
 /// Hears what all of them have written. Whether one of them has ended.
 fn Crew.hear(mut c: Crew) -> bool { let ended = false; for i in 0..c.all.len() { ended = c.all[i].hear(0) || ended }; ended }
@@ -56,21 +56,28 @@ fn Crew.opens(mut c: Crew, line: str, ports: u16, name: str) -> (u64, str) needs
 }
 /// Says so if something was not as it has to be.
 fn all_good(wrong: str) fails { browser.Trouble } { if wrong != "" { fail browser.Trouble { what: wrong.clone() } } }
+/// How many worlds were compared in a match that went as it has to go. How each of them saw it stands in lines of its own, or behind what was wrong: of a check that fails the acceptance run shows the last line.
+fn good_match(all: Vec<Told>, people: u64, seconds: u64) -> u64 needs { std.sys.Stdio } fails { browser.Trouble } {
+    let (worlds, wrong) = one_match(all, people, seconds)
+    let seen = [("${t.who}: ${t.course.written()}, ${t.ways}") for t in all]
+    all_good(if wrong == "" { "" } else { "$wrong. ${std.text.join(seen, "; ")}" })?
+    for line in seen { std.sys.Stdio.eprintln(line) }
+    worlds
+}
 
 /// Two programs of the game. The second one gets nothing but the address that the first one shows.
-fn two_programs() -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process } fails { browser.Trouble } {
+fn two_programs() -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
     let c = Crew.new()
     defer (move c).end()
     let (one, address) = c.opens("whole --with 2 --seconds 25", 1, "Address")?
     let two = c.starts("whole --name Alex --join $address --with 2 --seconds 25")?
     let all: Vec<Told> = [c.told(one, "Kim", 25)?, c.told(two, "Alex", 25)?]
-    let (worlds, wrong) = one_match(all, 2, 25)
-    all_good(wrong)?
-    all_good(too_few(c.says(two, "Ways Alex", 10_000)?, ["Address"], 25))?
+    let worlds = good_match(all, 2, 25)?
+    all_good(too_few(all[1].ways, ["Address"], 25))?
     "two programs by address with $worlds worlds compared, ${told_shortly(all)}"
 }
 /// Line 7. floe-server as somebody starts it who wants to hold rooms, and two players in each of its two rooms.
-fn server_program(seconds: u64) -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process } fails { browser.Trouble } {
+fn server_program(seconds: u64) -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
     let c = Crew.new()
     defer (move c).end()
     let (house, first) = c.opens("floe-server --rooms 2 --address 127.0.0.1 --folder ${own_folder("server")}", 4, "room 1  Address:")?
@@ -83,14 +90,26 @@ fn server_program(seconds: u64) -> str needs { std.sys.Clock, std.sys.Net, std.s
         let pair: Vec<Told> = []
         for i in 2 * room..2 * room + 2 {
             pair.push(c.told(guests[i], names[i], seconds)?)
-            all_good(too_few(c.says(guests[i], "Ways ${names[i]}", 10_000)?, ["Address"], seconds))?
         }
-        let (worlds, wrong) = one_match(pair, 2, seconds)
-        all_good(if wrong == "" { "" } else { "room ${room + 1}: $wrong" })?
-        sum += worlds
+        sum += good_match(pair, 2, seconds)?
+        for one in pair {
+            all_good(too_few(one.ways, ["Address"], seconds))?
+            // When the PC holds floe-server up for half a second, the two go on without it, until it has been back for a while.
+            if one.course.held * 2 > one.course.ticks() { fail browser.Trouble { what: "in room ${room + 1} a player held the room for ${one.course.held} of ${one.course.ticks()} ticks" } }
+        }
         all.append_move(pair)
     }
+    if c.all[house].hear(0) { fail browser.Trouble { what: "floe-server has ended: ${c.all[house].all()}" } }
     "$sum worlds compared, ${told_shortly(all)}"
+}
+/// That `whole-dev.exe` is a dev build, and no second release build that vouches for the first. A program cannot see of which kind it is. But in a dev build nothing is made shorter or faster: it is nearly twice as
+/// large, 11.3 MB against 6.0 MB.
+fn two_builds() needs { std.sys.Fs } fails { browser.Trouble } {
+    let sizes: Vec<u64> = []
+    for name in ["whole", "whole-dev"] {
+        sizes.push(try { std.sys.Fs.stat("out/$name.exe")?.len } catch { std.sys.IoError { kind, .. } => fail browser.Trouble { what: "out/$name.exe: ${kind.message()}. Build it first." } })
+    }
+    if sizes[1] * 2 < sizes[0] * 3 { fail browser.Trouble { what: "out/whole-dev.exe is no dev build: it has ${sizes[1]} bytes, and out/whole.exe has ${sizes[0]}" } }
 }
 /// What the known match comes to in a build of this program: `whole` is the release build, `whole-dev` the dev build.
 fn known_in(program: str) -> str needs { std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
