@@ -31,6 +31,7 @@ pub layer Valve: Client needs { C, Opener } {
     fn is_running() -> bool { file() is .None && Kernel.is_steam_running() }
     fn word() -> Option<Word> { session.with { mut s => s[0].word() } }
     fn launch_text() -> str { session.with { mut s => s[0].launch_text() } }
+    fn sign_in(title: str) { session.with { mut s => s[0].sign_in(title) } }
 
     fn me() -> u64 { session.with { mut s => s[0].me() } }
     fn is_online() -> bool { session.with { mut s => s[0].is_online() } }
@@ -74,15 +75,16 @@ pub layer Valve: Client needs { C, Opener } {
 
     fn unlock(achievement: str) -> bool { session.with { mut s => provide { std.mem.Arena } { steam.valve.UserStats.set_achievement(s[0].stats, c(achievement)) && steam.valve.UserStats.store_stats(s[0].stats) } } }
 }
-const FRIENDS: i32 = 4 // k_EFriendFlagImmediate: those on the friends list
+const FRIENDS: i32 = steam.valve.k_EFriendFlagImmediate // those on the friends list
 
-/// Valve's interfaces, as they were handed out when the session began. A server has no lobbies, friends, user and achievements: those stay 0 and
-/// `steam.Serve` never asks for them.
+/// Valve's interfaces, as they were handed out when the session began. A server has no lobbies, friends, user, achievements and start text, and a player is
+/// no server: nobody may ask for those, and `pretend.Steam` writes down who does.
 struct Session {
-    role: Role, pipe: i32, sockets: steam.valve.ISteamNetworkingSockets, group: u32, listens: u32
+    role: Role, app: u32, pipe: i32
+    utils: steam.valve.ISteamUtils, relay: steam.valve.ISteamNetworkingUtils, sockets: steam.valve.ISteamNetworkingSockets
     lobbies: steam.valve.ISteamMatchmaking, friends: steam.valve.ISteamFriends, user: steam.valve.ISteamUser, stats: steam.valve.ISteamUserStats
-    utils: steam.valve.ISteamUtils, apps: steam.valve.ISteamApps, server: steam.valve.ISteamGameServer
-    app: u32
+    apps: steam.valve.ISteamApps, server: steam.valve.ISteamGameServer
+    listens: u32 = 0, group: u32 = 0
     begun: bool = false // the ordinary command line has been read
     asking: bool = false // Valve still has letters for this round
     waiting: Vec<u64> = Vec.filled(64, 0), next: u64 = 0, have: u64 = 0 // messages that Valve handed over and nobody has read
@@ -101,22 +103,68 @@ fn begin(session: view Mutex<Vec<Session>>, role: Role, app: u32) -> Option<NoSt
     if file() is .Some(no) { return .Some(no) }
     if role is .Player && !Kernel.is_steam_running() { return .Some(.NotRunning) }
     match Opener.open(role) {
-        0 => {}
+        steam.valve.k_ESteamAPIInitResult_OK => {}
+        steam.valve.k_ESteamAPIInitResult_NoSteamClient => return .Some(.NotRunning)
+        steam.valve.k_ESteamAPIInitResult_VersionMismatch => return .Some(.TooOld)
         -1 => return .Some(.ByHand)
-        2 => return .Some(.NotRunning)
-        3 => return .Some(.TooOld)
         _ => return .Some(.Refused)
     }
     let .Some(s) = interfaces(role, app) else { Opener.close(role); return .Some(.WrongFile) }
     if steam.valve.Utils.get_app_id(s.utils) != app { Opener.close(role); return .Some(.OtherGame) }
-    session.with { mut all => all.push(s) }
+    if !s.listen() { s.close(); return .Some(.Refused) }
+    session.with { mut all => all.push(move s) }
     .None
 }
-/// Asks once per kind of interface; Valve's helper gives an empty handle for those that a server has not.
-fn interfaces(_role: Role, _app: u32) -> Option<Session> needs { C } { .None } // STUB: see "Starting" for the order
-fn end(session: view Mutex<Vec<Session>>) needs { C, Opener } { // STUB: messages not read go back to Valve, then the listen socket, the poll group, the session
-    let role = session.with { mut all => let role: Option<Role> = if all.is_empty() { .None } else { .Some(all[0].role) }; all.clear(); role }
-    if role is .Some(r) { Opener.close(r) }
+/// Fetches Valve's news by hand from now on, and asks for each interface that this role has. `.None`: one of them is not there.
+fn interfaces(role: Role, app: u32) -> Option<Session> needs { C } {
+    steam.valve.Dispatch.init()
+    let .Some(relay) = steam.valve.Accessors.networking_utils() else { return .None }
+    if role is .Server {
+        let .Some(utils) = steam.valve.Accessors.game_server_utils() else { return .None }
+        let .Some(sockets) = steam.valve.Accessors.game_server_networking_sockets() else { return .None }
+        let .Some(server) = steam.valve.Accessors.game_server() else { return .None }
+        return .Some(Session {
+            role, app, pipe: steam.valve.Dispatch.steam_game_server_get_h_steam_pipe(), utils, relay, sockets, server
+            lobbies: steam.valve.ISteamMatchmaking.none(), friends: steam.valve.ISteamFriends.none(), user: steam.valve.ISteamUser.none()
+            stats: steam.valve.ISteamUserStats.none(), apps: steam.valve.ISteamApps.none()
+        })
+    }
+    let .Some(utils) = steam.valve.Accessors.utils() else { return .None }
+    let .Some(sockets) = steam.valve.Accessors.networking_sockets() else { return .None }
+    let .Some(lobbies) = steam.valve.Accessors.matchmaking() else { return .None }
+    let .Some(friends) = steam.valve.Accessors.friends() else { return .None }
+    let .Some(user) = steam.valve.Accessors.user() else { return .None }
+    let .Some(stats) = steam.valve.Accessors.user_stats() else { return .None }
+    let .Some(apps) = steam.valve.Accessors.apps() else { return .None }
+    .Some(Session { role, app, pipe: steam.valve.Dispatch.get_h_steam_pipe(), utils, relay, sockets, lobbies, friends, user, stats, apps, server: steam.valve.ISteamGameServer.none() })
+}
+/// How fast lines may go, the way to Valve's relay, and an ear for calls. `false`: Steam gives no ear.
+fn Session.listen(mut s: Session) -> bool needs { C } {
+    let _ = steam.valve.NetworkingUtils.set_global_config_value_int32(s.relay, steam.valve.k_ESteamNetworkingConfig_SendRateMin, RATE)
+    let _ = steam.valve.NetworkingUtils.set_global_config_value_int32(s.relay, steam.valve.k_ESteamNetworkingConfig_SendRateMax, RATE)
+    steam.valve.NetworkingUtils.init_relay_network_access(s.relay)
+    s.listens = steam.valve.NetworkingSockets.create_listen_socket_p2p(s.sockets, 0, 0, .None)
+    s.group = steam.valve.NetworkingSockets.create_poll_group(s.sockets)
+    s.listens != 0 && s.group != 0
+}
+/// Bytes a second. Valve's own rate stays between two values and does not feel its way, so both are set alike.
+const RATE: i32 = 524_288
+/// Messages that nobody read go back to Valve, then the ear, the group and the session. After that no function of Valve's is called.
+fn Session.close(s: Session) needs { C, Opener } {
+    for i in s.next..s.have { steam.valve.SteamNetworkingMessageFns.release(s.waiting[i]) }
+    if s.listens != 0 { let _ = steam.valve.NetworkingSockets.close_listen_socket(s.sockets, s.listens) }
+    if s.group != 0 { let _ = steam.valve.NetworkingSockets.destroy_poll_group(s.sockets, s.group) }
+    Opener.close(s.role)
+}
+fn end(session: view Mutex<Vec<Session>>) needs { C, Opener } { session.with { mut all => for s in all { s.close() }; all.clear() } }
+/// The first three have to be said before a server signs in, and cannot be changed after it.
+fn Session.sign_in(s: Session, title: str) needs { C } {
+    provide { std.mem.Arena } {
+        steam.valve.GameServer.set_product(s.server, c(title))
+        steam.valve.GameServer.set_game_description(s.server, c(title))
+    }
+    steam.valve.GameServer.set_dedicated_server(s.server, true)
+    steam.valve.GameServer.log_on_anonymous(s.server)
 }
 
 fn Session.word(mut s: Session) -> Option<Word> needs { C } {
@@ -217,7 +265,8 @@ fn Session.send(s: Session, line: u32, bytes: [u8], surely: bool) -> i32 needs {
 fn Session.waiting(s: Session, line: u32) -> u64 needs { C } {
     let (status, lanes) = (Vec<u8>.filled(steam.valve.SteamNetConnectionRealTimeStatus.size(steam.valve.Pack.here()), 0), Vec<u8>.filled(8, 0))
     let _ = steam.valve.NetworkingSockets.get_connection_real_time_status(s.sockets, line, mut status, 0, mut lanes)
-    std.num.max(steam.valve.SteamNetConnectionRealTimeStatus.read(status, 0, steam.valve.Pack.here()).pending_unreliable, 0).to_u64()
+    let r = steam.valve.SteamNetConnectionRealTimeStatus.read(status, 0, steam.valve.Pack.here())
+    std.num.max(r.pending_unreliable, 0).to_u64() + std.num.max(r.pending_reliable, 0).to_u64()
 }
 fn Session.receive(mut s: Session, mut into: Vec<u8>) -> Option<u32> needs { C } {
     if s.next == s.have {
