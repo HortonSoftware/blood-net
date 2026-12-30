@@ -176,7 +176,7 @@ fn Core.new<W: World + std.Storable, P: Pad + Copy + Default, C: Copy>(move worl
         confirmed: 0, settled: 0, sure, pad: nothing, due: now, lean: 0, clock: DAWN, beat: now, called: now, asked: now, peers: [], over: [], game: match_number(start, 1), opened: 1,
         list, listed, spoken: listed, strange: false, term: Term.first(num, 0), agreed: num, least: num, top: num, said: 0, tries: 0, room: true, began: 0, lately: LATELY,
         mark: rank(num, 0), since: DAWN, adrift: false, lost: 0, height: 0, moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], given: [], margin: .None, paced: 0, newest: (0, 0),
-        lacks: false, wrong: .None, copy, wrongs: [], parts: Parts.none(), pages: Parts.none(), packs: [], pieces: 0, porter: Porter.new(), visit: Visit.new(false, 0, 0), visits: 0, hidden: false, seek: false, status: .Alone, out: .None, trouble: "",
+        lacks: false, wrong: .None, copy, wrongs: [], parts: Parts.none(), pages: Parts.none(), packs: [], pieces: 0, porter: Porter.new(set.seats + 1), visit: Visit.new(false, 0, 0), visits: 0, hidden: false, seek: false, status: .Alone, out: .None, trouble: "",
         errands: [], doorway: Doorway {}, shown: (listed, 0, false), parting: [], parted: 0, left: (0, .None), ear: Ear { told: [], done: 0 }, eye: Eye { tick: 0, part: 0.0, last, fresh: true },
     }
 }
@@ -223,6 +223,7 @@ fn Core.take_in<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default +
     for i in 0..mail.len() {
         match mail[i] {
             .Packet { from, bytes } => if (try reach(bytes)) is .Ok((num, first, count)) { words.push((num, first + count, i)) } else { let _ = try c.hear(from, bytes) }
+            .Here { who, open } => c.here(who.clone(), open)
             .Came { peer, who } => c.came(peer, who.clone())
             .Left { peer, why } => c.gone(peer, why)
             .Refused { why } => c.unreached(why)
@@ -572,7 +573,7 @@ fn Core.words<W, P: Pad + Copy + Default, C>(c: Core<W, P, C>) -> Said<P> {
     // Two lives of the same place would make a third one, so each goes in alone.
     for g in c.given { for p in 0..PLACES { if life_of(g, p) > 0 && life_of(speaks, p) == 0 { speaks |= one(p, life_of(g, p)) } } }
     let want: Option<Want> = if c.wrong is .Some(t) { .Some(c.parts.want(t)) } else if c.lacks || c.parts.bytes.len() > 0 { .Some(c.parts.want(0)) } else { .None }
-    Said { num: c.agreed, state: c.term.num, hears: c.hears(), adrift: c.adrift, heir: .None, speaks, fit: c.fit(), listed: !c.outdated(), order: .None, want, first: c.confirmed, pads }
+    Said { num: c.agreed, state: c.term.num, hears: c.hears(), adrift: c.adrift, heir: .None, speaks, fit: c.fit(), listed: !c.outdated(), order: c.order(), want, first: c.confirmed, pads }
 }
 /// From whom something came lately, a bit for each place. Once it has been adrift for a while only the last steps count.
 fn Core.hears<W, P, C>(c: Core<W, P, C>) -> u64 {
@@ -603,11 +604,11 @@ fn Core.seat_of<W, P, C>(c: Core<W, P, C>, start: u64) -> Option<u64> {
     if now is .Some(_) { now } else { c.list.chairs.find_index({ x => x.start == start && x.life > 0 }) }
 }
 
-/// Once a second everybody with a line: by now the ways may know another id of theirs, or whose copy of the game it is.
-fn Core.unsure<W, P, C>(mut c: Core<W, P, C>, now: u64) -> Vec<Peer> {
-    if now < c.asked + SECOND { return [] }
+/// Once a second everybody with a line: by now the ways may know another id of theirs, or whose copy of the game it is. In between nothing.
+fn Core.unsure<W, P, C>(mut c: Core<W, P, C>, now: u64) -> Option<Vec<Peer>> {
+    if now < c.asked + SECOND { return .None }
     c.asked = now
-    [c.peers[k].peer for k: u64 in 0..c.peers.len()]
+    .Some([c.peers[k].peer for k: u64 in 0..c.peers.len()])
 }
 /// How much of the way to the next tick is done, 0 to 1.
 fn Core.part<W, P, C>(c: Core<W, P, C>, now: u64) -> f64 {
@@ -622,10 +623,17 @@ fn Core.players<W, P: Copy, C>(c: Core<W, P, C>) -> Vec<Player> {
     let l = c.list
     [Player { seat: i, id: if l.chairs[i].ids.len() > 0 { l.chairs[i].ids[0].clone() } else { "" }, name: l.chairs[i].name.clone(), here: i == c.me || last[i] is .Here(_), host: i == l.host.to_u64() } for i: u64 in 0..c.setup.seats if l.chairs[i].taken]
 }
-/// How things stand, in one word for the screen.
+/// How things stand, in one word for the screen: the first line of the table in part 2.1 that fits.
 fn Core.standing<W, P, C>(c: Core<W, P, C>) -> Status {
     if c.out is .Some((why, since)) && c.clock < since + OUT { return .Out(why) }
-    if c.visit.on && !c.seek { return .Joining }
-    if c.list.chairs.count({ x => x.taken }) > 1 { return if c.clock > c.moved + TOLD { .Retrying } else { .Joined } }
-    if c.seek { .Seeking } else if c.list.guests > 0 { .Open } else { .Alone }
+    if c.seek && !c.company() { return .Seeking }
+    if c.visit.on { return .Joining }
+    // On a server a player may be alone, and still has to read it when that one falls silent.
+    if c.company() || !c.room { return if c.clock > c.moved + TOLD { .Retrying } else { .Joined } }
+    if c.list.guests > 0 && c.porter.open { .Open } else { .Alone }
+}
+/// Whether somebody else has a seat.
+fn Core.company<W, P, C>(c: Core<W, P, C>) -> bool {
+    for i in 0..c.setup.seats { if i != c.me && c.list.chairs[i].taken { return true } }
+    false
 }
