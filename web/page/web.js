@@ -183,7 +183,7 @@ export function lines({ memory, soon }) {
     web_drop: drop,
     web_show(at, count) {
       shown = '#' + text(at, count)
-      history.replaceState(history.state, '', shown === '#' ? location.pathname + location.search : shown)
+      try { history.replaceState(history.state, '', shown === '#' ? location.pathname + location.search : shown) } catch {}
     },
     web_now: () => BigInt(Math.round(performance.now() * 1e6)),
     web_wall: () => BigInt(Date.now()),
