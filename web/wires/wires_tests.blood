@@ -286,6 +286,29 @@ test "looking up a name holds nobody up" {
     assert calm
 }
 
+/// Down and up again, while the name is still being looked up. How many look-ups nobody waits for: after the first call, after one to somebody else, after one more to
+/// the first server, and in the end.
+fn hurried() -> Vec<u64> needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } {
+    let (d, told, now, late): (Desk, Told, u64, Vec<u64>) = (new_desk(0, "", TODAY), Told {}, 5_000_000_000, [])
+    provide { Names, Root } {
+        d.call(1, "wss://slow.example.org:9/meet", now)
+        d.hang_up(1, now, TODAY)
+        late.push(d.late.len())
+        d.call(2, "wss://play.example.org:9/meet", now)
+        late.push(d.late.len())
+        d.call(3, "wss://slow.example.org:9/meet", now)
+        late.push(d.late.len())
+    }
+    d.hang_up(3, now, TODAY)
+    for _ in 0..800 { if d.late.is_empty() { break }; told.turn(mut d, now, TODAY); nap() }
+    late.push(d.late.len())
+    (move d).close()
+    late
+}
+test "a look-up that is still under way serves the next call to the same server" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert hurried() == [1, 1, 0, 0] } }
+}
+
 /// A hall without encryption, and a socket to it that stands.
 fn plain_hall(n: u32, mut told: Vec<str>) -> Hall needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
     let hall = open_hall(.None)?
@@ -321,6 +344,25 @@ test "what was told before hanging up still arrives on 127.0.0.1" {
     provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert last_words()? == "" } } }
 }
 
+/// The hall never answers our goodbye.
+fn no_goodbye() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let hall = open_hall(.None)?
+    let (d, told, now): (Desk, Told, u64) = (new_desk(0, "", TODAY), Told {}, 5_000_000_000)
+    provide { Names, Root } { d.call(1, "ws://127.0.0.1:${hall.port()}/meet", now) }
+    for _ in 0..800 { if !told.all.is_empty() { break }; hall.step(); told.turn(mut d, now, TODAY); nap() }
+    d.hang_up(1, now, TODAY)
+    told.turn(mut d, now + 1_900_000_000, TODAY)
+    let early = d.calls.len()
+    told.turn(mut d, now + 2_100_000_000, TODAY)
+    let late = d.calls.len()
+    (move d).close()
+    (move hall).close()
+    if early == 1 && late == 0 && told.all == ["up 1"] { "" } else { "$early socket before two seconds, $late after them: ${told.all}" }
+}
+test "a server that does not answer our goodbye is left after two seconds on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert no_goodbye()? == "" } }
+}
+
 /// The same at the end of the program. The hall reads it only afterwards, so its answer to the goodbye never comes.
 fn last_of_all() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
     let (hall, told, sent, end): (Hall, Vec<str>, bool, u64) = (open_hall(.None)?, [], false, 0)
@@ -345,16 +387,17 @@ test "what was told right before the program ends still arrives on 127.0.0.1" {
 fn until_the_end() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
     let told: Vec<str> = []
     let hall = plain_hall(7, mut told)?
-    let big = "x".repeat(1_000)
+    let (big, most): (str, u64) = ("x".repeat(1_000), 0)
     for i in 0..600 { hall.say("$i $big") }
-    while hall.tx.len() > 0 { hall.step(); turn(mut told) }
+    while hall.tx.len() > 0 { hall.step(); let before = told.len(); turn(mut told); most = std.num.max(most, told.len() - before) }
     (move hall).close()
-    for _ in 0..800 { if told.contains("down 7") { break }; turn(mut told); nap() }
+    for _ in 0..800 { if told.contains("down 7") { break }; let before = told.len(); turn(mut told); most = std.num.max(most, told.len() - before); nap() }
     let wanted: Vec<str> = ["up 7"]
     for i in 0..600 { wanted.push("told 7 $i $big") }
     wanted.push("down 7")
     let after = web.Pipes.tell(7, std.bytes.of_str("too late"))
-    if told == wanted && !after { "" } else { "${told.len()} things, the last one ${told[told.len() - 1]}" }
+    // However much waits, one turn takes 262,144 bytes and what is left of the last piece.
+    if told == wanted && !after && most < 300 { "" } else { "${told.len()} things, $most in one turn, the last one ${told[told.len() - 1]}" }
 }
 test "what the server said before it went is told before its end on 127.0.0.1" {
     provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert until_the_end()? == "" } } }
@@ -629,6 +672,7 @@ fn over_and_out() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.s
     p.run(300)
     if p.to_b.all[p.to_b.all.len() - 1] != "shut 1" || p.b.send(1, ahoi, p.now) { wrong.push("the other end does not know: ${p.to_b.all[p.to_b.all.len() - 1]}") }
     if p.to_a.all.len() != heard { wrong.push("told of a line that was dropped: ${p.to_a.all}") }
+    if !p.a.left.is_empty() { wrong.push("the answer to our goodbye was not heard") }
     p.run(3_000)
     if !p.a.left.is_empty() || !p.b.left.is_empty() || !p.b.lines.is_empty() { wrong.push("something stays behind") }
     (move p).close()
@@ -652,6 +696,27 @@ fn anew() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Rando
 }
 test "a new line between the same two programs stands beside the old one on 127.0.0.1" {
     provide { std.sys.Host } { assert anew() == "" }
+}
+
+/// Somebody sends more than one turn takes. How much waits after the first turn, and after the second.
+fn flood() -> (u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let .Some(rude) = udp.open_socket(0, "127.0.0.1") else { return (0, 9) }
+    let (d, told, now): (Desk, Told, u64) = (new_desk(0, "127.0.0.1", TODAY), Told {}, 5_000_000_000)
+    let to = std.sys.SocketAddr.localhost(d.direct[0].socket.port())
+    for _ in 0..AT_ONCE + 500 { let _ = rude.send(to, b"?") }
+    told.turn(mut d, now, TODAY)
+    let rest: u64 = 0
+    while d.direct[0].socket.receive() is .Some(_) { rest += 1 }
+    for _ in 0..500 { let _ = rude.send(to, b"?") }
+    told.turn(mut d, now, TODAY)
+    let last: u64 = 0
+    while d.direct[0].socket.receive() is .Some(_) { last += 1 }
+    (move d).close()
+    (move rude).close()
+    (rest, last)
+}
+test "one turn takes a part of a flood, and the next one the rest, on 127.0.0.1" {
+    provide { std.sys.Host } { let (rest, last) = flood(); assert rest > 0 && last == 0 }
 }
 
 fn alone() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {

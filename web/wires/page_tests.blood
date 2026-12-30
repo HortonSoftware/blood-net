@@ -114,6 +114,38 @@ test "pages over WebTransport and a line over WebRTC share one socket on 127.0.0
     provide { std.sys.Host } { assert all_on_one() == "[]" }
 }
 
+/// Forty pages come, eight at a time. How many are in, how many of them this side knows, and how many were turned away.
+fn crowd() -> (u64, u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    let link = p.a.reachable()
+    for _ in 0..5 { for _ in 0..8 { p.visit(link, "") }; p.run(500) }
+    let (within, away): (u64, u64) = (0, 0)
+    for i in 0..p.pages.len() { if p.pages[i].told == ["in"] { within += 1 }; if p.pages[i].told == ["refused 403"] { away += 1 } }
+    let guests = p.a.guests.len()
+    (move p).close()
+    (within, guests, away)
+}
+test "thirty-two pages are in at once, and no more, on 127.0.0.1" {
+    provide { std.sys.Host } { assert crowd() == (32, 32, 8) }
+}
+
+/// The program before this one still has the port. What is told until then, and the link before and after.
+fn port_taken() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let .Some(old) = udp.open_socket(0, "127.0.0.1") else { return "no socket" }
+    let (d, told, now): (Desk, Told, u64) = (new_desk(old.port(), "127.0.0.1", TODAY), Told {}, 5_000_000_000)
+    d.begin(1, true, [], now, TODAY)
+    told.turn(mut d, now, TODAY)
+    let first = d.reachable()
+    (move old).close()
+    told.turn(mut d, now + 61_000_000_000, TODAY)
+    let then = d.reachable()
+    (move d).close()
+    if first == "" && then.starts_with("https://127.0.0.1:") && told.all == ["shut 1"] { "" } else { "first $first, then $then: ${told.all}" }
+}
+test "a server whose port is still taken is found a minute later on 127.0.0.1" {
+    provide { std.sys.Host } { assert port_taken() == "" }
+}
+
 /// Sets the date, and gives the program the minute in which it looks at it.
 fn Pair.on_day(mut p: Pair, ns: i64) needs { std.sys.Net, std.sys.Poll, std.sys.Random } { p.wall = std.time.Timestamp { ns }; p.run(61_000) }
 fn twelve_days() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
