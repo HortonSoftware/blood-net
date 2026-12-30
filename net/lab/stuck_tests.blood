@@ -77,6 +77,19 @@ test "sleep: the time of the sleep is not counted" {
     assert s.core().status is .Retrying
 }
 
+// B is asleep while A plays on for a second, leaves, and closes the line. All of that waits for B, and it has A's word. So it goes on at once, from the
+// last tick that A closed.
+test "sleep: whoever slept while the room left goes on where it had been" {
+    let l = started(2, Line {}, 1)
+    let slept = l.at_place(1).confirmed
+    l.machines[1].asleep = l.step + 150
+    l.play(60)
+    let had = l.at_place(0).confirmed
+    l.machines[0].core.leave()
+    l.play(150)
+    assert had > slept + 50 && l.at_place(1).room && l.at_place(1).settled > had && !(l.at_place(1).status is .Retrying)
+}
+
 /// A piece of a world of so many, as the room A sends it to B.
 fn Scene.piece(mut s: Scene, mark: u64, index: u64, total: u64) {
     let w = s.head(net.PIECE)
@@ -581,6 +594,45 @@ test "again: three of five start their games again, and one of the others opens 
         l.play(400)
         assert l.whole() && l.taken(0) == 5 && l.at_place(0).opened == 2 && l.at_place(1).opened == 1
     }
+}
+
+/// The player of machine `x` sits down at machine `i`, another PC. The upper half of a start stays with a PC, and all the others here have 0.
+fn Lab.sits_down(mut l: Lab<Toy, Press, Heard>, i: u64, x: u64) { l.starts += 1 << 32; l.gives(i, l.machines[x].person); l.starts -= 1 << 32 }
+// A PC whose word is needed falls asleep, and its player comes in from another one. The first may wake up and go on with what the others had said to it. So
+// nobody opens a match for that, neither while they knock nor when they sit here already. Somebody has to press.
+test "stuck: a second PC of the same person proves nothing" {
+    // A holds the room and sleeps, and B is left.
+    let l = apart(3, Line {}, 1)
+    l.join(1, 0)
+    l.play(300)
+    l.machines[0].asleep = l.step + 5_000
+    l.play(100)
+    l.sits_down(2, 0)
+    l.join(2, 1)
+    l.play(600)
+    assert l.at_place(1).opened == 1 && l.at_place(1).status is .Retrying
+    l.machines[1].core.play_on()
+    l.join(2, 1)
+    l.play(200)
+    let game = l.at_place(1).game
+    assert l.plays(1, game) && l.plays(2, game) && l.taken(1) == 2 && l.at_place(2).me == 0
+    // A holds the room, B sleeps and C crashes. Both players are back, and sit at A's.
+    l = apart(4, Line {}, 1)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    l.play(200)
+    l.machines[1].asleep = l.step + 5_000
+    l.crash(2)
+    l.play(100)
+    l.again(2)
+    l.join(2, 0)
+    l.sits_down(3, 1)
+    l.join(3, 0)
+    l.play(600)
+    assert l.taken(0) == 3 && l.at_place(3).me == 1 && l.at_place(0).opened == 1 && l.at_place(0).status is .Retrying
+    l.machines[0].core.play_on()
+    l.play(200)
+    let game = l.at_place(0).game
+    for i in [0u64, 2, 3] { assert l.plays(i, game) }
 }
 
 // A server and one player. The server falls over, and alone the player is too few. Then the server starts again and is back in its place.
