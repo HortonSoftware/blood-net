@@ -1744,6 +1744,40 @@ impl Scene for Server {
     }
 }
 
+test "standin: a server may have another number each time it is back, and its lines go on" {
+    for changes in [true, false] {
+        let v = calm()
+        v.habits.renumbers = changes
+        provide { Bare, Steam(nobody(), 0) } { assert play<Renumbered>(move v) == "" }
+    }
+}
+struct Renumbered {}
+impl Scene for Renumbered {
+    fn plays(s: Stage) {
+        let changes = s.valve.with_mutex { mut v => v.habits.renumbers }
+        s.tell(1, .Stop); s.turn(); s.tell(1, .Start(.Server)); s.tell(1, .SignIn); s.town.wait(1_200)
+        let me = s.number(1, .Me)
+        s.tell(2, .Call(me)); s.town.wait(100); s.tell(1, .Take(LINE + 1)); s.town.wait(120); s.forget()
+        // A server and a player lose Valve's servers. A player comes back as who they were.
+        s.valve.with_mutex { mut v => v.offline = [1, 2] }; s.town.wait(50)
+        s.is((s.heard(1), s.heard(2)), ("offline 3", "offline 3"))
+        s.valve.with_mutex { mut v => v.offline = [] }; s.town.wait(50)
+        s.is((s.heard(1), s.heard(2)), ("online", "online"))
+        let now = s.number(1, .Me)
+        s.is((now != me, steam.kind_of(now), s.number(2, .Me)), (changes, 4, person(2)))
+        s.forget(); s.tell(2, .Send(LINE, packet(1), false)); s.tell(1, .Send(LINE + 1, packet(2), false)); s.town.wait(100)
+        s.is((s.got(1), s.got(2)), ([1], [2]))
+        // Under the number of before nobody is reached any more.
+        s.tell(2, .Call(me)); s.town.wait(200)
+        s.is(s.heard(1), if changes { "" } else { "#3 from P2: 1" })
+        s.tell(2, .Call(now)); s.town.wait(200)
+        s.is(s.heard(1), "#5 from P2: 1")
+        for line in [LINE, LINE + 2, LINE + 4] { s.tell(2, .Close(line, 1_000, false)) }
+        for line in [LINE + 1, LINE + 5] { s.tell(1, .Close(line, 1_000, false)) }
+        if !changes { s.tell(1, .Close(LINE + 3, 1_000, false)) }
+    }
+}
+
 test "standin: a server needs no Steam that runs" {
     let v = two()
     v.closed = [1]
