@@ -232,3 +232,30 @@ test "the page's module asks for nothing that the two scripts do not offer" {
         }
     }
 }
+
+/// In front of a page's own scripts: which module it starts. `build` is 0 for the module as it was built, 1 for the one that `a new build` makes of it.
+priv const WHICH_BUILD: str = r#"{
+  const start = WebAssembly.instantiateStreaming
+  WebAssembly.instantiateStreaming = async (...all) => { const got = await start(...all); globalThis.build = WebAssembly.Module.customSections(got.module, 'build').length; return got }
+}"#
+priv fn new_build() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (old, new) = (trial.browsers.lay_out("a new build, before", MODULE)?, trial.browsers.lay_out("a new build", MODULE)?)
+    // The same module with one more section, which every browser passes over.
+    let module = std.sys.Fs.read("$new/page/trial.wasm") ?? []
+    module.push_bytes([0, 6, 5, 'b', 'u', 'i', 'l', 'd'])
+    let _ = try std.sys.Fs.write("$new/page/trial.wasm", module)
+    let before = trial.browsers.serve(old, 0)?
+    let (port, address) = (before.port(), before.address.clone())
+    let first = try { browser.open("$address/", WHICH_BUILD)?.until("build === 0", 20_000)? }
+    (move before).end()
+    first?
+    let after = trial.browsers.serve(new, port)?
+    let second = try { browser.open("$address/", WHICH_BUILD)?.until("build === 1", 20_000)? }
+    (move after).end()
+    second?
+    assert browser.Browser.complaints() == []
+}
+priv const MODULE: str = "out/trial/trial.wasm"
+@timeout(ms: 120_000) @tag("browser") test "a new build is loaded at once in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try new_build()) == "" }
+}
