@@ -348,6 +348,7 @@ Too long, cut short, bytes left over, no UTF-8, `start` 0, another version: not 
 | 3 s on a line | `Ways.renew(line)`, and again every 5 s as long as it stays silent |
 | 3 s on every line of a peer, or all are shut | `Lost` |
 | something is heard again | `Came` |
+| 60 s on one line while others carry on | that line is closed. Plain UDP never tells that a line is dead, and everything would go to an old address too, to the end of the match |
 | 60 s on every line of a peer | all are closed, `Left(peer, .Silent)` |
 
 When the new line is greeted, the old one is closed after 10 more seconds of silence. The room looks for a new host after 0.4 s by its own counting and does not wait for any of this.
@@ -1666,6 +1667,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | whoever leaves and can tell nobody leaves the lobby and the room as well | also if it held the room, if somebody else had left before, and if only the server was there. Bugs: whoever left before still counts; the server does not |
 | whoever was refused and stays at the line is let go after 30 s | |
 | a no that a way was given for ten seconds goes to the room, but not while this player is on the way elsewhere | in `net/lines_tests.blood` |
+| a line that has been silent for a minute is given back while others carry on, and stands again when it can | UDP is cut for 65 s, and Steam and the relayed line are not. Bug: only a newer line of the same way ends it |
 | nothing is written to the shelf while the lines are locked | a match, a minute in it, a goodbye of a guest and the end of a program. Bug: it is written inside the lock; the end writes nothing |
 | a program that ended without a goodbye goes back by itself | with its shelf kept, within 5 minutes. Not after a goodbye, not in a server, and an invitation comes first. If their match has gone, the player reads no refusal: they only started the game. Bug: a goodbye does not empty the entry |
 | sixteen silent lines at the door, and the next one still gets in | also a player with a seat who comes back |
