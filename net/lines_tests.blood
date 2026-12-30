@@ -52,22 +52,55 @@ test "whoever sends a packet has taken our greeting" {
     }
 }
 
-test "where the host is when it lets this player in, this one goes at once, and later after 3 s" {
+test "after greeting 255 comes number 1, on both sides" {
     provide { OneTable, AnyPlace } {
         let (t, line, into): (Table, Line, Vec<u8>) = (Table { game: "floe", rules: 3 }, Line { way: 1, id: 1 }, [])
-        assert t.dial("pipe:7", 0)
+        t.open(Sign {})
         let _ = t.take(.Open(line), mut into, 0)
-        let (mine, theirs): (u8, Vec<str>) = (1, [])
-        for tenth: u64 in 0..100 {
-            // It was on its way itself, and has just come back when it lets this player in. Later it moves.
-            if tenth == 10 { t.open(Sign { host: .Some(Peer { id: 1 }), taken: 2 }) }
-            if tenth == 12 { mine = 2; theirs = ["web:1"] }
-            if tenth == 50 { mine = 3; theirs = ["web:2"] }
-            into = Hello { mine, yours: 1, start: 7, game: "floe", rules: 3, places: theirs.clone() }.write()
-            let _ = t.take(.Packet(line), mut into, 0)
-            let _ = t.look_after(tenth * SECOND / 10)
-            let want: Vec<str> = if tenth < 12 { [] } else if tenth < 79 { ["web:1"] } else { ["web:2"] }
-            assert [s.place.clone() for s in t.places] == want
+        let theirs: u8 = 255
+        for n in 0..600 {
+            // Each of the two says that its match is somewhere else now, and the one before comes once more, late.
+            let (late, before) = (theirs, t.own.mine)
+            theirs = theirs % 255 + 1
+            for (mine, place) in [(theirs, n), (late, 1_000)] {
+                into = Hello { mine, yours: before, start: 7, game: "floe", rules: 3, places: ["web:$place"] }.write()
+                if n > 0 || mine == theirs { let _ = t.take(.Packet(line), mut into, 0) }
+            }
+            assert t.peers[0].hello.mine == theirs && t.peers[0].hello.places == ["web:$n"] && t.lines[0].taken == before
+            t.places = [Stay { place: "web:$n" }]
+            t.speak()
+            assert t.own.mine == before % 255 + 1 && t.lines[0].wants(t.own.mine, SECOND)
+        }
+    }
+}
+
+test "where the host is when it lets this player in, this one goes at once, and later after 3 s" {
+    provide { OneTable, AnyPlace } {
+        // What the host names, and where this machine is, each from so many tenths of a second on. At 10 it lets this player in.
+        let cases: Vec<(Vec<(u64, str)>, Vec<(u64, str)>)> = [
+            // It was on a way of its own, and has just come back. Later it moves.
+            ([(12, "web:1"), (50, "web:2")], [(12, "web:1"), (79, "web:2")])
+            // It lets this player in and is off to another match in the same second.
+            ([(10, "web:1"), (13, ""), (18, "web:2")], [(10, "web:1"), (47, "web:2")])
+            ([(11, "web:1"), (14, ""), (19, "web:2")], [(11, "web:1"), (48, "web:2")])
+            ([(10, "web:1"), (18, "web:2")], [(10, "web:1"), (47, "web:2")]) // the word in between got lost
+            // It has no place at all, and later one.
+            ([(35, "web:1")], [(64, "web:1")])
+        ]
+        for (says, goes) in cases {
+            let (t, line, into): (Table, Line, Vec<u8>) = (Table { game: "floe", rules: 3 }, Line { way: 1, id: 1 }, [])
+            assert t.dial("pipe:7", 0)
+            let _ = t.take(.Open(line), mut into, 0)
+            let (mine, theirs, want): (u8, Vec<str>, Vec<str>) = (1, [], [])
+            for tenth: u64 in 0..100 {
+                for (at, place) in says { if at == tenth { mine += 1; theirs = if place == "" { [] } else { [place.clone()] } } }
+                for (at, place) in goes { if at == tenth { want = [place.clone()] } }
+                into = Hello { mine, yours: 1, start: 7, game: "floe", rules: 3, places: theirs.clone() }.write()
+                let _ = t.take(.Packet(line), mut into, 0)
+                if tenth == 10 { t.open(Sign { host: .Some(Peer { id: 1 }), taken: 2 }) }
+                let _ = t.look_after(tenth * SECOND / 10)
+                assert [s.place.clone() for s in t.places] == want
+            }
         }
     }
 }
