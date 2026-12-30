@@ -28,6 +28,9 @@ struct Machine<W, P, C> {
     news: Vec<net.Mail>
     reach: u64
     known: Vec<(u64, u64)>
+    /// To whose match it has set out, until the next sign goes up, and who was found to be there since, a bit for each machine.
+    aim: Option<u64>
+    there: u64
     /// Its newest packet to each other machine, as a player and as the room, and how many it has sent of each kind.
     said: Vec<Vec<u8>>
     ruled: Vec<Vec<u8>>
@@ -44,18 +47,18 @@ fn Lab.new<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mo
 fn Lab.program<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mut l: Lab<W, P, C>, person: u64) -> Machine<W, P, C> {
     l.starts += 1_000
     let core: net.Core<W, P, C> = net.Core.new(net.World.fresh(l.first), l.setup, who(person, l.starts), l.step * net.TICK)
-    Machine { core, person, start: l.starts, who: who(person, l.starts), open: true, sign: net.Sign {}, signs: 0, on: true, asleep: 0, busy: 0, news: [], reach: 0, known: Vec.filled(l.n, (0, 0)), said: [[] for _ in 0..l.n], ruled: [[] for _ in 0..l.n], sent: Vec.filled(6, 0) }
+    Machine { core, person, start: l.starts, who: who(person, l.starts), open: true, sign: net.Sign {}, signs: 0, on: true, asleep: 0, busy: 0, news: [], reach: 0, known: Vec.filled(l.n, (0, 0)), aim: .None, there: 0, said: [[] for _ in 0..l.n], ruled: [[] for _ in 0..l.n], sent: Vec.filled(7, 0) }
 }
 fn who(person: u64, start: u64) -> net.Who { net.Who { start, ids: ["key:$person"], name: "Player $person", owner: "copy:$person" } }
 fn Lab.crash<W, P, C>(mut l: Lab<W, P, C>, i: u64) { l.machines[i].on = false }
 fn Lab.again<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mut l: Lab<W, P, C>, i: u64) { l.gives(i, l.machines[i].person) }
 /// Machine `i` is a machine of this person from now on, and its program has just started.
-fn Lab.gives<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mut l: Lab<W, P, C>, i: u64, person: u64) { let m = l.program(person); l.machines[i] = m }
+fn Lab.gives<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mut l: Lab<W, P, C>, i: u64, person: u64) { let m = l.program(person); l.machines[i] = m; for x in mut l.machines { x.there &= ~(1u64 << i) } }
 
 /// `i` sets out for the match of `other`, and the ways bring it together with everybody there whom `other` has a line to: whoever has a chair, or is
 /// on the way as well.
 fn Lab.join<W, P, C>(mut l: Lab<W, P, C>, i: u64, other: u64) {
-    l.machines[i].core.join(true, l.step * net.TICK)
+    l.sets_out(i, other)
     // To somebody who is there already the ways say at once that nobody answers.
     if l.machines[i].core.game == l.machines[other].core.game { l.machines[i].news.push(.Refused { why: .NoAnswer }) }
     l.meet(i, other)
@@ -64,6 +67,23 @@ fn Lab.join<W, P, C>(mut l: Lab<W, P, C>, i: u64, other: u64) {
         let there = l.machines[k].core.visit.on || l.machines[other].core.list.chairs.any({ x => x.taken && x.start == start })
         if there && (l.machines[other].reach >> k) & 1 == 1 { l.meet(i, k) }
     }
+}
+/// Nobody knows yet that `i` is on its way.
+fn Lab.sets_out<W, P, C>(mut l: Lab<W, P, C>, i: u64, other: u64) {
+    l.machines[i].core.join(true, l.step * net.TICK)
+    l.machines[i].aim = .Some(other)
+    l.machines[i].there = 0
+}
+/// What the ways tell `i` of `k`. Whoever is in the match for which `i` has set out names its place, but not while they are on the way themselves.
+fn Lab.tells<W, P, C>(mut l: Lab<W, P, C>, i: u64, k: u64) -> net.Who {
+    if l.machines[i].aim is .Some(a) && !l.machines[k].core.travels() && (k == a || l.machines[k].core.game == l.machines[a].core.game) { l.machines[i].there |= 1 << k }
+    net.Who { there: (l.machines[i].there >> k) & 1 == 1, ..l.machines[k].who.clone() }
+}
+/// The ways tell `i` at once that `k` is where it wants to go as well.
+fn Lab.finds<W, P, C>(mut l: Lab<W, P, C>, i: u64, k: u64) {
+    l.machines[i].there |= 1 << k
+    let who = l.tells(i, k)
+    l.machines[i].news.push(.Came { peer: net.Peer { id: l.machines[i].known[k].1 }, who })
 }
 fn Lab.meet<W, P, C>(mut l: Lab<W, P, C>, a: u64, b: u64) {
     if a == b || (l.machines[a].reach >> b & l.machines[b].reach >> a) & 1 == 1 { return () }
@@ -75,7 +95,8 @@ fn Lab.meet<W, P, C>(mut l: Lab<W, P, C>, a: u64, b: u64) {
         let id = if before == start { 1_000_000 + l.met } else { start }
         l.machines[x].reach |= 1 << y
         l.machines[x].known[y] = (start, id)
-        l.machines[x].news.push(.Came { peer: net.Peer { id }, who: l.machines[y].who.clone() })
+        let who = l.tells(x, y)
+        l.machines[x].news.push(.Came { peer: net.Peer { id }, who })
     }
 }
 /// Whose program machine `i` knows under this number, if it still runs.
@@ -99,7 +120,7 @@ fn Lab.wake<W: net.World + net.Rules<P, C> + std.Storable, P: net.Pad + Copy + D
     let mail: Vec<net.Mail> = std.mem.take(mut l.machines[i].news)
     if l.machines[i].core.unsure(l.step * net.TICK) is .Some(peers) {
         mail.push(.Here { who: l.machines[i].who.clone(), open: l.machines[i].open && !(l.machines[i].sign.guests is .Nobody) })
-        for peer in peers { if l.whom(i, peer) is .Some(k) { mail.push(.Came { peer, who: l.machines[k].who.clone() }) } }
+        for peer in peers { if l.whom(i, peer) is .Some(k) { mail.push(.Came { peer, who: l.tells(i, k) }) } }
     }
     let later: Vec<Flight> = []
     for f in move std.mem.take(mut l.flying) {
@@ -115,7 +136,7 @@ fn Lab.wake<W: net.World + net.Rules<P, C> + std.Storable, P: net.Pad + Copy + D
     l.machines[i].core.step(l.step * net.TICK, mail, if l.machines[i].busy > l.step { .None } else { .Some(pad) })
     for e in move std.mem.take(mut l.machines[i].core.errands) {
         match e {
-            .Open { sign } => { l.machines[i].sign = sign; l.machines[i].signs += 1 }
+            .Open { sign } => { l.machines[i].sign = sign; l.machines[i].signs += 1; if !l.machines[i].core.travels() { l.machines[i].aim = .None; l.machines[i].there = 0 } }
             .Part { peer, why } => if l.whom(i, peer) is .Some(to) { l.part(i, to, why) }
             .Send { to, bytes } => if l.whom(i, to) is .Some(to) { l.send(i, to, bytes) }
         }

@@ -20,14 +20,19 @@ fn Term.first(num: u64, start: u64) -> Term {
 /// all if it named itself, because then it needs whatever makes it know more.
 fn Core.takes<W, P, C>(c: Core<W, P, C>, num: u64) -> bool { num >= c.term.num && (num >= c.agreed || (num >= c.least && (c.agreed & WHO == num & WHO || c.named(c.agreed)))) }
 fn Core.accept<W, P, C>(mut c: Core<W, P, C>, num: u64) {
-    if num > c.term.num && !c.named(num) { c.room = false }
+    if num > c.term.num && !c.named(num) { c.gives_up() }
     if num > c.agreed { c.turn_to(num) }
     c.least = std.num.max(c.least, num)
 }
+/// Somebody else is to hold the room. What this player wanted at the door while it was cut off is over then.
+fn Core.gives_up<W, P, C>(mut c: Core<W, P, C>) {
+    if c.room && c.adrift { c.porter.wants = [] }
+    c.room = false
+}
 /// From now on it is another machine that says what is right. What the last one said of the world here is void, and so is the wish for its world
-/// (part 5.6).
+/// (part 5.6). Nor does this one show anybody the door any more: it may be the one who holds the room now.
 fn Core.turn_to<W, P, C>(mut c: Core<W, P, C>, num: u64) {
-    if num & WHO != c.agreed & WHO { c.wrong = .None; c.parts = Parts.none() }
+    if num & WHO != c.agreed & WHO { c.wrong = .None; c.parts = Parts.none(); c.porter.answers = [] }
     c.agreed = num
 }
 
@@ -38,7 +43,7 @@ fn Core.promise<W, P, C>(mut c: Core<W, P, C>, num: u64) {
         if !c.named(c.agreed) { c.least = c.agreed }
     } else {
         if num & WHO != c.term.num & WHO || c.least > c.term.num { c.least = num }
-        c.room = false
+        c.gives_up()
     }
     c.turn_to(num)
     c.top = std.num.max(c.top, num)
@@ -51,13 +56,11 @@ fn Core.patience<W, P, C>(c: Core<W, P, C>) -> u64 { std.num.min(PATIENCE << std
 fn Core.gone_after<W, P, C>(c: Core<W, P, C>) -> u64 { if c.tries == 0 { GONE } else { std.num.min(2 * c.patience(), PATIENCE_MOST) } }
 
 /// What somebody of this match says. All of it is measured by the most that they ever said, so that a late packet changes nothing.
-fn Core.hear_said<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, from: Peer, move x: Said<P>) {
+fn Core.hear_said<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, from: Option<Peer>, move x: Said<P>) {
     let now = c.clock
-    c.others[p].heard = now
+    if from is .Some(_) { c.others[p].heard = now }
     c.top = std.num.max(c.top, x.num)
     c.trail.begun = std.num.max(c.trail.begun, x.state)
-    // The first words of a stay are never its last. These are of the stay before, and late.
-    if x.heir is .Some(_) && c.others[p].grew == 0 { return () }
     // It has more of this term than was ever closed.
     if c.room && x.state == c.term.num && x.first > c.confirmed { return () }
     if !x.adrift { c.others[p].lost = 0 } else if c.others[p].lost == 0 { c.others[p].lost = now }
@@ -78,65 +81,123 @@ fn Core.hear_said<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     }
     c.others[p].doubt = 0
     c.others[p].parted = if x.heir is .None { 0 } else if new == old && x.heir == c.others[p].said.heir { c.others[p].parted + 1 } else { 1 }
-    if c.others[p].parted == 2 { c.trail.ended.push(one(p, c.others[p].life)) }
     if (x.state, x.first) > (old.1, old.2) { c.others[p].grew = now }
-    let num = x.num
     x.pads = []
-    c.others[p].said = x
+    c.others[p].said = x.clone()
+    c.heed(p, from, x)
+}
+/// What follows from the newest words of somebody. `from`: their line, when they said it themselves.
+fn Core.heed<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, from: Option<Peer>, x: Said<P>) {
     c.inherit()
-    if c.others[p].said.heir is .Some(_) && c.given.contains(one(p, c.others[p].life)) {
+    if from is .Some(to) && x.heir is .Some(_) && c.given.contains(one(p, x.life)) {
         let w = Bits.new()
         Head { kind: NO, why: Why.Goodbye.number().to_u64(), game: c.game }.write(mut w)
-        c.send(from, w)
+        c.send(to, w)
     }
-    // An heir takes the ticks that it lacks before it says yes: they come with the last words, and after its yes they might count no more.
-    let waits = c.others[p].said.heir == .Some(c.place()) && c.behind(p) && c.takes(c.others[p].said.state)
-    if num > c.agreed && c.follows(p) && !waits { c.promise(num) }
+    // An heir takes the ticks that it lacks before it says yes: they come with the last words, and after its yes they might count no more. So does everybody
+    // whose room says goodbye: if the heir gets none of them, somebody else has to have them for it.
+    let waits = (c.names_me(x) || (x.heir is .Some(_) && x.state & WHO == (x.life << 4 | p))) && c.behind(x) && c.takes(x.state)
+    if x.num > c.agreed && c.follows(p, x) && !waits { c.promise(x.num) }
     c.settle()
+}
+/// Somebody of this match whom the list here has with another life at that place `p`, or not at all: PLACES. Nothing of this is about whoever sits there
+/// (part 3.1). It may be a list that they lack: when the room sends it they see that they have no chair there, and come anew. Or they have gone,
+/// and somebody else has their chair: the same player at another PC, or they themselves, back at once. As long as their life has a say their last words
+/// count all the same (part 6.6).
+fn Core.hear_former<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, from: Peer, start: u64, move x: Said<P>) {
+    if c.room && p < PLACES && !x.listed && c.others[p].told + PIECE_AGAIN <= c.clock { c.send_list(p, from) }
+    let .Some(k) = c.former.find_index({ f => f.said.life == x.life && f.start == start && c.machine_of(start, f.ids) == .Some(from) }) else { return () }
+    c.hear_late(k, .Some(from), x)
+}
+/// Last words of the `k`th of those who lost their chair.
+fn Core.hear_late<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, k: u64, from: Option<Peer>, move x: Said<P>) {
+    if x.heir is .None { return () }
+    if from is .Some(_) { c.former[k].heard = c.clock }
+    let (old, new) = ((c.former[k].said.num, c.former[k].said.state, c.former[k].said.first), (x.num, x.state, x.first))
+    if new < old { return () }
+    let place = c.former[k].place
+    c.former[k].parted = if new == old && x.heir == c.former[k].said.heir { c.former[k].parted + 1 } else { 1 }
+    c.top = std.num.max(c.top, x.num)
+    c.trail.begun = std.num.max(c.trail.begun, x.state)
+    x.pads = []
+    c.former[k].said = x.clone()
+    c.heed(place, from, x)
+}
+/// The last words of somebody else, handed on by somebody of this match. They count like the same packet from whoever said them, no more and no less. By
+/// the place and the life alone it could be somebody of another history, so the start has to be the same as well.
+fn Core.hear_passed<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, move x: Passed<P>) {
+    let (p, start, life) = (x.place, x.start, x.said.life)
+    if p == c.place() { return () }
+    if c.others[p].life == life && c.others[p].start == start { c.hear_said(p, .None, x.said); return () }
+    if c.former.find_index({ f => f.place == p && f.said.life == life && f.start == start }) is .Some(k) { c.hear_late(k, .None, x.said) }
+}
+/// Hands on the last words that this machine has heard to the one who has to take that word, as long as they do not say that they have it: none of those
+/// packets may have reached them, and without the word nobody may be able to go on. A new room may have begun already and need it for its first tick.
+fn Core.pass_on<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
+    if c.strange || c.comes_anew() || c.clock % LATELY != 0 { return () }
+    for (p, start, x) in c.leavers() {
+        let .Some(k) = c.rightful(p, x) else { continue }
+        if !c.counts(one(p, x.life)) || life_of(c.others[k].said.speaks, p) == x.life || c.others[k].heard + LATELY < c.clock { continue }
+        let .Some(i) = c.chair(k) else { continue }
+        let .Some(to) = c.line(i) else { continue }
+        let w = c.head(PASSED)
+        Passed { place: p, start, said: x.clone() }.write(mut w)
+        c.send(to, w)
+    }
 }
 /// Rule 3: whose numbers it may say yes to. A machine that hears its room does not help to replace it, unless the room itself asks for
 /// that, or whoever has the room's word.
-fn Core.follows<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
+fn Core.follows<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> bool {
     let boss = c.term.num
-    c.adrift || boss & WHO == (c.others[p].life << 4 | p) || life_of(c.others[p].said.speaks, owner(boss)) == owner_life(boss)
+    c.adrift || boss & WHO == (x.life << 4 | p) || life_of(x.speaks, owner(boss)) == owner_life(boss)
 }
-/// Whether somebody knows more than this machine.
-fn Core.behind<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { rank(c.term.num, c.confirmed) < rank(c.others[p].said.state, c.others[p].said.first) }
+/// Whether whoever says this knows more than this machine.
+fn Core.behind<W, P, C>(c: Core<W, P, C>, x: Said<P>) -> bool { rank(c.term.num, c.confirmed) < rank(x.state, x.first) }
 /// Whether somebody has said their last words. Two packets in a row have to say the same: one may be spoiled, and somebody would lose their
 /// word who is still there.
 fn Core.has_left<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { c.others[p].life > 0 && c.others[p].parted >= 2 && c.others[p].said.heir is .Some(_) }
 /// Takes the words of those who have left (part 6.6). A word counts only when this machine has said yes to as much, and has as much. Without the
 /// list of this history it does not know whose word it is (part 5.8).
-fn Core.inherit<W, P, C>(mut c: Core<W, P, C>) {
+fn Core.inherit<W, P: Copy, C>(mut c: Core<W, P, C>) {
     if c.strange { return () }
-    for p in 0..PLACES {
-        if !c.has_left(p) || c.given.contains(one(p, c.others[p].life)) || !c.meant(p) { continue }
-        let (num, speaks) = (c.others[p].said.num, c.others[p].said.speaks)
-        if c.behind(p) { continue }
+    for (p, _, x) in c.leavers() {
+        if c.given.contains(one(p, x.life)) || !c.meant(p, x) || c.behind(x) { continue }
         // The ticks are here for which its yes had to wait.
-        if num > c.agreed && c.follows(p) { c.promise(num) }
-        if num > c.agreed { continue }
-        c.given.push(one(p, c.others[p].life))
-        for k in 0..PLACES { if life_of(speaks, k) > 0 && !c.given.contains(one(k, life_of(speaks, k))) { c.given.push(one(k, life_of(speaks, k))) } }
+        if x.num > c.agreed && c.follows(p, x) { c.promise(x.num) }
+        if x.num > c.agreed { continue }
+        c.given.push(one(p, x.life))
+        for k in 0..PLACES { if life_of(x.speaks, k) > 0 && !c.given.contains(one(k, life_of(x.speaks, k))) { c.given.push(one(k, life_of(x.speaks, k))) } }
     }
 }
-/// Whether the word of somebody who left is meant for this machine: they named it, or the one they named has left without it. That
-/// happens when two go at the same moment. Then it is for the lowest place with a say that has not done the same. Whoever has left takes
-/// no word any more, so none is ever counted twice.
-fn Core.meant<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
-    let .Some(heir) = c.others[p].said.heir else { return false }
-    if heir == c.place() { return true }
-    let members = c.term.rule.members
-    if c.others[p].said.state != c.term.num || life_of(members, c.place()) != c.life || !c.without(heir, p) { return false }
-    for q in 0..c.place() { if q != p && life_of(members, q) > 0 && !c.without(q, p) { return false } }
-    true
+/// Everybody who has said their last words, with their place and their start: also those whose chair has somebody else by now.
+fn Core.leavers<W, P: Copy, C>(c: Core<W, P, C>) -> Vec<(u64, u64, Said<P>)> {
+    let out: Vec<(u64, u64, Said<P>)> = [(p, c.others[p].start, c.others[p].said.clone()) for p: u64 in 0..PLACES if c.has_left(p)]
+    for f in c.former { if f.parted >= 2 && f.said.heir is .Some(_) { out.push((f.place, f.start, f.said.clone())) } }
+    out
 }
-/// Whether somebody with a say has left and never had the word of `p`, by their last words. They may have had it, used it and not say so: when
+/// Whether somebody's last words name this machine.
+fn Core.names_me<W, P, C>(c: Core<W, P, C>, x: Said<P>) -> bool { x.heir is .Some(heir) && c.named(heir) }
+/// Whether this life has a say in the rule or in the one before.
+fn Core.counts<W, P, C>(c: Core<W, P, C>, word: u64) -> bool { (c.term.rule.of(word) | c.term.before.of(word)) != 0 }
+/// Whether the word of somebody who left is meant for this machine.
+fn Core.meant<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> bool { c.names_me(x) || (c.rightful(p, x) == .Some(c.place()) && life_of(c.term.rule.members, c.place()) == c.life) }
+/// Whose it is, as far as this machine knows: of the one they named or, when that one has left without it, of the lowest place with a say that has not done
+/// the same. That happens when two go at the same moment. Whoever has left takes no word any more, so none is ever counted twice. The one they named is a
+/// person: whoever was at that place before may have left long ago.
+fn Core.rightful<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> Option<u64> {
+    let .Some(heir) = x.heir else { return .None }
+    let (k, members, word) = (owner(heir), c.term.rule.members, one(p, x.life))
+    if c.others[k].life != owner_life(heir) { return .None }
+    if !c.has_left(k) { return .Some(k) }
+    if x.state != c.term.num || !c.without(k, p, word) { return .None }
+    for q in 0..PLACES { if q != p && life_of(members, q) > 0 && !c.without(q, p, word) { return .Some(q) } }
+    .None
+}
+/// Whether somebody with a say has left and never had the `word` of place `p`, by their last words. They may have had it, used it and not say so: when
 /// they left out of a newer number, when `p` has a say in neither rule, so that they forgot it at once, or when they had the word of an older
 /// life at that place. A word that is used twice makes two matches out of one.
-fn Core.without<W, P, C>(c: Core<W, P, C>, q: u64, p: u64) -> bool {
-    let word = one(p, c.others[p].life)
-    c.has_left(q) && c.others[q].life == life_of(c.term.rule.members, q) && life_of(c.others[q].said.speaks, p) == 0 && c.others[q].said.state <= c.term.num && (c.term.rule.of(word) | c.term.before.of(word)) != 0
+fn Core.without<W, P, C>(c: Core<W, P, C>, q: u64, p: u64, word: u64) -> bool {
+    c.has_left(q) && c.others[q].life == life_of(c.term.rule.members, q) && life_of(c.others[q].said.speaks, p) == 0 && c.others[q].said.state <= c.term.num && c.counts(word)
 }
 
 /// Rule 6: nobody can take back a tick that enough have.

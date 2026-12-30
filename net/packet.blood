@@ -12,6 +12,8 @@ const ROOM: u64 = 3
 const PIECE: u64 = 4
 /// "I do not know you. Knock." Only for somebody who speaks like a member and is none.
 const STRANGER: u64 = 5
+/// The last words of somebody who has left, from somebody else who heard them.
+const PASSED: u64 = 6
 
 /// `why` is a `Why.number` in a packet of the kind `NO`, else 0. `game` is the number of the match, drawn anew for every match;
 /// 0 in a knock at a match whose number is not known yet.
@@ -22,7 +24,7 @@ fn Head.read(src: [u8], mut at: u64) -> Option<Head> fails { std.Malformed } {
     let format = take(src, mut at, 8)?
     let (kind, why) = (take(src, mut at, 3)?, take(src, mut at, 5)?)
     if format != FORMAT { return if kind == NO { .Some(Head { kind, why, game: 0 }) } else { .None } }
-    if kind > STRANGER || src.len() > PACKET { fail std.Malformed { at: 1 } }
+    if kind > PASSED || src.len() > PACKET { fail std.Malformed { at: 1 } }
     let game = take(src, mut at, 32)?
     if kind == NO || kind == STRANGER { ends(src, at)? }
     .Some(Head { kind, why, game })
@@ -50,6 +52,9 @@ fn Knock.read(src: [u8], mut at: u64) -> Knock fails { std.Malformed } {
 
 /// What a player says: "yes to `num`; I have every tick before `first` of term `state`; from `first` on this is what I press."
 struct Said<P> {
+    /// The life of whoever says this. The way tells which start it is, and the list its place. But a machine whose list is old knows the stay before
+    /// this one there, and nothing of this is about that one.
+    life: u64
     num: u64
     state: u64
     /// Whom this machine hears, a bit for each place: a packet of theirs came in the last 90 steps or, once it has been adrift
@@ -57,7 +62,8 @@ struct Said<P> {
     hears: u64
     /// Nothing has come forward for this machine for 24 steps.
     adrift: bool
-    /// This machine is gone. Its word belongs to the machine at this place from now on.
+    /// This machine is gone. Its word belongs to this one from now on: the bits by which a number names a machine, so its life as well. By an old list
+    /// somebody else may still sit at that place.
     heir: Option<u64>
     /// Whose words this machine holds besides its own, as in `Rule.members`.
     speaks: u64
@@ -72,13 +78,14 @@ struct Said<P> {
     pads: Vec<P>
 }
 fn Said.write<P: Pad + Copy + Default>(s: Said<P>, mut w: Bits) {
+    w.put(s.life, 7)
     w.put(s.num, 32)
     w.flag(s.state == s.num)
     if s.state != s.num { w.put(s.state, 32) }
     w.put(s.hears, 9)
     w.flag(s.adrift)
     w.flag(s.heir is .Some)
-    if s.heir is .Some(place) { w.put(place, 4) }
+    if s.heir is .Some(who) { w.put(who, 11) }
     w.flag(s.speaks != 0)
     if s.speaks != 0 { w.put(s.speaks, 63) }
     w.put(s.fit, 2)
@@ -93,11 +100,11 @@ fn Said.write<P: Pad + Copy + Default>(s: Said<P>, mut w: Bits) {
     for x in s.pads { put_pad(x, old, mut w); old = x.clone() }
 }
 fn Said.read<P: Pad + Copy + Default>(src: [u8], mut at: u64) -> Said<P> fails { std.Malformed } {
-    let num = take(src, mut at, 32)?
+    let (life, num) = (take(src, mut at, 7)?, take(src, mut at, 32)?)
     let state = if flag(src, mut at)? { num } else { take(src, mut at, 32)? }
     let hears = take(src, mut at, 9)?
     let adrift = flag(src, mut at)?
-    let heir: Option<u64> = if flag(src, mut at)? { .Some(take(src, mut at, 4)?) } else { .None }
+    let heir: Option<u64> = if flag(src, mut at)? { .Some(take(src, mut at, 11)?) } else { .None }
     let speaks = if flag(src, mut at)? { take(src, mut at, 63)? } else { 0 }
     let (fit, listed) = (take(src, mut at, 2)?, flag(src, mut at)?)
     let order: Option<Order> = if flag(src, mut at)? { .Some(Order { what: take(src, mut at, 2)?, place: take(src, mut at, 4)?, life: take(src, mut at, 7)? }) } else { .None }
@@ -106,11 +113,20 @@ fn Said.read<P: Pad + Copy + Default>(src: [u8], mut at: u64) -> Said<P> fails {
     let pads: Vec<P> = []
     let old: P = std.Default.default<P>()
     for _ in 0..take(src, mut at, 6)? { old = take_pad(old, src, mut at)?; pads.push(old.clone()) }
-    let numbers = (num == 0 || is_number(num)) && (state == 0 || is_number(state)) && state <= num
-    let places = match heir { .Some(place) => place < PLACES, .None => true } && match order { .Some(o) => o.what < 3 && o.place < (if o.what == 0 { 4 } else { PLACES }), .None => true }
+    let numbers = life > 0 && (num == 0 || is_number(num)) && (state == 0 || is_number(state)) && state <= num
+    let places = match heir { .Some(who) => owner(who) < PLACES && owner_life(who) > 0, .None => true } && match order { .Some(o) => o.what < 3 && o.place < (if o.what == 0 { 4 } else { PLACES }), .None => true }
     if !numbers || !places { fail std.Malformed { at: at / 8 } }
     ends(src, at)?
-    Said { num, state, hears, adrift, heir, speaks, fit, listed, order, want, first, pads }
+    Said { life, num, state, hears, adrift, heir, speaks, fit, listed, order, want, first, pads }
+}
+/// Last words, handed on whole and as they were said: by whoever had this place, with this start of the program. Their life is in `said`.
+struct Passed<P> { place: u64, start: u64, said: Said<P> }
+fn Passed.write<P: Pad + Copy + Default>(x: Passed<P>, mut w: Bits) { w.put(x.place, 4); w.put(x.start, 64); x.said.write(mut w) }
+fn Passed.read<P: Pad + Copy + Default>(src: [u8], mut at: u64) -> Passed<P> fails { std.Malformed } {
+    let (place, start) = (take(src, mut at, 4)?, take(src, mut at, 64)?)
+    let said: Said<P> = Said.read(src, mut at)?
+    if place >= PLACES || said.heir is .None || said.pads.len() > 0 { fail std.Malformed { at: at / 8 } }
+    Passed { place, start, said }
 }
 fn put_pad<P: Pad>(x: P, old: P, mut w: Bits) {
     let same = Pad.same(x, old)

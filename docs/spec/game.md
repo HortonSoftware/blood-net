@@ -431,7 +431,7 @@ All else shows itself: bots push, puff up and dash in the lobby before the playe
 
 Fifteen moments: `lobby`, `lobby-phone`, `count`, `early`, `cracks`, `cracks-phone`, `splash`, `fish`, `won`, `invite`, `invite-phone`, `join`, `settings`, `line-down` and `animals`. Each but the last is a picture of a match that begins with the number 7 and in which one person goes in circles, played until the first picture that shows what it is about. That person runs halfway between round the floe and inwards, and dashes. The late ones, `splash`, `fish` and `won`, have no signs that show how to play. `animals` shows all four in eight directions and eight states, 480 by 544.
 
-`.\b run floe.tools.main -- pictures` writes them to `out/pictures/NAME.png`, three times as large, and prints "NAME SUM" for each. The test "the known pictures" compares these sums with a list. When a picture is changed on purpose, whoever changes it looks at the files, then writes the new sums into the test. After a change of the rules or of the picture `-- match` prints the new `KNOWN`. Ten minutes of it take a quarter of a second in Chrome and 9 to 14 s in a dev build *(measured)*.
+`.\b run floe.tools.main -- pictures` writes them to `out/pictures/NAME.png`, three times as large, and prints "NAME SUM" for each. The test "the known pictures" compares these sums with a list. When a picture is changed on purpose, whoever changes it looks at the files, copies `cracks.png` to `docs/floe.png`, which the README shows, then writes the new sums into the test. After a change of the rules or of the picture `-- match` prints the new `KNOWN`. Ten minutes of it take a quarter of a second in Chrome and 9 to 14 s in a dev build *(measured)*.
 
 The icon is the penguin's head alone, 16 by 16, painted by the same code. `-- icon` writes `floe/pc/floe.ico` with 16, 32 and 48 dots as plain pictures and 256 as a PNG, and prints the line `<link rel="icon" href="data:image/png;base64,...">` for `index.html`. Both are kept in the repository, and a test compares them with the code.
 
@@ -885,7 +885,7 @@ If a bound does not hold after a change, the numbers of 1.4 and 1.8 are turned, 
 | `floe/witness_tests.blood` | a witness finds the first world that differs. Without this every proof with several machines could pass by mistake |
 | `screen/screen_tests.blood`, `screen/touch_tests.blood` | sizes, painting, letters, mixer, hands and thumbs; nothing is painted outside of the picture, and no number ends it |
 | `window/window_tests.blood` | 5.1 and 5.2. The services of Windows are named one by one. The picture is read back with `glReadPixels`. The window's thread is stopped for five seconds with `SuspendThread`, which may only stop a thread that holds nothing, so 20 pictures go before. The clipboard, F11 and the shut-down are tried on a desktop of their own. Sound goes into a device made of memory |
-| `floe/tools/files_tests.blood` | the icon files are those of the code; `notices.txt` has all four texts (9) |
+| `floe/tools/files_tests.blood` | the icon files and the picture in the README are those of the code; `notices.txt` has all four texts (9) |
 
 ### 7.4 Whole games
 

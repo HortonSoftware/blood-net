@@ -20,7 +20,7 @@ struct Pal {
     met: Vec<Mate> = [], news: Vec<str> = [], words: Vec<str> = [], wrong: Vec<str> = []
 }
 /// Everybody sends their number and their count of turns to all that they know, in every turn. `last` is the highest count that came, and `holes` are those below it that did not.
-struct Mate { peer: net.Peer, pal: u64, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
+struct Mate { peer: net.Peer, pal: u64, there: bool = false, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
 /// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested. `house`: a program without a player has opened it, whoever holds it now.
 struct Round { host: u64 = 0, house: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [] }
 enum Does { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut, Door, Me, Renew, Strays(str), Returns(str), Say(str), Forge(Vec<u8>), Tell(web.Ask) }
@@ -111,7 +111,7 @@ fn Cafe.asks(mut c: Cafe, me: u64, what: Does) -> Vec<str> needs { net.Net } {
             word.push_u64_le(me * 1_000_000_000 + turns)
             // Of whoever has no seat yet not everything is taken.
             let new = [i for i in 0..c.pals.len() if c.pals[i].round != c.pals[me].round || now < std.num.max(c.pals[i].joined, c.pals[me].joined) + 500_000_000]
-            for m in mut c.pals[me].met { if new.contains(m.pal) { m.holes = []; m.last = 0 }; if m.stands { let _ = net.Net.send(m.peer, word.view_of()) } }
+            for m in mut c.pals[me].met { if new.contains(m.pal) { m.holes = []; m.last = 0 }; if m.stands { let _ = net.Net.send(m.peer, word.view_of()) }; if m.since == now || turns % 60 == 0 { m.there = net.Net.who(.Some(m.peer)).there } }
             if net.Net.wish() is .Some(place) { said.push(place) }
         }
         .Open(sign) => net.Net.open(sign)
@@ -273,11 +273,12 @@ fn Cafe.answers_to(c: Cafe, q: u64, me: u64) -> bool {
     let others = [m.pal for m in c.pals[q].met if m.stands && c.pals[m.pal].round != c.pals[q].round]
     c.now() >= std.num.max(c.pals[q].out, c.pals[me].out) + 1_000_000_000 && !others.any({ x => c.pals[x].out == 0 || c.pals[x].starts[c.pals[x].starts.len() - 1] < own })
 }
-/// Whoever has set out knocks at everybody who is not in the same match. Only the one that holds the other one answers.
+/// Whoever has set out knocks at everybody who is not in the same match. Only the one that holds the other one answers, and an answer counts only
+/// from somebody who is where this player wants to go.
 fn Cafe.knocks(mut c: Cafe, me: u64) needs { Offline } {
     for m in c.pals[me].met.clone() {
         let (q, theirs) = (m.pal, c.pals[m.pal].round)
-        if !m.stands || theirs == c.pals[me].round || c.now() < std.num.max(m.since, c.pals[me].out) + c.answers * 1_000_000 { continue }
+        if !m.stands || !m.there || theirs == c.pals[me].round || c.now() < std.num.max(m.since, c.pals[me].out) + c.answers * 1_000_000 { continue }
         if c.rounds[theirs].host != q || !c.answers_to(q, me) || !c.pals[q].met.any({ x => x.pal == me && x.stands }) { continue }
         let no: Option<net.Why> = if c.rounds[theirs].banned.any({ b => c.pals[me].ids.contains(b) }) { .Some(.Banned) } else if c.rounds[theirs].seated.contains(me) { .None }
             else if c.rounds[theirs].guests is .Nobody { .Some(.Closed) } else if c.rounds[theirs].seated.len() >= c.rounds[theirs].seats { .Some(.Full) } else { .None }
