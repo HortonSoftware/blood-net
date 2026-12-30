@@ -1,8 +1,12 @@
 /// Two thumbs on glass: the left one steers wherever it comes down, the right one is the button. For a game with one stick and one button.
 namespace screen
 
-pub struct Touch { priv stick: Option<(u32, i32, i32)>, priv knob: (i32, i32), priv pressed: bool }
-pub fn Touch.new() -> Touch { Touch { stick: .None, knob: (0, 0), pressed: false } }
+pub struct Touch { priv stick: Option<(u32, i32, i32)>, priv knob: (i32, i32), priv pressed: bool, priv down: Vec<(u32, Job)> }
+pub fn Touch.new() -> Touch { Touch { stick: .None, knob: (0, 0), pressed: false, down: [] } }
+
+/// What a finger does. Where it comes down decides that, until it is lifted: a thumb that rolls over the middle of the glass lets go of nothing.
+@derive(Copy, Eq)
+enum Job { Steers, Presses, Nothing }
 
 const REACH: i32 = 14 // pixels from the middle of the stick to its edge
 const ASIDE: i32 = 38 // the middle of the stick at rest, and of the button, from the two edges of the picture
@@ -10,14 +14,19 @@ const ASIDE: i32 = 38 // the middle of the stick at rest, and of the button, fro
 /// Where the stick is now, as in `Hands`, and whether the button is down. Ask once per picture. `corner`: so many pixels in the top right corner are
 /// never the button, because something else can be tapped there.
 pub fn Touch.read(mut t: Touch, fingers: [Finger], view: View, corner: i32 = 0) -> (i32, i32, bool) {
+    let before = std.mem.take(mut t.down)
     t.pressed = false
     let held: Option<Finger> = .None
     for finger in fingers {
         // No glass is larger, and with these numbers nothing below gets too large.
         let f = Finger { id: finger.id, x: std.num.clamp(finger.x, -10_000, 10_000), y: std.num.clamp(finger.y, -10_000, 10_000) }
-        if t.stick is .Some(s) && s.0 == f.id { held = .Some(f); continue }
-        if f.x >= view.wide.to_i32() - corner && f.y < corner { continue }
-        if f.x * 2 >= view.wide.to_i32() { t.pressed = true } else if t.stick is .None { t.stick = .Some((f.id, f.x, f.y)); held = .Some(f) }
+        let job: Job = if before.find_index({ old => old.0 == f.id }) is .Some(i) { before[i].1 } else if f.x >= view.wide.to_i32() - corner && f.y < corner { .Nothing } else if f.x * 2 >= view.wide.to_i32() { .Presses } else { .Steers }
+        t.down.push((f.id, job))
+        if job is .Presses { t.pressed = true }
+        if !(job is .Steers) { continue }
+        // Of two that could steer, the first one does.
+        if t.stick is .None { t.stick = .Some((f.id, f.x, f.y)) }
+        if t.stick is .Some(s) && s.0 == f.id { held = .Some(f) }
     }
     let (.Some(f), .Some(s)) = (held, t.stick) else { t.stick = .None; t.knob = (0, 0); return (0, 0, t.pressed) }
     let (dx, dy) = (f.x - s.1, f.y - s.2)
