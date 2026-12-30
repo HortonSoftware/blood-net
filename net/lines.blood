@@ -30,6 +30,8 @@ pub struct Table {
     places: Vec<Stay> = [], denied: Vec<Stay> = []
     /// The address that led into it, or "", and the start of whoever was met there. It is no place of the match, because it leads to one machine.
     address: str = "", gate: u64 = 0
+    /// The address of somebody with a seat here, or "". This player may have been called themselves, and after a crash they need one too.
+    near: str = ""
     /// While a `dial` of this player is under way: the way that was asked, when, all places that are tried for it, and how many peers there had been. No `dial`: 0.
     asked: u8 = 0, dialled: u64 = 0, tried: Vec<Stay> = [], before: u64 = 0
     /// The place of the last `dial`, until the next `open`: also when no way had to go there, because this player was there already. Else "".
@@ -61,6 +63,8 @@ fn Share.takes(mut s: Share, age: u64, pace: u64, most: u64) -> bool {
 /// One line, from the moment a way tells of it.
 struct Known {
     line: Line
+    /// The address at which its way had met them when it opened, or "". Once the line has ended nobody can ask the way any more.
+    place: str
     /// Who is at its other end. 0: they have not greeted, or it is not clear yet whether they are somebody who is here already.
     peer: u64 = 0
     /// In counted time: when it opened, when something came on it last, when their first greeting came, and when the way was asked for a new line.
@@ -83,6 +87,8 @@ struct Reached {
     stands: bool = false, told: bool = false, came: u64 = 0
     /// How many more packets are taken from them now, as long as they have no seat here.
     share: Share = Share {}
+    /// The address that the newest line to one goes to, or "".
+    address: str = ""
 }
 /// A place, and the way that was sent there; 0: a way went there by itself, or has given it up. `seen`: this machine has been in it since. `ours`: whoever holds the match has
 /// named it, so it is the match's until they name another one. `since` is when it was denied.
@@ -253,7 +259,8 @@ fn Table.take(mut t: Table, tiding: Tiding, mut into: Vec<u8>, now: u64) -> Opti
 fn Table.welcome(mut t: Table, line: Line) needs { Ways } {
     if !t.up { Ways.close(line, .Closed); return () }
     if !t.make_room() { Ways.close(line, .Busy); return () }
-    t.lines.push(Known { line, since: t.age, heard: t.age, share: Share { left: 2 * PACE_IN, counted: t.age }, began: t.last })
+    let place = for p in Ways.proof(.Some(line)) { if !p.place.is_empty() { break p.place.clone() } } else { "" }
+    t.lines.push(Known { line, place, since: t.age, heard: t.age, share: Share { left: 2 * PACE_IN, counted: t.age }, began: t.last })
     t.greet(t.lines.len() - 1)
 }
 /// At most 16 lines that have not greeted yet, and 128 in all. Whoever has been silent longest goes for a new one, then the oldest. Never somebody who has a seat here: they are only
@@ -292,7 +299,7 @@ fn Table.mind_lines(mut t: Table) needs { Ways } {
     let (age, i): (u64, u64) = (t.age, 0)
     while i < t.lines.len() {
         if t.lines[i].hello.mine == 0 && age - t.lines[i].since >= 5 * SECOND {
-            if t.is_from_there(i) { t.turned_away(t.lines[i].line.way, .NoAnswer) }
+            if t.is_from_there(i, t.met_at(i)) { t.turned_away(t.lines[i].line.way, .NoAnswer) }
             t.end_line(i, .Silent)
         } else if t.relief(i) is .Some(met) && age - met >= 10 * SECOND || age - t.lines[i].heard >= 60 * SECOND {
             // Not every way tells that a line is dead, and whoever is reached another way would be sent everything there as well, to the end of the match.
@@ -333,7 +340,7 @@ fn Table.hear(mut t: Table, line: Line, mut into: Vec<u8>) -> Option<News> needs
         if !t.peers[n].stands || t.news.contains(.Came(Peer { id })) { t.rise(id) } else if t.listens_to(n) { into.drop_front(1); return .Some(.Packet(Peer { id })) }
     }
     if what == HELLO && Hello.read(into) is .Some(h) { t.greeted(i, h) }
-    if what == BYE && into.len() == 2 { let there = t.is_from_there(i); t.end_line(i, .Goodbye); t.gone(id, line.way, Why.from(into[1]), there) }
+    if what == BYE && into.len() == 2 { let there = t.is_from_there(i, t.met_at(i)); t.end_line(i, .Goodbye); t.gone(id, line.way, Why.from(into[1]), there) }
     .None
 }
 /// Whether one more packet of theirs is taken. Whoever has a seat here, or can be the one for whom this player has set out, says as much as they like. All others only knock.
@@ -353,7 +360,7 @@ fn Table.greeted(mut t: Table, i: u64, h: Hello) needs { Ways } {
         if old == 0 { t.lines[i].met = t.age }
         if t.verdict(h, line) is .Some((ours, theirs)) {
             let id = t.lines[i].peer
-            if t.is_from_there(i) { t.turned_away(line.way, ours) }
+            if t.is_from_there(i, t.met_at(i)) { t.turned_away(line.way, ours) }
             if id == 0 { say_bye(line, theirs); t.end_line(i, theirs) } else if t.forget(id, theirs, true) { t.news.push(.Left(Peer { id }, ours)) }
             return ()
         }
@@ -467,7 +474,7 @@ priv fn say_bye(line: Line, why: Why) needs { Ways } { for _ in 0..3 { let _ = W
 /// A way says that a line has ended. Three reasons are only about the line, all others about the person.
 fn Table.lost(mut t: Table, line: Line, why: Why) needs { Ways } {
     let .Some(i) = t.lines.find_index({ k => k.line == line }) else { return () }
-    let (id, there) = (t.lines[i].peer, t.is_from_there(i))
+    let (id, there) = (t.lines[i].peer, t.is_from_there(i, [t.lines[i].place.clone()]))
     let _ = t.lines.try_remove(i)
     if !(why is .Silent | .WayDown | .Busy) { t.gone(id, line.way, why, there) }
 }
@@ -510,7 +517,11 @@ fn Table.who(mut t: Table, peer: Option<Peer>) -> Who needs { Ways, Shelf, std.s
 fn Table.learn(mut t: Table, id: u64) needs { Ways } {
     let .Some(n) = t.index(id) else { return () }
     let who = Who { start: t.peers[n].hello.start, ids: t.peers[n].who.ids.clone(), there: t.is_there(n) }
-    for k in t.lines { if k.peer == id { for x in Ways.proof(.Some(k.line)) { who.add(x); if !t.aim.is_empty() && x.place == t.aim { who.there = true } } } }
+    for k in t.lines { if k.peer == id { for x in Ways.proof(.Some(k.line)) {
+        who.add(x)
+        if !t.aim.is_empty() && x.place == t.aim { who.there = true }
+        if !x.address.is_empty() { t.peers[n].address = x.address.clone() }
+    } } }
     if who.name.is_empty() { who.name = t.peers[n].hello.name.clone() }
     if who.owner.is_empty() { who.owner = t.peers[n].who.owner.clone() }
     t.peers[n].who = who
@@ -672,7 +683,7 @@ fn Table.leave_all(mut t: Table) needs { Ways } {
     for p in Ways.places() { if !t.tried.any({ s => s.place == p }) { Ways.leave(p) } }
     if !t.address.is_empty() && !t.tried.any({ s => s.place == t.address }) { Ways.leave(t.address) } // else a server that is no more would be called for minutes
     t.places = []
-    t.address = ""; t.gate = 0
+    t.address = ""; t.gate = 0; t.near = ""
 }
 fn Table.move_over(mut t: Table) needs { Ways } {
     for s in t.tried { if !t.is_theirs(s) { Ways.leave(s.place) } }
@@ -736,16 +747,16 @@ fn Table.turned_away(mut t: Table, way: u8, why: Why) {
     if t.reason is .None && t.tried.any({ s => s.way == way }) { t.reason = .Some(why); t.known = t.age }
 }
 /// Whether whoever is on this line is at the place of this `dial`, and not only at this player's own door: their greeting names it, or it is the address where the way has met them.
-/// Before they have greeted only an address tells.
-fn Table.is_from_there(t: Table, i: u64) -> bool needs { Ways } {
-    let (line, h) = (t.lines[i].line, t.lines[i].hello.clone())
+/// Before they have greeted only an address tells. `at`: where the way has met them.
+fn Table.is_from_there(t: Table, i: u64, at: Vec<str>) -> bool {
+    let h = t.lines[i].hello.clone()
     if t.asked == 0 { return false }
     if h.places.any({ p => t.tried.any({ s => s.place == p }) }) { return true }
     if Stay.kind(t.tried[0].place) != 0 { return h.mine == 0 }
     if t.index(t.lines[i].peer) is .Some(n) && t.peers[n].who.there { return true }
-    let known = Ways.proof(.Some(line)) // nothing is known of a line that its way has given up
-    if known.is_empty() { h.mine == 0 } else { known.any({ p => p.place == t.tried[0].place }) }
+    at.contains(t.tried[0].place)
 }
+fn Table.met_at(t: Table, i: u64) -> Vec<str> needs { Ways } { [p.place.clone() for p in Ways.proof(.Some(t.lines[i].line))] }
 /// Whether there is somebody who can let this player in: not those who sit in the present match.
 fn Table.somebody_there(t: Table) -> bool {
     for n in 0..t.peers.len() { if t.peers[n].stands && !t.sits(t.peers[n].peer.id) && t.is_there(n) { return true } }
@@ -854,14 +865,24 @@ fn Table.look_back(mut t: Table) needs { Ways, Shelf, std.sys.Random } {
     let next = t.back.remove(0) ?? ""
     if Ways.knows(next) is .Some(place) { t.quiet = t.sets_out(place, t.last) }
 }
+/// The address of whoever holds this match, else of the first with a seat: if this machine holds it and falls over, they are the next. `.None`: there is a line to none.
+fn Table.neighbour(t: Table) -> Option<str> {
+    for r in t.peers { if t.sign.host == .Some(r.peer) && r.stands && !r.address.is_empty() { return .Some(r.address.clone()) } }
+    for id in t.sign.seated { for r in t.peers { if r.stands && !r.address.is_empty() && r.who.ids.contains(id) { return .Some(r.address.clone()) } } }
+    .None
+}
 /// Writes down where this match is, as long as somebody else has a seat in it. First where this machine is as well: a PC without Steam would wait 35 s for a lobby. What the last
 /// start has left stays until it was tried.
 fn Table.remember(mut t: Table) needs { Ways, Shelf, std.sys.Clock } {
     let places = ""
-    if t.sign.host is .Some(_) || t.sign.taken > 1 {
+    if t.sign.is_alone() { t.near = "" } else {
         let inside = Ways.places()
         for s in t.places { if inside.contains(s.place) { places.push(" "); places.push(s.place) } }
-        if !t.address.is_empty() { places.push(" "); places.push(t.address) }
+        if t.neighbour() is .Some(address) { t.near = address }
+        // Where this player got in is worth something as long as whoever let them in is there: later that one may be in another match.
+        let there = t.peers.any({ r => r.stands && r.hello.start == t.gate })
+        let address = if t.near.is_empty() || there && !t.address.is_empty() { t.address.clone() } else { t.near.clone() }
+        if !address.is_empty() { places.push(" "); places.push(address) }
         for s in t.places { if !inside.contains(s.place) { places.push(" "); places.push(s.place) } }
     }
     if places.is_empty() {

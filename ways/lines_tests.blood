@@ -2114,7 +2114,7 @@ test "a program that ended without a goodbye goes back by itself" {
         let (p, first, second) = (s.homes[1].party, s.link(1, STEAM), s.link(1, WEB))
         // After five minutes in it the shelf knows it as well as at the beginning.
         s.wait(301_000)
-        assert s.shelf(2).ends_with(" $first $second")
+        assert s.shelf(2).ends_with(" $first $second 10.0.0.1")
         s.homes[2].news = []
         // Killed and started again: it is back after 3 s.
         s.dies(2)
@@ -2230,12 +2230,67 @@ test "whoever plays without Steam is back after a crash as soon as anybody" {
     }
 }
 
+test "whoever holds a match by plain address is back after a crash as well" {
+    provide { Bare } {
+        for guests: u64 in 1..4 {
+            let s = Stage.new(4)
+            s.only(UDP)
+            // One of them has Steam, and a lobby in which nobody else is: it is gone with her.
+            if guests == 2 { s.roads[STEAM].with_mutex { mut r => r.down.retain({ x => x == 2 || x == 3 }) } }
+            s.hosts(1)
+            s.wait(1_000)
+            let p = s.homes[1].party
+            for me in 2..guests + 2 { s.joins([me], 1, UDP); s.wait(1_000) }
+            s.wait(6_000)
+            assert s.homes[guests + 1].party == p
+            // Nobody can be reached for a moment, and what was written down stays. Or only 2 is away, for longer: they come back as somebody else, and sit first all the same. So they
+            // are the ones who hold the match next.
+            let away = if guests == 3 { 3u64 } else { guests + 2 }
+            for they in 2..away { s.cuts(UDP, 1, they, true) }
+            s.wait(if guests == 3 { 70_000 } else { 20_000 })
+            assert s.shelf(1).ends_with(if guests == 3 { " 10.0.0.3" } else { " 10.0.0.2" })
+            for they in 2..away { s.cuts(UDP, 1, they, false) }
+            s.wait(8_000)
+            assert s.shelf(1).ends_with(" 10.0.0.2")
+            s.dies(1)
+            s.wait(4_000)
+            s.starts(1)
+            s.wait(8_000)
+            assert s.homes[1].party == p && s.knows(1).contains(2)
+            // The host has left. Whoever got in at her address goes back to those who are there now.
+            s.leaves(1, true)
+            s.wait(6_000)
+            if guests == 3 { assert s.shelf(4).ends_with(" 10.0.0.2") }
+            assert s.shelf(1) == ""
+            s.dies(1)
+            s.starts(1)
+            s.wait(10_000)
+            assert s.homes[1].party != p
+            // Straight from one match into another one, in which nobody has an address.
+            if guests == 2 {
+                s.joins([1], 2, UDP)
+                s.wait(4_000)
+                assert s.homes[1].party == p && s.shelf(1).ends_with(" 10.0.0.2")
+                s.cuts(UDP, 1, 4, true)
+                s.hosts(4)
+                s.wait(1_000)
+                s.joins([1], 4, STEAM)
+                s.wait(4_000)
+                let there = s.link(4, STEAM)
+                assert s.homes[1].party == s.homes[4].party && s.shelf(1).ends_with(" $there")
+            }
+            (move s).end()
+        }
+    }
+}
+
 test "a way back that leads nowhere is not told" {
     provide { Bare } {
         // Everybody else has left meanwhile.
         let s = Stage.of_two()
         s.dies(2)
         let _ = s.does(1, .Shut(.Goodbye))
+        s.dies(1)
         s.starts(2)
         s.wait(20_000)
         assert s.heard(2, []) && s.homes[2].out == 0 && s.shelf(2) == ""
