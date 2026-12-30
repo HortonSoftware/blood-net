@@ -2,7 +2,7 @@
 
 How to run, test and accept this library. What each test of a package shows stands in that package's text: [room.md](room.md#11-tests), [ways.md](ways.md#9-tests), [game.md](game.md#7-tests). What Blood itself refuses: [blood.md](../blood.md). What was decided, and why: [DECISIONS.md](../DECISIONS.md).
 
-*(measured)*: on a PC with 16 threads and Windows 11.
+*(measured)*: on a PC with 28 threads and Windows 11.
 
 ## 1 Every day
 
