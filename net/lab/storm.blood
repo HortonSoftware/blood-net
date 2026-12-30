@@ -1,0 +1,668 @@
+/// One random match. Everything happens to these machines that can happen to people who play over the internet, and the referee watches
+/// (`docs/spec/room.md`, 11.3). All of it is drawn from the seed before the first step. So the same seed is the same match, and what happens in
+/// it can be left out piece by piece, until only what matters is left (`tale.blood`).
+namespace net.lab
+
+/// Everything that can happen. `rooms` counts in how many matches each of them struck.
+const KINDS: [str; 44] = [
+    "packets are lost", "packets come twice", "packets come late", "a knock comes late or twice", "somebody is far away", "numbers near their end", "a program without a player",
+    "old packets come again", "a line is cut", "a line is cut in one direction", "all lines of one machine are cut", "one machine hears nobody", "nobody hears one machine",
+    "the match is cut in two", "one half does not hear the other", "nobody hears anybody", "every second direction is dead",
+    "the holder crashes", "a guest crashes", "the holder and a guest crash", "the holder sleeps", "a guest sleeps", "all sleep", "the holder says goodbye", "a guest says goodbye",
+    "a new holder crashes at once", "a new holder sleeps at once", "a new holder leaves at once", "somebody comes late", "somebody comes while the holder crashes",
+    "somebody starts the game again and comes back", "somebody comes back without a line to one of them", "the same person comes from a second machine",
+    "a third one comes while a guest sleeps, and the holder leaves", "somebody leaves and is back at once", "the host sends somebody out", "the host bans somebody",
+    "the host, a guest, sends the holder out", "the door is closed and opened again", "a page is hidden", "a game is busy", "a machine is slow", "a world is spoiled", "play on without them",
+]
+/// The first one that strikes at a certain step. Those before it are the way a match is from its beginning.
+const STRIKES: u64 = 7
+
+/// Something that happens `at` so many steps after the beginning of the trouble. To whom and for how long is in `a`, `b` and `c`, any numbers:
+/// who is there is only known at that step.
+@derive(Copy) struct Event { at: u64, kind: u64, a: u64, b: u64, c: u64 }
+/// One direction: 1 step and up to so many more.
+@derive(Copy) struct Way { way: u64, more: u64 }
+/// The lines between two parts of the match are dead for `long` steps, in both directions, or only towards one of them. After `after` steps the
+/// holder crashes, sleeps, says goodbye, or goes on.
+@derive(Copy) struct Halves { side: u64, long: u64, direction: u64, holder: u64, after: u64 }
+/// The whole match before it is played.
+struct Plan {
+    /// For what each player presses, the order of the machines and what becomes of each packet.
+    seed: u64
+    /// The machines that are there from the beginning, and how many seats there are. `house`: the first one is a program without a player.
+    players: u64
+    seats: u64
+    house: bool
+    /// A bit for each machine that is a page.
+    pages: u64
+    high: bool
+    /// Of all machines, by `from * n + to`.
+    ways: Vec<Way>
+    far: bool
+    /// Of a hundred packets.
+    lost: u64
+    twice: u64
+    late: u64
+    knocks: bool
+    presses: bool
+    /// How long the trouble lasts, and what happens in it.
+    steps: u64
+    events: Vec<Event>
+    /// Whoever has been stuck for so many steps presses "Play on without them". 0: nobody does before the quiet end.
+    patience: u64
+    halves: Option<Halves>
+    /// What becomes of single packets, by step, in place of chance.
+    fates: Option<Vec<Fate>>
+}
+/// All machines that there can be: those from the beginning, and two more.
+fn Plan.machines(p: Plan) -> u64 { p.players + 2 }
+
+/// All draws 0 is the simplest match that there is.
+fn Plan.draw(mut t: std.Tape, cut: bool) -> Plan {
+    let seed = t.pick(1 << 40)
+    let house = t.pick(8) == 7
+    let people = if cut { 3 + t.pick(6) } else { 2 + t.pick(7) }
+    let (players, seats) = (if house { people + 1 } else { people }, std.num.min(people + t.pick(3), 8))
+    let n = players + 2
+    let ways: Vec<Way> = [Way { way: 1 + t.pick(3), more: t.pick(7) } for _ in 0..n * n]
+    let far = t.pick(8) == 7
+    if far {
+        let x = t.pick(players)
+        for k in 0..n { ways[x * n + k].way = 12 + t.pick(7); ways[k * n + x].way = 12 + t.pick(7) }
+    }
+    let (pages, high, lost) = (t.pick(1 << n), t.pick(8) == 7, 10 * t.pick(5))
+    let (steps, every, events): (u64, u64, Vec<Event>) = (if cut { 0 } else { t.pick(901) }, 10 + t.pick(91), [])
+    let at = 1 + t.pick(every)
+    while at < steps {
+        events.push(Event { at, kind: STRIKES + t.pick(KINDS.len() - STRIKES - 1), a: t.pick(65_536), b: t.pick(65_536), c: t.pick(65_536) })
+        at += every / 2 + 1 + t.pick(every)
+    }
+    let patience = if t.pick(2) == 1 { 60 + t.pick(541) } else { 0 }
+    let halves: Option<Halves> = if cut { .Some(Halves { side: t.pick(65_536), long: 60 + t.pick(1_141), direction: t.pick(4), holder: t.pick(4), after: t.pick(400) }) } else { .None }
+    if halves is .Some(h) { steps = h.long }
+    Plan { seed, players, seats, house, pages, high, ways, far, lost, twice: 4, late: 18, knocks: t.pick(3) == 2, presses: true, steps, events, patience, halves, fates: .None }
+}
+
+/// What came out of a match that went well.
+struct Tally {
+    /// A bit for each of `KINDS` that struck.
+    struck: u64
+    worlds: u64
+    /// Rooms that took over from another one, and new matches that came out of one that could not go on: by a press, and by a restart.
+    changes: u64
+    presses: u64
+    restarts: u64
+    /// So many quiet steps it took until everybody played on.
+    again: u64
+    /// Of a match that was cut in two: whether both parts closed ticks, and whether the one without the old holder went on.
+    both: bool
+    other: bool
+}
+
+/// One thing that is to happen at a certain step to a machine, if it still runs the program that it ran then.
+struct Later { at: u64, what: str, i: u64, start: u64, long: u64 }
+
+struct Storm {
+    plan: Plan
+    l: Lab<Toy, Press, Heard>
+    r: Referee
+    /// What is under way, at `(step % 1_024) * n + to`, and what waits at each machine until it wakes up.
+    wheel: Vec<Vec<Letter>>
+    waiting: Vec<Vec<Letter>>
+    /// From which step on each machine has not made one, 0 if it was never started. What reaches it before `deaf` is lost. It leaves out every so many steps until then. Its lines cannot
+    /// be cut before `safe`. For so many steps it has been stuck. When it came forward last.
+    woke: Vec<u64>
+    deaf: Vec<u64>
+    slow: Vec<(u64, u64)>
+    safe: Vec<u64>
+    stuck: Vec<u64>
+    came: Vec<(u64, u64)>
+    later: Vec<Later>
+    /// Old packets, if they are to come again, and until when and how many in a step they do.
+    bag: Vec<Letter>
+    again: (u64, u64)
+    /// Which of `KINDS` strikes the next room that begins.
+    doom: Option<(str, u64)>
+    trouble: bool
+    struck: u64
+    presses: u64
+    /// Of a match that is cut in two: a bit for each machine on one side, and on which side the holder was (0 or 1). A bit for each side that has closed ticks since
+    /// then, and whether the other side has settled some.
+    side: u64
+    old: u64
+    first: u64
+    closed: u64
+    other: bool
+    /// For a tale: when the trouble began, what happened, line by line, and what became of the packets.
+    told: bool
+    begun: u64
+    story: Vec<str>
+    fates: Vec<Fate>
+    fate: u64
+    /// Where everybody stood after each step from one to another one, or, from 0 on, in the last ones.
+    stood: Vec<str>
+    shown: (u64, u64)
+}
+
+/// Plays the match of this tape. `cut`: one in which nothing happens but that it is cut in two.
+fn storm(mut t: std.Tape, cut: bool) -> Tally fails { Wrong } {
+    let s = Storm.new(Plan.draw(mut t, cut))
+    s.play()?
+}
+
+fn Storm.new(move plan: Plan) -> Storm {
+    let n = plan.machines()
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(8), n, net.Setup { seats: plan.seats }, Line {}, plan.seed)
+    if plan.house { l.setup.player = false; l.again(0); l.setup.player = true }
+    for k in 0..n * n { l.lines[k].way = plan.ways[k].way }
+    // The two more are not started yet.
+    for i in plan.players..n { l.machines[i].on = false }
+    let s = Storm {
+        r: Referee.new(n, plan.seats), l, wheel: [[] for _ in 0..1_024 * n], waiting: [[] for _ in 0..n], woke: Vec.filled(n, 0), deaf: Vec.filled(n, 0), slow: Vec.filled(n, (0, 0)), safe: Vec.filled(n, 0),
+        stuck: Vec.filled(n, 0), came: Vec.filled(n, (0, 0)), later: [], bag: [], again: (0, 0), doom: .None, trouble: false, struck: 0, presses: 0, side: 0, old: 0, first: 0, closed: 0, other: false, told: false, begun: 0, story: [], fates: [], fate: 0, stood: [], shown: (0, 1 << 40), plan,
+    }
+    for i in 0..n { s.l.machines[i].core.page = (s.plan.pages >> i) & 1 == 1 }
+    if s.plan.high { s.strikes("numbers near their end"); s.count_high() }
+    if s.plan.far { s.strikes("somebody is far away") }
+    if s.plan.house { s.strikes("a program without a player") }
+    s
+}
+/// All that counts and begins again is near its end: the changes of the list, the lives, the visits, and the numbers.
+fn Storm.count_high(mut s: Storm) {
+    let list = net.List.new(s.plan.seats)
+    list.changes = 250
+    for c in mut list.chairs { c.life = 120 }
+    let me = s.l.machines[0].core.me
+    list.sit(me, s.l.machines[0].core.mine, 120, 0)
+    list.host = list.place(me).to_u8()
+    let (game, num) = (s.l.machines[0].core.game, 2_096_000 << 11 | 120 << 4 | list.place(me))
+    s.l.machines[0].core.begin_anew(game, list, me, num, 0)
+    for m in mut s.l.machines { m.core.visits = 250 }
+}
+fn Storm.strikes(mut s: Storm, name: str) { for k in 0..KINDS.len() { if KINDS[k] == name { s.struck |= 1 << k } } }
+fn Storm.tells(mut s: Storm, what: str) { if s.told { s.story.push("step ${s.l.step}: $what") } }
+fn letter(i: u64) -> str { ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"][i].clone() }
+
+/// The whole match: everybody comes together, the trouble, and the quiet end.
+fn Storm.play(mut s: Storm) -> Tally fails { Wrong } {
+    s.l.machines[0].core.admit(.Everybody)
+    for i in 1..s.plan.players { s.soon(1 + i * 2, "join", i, 0) }
+    while s.l.step < 150 && !s.together() { s.turn()? }
+    let begin = s.l.step
+    s.begun = begin
+    s.trouble = true
+    if s.plan.halves is .Some(h) { s.parts(h) }
+    let k: u64 = 0
+    while s.l.step < begin + s.plan.steps {
+        while k < s.plan.events.len() && begin + s.plan.events[k].at <= s.l.step { let e = s.plan.events[k]; s.happens(e); k += 1 }
+        s.turn()?
+    }
+    let calm = s.l.step
+    s.calms()
+    let again: u64 = 0
+    for k in 0..1_000 {
+        s.turn()?
+        if k < 600 && s.waits() { again = s.l.step - calm }
+        if k == 599 { s.r.in_time_again(s.l)?; for i in 0..s.l.n { if s.l.machines[i].on && s.l.machines[i].core.status is .Retrying { s.press(i) } } }
+        if k == 899 { s.r.remember(s.l) }
+    }
+    // A list or a number that has just changed is on its way to the others.
+    for _ in 0..60 { if (try s.r.finish(s.l)) is .Err(w) && w.what.starts_with("did not come together") { s.turn()? } else { break } }
+    s.r.finish(s.l)?
+    let changes: u64 = 0
+    for k in 0..s.r.histories.len() { if s.r.histories[k].up is .Some(_) { changes += 1 } }
+    Tally { struck: s.struck, worlds: s.r.worlds, changes, presses: s.presses, restarts: s.r.restarts, again, both: s.closed == 3, other: s.other }
+}
+/// Whether all who were there from the beginning play in one match, and everybody has a say.
+fn Storm.together(s: Storm) -> bool {
+    let (game, num) = (s.l.machines[0].core.game, s.l.machines[0].core.term.num)
+    for i in 0..s.plan.players { if s.l.machines[i].core.game != game || s.l.machines[i].core.term.num != num || (s.l.machines[0].core.term.rule.members >> (s.l.machines[i].core.place() * 7)) & 127 == 0 { return false } }
+    true
+}
+/// Whether somebody who runs has not come forward for 8 steps.
+fn Storm.waits(s: Storm) -> bool { for i in 0..s.l.n { if s.l.machines[i].on && s.came[i].1 + 8 < s.l.step { return true } }; false }
+
+// One step.
+
+fn Storm.turn(mut s: Storm) fails { Wrong } {
+    s.l.step += 1
+    let (now, n) = (s.l.step, s.l.n)
+    s.due()
+    for i in 0..n {
+        for x in move std.mem.take(mut s.wheel[now % 1_024 * n + i]) { if s.l.machines[i].on && s.deaf[i] <= now { s.waiting[i].push(move x) } }
+    }
+    s.old_ones()
+    s.r.goodbyes(s.l, s.deaf)
+    let from = net.mixed(s.plan.seed, now) % n
+    for k in 0..n {
+        let i = (from + k) % n
+        let (every, until) = s.slow[i]
+        if !s.l.machines[i].on || s.l.machines[i].asleep > now || (until > now && now % every == 0) { continue }
+        s.wake(i)?
+    }
+}
+/// One step of machine `i`, and everything that the referee has to say to it.
+fn Storm.wake(mut s: Storm, i: u64) fails { Wrong } {
+    let now = s.l.step
+    let mail = std.mem.take(mut s.waiting[i])
+    s.r.arrives(s.l, i, mail)
+    s.l.flying = [move x.flight for x in move mail]
+    let (game, num, room) = (s.l.machines[i].core.game, s.l.machines[i].core.agreed, s.l.machines[i].core.room)
+    s.l.wake(i, s.holds(i))
+    let passed = now + 1 - s.woke[i]
+    s.woke[i] = now + 1
+    if s.told { s.tell_change(i, game, num, room); if now >= s.shown.0 && now <= s.shown.1 { s.stood.push("step $now: ${s.stands(i)}") }; if s.shown.0 == 0 && s.stood.len() > 3 * s.l.n { let _ = try s.stood.remove(0) } }
+    s.r.look(s.l, i)?
+    // A long stall is not made up for (part 4.8).
+    s.r.sends(s.l, i, if passed > 14 { 1 } else { passed })?
+    let busy = s.l.machines[i].busy > now
+    s.r.goes_on(s.l, i, busy)?
+    if !busy { let cues = s.l.machines[i].core.listen(); if s.told { s.tell_cues(i, cues) }; s.r.listens(s.l.machines[i].core, i, cues)? }
+    if s.l.machines[i].core.confirmed != s.came[i].0 {
+        // What the part of a match that is cut in two does with its own room.
+        if s.trouble && s.side > 0 && s.l.machines[i].core.room && s.l.machines[i].core.game == s.first {
+            let part = (s.side >> i) & 1
+            s.closed |= 1 << part
+            if part != s.old && s.l.machines[i].core.settled > s.l.machines[i].core.term.start { s.other = true }
+        }
+        s.came[i] = (s.l.machines[i].core.confirmed, now)
+    }
+    if s.l.machines[i].core.status is .Retrying { s.stuck[i] += 1 } else { s.stuck[i] = 0 }
+    if s.trouble && s.plan.patience > 0 && s.stuck[i] == s.plan.patience { s.press(i) }
+    // A new room, and somebody has it in for the next one.
+    if !room && s.l.machines[i].core.room && s.l.machines[i].core.game == game && s.doom is .Some(_) {
+        if std.mem.replace(mut s.doom, .None) is .Some((what, long)) { s.strikes(what); s.soon(1 + long % 30, match what { "a new holder crashes at once" => "crash", "a new holder sleeps at once" => "sleep", _ => "leave" }, i, long % 200) }
+    }
+    s.post(i)
+}
+fn Storm.press(mut s: Storm, i: u64) {
+    let game = s.l.machines[i].core.game
+    s.tells("${letter(i)} presses \"Play on without them\"")
+    s.l.machines[i].core.play_on()
+    // If the line is back by then, nothing happens.
+    if s.l.machines[i].core.game == game { return () }
+    s.r.wants[i] = true
+    s.presses += 1
+    if s.trouble { s.strikes("play on without them") }
+}
+
+/// What the player at machine `i` holds down: another direction every 10 to 50 steps, and in every 128 steps one short push, so that those are far
+/// enough apart to count what is heard of them.
+fn Storm.holds(s: Storm, i: u64) -> Press {
+    if !s.plan.presses { return Press { x: 0, push: false } }
+    let now = s.l.step
+    let (x, push) = (net.mixed(net.mixed(s.plan.seed, i), now / (10 + i * 7 % 40)), net.mixed(net.mixed(s.plan.seed, i + 100), now / 128))
+    let at = push % 60
+    Press { x: (x % 4).to_u8().to_i8(), push: now % 128 >= at && now % 128 <= at + (push >> 20) % 3 }
+}
+
+// What becomes of a packet.
+
+/// The packets that machine `i` has just sent. Their fate hangs only on the step and on who sent them to whom, so it stays the same when something else
+/// in the match is left out.
+fn Storm.post(mut s: Storm, i: u64) {
+    let (now, n, start, life) = (s.l.step, s.l.n, s.l.machines[i].start, s.l.machines[i].core.life)
+    let count: u64 = 0
+    for f in move std.mem.take(mut s.l.flying) {
+        count += 1
+        let way = s.plan.ways[i * n + f.to]
+        let h = net.mixed(net.mixed(net.mixed(s.plan.seed, now), i * 64 + f.to), count)
+        let due = now + way.way + h % (way.more + 1)
+        if f.over is .Some(why) { s.tells("${letter(i)} closes its line to ${letter(f.to)}: $why"); s.fly(Letter { flight: f, start, life }, due); continue }
+        let x = s.fate_of(i * 64 + f.to, count, h, f.bytes[1] & 7 == 0)
+        if x.lost { continue }
+        due += x.late
+        if x.twice > 0 { s.fly(Letter { flight: f.clone(), start, life }, due + x.twice - 1) }
+        if s.again.0 > 0 && count % 3 == 0 && s.bag.len() < 300 { s.bag.push(Letter { flight: f.clone(), start, life }) }
+        s.fly(Letter { flight: f, start, life }, due)
+    }
+}
+/// Whether a packet is lost, how much later it comes, and how much later once more, if at all: one more than so many steps.
+fn Storm.fate_of(mut s: Storm, line: u64, count: u64, h: u64, knock: bool) -> Fate {
+    let (now, f) = (s.l.step, Fate { step: s.l.step, line, count, lost: false, late: 0, twice: 0 })
+    if s.plan.fates is .Some(all) {
+        while s.fate < all.len() && all[s.fate].step < now { s.fate += 1 }
+        let k = s.fate
+        while k < all.len() && all[k].step == now { if all[k].line == line && all[k].count == count { return all[k] }; k += 1 }
+        return f
+    }
+    if s.trouble {
+        let (lost, late, twice) = ((h >> 8) % 100, (h >> 16) % 100, (h >> 24) % 100)
+        if lost < s.plan.lost { s.strikes("packets are lost"); f.lost = true }
+        else if late < s.plan.late { s.strikes("packets come late"); f.late = 1 + (h >> 32) % 20 }
+        else if late == 99 && s.plan.late > 0 { f.late = 30 + (h >> 32) % 300 }
+        if twice < s.plan.twice && !f.lost { s.strikes("packets come twice"); f.twice = 1 + (h >> 40) % 20 }
+    }
+    if knock && s.plan.knocks && !f.lost { s.strikes("a knock comes late or twice"); f.twice = 1 + (h >> 40) % 330 }
+    if f.lost || f.late + f.twice > 0 { s.fates.push(f) }
+    f
+}
+fn Storm.fly(mut s: Storm, move x: Letter, due: u64) {
+    let (to, n) = (x.flight.to, s.l.n)
+    x.flight.due = due
+    s.wheel[due % 1_024 * n + to].push(move x)
+}
+/// Packets of long ago come once more.
+fn Storm.old_ones(mut s: Storm) {
+    let now = s.l.step
+    if s.again.0 <= now || s.bag.len() == 0 { return () }
+    for k in 0..s.again.1 {
+        let x = s.bag[net.mixed(net.mixed(s.plan.seed, now), k + 7) % s.bag.len()].clone()
+        let to = x.flight.to
+        x.flight.due = now
+        if s.l.machines[to].on && s.deaf[to] <= now { s.waiting[to].push(x) }
+    }
+}
+
+// Who is who.
+
+/// Everybody who runs and is in the match with the most of them.
+fn Storm.members(s: Storm) -> Vec<u64> {
+    let best: Vec<u64> = []
+    for i in 0..s.l.n {
+        if !s.l.machines[i].on { continue }
+        let game = s.l.machines[i].core.game
+        let here = [k for k: u64 in 0..s.l.n if s.l.machines[k].on && s.l.machines[k].core.game == game]
+        if here.len() > best.len() { best = here }
+    }
+    best
+}
+/// Which of them holds the room, by the newest number.
+fn Storm.holder(s: Storm, members: [u64]) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in members { if s.l.machines[i].core.room && (best is .None || s.l.machines[i].core.term.num > s.l.machines[best ?? 0].core.term.num) { best = .Some(i) } }
+    best
+}
+/// The machine of whoever opened the match, by the list of machine `i`, if it still runs.
+fn Storm.host(s: Storm, i: u64) -> Option<u64> {
+    let place = s.l.machines[i].core.list.host.to_u64()
+    let Some(chair) = s.l.machines[i].core.chair(place) else { return .None }
+    let start = s.l.machines[i].core.list.chairs[chair].start
+    if s.l.started(start) is .Some(k) && s.l.machines[k].on { .Some(k) } else { .None }
+}
+/// A machine for somebody who comes: one that was never started, or else one that plays alone.
+fn Storm.free(s: Storm, members: [u64]) -> Option<u64> {
+    for i in s.plan.players..s.l.n { if !s.l.machines[i].on && s.woke[i] == 0 { return .Some(i) } }
+    for i in 0..s.l.n { if s.l.machines[i].on && !members.any({ k => k == i }) && !s.l.machines[i].core.visit.on { return .Some(i) } }
+    .None
+}
+
+// What happens.
+
+fn Storm.soon(mut s: Storm, after: u64, what: str, i: u64, long: u64) { s.later.push(Later { at: s.l.step + after, what: what.clone(), i, start: s.l.machines[i].start, long }) }
+/// What was put off until this step.
+fn Storm.due(mut s: Storm) {
+    let now = s.l.step
+    if !s.later.any({ x => x.at <= now }) { return () }
+    for x in move std.mem.take(mut s.later) {
+        if x.at > now { s.later.push(move x); continue }
+        if s.l.machines[x.i].start != x.start || (x.what == "start") == s.l.machines[x.i].on { continue }
+        match x.what {
+            "crash" => s.crash(x.i)
+            "sleep" => s.sleep(x.i, x.long + 1, x.long % 2 == 0)
+            "leave" => s.leave(x.i)
+            "join" => s.join(x.i, x.long)
+            "back" => { let all = s.members(); if all.len() > 0 { s.join(x.i, all[x.long % all.len()]) } }
+            "start" => s.comes_back(x.i, x.long)
+            "open" => { s.tells("${letter(x.i)} opens the door"); s.l.machines[x.i].core.admit(.Everybody) }
+            "show" => { s.tells("the page of ${letter(x.i)} is shown again"); s.l.machines[x.i].news.push(.Hidden { on: false }) }
+            "kick" => { let all = s.members(); if s.holder(all) is .Some(h) && h != x.i { s.kick(x.i, h, false) } }
+            _ => ()
+        }
+    }
+}
+fn Storm.crash(mut s: Storm, i: u64) {
+    s.tells("${letter(i)} crashes")
+    s.r.crashed(s.l, i)
+    s.l.crash(i)
+}
+/// `deaf`: what is sent to it meanwhile is lost. Else it waits.
+fn Storm.sleep(mut s: Storm, i: u64, long: u64, deaf: bool) {
+    s.tells("${letter(i)} sleeps for $long steps${if deaf { ", and what is sent to it is lost" } else { "" }}")
+    s.l.machines[i].asleep = s.l.step + long
+    if deaf { s.deaf[i] = s.l.step + long }
+}
+/// A game that is busy cannot ask for anything.
+fn Storm.leave(mut s: Storm, i: u64) {
+    if s.l.machines[i].busy > s.l.step { return () }
+    s.tells("${letter(i)} leaves")
+    s.l.machines[i].core.leave()
+}
+fn Storm.join(mut s: Storm, i: u64, other: u64) {
+    if i == other || !s.l.machines[i].on { return () }
+    s.tells("${letter(i)} sets out for the match of ${letter(other)}")
+    s.l.join(i, other)
+}
+/// A program that was not started yet, for this person.
+fn Storm.begins(mut s: Storm, i: u64, person: u64) {
+    s.l.gives(i, person)
+    s.l.machines[i].core.page = (s.plan.pages >> i) & 1 == 1
+    s.woke[i] = s.l.step
+    s.slow[i] = (0, 0)
+    s.deaf[i] = 0
+    s.waiting[i].clear()
+    if s.plan.high { s.l.machines[i].core.visits = 250 }
+}
+/// Their game was started again, and the way back is there: whole lines to everybody for two seconds, or to all but one.
+fn Storm.comes_back(mut s: Storm, i: u64, how: u64) {
+    let (all, now, n) = (s.members(), s.l.step, s.l.n)
+    s.tells("${letter(i)} starts the game again")
+    s.begins(i, s.l.machines[i].person)
+    if all.len() == 0 { return () }
+    s.strikes("somebody starts the game again and comes back")
+    let to = all[how / 4 % all.len()]
+    for k in 0..n { s.l.lines[i * n + k].dead = 0; s.l.lines[k * n + i].dead = 0 }
+    s.safe[i] = now + 120
+    if how % 4 == 0 && all.len() > 1 {
+        let x = all[(how / 4 + 1) % all.len()]
+        s.tells("${letter(i)} has no line to ${letter(x)}")
+        s.strikes("somebody comes back without a line to one of them")
+        s.l.lines[i * n + x].dead = now + 120
+        s.l.lines[x * n + i].dead = now + 120
+    }
+    s.join(i, to)
+}
+fn Storm.kick(mut s: Storm, host: u64, i: u64, for_good: bool) {
+    s.tells("${letter(host)} sends ${letter(i)} out${if for_good { " for good" } else { "" }}")
+    s.l.machines[host].core.kick(s.l.machines[i].core.me, for_good)
+}
+fn Storm.cut(mut s: Storm, from: u64, to: u64, long: u64) {
+    let (now, k) = (s.l.step, from * s.l.n + to)
+    if from != to && s.safe[from] <= now && s.safe[to] <= now { s.l.lines[k].dead = std.num.max(s.l.lines[k].dead, now + long) }
+}
+
+/// One of `KINDS`. Those that need somebody who is not there do not strike.
+fn Storm.happens(mut s: Storm, e: Event) {
+    let (now, n, name, long) = (s.l.step, s.l.n, KINDS[e.kind], 1 + e.b % 300)
+    let all = s.members()
+    let room = s.holder(all)
+    if all.len() == 0 { return () }
+    let x = all[e.a % all.len()]
+    let others = [k for k: u64 in all if k != x]
+    let guests = [k for k: u64 in all if room != .Some(k)]
+    let h = room ?? x
+    match name {
+        "old packets come again" => { s.again = (now + long, 1 + e.c % 6); s.tells("old packets come again for $long steps"); s.strikes(name) }
+        "a line is cut" | "a line is cut in one direction" => {
+            if others.len() == 0 { return () }
+            let y = others[e.c % others.len()]
+            s.cut(x, y, long)
+            if name == "a line is cut" { s.cut(y, x, long) }
+            s.tells("$name for $long steps: from ${letter(x)} to ${letter(y)}")
+            s.strikes(name)
+        }
+        "all lines of one machine are cut" | "one machine hears nobody" | "nobody hears one machine" => {
+            if others.len() == 0 { return () }
+            for k in 0..n { if name != "one machine hears nobody" { s.cut(x, k, long) }; if name != "nobody hears one machine" { s.cut(k, x, long) } }
+            s.tells("$name for $long steps: ${letter(x)}")
+            s.strikes(name)
+        }
+        "the match is cut in two" | "one half does not hear the other" => {
+            if others.len() == 0 { return () }
+            let side = (e.c | 1 << x) & ((1 << n) - 1)
+            if others.any({ k => (side >> k) & 1 == 0 }) { s.halve(side, long, if name == "the match is cut in two" { 0 } else { 2 }); s.strikes(name) }
+        }
+        "nobody hears anybody" => {
+            let short = 1 + e.b % 150
+            for a in 0..n { for b in 0..n { s.cut(a, b, short) } }
+            s.tells("$name for $short steps")
+            s.strikes(name)
+        }
+        "every second direction is dead" => {
+            for a in 0..n { for b in 0..a { if (e.c >> ((a + b * 3) % 16)) & 1 == 1 { s.cut(a, b, long) } else { s.cut(b, a, long) } } }
+            s.tells("$name for $long steps")
+            s.strikes(name)
+        }
+        "the holder crashes" => if others.len() > 0 && room is .Some(_) { s.crash(h); s.strikes(name) }
+        "a guest crashes" => if guests.len() > 0 && others.len() > 0 { s.crash(guests[e.a % guests.len()]); s.strikes(name) }
+        "the holder and a guest crash" => if guests.len() > 1 && room is .Some(_) { s.crash(h); s.crash(guests[e.a % guests.len()]); s.strikes(name) }
+        "the holder sleeps" => if others.len() > 0 && room is .Some(_) { s.sleep(h, long, e.c % 2 == 0); s.strikes(name) }
+        "a guest sleeps" => if guests.len() > 0 && others.len() > 0 { s.sleep(guests[e.a % guests.len()], long, e.c % 2 == 0); s.strikes(name) }
+        "all sleep" => { for k in all { s.sleep(k, 1 + e.b % 150, e.c % 2 == 0) }; s.strikes(name) }
+        "the holder says goodbye" | "a guest says goodbye" => {
+            let who = if name == "the holder says goodbye" { h } else if guests.len() > 0 { guests[e.a % guests.len()] } else { return () }
+            if others.len() == 0 || (who == h && room is .None) { return () }
+            // One in four closes the program with it: its last words go out in the next step, and it has no other.
+            if e.c % 4 == 0 && s.l.machines[who].busy <= now { s.tells("${letter(who)} closes the program"); s.l.machines[who].core.go(); s.r.closes[who] = true; s.soon(2, "crash", who, 0) } else { s.leave(who) }
+            s.strikes(name)
+        }
+        "a new holder crashes at once" | "a new holder sleeps at once" | "a new holder leaves at once" => {
+            if guests.len() < 2 || room is .None { return () }
+            s.doom = .Some((name.clone(), e.c))
+            if e.b % 2 == 0 { s.crash(h) } else { s.leave(h) }
+        }
+        "somebody comes late" | "somebody comes while the holder crashes" | "the same person comes from a second machine" | "a third one comes while a guest sleeps, and the holder leaves" => {
+            let .Some(j) = s.free(all) else { return () }
+            if name == "a third one comes while a guest sleeps, and the holder leaves" {
+                if guests.len() == 0 || room is .None { return () }
+                s.sleep(guests[e.a % guests.len()], 100 + e.b % 200, e.c % 2 == 0)
+                s.soon(50 + e.c % 60, if e.b % 2 == 0 { "leave" } else { "crash" }, h, 0)
+            }
+            if name == "somebody comes while the holder crashes" { if others.len() == 0 { return () }; s.soon(1 + e.c % 40, "crash", h, 0) }
+            if name == "the same person comes from a second machine" { s.begins(j, s.l.machines[x].person); s.tells("${letter(j)} is another machine of the player at ${letter(x)}") }
+            else if !s.l.machines[j].on { s.begins(j, j) }
+            s.join(j, all[e.c / 2 % all.len()])
+            s.strikes(name)
+        }
+        "somebody starts the game again and comes back" | "somebody comes back without a line to one of them" => {
+            let how = if name == "somebody starts the game again and comes back" { e.c | 1 } else { e.c / 4 * 4 }
+            let out = [k for k: u64 in 0..n if !s.l.machines[k].on && s.woke[k] > 0]
+            if out.len() > 0 { s.comes_back(out[e.a % out.len()], how) } else if others.len() > 0 { s.crash(x); s.soon(10 + e.b % 200, "start", x, how) }
+        }
+        "somebody leaves and is back at once" => if others.len() > 0 { s.leave(x); s.soon(1 + e.b % 60, "back", x, e.c); s.strikes(name) }
+        "the host sends somebody out" | "the host bans somebody" => {
+            let .Some(host) = s.host(h) else { return () }
+            let out = [k for k: u64 in all if k != host && s.l.machines[k].core.me < s.plan.seats]
+            if out.len() > 0 { s.kick(host, out[e.c % out.len()], name == "the host bans somebody"); s.strikes(name) }
+        }
+        "the host, a guest, sends the holder out" => {
+            let .Some(host) = s.host(h) else { return () }
+            // While the host sleeps the room goes to somebody else.
+            if host == h { if others.len() > 1 { s.sleep(h, 90, false); s.soon(150 + e.b % 50, "kick", h, 0); s.strikes(name) } } else { s.kick(host, h, false); s.strikes(name) }
+        }
+        "the door is closed and opened again" => {
+            let .Some(host) = s.host(h) else { return () }
+            s.tells("${letter(host)} closes the door")
+            s.l.machines[host].core.admit(.Nobody)
+            s.soon(long, "open", host, 0)
+            s.strikes(name)
+        }
+        "a page is hidden" => {
+            let pages = [k for k: u64 in all if (s.plan.pages >> k) & 1 == 1]
+            if pages.len() == 0 { return () }
+            let p = if room is .Some(_) && pages.contains(h) && e.c % 2 == 0 { h } else { pages[e.a % pages.len()] }
+            s.tells("the page of ${letter(p)} is hidden")
+            s.l.machines[p].news.push(.Hidden { on: true })
+            s.soon(long, "show", p, 0)
+            s.strikes(name)
+        }
+        "a game is busy" => { s.tells("the game of ${letter(x)} is busy for $long steps"); s.l.machines[x].busy = now + long; s.strikes(name) }
+        "a machine is slow" => { s.slow[x] = (2 + e.c % 12, now + 50 + e.b % 550); s.tells("${letter(x)} leaves out every ${2 + e.c % 12}th step"); s.strikes(name) }
+        "a world is spoiled" => {
+            // Not that of a room, not even of one that sleeps and does not know yet that there is another one: nobody can tell it.
+            let some = [k for k: u64 in guests if !s.l.machines[k].core.room]
+            if some.len() > 0 { s.spoil(some[e.a % some.len()], e.c % 8); s.strikes(name) }
+        }
+        _ => ()
+    }
+}
+/// The one thing that happens to a match that is cut in two. The lines between two parts of those who play are dead, and after a while something becomes of
+/// the holder.
+fn Storm.parts(mut s: Storm, h: Halves) {
+    let all = s.members()
+    let Some(i) = s.holder(all) else { return () }
+    s.side = 1 + h.side % ((1 << s.plan.players) - 2)
+    s.old = (s.side >> i) & 1
+    s.first = s.l.machines[i].core.game
+    s.halve(s.side, h.long, h.direction)
+    if h.holder < 3 { s.soon(1 + h.after % h.long, match h.holder { 0 => "crash", 1 => "sleep", _ => "leave" }, i, h.after * 7 % 300) }
+}
+/// `direction`: 0 and 1 cut both, 2 only what goes to the side with the ones, 3 only what comes from there.
+fn Storm.halve(mut s: Storm, side: u64, long: u64, direction: u64) {
+    for a in 0..s.l.n { for b in 0..s.l.n { if (side >> a) & 1 == 1 && (side >> b) & 1 == 0 { if direction != 2 { s.cut(a, b, long) }; if direction != 3 { s.cut(b, a, long) } } } }
+    s.tells("for $long steps ${std.text.join([letter(k) for k: u64 in 0..s.l.n if (side >> k) & 1 == 1], ", ")} and the others have no lines to each other${match direction { 2 => ", only the others hear them", 3 => ", only they hear the others", _ => "" }}")
+}
+/// One number falls over in the world of a guest and in every older one that it keeps, one that no tick ever sets anew. If this guest is named before the
+/// next word shows that, its world is the truth from there on.
+fn Storm.spoil(mut s: Storm, i: u64, thing: u64) {
+    s.tells("the world of ${letter(i)} is spoiled")
+    s.l.machines[i].core.world.things[thing].x += 0.5
+    for w in mut s.l.machines[i].core.ring { w.things[thing].x += 0.5 }
+    s.r.spoiled = true
+    s.r.seen[i].odd = NEVER
+}
+/// From now on nothing happens any more: whole lines, and everybody awake.
+fn Storm.calms(mut s: Storm) {
+    s.tells("the trouble is over")
+    s.trouble = false
+    s.later.clear()
+    s.again = (0, 0)
+    s.doom = .None
+    for x in mut s.l.lines { x.dead = 0 }
+    for i in 0..s.l.n {
+        s.l.machines[i].asleep = 0
+        s.l.machines[i].busy = 0
+        s.deaf[i] = 0
+        s.slow[i] = (0, 0)
+        if s.l.machines[i].core.hidden { s.l.machines[i].news.push(.Hidden { on: false }) }
+    }
+    // Two in one match who closed the line between them get another one.
+    for a in 0..s.l.n { for b in 0..a { if s.l.machines[a].on && s.l.machines[b].on && s.l.machines[a].core.game == s.l.machines[b].core.game { s.l.meet(a, b) } } }
+    s.r.quiet = true
+}
+
+/// For a tale: what machine `i` has done in this step that matters to the others.
+fn Storm.tell_change(mut s: Storm, i: u64, game: u64, num: u64, room: bool) {
+    let (me, c) = (letter(i), s.l.machines[i].core.agreed)
+    if s.l.machines[i].core.game != game { s.tells("$me is in another match now, at tick ${s.l.machines[i].core.tick}, as ${s.l.machines[i].core.list.chairs.count({ x => x.taken })} in it") }
+    else if c != num { s.tells("$me says yes to ${numbered(c)}") }
+    if s.l.machines[i].core.room != room { s.tells(if room { "$me holds the room no more" } else { "$me holds the room, from tick ${s.l.machines[i].core.term.start} on, under ${numbered(s.l.machines[i].core.term.num)}" }) }
+}
+fn Storm.tell_cues(mut s: Storm, i: u64, cues: [Heard]) {
+    let me = s.l.machines[i].core.me
+    let own: u64 = 0
+    for x in cues { if x is .Push(p) && p.to_u64() == me { own += 1 } }
+    if own == 0 || me >= s.plan.seats { return () }
+    let at = ""
+    for t in s.l.machines[i].core.oldest()..s.l.machines[i].core.tick { if s.l.machines[i].core.rows[t % 512 * s.plan.seats + me] is .Here(p) && p.push { at.push(" $t") } }
+    s.tells("${letter(i)} hears its own press${if own > 1 { " $own times" } else { "" }}, confirmed ${s.l.machines[i].core.confirmed}, tick ${s.l.machines[i].core.tick}, pressed in$at")
+}
+/// Everything about machine `i` that decides what it does next.
+fn Storm.stands(s: Storm, i: u64) -> str {
+    let t = s.l.machines[i].core.term
+    let (status, others) = (match s.l.machines[i].core.status { .Retrying => ", stuck", _ => "" }, "")
+    for p in 0..9 {
+        if s.l.machines[i].core.others[p].life == 0 { continue }
+        let o = s.l.machines[i].core.others[p].said
+        others.push("; seat $p ${s.l.machines[i].core.clock - std.num.min(s.l.machines[i].core.others[p].heard, s.l.machines[i].core.clock)} steps ago: yes ${numbered(o.num)}, has ${o.first} of ${numbered(o.state)}${if o.adrift { ", adrift" } else { "" }}${if o.heir is .Some(q) { ", gone, its word is with seat $q" } else { "" }}")
+    }
+    "${letter(i)} game ${s.l.machines[i].core.game % 1_000} seat ${s.l.machines[i].core.place()}/${s.l.machines[i].core.life}${if s.l.machines[i].core.room { " ROOM" } else { "" }}$status${if s.l.machines[i].core.adrift { ", adrift" } else { "" }}${if s.l.machines[i].core.lacks { ", lacks a world" } else { "" }}${if s.l.machines[i].core.wrong is .Some(w) { ", its world $w is wrong" } else { "" }}: yes ${numbered(s.l.machines[i].core.agreed)}, under ${numbered(t.num)} (line ${numbered(t.line)} from ${numbered(t.from)}, cut ${t.cut}, start ${t.start}, rule ${lives(t.rule.members)} chief ${t.rule.chief}, before ${lives(t.before.members)}), settled ${s.l.machines[i].core.settled}, confirmed ${s.l.machines[i].core.confirmed}, tick ${s.l.machines[i].core.tick}, floor ${s.l.machines[i].core.floor}, lines to ${std.text.join([letter(k) for k: u64 in 0..s.l.n if (s.l.machines[i].reach >> k) & 1 == 1 && s.l.lines[i * s.l.n + k].dead <= s.l.step], " ")}$others"
+}
+/// The places of some lives, with the life where it is not the first.
+fn lives(group: u64) -> str {
+    let out = ""
+    for p in 0..9 { let life = (group >> (p * 7)) & 127; if life > 0 { out.push(if life == 1 { "$p" } else { "$p(${life})" }) } }
+    out
+}
+/// A number as people read it: its count, and which life of which place it names.
+fn numbered(num: u64) -> str { "${num >> 11}/${if num & 15 == 8 { "house" } else { "seat ${num & 15}" }}/${(num >> 4) & 127}" }
