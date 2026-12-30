@@ -1,0 +1,47 @@
+/// A guest sees a guess about the last tenth of a second. How often does it show somebody fall who then did not?
+namespace floe.whole
+
+/// Whether that fall was one: the room's word has the same animal in the water, half a second earlier or later at most.
+fn was_true(fall: (u32, u64), fell: Vec<(u32, u64)>) -> bool { fell.any({ f => f.1 == fall.1 && f.0 < fall.0 + 30 && fall.0 < f.0 + 30 }) }
+
+@timeout(ms: 120_000)
+test "of the falls that a guess shows, few are taken back" {
+    let (town, valve): (pretend.Town, Shared<Mutex<pretend.Valve>>) = (pretend.Town.new(4), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Robin", "Sam", "Alex"])))
+    let all: Vec<Place> = [Place.new() for _ in 0..4]
+    defer { (move town).end(); Shared.release_mutex(move valve); for p in move all { (move p).end() } }
+    valve.with_mutex { mut v => v.habits.travel = 60 } // 120 ms there and back, and 14 of 100 packets lost
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Steam(valve.share(), 0) } {
+        scope {
+            let kim = fork { with_steam(town, valve, 1, all[0]) }
+            town.enter(1)
+            let robin = fork { with_steam(town, valve, 2, all[1]) }
+            town.enter(2)
+            let sam = fork { with_steam(town, valve, 3, all[2]) }
+            town.enter(3)
+            let alex = fork { with_steam(town, valve, 4, all[3]) }
+            town.enter(4)
+            all[0].keys(OPEN_THE_DOOR)
+            town.wait(3_000)
+            valve.with_mutex { mut v => for who: u64 in 2..=4 { v.accept(who, 1) } }
+            town.wait(5_000)
+            assert all[0].people() == 4
+            // Two minutes in which all four press this and that. Whoever has won begins again.
+            for second: u64 in 0..120 {
+                for n: u64 in 0..60 { for i: u64 in 0..4 { all[i].does(blind(second * 60 + n, i + 1)) } }
+                town.wait(1_000)
+            }
+            for who: u64 in 1..=4 { town.close(who) }
+            (move kim).join_ok()
+            (move robin).join_ok()
+            (move sam).join_ok()
+            (move alex).join_ok()
+        }
+    }
+    let (shown, back): (u64, u64) = (0, 0)
+    for i: u64 in 1..4 {
+        let (falls, fell) = all[i].seen.with_mutex { mut s => (s.shown.clone(), s.fell.clone()) }
+        for fall in falls { shown += 1; if !was_true(fall, fell) { back += 1 } }
+    }
+    assert shown > 20
+    assert back * 10 <= shown
+}

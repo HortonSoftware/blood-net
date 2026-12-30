@@ -129,7 +129,7 @@ pub fn Room.step<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + 
         (std.mem.take(mut c.errands), view)
     }
     r.view = view
-    run_errands(errands)
+    run_errands(r.core, errands)
 }
 
 /// The world to draw, at the moment of the last `step`. This player's own presses are in it at once, those of the others a
@@ -174,15 +174,14 @@ pub fn Room.join<W: World + std.Portable + std.Storable, P: Pad + Copy + Default
 }
 fn Room.set_out<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut r: Room<W, P, C>, place: str) needs { Net } {
     if Net.doors().any({ d => d.link == place }) { return () }
-    let (found, now) = (Net.dial(place), Net.now())
-    r.order { mut c => c.join(found, now) }
+    r.order { mut c => c.doorway.place = .Some(place.clone()) }
 }
 /// With `asks: true`, where this player wants to go: hand it to `join`. Each wish comes once.
 pub fn Room.wish<W, P, C>(mut r: Room<W, P, C>) -> Option<str> { if r.wish == "" { .None } else { .Some(std.mem.take(mut r.wish)) } }
 /// Out of the match and alone, with the world as it stands and all other seats empty. The others go on. While the status is
 /// `Retrying` it means "play on without them": whoever is cut off together with this player comes along by themselves, and those
 /// who are missing keep their seats. Alone it does nothing.
-pub fn Room.leave<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut r: Room<W, P, C>) needs { Net } { r.order { mut c => c.leave() } }
+pub fn Room.leave<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut r: Room<W, P, C>) needs { Net } { r.order { mut c => c.doorway.place = .None; c.leave() } }
 /// Sends whoever has this seat out of the match and frees it. They may come back. Only the `host` of the match can do that; for
 /// others, and for their own seat, nothing happens.
 pub fn Room.kick<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut r: Room<W, P, C>, seat: u64) needs { Net } { r.order { mut c => c.kick(seat, false) } }
@@ -199,11 +198,12 @@ pub fn Room.matches<W, P, C>(_r: Room<W, P, C>) -> Vec<Found> needs { Net } { Ne
 /// Does something to the core and shows at once how things stand after it.
 @inline
 fn Room.order<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut r: Room<W, P, C>, what: (mut Core<W, P, C>) -> ()) needs { Net } {
-    let (errands, status, players) = Shared.with_mutex(r.core) { mut c =>
+    let errands = Shared.with_mutex(r.core) { mut c =>
         what(mut c)
-        (std.mem.take(mut c.errands), c.status, c.players())
+        std.mem.take(mut c.errands)
     }
+    run_errands(r.core, errands)
+    let (status, players) = Shared.with_mutex(r.core) { mut c => (c.status, c.players()) }
     r.view.status = status
     r.view.players = players
-    run_errands(errands)
 }

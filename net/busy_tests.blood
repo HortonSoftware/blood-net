@@ -34,31 +34,56 @@ test "busy: a goodbye takes no longer than half a second, however slow each roun
     }
 }
 
-/// A network for one test: it hands out what lies on the desk, and writes down what it is asked to do.
-struct Desk { news: Vec<News>, did: Vec<str> }
-layer Net.OnDesk(move desk: Shared<Mutex<Desk>>): Net {
-    fn now() -> u64 { 0 }
-    fn open(sign: Sign) { Shared.with_mutex(desk) { mut d => d.did.push("open ${sign.name}") } }
-    fn dial(_place: str) -> bool { false }
+/// A network for one test: it hands out what lies on the desk, and writes down what it is asked to do, and when it was asked for news.
+struct Desk {
+    /// `.None` holds its caller up for half a second and then has nothing, as a way may do while Steam starts.
+    news: Vec<Option<News>> = []
+    /// These hold their caller up as well, once each: "open", "dial".
+    slow: Vec<str> = []
+    did: Vec<str> = []
+    asked: Vec<u64> = []
+}
+fn held_up(desk: Shared<Mutex<Desk>>, call: str) needs { std.sys.Clock } {
+    let slow = Shared.with_mutex(desk) { mut d =>
+        let before = d.slow.len()
+        d.slow.retain { s => s != call }
+        d.slow.len() < before
+    }
+    if slow { pass(std.time.millis(500)) }
+}
+layer Net.OnDesk(move desk: Shared<Mutex<Desk>>): Net needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn open(sign: Sign) { held_up(desk, "open"); Shared.with_mutex(desk) { mut d => d.did.push("open ${sign.guests}") } }
+    fn dial(place: str) -> bool { held_up(desk, "dial"); Shared.with_mutex(desk) { mut d => d.did.push("dial $place") }; true }
     fn wish() -> Option<str> { .None }
     fn shut(_why: Why) {}
     fn send(to: Peer, bytes: [u8]) -> bool { Shared.with_mutex(desk) { mut d => d.did.push("send ${bytes.len()} to ${to.id}") }; true }
     fn next(mut into: Vec<u8>) -> Option<News> {
         into.clear()
-        Shared.with_mutex(desk) { mut d =>
-            if d.news.len() == 0 { return .None }
-            let first = d.news.remove(0) ?? News.Hidden(true)
-            if first is .Packet(from) { into.push((from.id & 255).to_u8()) }
-            .Some(first)
+        let now = std.sys.Clock.now()
+        let first: Vec<Option<News>> = Shared.with_mutex(desk) { mut d =>
+            d.asked.push(now)
+            if d.news.len() == 0 { [] } else { [d.news.remove(0) ?? .None] }
         }
+        if first.len() == 0 { return .None }
+        if first[0] is .None { pass(std.time.millis(500)) }
+        if first[0] is .Some(.Packet(from)) { into.push((from.id & 255).to_u8()) }
+        first[0]
     }
     fn part(peer: Peer, why: Why) { Shared.with_mutex(desk) { mut d => d.did.push("part ${peer.id} ${why.number()}") } }
-    fn who(peer: Option<Peer>) -> Who { Who { start: if peer is .Some(p) { p.id + 1_000 } else { 0 } } }
+    fn who(peer: Option<Peer>) -> Who { Who { start: if peer is .Some(p) { if p.id == 66 { 0 } else { p.id + 1_000 } } else { 7 } } }
     fn doors() -> Vec<Door> { [] }
     fn invite(_friend: str) {}
     fn friends() -> Vec<Friend> { [] }
     fn rooms() -> Vec<Found> { [] }
 }
+/// What was done, and the desk is put away.
+fn put_away(move desk: Shared<Mutex<Desk>>) -> Desk {
+    let end = Shared.with_mutex(desk) { mut d => Desk { did: std.mem.take(mut d.did), asked: std.mem.take(mut d.asked) } }
+    Shared.release_mutex(move desk)
+    end
+}
+fn on_the_list(room: Room<net.lab.Toy, net.lab.Press, net.lab.Heard>) -> u64 { Shared.with_mutex(room.core) { mut c => c.peers.len() } }
 fn told(m: Mail) -> str {
     match m {
         .Came { peer, who } => "came ${peer.id} ${who.start}"
@@ -71,24 +96,119 @@ fn told(m: Mail) -> str {
 }
 test "busy: what came in is handed on in its order, and what the room wants is done in its order" {
     let news: Vec<News> = [.Packet(Peer { id: 3 }), .Came(Peer { id: 4 }), .Lost(Peer { id: 3 }), .Left(Peer { id: 3 }, .Silent), .Refused(.Full), .Hidden(true), .Packet(Peer { id: 4 })]
-    let desk = Shared.new_mutex(Desk { news, did: [] })
-    provide { Net.OnDesk(desk.share()) } {
-        let mail = fetch([Peer { id: 9 }])
+    let desk = Shared.new_mutex(Desk { news: [.Some(n) for n in news] })
+    let core = Shared.new_mutex(Core.new<net.lab.Toy, net.lab.Press, net.lab.Heard>(net.lab.Toy.new(4), Setup {}, Who { start: 7 }, 0))
+    provide { std.tasks.SimClock, Net.OnDesk(desk.share()) } {
+        // 66 is nobody any more.
+        let mail = fetch([Peer { id: 9 }, Peer { id: 66 }])
         let lines: Vec<str> = [told(mail[i]) for i: u64 in 0..mail.len()]
         assert lines == ["came 9 1009", "packet 3 1 3", "came 4 1004", "lost 3", "left 3 1", "refused 2", "hidden true", "packet 4 1 4"]
         assert fetch([]).len() == 0
-        let sign = Sign { guests: .Nobody, seats: 4, taken: 1, seated: [], banned: [], host: .None, seek: false, name: "Ada" }
-        run_errands([.Send { to: Peer { id: 5 }, bytes: [1, 2, 3] }, .Open { sign }, .Part { peer: Peer { id: 6 }, why: .Banned }, .Send { to: Peer { id: 6 }, bytes: [] }])
+        let sign = Sign { guests: .Friends, seats: 4, taken: 1, seated: [], banned: [], host: .None, seek: false, name: "Ada" }
+        run_errands(core, [.Send { to: Peer { id: 5 }, bytes: [1, 2, 3] }, .Open { sign }, .Part { peer: Peer { id: 6 }, why: .Banned }, .Send { to: Peer { id: 6 }, bytes: [] }])
     }
     let did = Shared.with_mutex(desk) { mut d => std.mem.take(mut d.did) }
     Shared.release_mutex(move desk)
-    assert did == ["send 3 to 5", "open Ada", "part 6 6", "send 0 to 6"]
+    Shared.release_mutex(move core)
+    // The sign comes last, and it says what holds by then.
+    assert did == ["send 3 to 5", "part 6 6", "send 0 to 6", "open Guests.Nobody"]
 }
 test "busy: a flood waits its turn" {
-    let news: Vec<News> = [.Packet(Peer { id: k }) for k: u64 in 0..600]
-    let desk = Shared.new_mutex(Desk { news, did: [] })
+    let desk = Shared.new_mutex(Desk { news: [.Some(.Packet(Peer { id: k })) for k: u64 in 0..600] })
     let sizes: Vec<u64> = []
-    provide { Net.OnDesk(desk.share()) } { for _ in 0..4 { sizes.push(fetch([]).len()) } }
+    provide { std.tasks.SimClock, Net.OnDesk(desk.share()) } { for _ in 0..4 { sizes.push(fetch([]).len()) } }
     Shared.release_mutex(move desk)
     assert sizes == [256, 256, 88, 0]
+}
+
+test "busy: whoever left while a way held the game up is gone" {
+    // The game has the news that somebody came in its hand when it is held up. The stand-in goes on and hears that they have left.
+    let five = Peer { id: 5 }
+    let desk = Shared.new_mutex(Desk { news: [.Some(.Came(five)), .None, .Some(.Left(five, .Goodbye))] })
+    provide { std.tasks.SimClock, std.tasks.Tasks.Deterministic } { provide { Net.OnDesk(desk.share()) } { play(net.lab.Toy.new(4)) { mut room =>
+        room.step(net.lab.Press.default())
+        pass(std.time.nanos(TICK))
+        room.step(net.lab.Press.default())
+        assert on_the_list(room) == 0
+    } } }
+    // Handed out, held up, and then the stand-in every 8 thousandths of a second.
+    let end = put_away(move desk)
+    assert end.asked[1] == 0 && end.asked[2] == 56_000_000
+}
+test "busy: whoever left while the game asked who they are is gone as well" {
+    // Once a second the game asks who everybody is by now, and hands that in as if they had just come.
+    let five = Peer { id: 5 }
+    let desk = Shared.new_mutex(Desk { news: [.Some(.Came(five))] })
+    provide { std.tasks.SimClock, std.tasks.Tasks.Deterministic } { provide { Net.OnDesk(desk.share()) } { play(net.lab.Toy.new(4)) { mut room =>
+        for _ in 0..60 { room.step(net.lab.Press.default()); pass(std.time.nanos(TICK)) }
+        assert on_the_list(room) == 1
+        Shared.with_mutex(desk) { mut d => d.news = [.None, .Some(.Left(five, .Silent))] }
+        room.step(net.lab.Press.default())
+        assert on_the_list(room) == 0
+    } } }
+    Shared.release_mutex(move desk)
+}
+/// A sign has to go up, and the stand-in is held up with it for half a second. The game comes back after the first tenth.
+fn at_the_door(room: Room<net.lab.Toy, net.lab.Press, net.lab.Heard>) needs { std.sys.Clock } {
+    Shared.with_mutex(room.core) { mut c => c.set_door(.Everybody) }
+    pass(std.time.millis(100))
+}
+test "busy: of two signs the newer one stays up" {
+    let desk = Shared.new_mutex(Desk { slow: ["open"] })
+    provide { std.tasks.SimClock, std.tasks.Tasks.Deterministic } { provide { Net.OnDesk(desk.share()) } { play(net.lab.Toy.new(4)) { mut room =>
+        at_the_door(room)
+        room.admit(.Friends)
+        pass(std.time.millis(600))
+    } } }
+    assert put_away(move desk).did == ["open Guests.Everybody", "open Guests.Friends"]
+}
+test "busy: no sign goes up after a `dial`" {
+    let desk = Shared.new_mutex(Desk { slow: ["open"] })
+    provide { std.tasks.SimClock, std.tasks.Tasks.Deterministic } { provide { Net.OnDesk(desk.share()) } { play(net.lab.Toy.new(4)) { mut room =>
+        at_the_door(room)
+        room.join("web:ABC")
+        pass(std.time.millis(600))
+        // On the way there everything stays as it is, also when something on the sign is new.
+        Shared.with_mutex(room.core) { mut c => c.set_door(.Friends) }
+        pass(std.time.millis(200))
+        room.step(net.lab.Press.default())
+        assert room.status() is .Joining
+        assert Shared.with_mutex(desk) { mut d => d.did.clone() } == ["open Guests.Everybody", "dial web:ABC"]
+        // It is over: only the next sign ends the way there.
+        room.leave()
+        let did = Shared.with_mutex(desk) { mut d => d.did.clone() }
+        assert did.len() == 3 && did[2].starts_with("open ")
+    } } }
+    Shared.release_mutex(move desk)
+}
+test "busy: whoever thinks better of it goes nowhere, also while the ways are being told" {
+    // This player sets out while the stand-in is putting up a sign. The first time they think better of it at once. The second time the
+    // stand-in is with the ways by then, to tell them where to go, and only a sign takes that back.
+    for told in [false, true] {
+        let desk = Shared.new_mutex(Desk { slow: if told { ["open", "dial"] } else { ["open"] } })
+        provide { std.tasks.SimClock, std.tasks.Tasks.Deterministic } { provide { Net.OnDesk(desk.share()) } { play(net.lab.Toy.new(4)) { mut room =>
+            at_the_door(room)
+            room.join("web:ABC")
+            pass(std.time.millis(if told { 500 } else { 1 }))
+            room.leave()
+            pass(std.time.millis(1_000))
+            room.step(net.lab.Press.default())
+            assert !(room.status() is .Joining)
+        } } }
+        let did = put_away(move desk).did
+        assert did.contains("dial web:ABC") == told && did[did.len() - 1].starts_with("open ")
+    }
+}
+test "busy: the stand-in comes after 50 ms and then every 8" {
+    let desk = Shared.new_mutex(Desk {})
+    provide { std.tasks.SimClock, std.tasks.Tasks.Deterministic } { provide { Net.OnDesk(desk.share()) } { play(net.lab.Toy.new(4)) { mut room =>
+        room.step(net.lab.Press.default())
+        pass(std.time.millis(1_000))
+        room.step(net.lab.Press.default())
+    } } }
+    // Whenever one of the two goes on, it asks for news first. The stand-in looks after 8, 16, 24 and so on, and 56 is the first look after more than 50.
+    let end = put_away(move desk)
+    assert end.asked[0] == 0 && end.asked[1] == 56_000_000
+    for i in 2..119u64 { assert end.asked[i] == end.asked[i - 1] + 8_000_000 }
+    assert end.asked[118] == 992_000_000 && end.asked[119] == 1_000_000_000
 }

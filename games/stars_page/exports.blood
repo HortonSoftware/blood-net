@@ -1,0 +1,38 @@
+/// What page.js calls. A page has no loop of its own: the browser asks for one picture after the other, and everything that lasts lies in one box
+/// between two calls.
+namespace stars.page
+
+linear struct Kept { game: stars.Game, room: net.Room<stars.World, stars.Pad, ()>, ways: Shared<Mutex<net.Table>>, web: Shared<Mutex<web.Desk>> }
+
+/// Makes a game and gives back its number. 0: that was not possible.
+@export("start")
+pub fn start() -> u64 {
+    provide { web.page.Js, web.page.Browser, page.Page } {
+        let (ways, desk) = (net.game("stars", 1), web.at(page.address()))
+        provide { net.Ways.None, web.Live(desk.share()), net.Lines(ways.share()), page.Live } {
+            let kept = Kept { game: stars.Game {}, room: net.open(stars.World.new()), ways, web: desk }
+            match std.hot.try_box_new(kept) { .Ok(number) => number, .Err(back) => { (move back).end(); 0 } }
+        }
+    }
+}
+/// Everything that belongs to one picture.
+@export("frame")
+pub fn frame(game: u64) {
+    let .Some(k) = std.hot.try_box_take<Kept>(game) else { return () }
+    provide { web.page.Js, web.page.Browser, net.Ways.None, web.Live(k.web.share()), net.Lines(k.ways.share()), page.Live } {
+        k.game.frame(mut k.room)
+        if std.hot.try_box_put(game, move k) is .Some(back) { (move back).end() }
+    }
+}
+/// The page is being closed: goodbye to the others, so that nobody has to wait for this player.
+@export("leave")
+pub fn leave(game: u64) {
+    let .Some(k) = std.hot.try_box_into_inner<Kept>(game) else { return () }
+    provide { web.page.Js, web.page.Browser, net.Ways.None, web.Live(k.web.share()), net.Lines(k.ways.share()) } { (move k).end() }
+}
+fn Kept.end(move k: Kept) needs { net.Net } {
+    let Kept { room, ways, web, .. } = move k
+    room.close()
+    Shared.release_mutex(move ways)
+    Shared.release_mutex(move web)
+}

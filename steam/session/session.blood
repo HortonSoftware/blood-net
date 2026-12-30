@@ -1,0 +1,73 @@
+/// Opens and closes a real session with Steam. TYPE-CHECKED ONLY, and nobody runs it but a person.
+namespace steam.session
+
+shareable extern service Door {
+    /// Fills in up to 1,024 letters of why not, in English.
+    fn init_flat(@ptr mut err_msg: [u8]) -> i32 = "SteamAPI_InitFlat"
+    fn shutdown() = "SteamAPI_Shutdown"
+    /// `ip` 0: every address. `query_port` 65535: no list of servers, so no socket for it. `server_mode` 2: people are checked by their tickets.
+    fn game_server_init_v2(ip: u32, game_port: u16, query_port: u16, server_mode: i32, version_string: std.ffi.CStr, @ptr interface_versions: [u8], @ptr mut err_msg: [u8]) -> i32 = "SteamInternal_GameServer_Init_V2"
+    fn steam_game_server_shutdown() = "SteamGameServer_Shutdown"
+}
+
+/// That this program may open a session. Only `leave` and `leave_in` in this file can say so.
+pub struct Leave { priv given: bool }
+
+pub fn Leave.is_given(l: Leave) -> bool { l.given }
+
+/// Whether somebody wants Steam here: Steam itself started the program, or a person at a terminal asked for it and says so once more.
+pub fn leave() -> Leave needs { std.sys.Env, std.sys.Stdio } {
+    let by_steam = std.sys.Env.var_non_empty("SteamGameId") is .Some(_) && std.sys.Env.var_non_empty("SteamClientLaunch") is .Some(_)
+    Leave { given: by_steam || (is_asked() && says_yes("This opens a real session with Steam, under the account that is signed in. Its friends see that it plays.")) }
+}
+/// The same for a server, which has to start again without anybody there. A person says yes once, and that lies in "FOLDER/steam-yes" from then on.
+pub fn leave_in(folder: str) -> Leave needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    if !is_asked() { return Leave { given: false } }
+    let kept: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded("$folder/steam-yes", 64)
+    if kept is .Some(_) { return Leave { given: true } }
+    let given = says_yes("This server opens a real session with Steam, without an account, now and at every later start with --steam.")
+    if given { let _ = try std.sys.Fs.write_atomic("$folder/steam-yes", std.bytes.of_str("yes")) }
+    Leave { given }
+}
+priv fn is_asked() -> bool needs { std.sys.Env } {
+    let i = 1
+    while std.sys.Env.arg(i) is .Some(a) { if a == "--steam" { return true }; i += 1 }
+    false
+}
+priv fn says_yes(what: str) -> bool needs { std.sys.Stdio } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { std.sys.Stdio.eprintln("Steam stays closed: --steam needs a person at a terminal who says yes."); return false }
+    std.sys.Stdio.eprintln(what)
+    std.sys.Stdio.eprintln("Type yes and Enter to go on. Anything else goes on without Steam.")
+    typed_line().trim() == "yes"
+}
+priv fn typed_line() -> str needs { std.sys.Stdio } {
+    let typed = std.bytes.Bytes.new()
+    while typed.len() < 64 && typed.view_of().find_index({ b => b == 10 }) is .None {
+        let got: Option<u64> = try std.sys.Stdio.read_in_max(mut typed, 64)
+        if (got ?? 0) == 0 { break }
+    }
+    (move typed).into_str_lossy()
+}
+
+/// In `main`: `provide { steam.session.Real(steam.session.leave()), steam.Valve, steam.Live(480), .. }`.
+pub layer Real(leave: Leave): steam.Opener needs { Door } {
+    fn open(role: steam.Role) -> i32 {
+        if !leave.given { return -1 }
+        let says: Vec<u8> = Vec.filled(1024, 0)
+        match role {
+            .Player => Door.init_flat(mut says)
+            .Server => Door.game_server_init_v2(0, 0, 65_535, 2, c"1.0.0.0", interfaces(), mut says)
+        }
+    }
+    fn close(role: steam.Role) { match role { .Player => Door.shutdown(), .Server => Door.steam_game_server_shutdown() } }
+}
+/// The interfaces that Valve's own header names for a server, in its order, each with a zero byte behind it, and one more at the end.
+priv fn interfaces() -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for name in ["SteamUtils010", "SteamNetworkingUtils004", "SteamGameServer015", "SteamGameServerStats001", "STEAMHTTP_INTERFACE_VERSION003", "STEAMINVENTORY_INTERFACE_V003", "SteamNetworking006", "SteamNetworkingMessages002", "SteamNetworkingSockets012", "STEAMUGC_INTERFACE_VERSION020"] {
+        out.push_str(name)
+        out.push_byte(0)
+    }
+    out.push_byte(0)
+    out.into_vec()
+}

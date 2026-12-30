@@ -1,0 +1,29 @@
+/// Who is this server? Asking for its address and reading the certificates that this PC trusts can take seconds, so a thread of its own does it.
+namespace web.wires
+
+/// No places: there is no such name, or nobody could be asked.
+struct Looked { places: Vec<std.sys.SocketAddr>, roots: tls.TrustStore }
+
+/// `.None`: no thread could be had.
+fn ask(host: str, port: u16) -> Option<std.sys.Thread<Looked>> needs { std.sys.Threads, std.sys.Dns, std.sys.TlsRoots } {
+    let order: (str, u16) = (host.clone(), port)
+    match std.sys.Thread.spawn(move order, std.sys.Thread.Options { name: .Some("names") }, { move order => look(order) }) {
+        .Ok(thread) => .Some(move thread)
+        .Err(_) => .None
+    }
+}
+/// The answer, once it is there.
+fn answer(move thread: std.sys.Thread<Looked>) -> Result<Looked, std.sys.Thread<Looked>> {
+    if std.sys.Thread.is_finished(thread) { .Ok(std.sys.Thread.join(move thread)) } else { .Err(move thread) }
+}
+fn look(order: (str, u16)) -> Looked needs { std.sys.Dns, std.sys.TlsRoots } {
+    let (host, port) = order
+    let names: Option<Vec<str>> = try std.sys.Dns.resolve(host)
+    let places: Option<Vec<std.sys.SocketAddr>> = try std.sys.SocketAddr.from_dns((move names) ?? [], port)
+    let known: Option<tls.TrustStore> = try tls.TrustStore.system()
+    let roots = (move known) ?? tls.TrustStore.new()
+    for pem in ROOTS { for der in (try tls.cfg_chain_pem(pem)).ok() ?? [] { let _ = try roots.insert_der(der) } }
+    Looked { places: (move places) ?? [], roots }
+}
+/// The roots of Let's Encrypt and Google Trust Services, as their makers give them out: Windows lists only those that some program has needed so far.
+const ROOTS: [str; 1] = [""] // STUB: four texts, ISRG Root X1 and X2, GTS Root R1 and R4

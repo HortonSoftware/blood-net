@@ -1,0 +1,123 @@
+/// What happens on and around the floe, painted from the world alone: the same world gives the same picture.
+namespace floe
+
+struct Painter { kinds: Vec<Kind>, faces: Faces, floor: Floor }
+fn Painter.new() -> Painter { Painter { kinds: kinds(), faces: faces(), floor: Floor.new(0) } }
+
+/// Who looks, and what they may know. `me`: their seat, 255 for somebody who only watches. `names`: one for each seat, "" for a
+/// bot. `named`: whether the names stand over the heads now.
+struct Sight { me: u64, names: Vec<str>, named: bool }
+
+/// The middle of the floe in the picture. Upright it is halfway between the panel, which ends at 34, and the thumbs, which begin
+/// 62 above the foot. The width is all taken: whoever swims needs 178 of the 180 pixels.
+fn middle(p: screen.Picture) -> (i32, i32) {
+    let (wide, high) = (p.wide.to_i32(), p.high.to_i32())
+    (wide / 2, if wide >= high { high / 2 } else { high / 2 - 14 })
+}
+/// -256 to 256 and back, once in 16 ticks.
+fn wave(t: u32) -> i32 { let k = (t % 16).to_i32(); if k < 4 { k * 64 } else if k < 12 { (8 - k) * 64 } else { (k - 16) * 64 } }
+/// Ticks since something happened, 9,999 if it never has.
+fn since(now: u32, then: u32) -> i32 { if then == 0 { 9_999 } else { std.num.min(now.wrapping_sub(then), 9_999).to_i32() } }
+
+fn Painter.scene(mut d: Painter, mut p: screen.Picture, w: rules.World, sight: Sight) {
+    if d.floor.ground != w.ground { d.floor = Floor.new(w.ground) }
+    let (mx, my) = middle(p)
+    let (sx, sy) = shake(w, sight.me)
+    let (x, y) = (mx + sx, my + sy)
+    paint_sea(mut p, x, y, w.tick)
+    d.floor.paint(mut p, x, y, w.age, w.tick)
+    d.floor.foam(mut p, x, y, w.age)
+    // Rings and shadows lie on the ice; whoever stands farther down in the picture is painted later.
+    let order = [0u64, 1, 2, 3]
+    for i in 1..rules.SEATS { for k in 0..rules.SEATS - i { if w.animals[order[k]].y > w.animals[order[k + 1]].y { let one = order[k]; order[k] = order[k + 1]; order[k + 1] = one } } }
+    for i in order {
+        let a: view rules.Animal = w.animals[i]
+        if !(a.state is .Stands) { continue }
+        let (ax, ay) = place(w, i, x, y)
+        let shadow = 8 + a.puff.to_i32() / 20 - std.num.min(drop_in(w, i) / 12, 6)
+        if a.over == 0 && shadow > 0 { for row in -3..=3i32 { let half = screen.half_width(shadow, row * 2); p.tint(ax - half, ay + 1 + row, 2 * half + 1, 1, screen.ink(SHADOW), 150) } }
+        if i == sight.me { p.ring(ax, ay, 12 + (w.tick / 16 % 2).to_i32(), 2, tones(HATS[i]).shade, 190) }
+    }
+    for i in order { d.animal(mut p, w, i, x, y) }
+    for i in order { spray(mut p, w, i, place(w, i, x, y)) }
+    for i in order { ball(mut p, w.animals[i], x, y) }
+    if sight.named { for i in order {
+        if sight.names[i] == "" || w.animals[i].state is .Gone { continue }
+        let (ax, ay) = place(w, i, x, y)
+        // The big numbers stand in the middle of the floe: whoever starts below it has their name below, too.
+        halo(mut p, sight.names[i], ax, ay + if !(w.phase is .Lobby) && w.animals[i].y > 0 { 22 } else { -34 })
+    } }
+}
+/// Where an animal is in the picture.
+fn place(w: rules.World, i: u64, x: i32, y: i32) -> (i32, i32) { (x + w.animals[i].x / rules.PIXEL, y + w.animals[i].y / rules.PIXEL) }
+/// Before a round the animals drop onto the ice, one after the other. How high this one still is.
+fn drop_in(w: rules.World, i: u64) -> i32 {
+    let left = 14 + 6 * i.to_i32() - w.clock.to_i32()
+    if w.phase is .Ready && left > 0 { left * left / 2 } else { 0 }
+}
+/// The picture jumps by 2 pixels at most and for 10 ticks when this player's own animal is hit hard.
+fn shake(w: rules.World, me: u64) -> (i32, i32) {
+    if me >= rules.SEATS { return (0, 0) }
+    let t = since(w.tick, w.animals[me].bumped)
+    if t >= 10 || w.animals[me].hit < 40 { return (0, 0) }
+    let far = if t < 4 { 2 } else { 1 }
+    ((if t % 2 == 0 { -1 } else { 1 }) * rules.way_x(w.animals[me].hit_from) * far / 256, (if t % 2 == 0 { -1 } else { 1 }) * rules.way_y(w.animals[me].hit_from) * far / 256)
+}
+
+fn Painter.animal(d: Painter, mut p: screen.Picture, w: rules.World, i: u64, mx: i32, my: i32) {
+    let a: view rules.Animal = w.animals[i]
+    if a.state is .Gone { return }
+    let (x, y) = place(w, i, mx, my)
+    let t = w.tick
+    let speed = rules.far(a.vx, a.vy)
+    let pose = Pose { kind: i, hat: HATS[i], x, y, face: a.face, bobble_x: std.num.clamp(-a.vx / 160, -2, 2), bobble_y: std.num.clamp(-a.vy / 160, -2, 2) }
+    if (t + i.to_u32() * 37) % 190 < 6 { pose.eyes = .Shut }
+    if a.by is .Away && w.bots == 3 { pose.eyes = .Shut }
+    if a.state is .Swims {
+        // A head in the water, up to 10 pixels under it right after the fall. It bobs.
+        let fell = since(t, a.fell)
+        pose.radius = 7
+        pose.y = y + 4 + std.num.max(12 - fell, 0) + ((t / 16 + i.to_u32()) % 2).to_i32()
+        p.rows(0, y + 2)
+        if fell > 4 { paint_animal(mut p, d.kinds[i], d.faces, pose) }
+        p.rows(0, p.high.to_i32())
+        if fell > 4 { p.tint(x - 8, y + 2, 17, 1, screen.ink(FOAM), 170); p.tint(x - 5, y + 3, 11, 1, screen.ink(FOAM), 70) }
+        return
+    }
+    // Feet and hops go with the speed.
+    let lively = std.num.min(speed, 372) * 256 / 372
+    pose.step = wave(t + i.to_u32() * 5) * lively / 256
+    pose.up = pose.step.abs() * 2 / 256 + drop_in(w, i)
+    pose.radius = 9 + 2 * a.puff.to_i32() / rules.FULL.to_i32()
+    if a.puff == rules.FULL && t / 2 % 2 == 0 { pose.x += 1 }
+    let sideways = a.vx.abs() >= a.vy.abs()
+    let (dashed, bumped) = (since(t, a.dashed), since(t, a.bumped))
+    if dashed < 8 { pose = stretched(pose, (8 - dashed) * 5, sideways) }
+    if bumped < 8 { pose = stretched(pose, (bumped - 8) * std.num.min(a.hit.to_i32() / 12 + 2, 7), rules.way_x(a.hit_from).abs() >= 181) }
+    if bumped < 14 && a.hit > 30 { pose.eyes = .Squeezed }
+    let landed = w.clock.to_i32() - 14 - 6 * i.to_i32()
+    if w.phase is .Ready && landed >= 0 && landed < 8 { pose = stretched(pose, (landed - 8) * 5, false) }
+    if a.over > 0 { pose.eyes = .Wide; pose.up = 2; pose.step = wave(t * 4) }
+    if (w.phase is .Over || w.phase is .Won) && w.winner.to_u64() == i { pose.eyes = .Happy; pose.up = wave(t).abs() * 6 / 256 }
+    paint_animal(mut p, d.kinds[i], d.faces, pose)
+}
+/// Longer by `much` / 256 one way and shorter the other; below 0 the other way round.
+fn stretched(pose: Pose, much: i32, sideways: bool) -> Pose {
+    if sideways { Pose { wide: 256 + much, high: 256 - much, ..pose } } else { Pose { wide: 256 - much, high: 256 + much, ..pose } }
+}
+
+/// A snowball flies in a low arc over its shadow.
+fn ball(mut p: screen.Picture, a: rules.Animal, mx: i32, my: i32) {
+    if a.ball == 0 { return }
+    let (x, y) = (mx + a.ball_x / rules.PIXEL, my + a.ball_y / rules.PIXEL)
+    let from_top = a.ball.to_i32() - 35
+    p.disc(x, y, 2, screen.ink(NIGHT), 50)
+    p.disc(x, y - 12 + from_top * from_top / 130, 3, screen.mix(screen.ink(SIDE[0]), screen.ink(SNOW), 90))
+    p.disc(x, y - 12 + from_top * from_top / 130, 2, screen.ink(SNOW))
+}
+
+/// Dark letters with a light edge, readable on ice and on water. `x` is the middle.
+fn halo(mut p: screen.Picture, text: str, x: i32, y: i32) {
+    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] { p.write_middle(text, x + dx, y + dy, screen.ink(SNOW)) }
+    p.write_middle(text, x, y, screen.ink(NIGHT))
+}

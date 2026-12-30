@@ -1,0 +1,96 @@
+/// Browsers as one way into a room. The same layer in a page and in a game on a PC: `web.Live(web.at("https://play.example.org"))`.
+namespace web
+
+/// Everything that this way remembers. `address` is the meeting server's, which also hands out the page.
+pub struct Desk {
+    address: str
+    keys: Option<net.Keys> = .None
+    /// The rooms there that this machine is in or on the way to, two at most: that of its match, and the one that a `dial` asked for or that it has just left.
+    visits: Vec<Visit> = []
+    met: Vec<Met> = []
+    /// The last numbers given out: to a line, to a direct line of the pipes, to a socket.
+    given: u64 = 0, direct: u32 = 0, sockets: u32 = 0
+    sign: net.Sign = net.Sign {}
+    tidings: Vec<net.Tiding> = [], wishes: Vec<str> = [], state: Option<net.Why> = .None
+}
+/// One room of the meeting server over socket `n`. `code` is "" until a new room has got its own, `me` 0 until ROOM has come. `left`: when this machine was told to
+/// leave; 0: it belongs there.
+struct Visit { n: u32, code: str = "", ticket: Vec<u8> = [], stun: Vec<str> = [], me: u16 = 0, door: Option<bool> = .None, left: u64 = 0, tries: u32 = 0, next_try: u64 = 0, members: Vec<Member> = [] }
+/// Somebody else in that room. `line` is the relayed line to them, which goes with the room. `closed`: nothing of theirs is taken any more, until they come in anew.
+struct Member { number: u16, line: u64, badge: str, closed: bool = false }
+/// Somebody who was in a room with this machine: their seal, which is kept, and up to two direct lines, over WebRTC, and over WebTransport if one of the two is a page
+/// and the other a program with a public address. The two are tried each for itself. A direct line belongs to the two of them and to no room.
+/// `tries`, `next_try`: over WebRTC, since the last line stood. For WebTransport the page keeps the newest `link` that it has not tried yet, and the program the
+/// `passes` that it has given out, and when the next link goes out.
+struct Met { badge: net.Badge, seal: net.Seal, direct: Vec<Direct> = [], tries: u32 = 0, next_try: u64 = 0, link: str = "", passes: Vec<Pass> = [], next_reach: u64 = 0 }
+/// What stood behind the `?` of a link: it names this member for 3 minutes, and nobody else.
+struct Pass { text: str, until: u64 }
+/// A direct line, from the first try on. `id` is its number as a `net.Line`, `n` that of the pipes.
+struct Direct { id: u64, n: u32, since: u64, stands: bool = false, try_number: u32 }
+
+pub fn at(address: str) -> Shared<Mutex<Desk>> { Shared.new_mutex(Desk { address: address.clone() }) }
+
+/// `desk` is `web.at(..)`. A page keeps its own share of it from one call to the next.
+pub layer Live(move desk: Shared<Mutex<Desk>>): net.Ways needs { net.Ways, net.Shelf, Pipes, std.sys.Clock, std.sys.Random } {
+    fn open(tag: str, sign: net.Sign) { desk.with_mutex { mut d => d.open(sign) }; net.Ways.open(tag, sign) }
+    fn knows(text: str) -> Option<str> { let own = desk.with_mutex { mut d => place_in(d.address, text) }; if own is .Some(code) { .Some("web:$code") } else { net.Ways.knows(text) } }
+    fn dial(place: str) -> u8 { if place.starts_with("web:") { let code: str = place[4..].clone(); desk.with_mutex { mut d => d.dial(code) }; WAY } else { net.Ways.dial(place) } }
+    fn leave(place: str) { if place.starts_with("web:") { let (code, now): (str, u64) = (place[4..].clone(), std.sys.Clock.now()); desk.with_mutex { mut d => d.leave(code, now) } } else { net.Ways.leave(place) } }
+    fn wish() -> Option<str> { let own = desk.with_mutex { mut d => (try d.wishes.remove(0)).ok() }; if own is .Some(_) { own } else { net.Ways.wish() } }
+    fn shut(why: net.Why) { desk.with_mutex { mut d => d.shut(why) }; net.Ways.shut(why) }
+    fn send(on: net.Line, bytes: [u8]) -> bool { if on.way == WAY { desk.with_mutex { mut d => d.send(on.id, bytes) } } else { net.Ways.send(on, bytes) } }
+    fn next(mut into: Vec<u8>) -> Option<net.Tiding> {
+        let now = std.sys.Clock.now()
+        let own = desk.with_mutex { mut d => d.next(mut into, now) }
+        if own is .Some(_) { own } else { net.Ways.next(mut into) } // STUB: one of its own and one from below in turn
+    }
+    fn renew(on: net.Line) { if on.way == WAY { desk.with_mutex { mut d => d.renew(on.id) } } else { net.Ways.renew(on) } }
+    fn close(on: net.Line, why: net.Why) { if on.way == WAY { desk.with_mutex { mut d => d.close(on.id, why) } } else { net.Ways.close(on, why) } }
+    fn proof(on: Option<net.Line>) -> Vec<net.Proof> { let own = desk.with_mutex { mut d => d.proof(on) }; own.append_move(net.Ways.proof(on)); own }
+    fn places() -> Vec<str> { let own = desk.with_mutex { mut d => d.places() }; own.append_move(net.Ways.places()); own }
+    fn doors() -> Vec<net.Door> { let own = [desk.with_mutex { mut d => d.door() }]; own.append_move(net.Ways.doors()); own }
+    fn invite(friend: str) { net.Ways.invite(friend) }
+    fn friends() -> Vec<net.Friend> { net.Ways.friends() }
+    fn rooms() -> Vec<net.Found> { net.Ways.rooms() }
+}
+const WAY: u8 = 2
+
+/// The code in a full link to this server, in "web:CODE", or typed. `.None`: no such text, or a link to somebody else's server.
+pub fn place_in(address: str, text: str) -> Option<str> {
+    if text.starts_with("web:") { return net.code_in(text[4..]) }
+    if text.starts_with("$address/#") { return net.code_in(text[address.len() + 2..]) }
+    net.code_in(text)
+}
+
+fn Desk.open(mut d: Desk, sign: net.Sign) needs { Pipes, net.Shelf, std.sys.Random } { // STUB
+    if d.keys is .None { d.keys = .Some(net.new_keys()) }
+    d.sign = sign.clone()
+}
+fn Desk.dial(mut d: Desk, code: str) needs { Pipes } { // STUB
+    for v in mut d.visits { if v.code == code { v.left = 0; return () } }
+    let i = 0
+    while d.visits.len() > 1 && i < d.visits.len() { if d.visits[i].left != 0 { d.end(i) } else { i += 1 } } // never a third: the one that is being left goes at once
+    d.sockets += 1
+    d.visits.push(Visit { n: d.sockets, code: code.clone() })
+    Pipes.call(d.sockets, socket_at(d.address))
+}
+fn socket_at(address: str) -> str { if address.starts_with("https://") { "wss://${address[8..]}/meet" } else { "ws://${address[7..]}/meet" } }
+/// The socket stays for the goodbyes: until no line runs over it any more, and 10 s at most.
+fn Desk.leave(mut d: Desk, code: str, now: u64) { for v in mut d.visits { if v.code == code && v.left == 0 { v.left = now } } }
+fn Desk.end(mut d: Desk, i: u64) needs { Pipes } { if (try d.visits.remove(i)).ok() is .Some(v) { Pipes.hang_up(v.n) } } // STUB: `Shut` for the lines over it
+fn Desk.shut(mut d: Desk, _why: net.Why) needs { Pipes } { while !d.visits.is_empty() { d.end(0) } } // STUB
+fn Desk.send(mut _d: Desk, _id: u64, _bytes: [u8]) -> bool needs { Pipes } { false } // STUB
+fn Desk.next(mut d: Desk, mut into: Vec<u8>, _now: u64) -> Option<net.Tiding> needs { Pipes, std.sys.Random } { // STUB
+    while Pipes.next(mut into) is .Some(h) { if h is .Hidden(on) { d.tidings.push(.Hidden(on)) } }
+    (try d.tidings.remove(0)).ok()
+}
+fn Desk.renew(mut _d: Desk, _id: u64) needs { Pipes } {} // STUB
+fn Desk.close(mut _d: Desk, _id: u64, _why: net.Why) needs { Pipes } {} // STUB
+fn Desk.proof(mut d: Desk, on: Option<net.Line>) -> Vec<net.Proof> { if on is .None && d.keys is .Some(k) { [net.Proof { id: k.badge.id() }] } else { [] } } // STUB
+fn Desk.places(mut d: Desk) -> Vec<str> { ["web:${v.code}" for v in d.visits if v.me != 0 && v.left == 0] }
+fn Desk.door(mut d: Desk) -> net.Door { // STUB
+    if !computes_right() { return net.Door { way: "Link", open: false, state: "This page was built wrongly and cannot play with others. Its maker has to build it with BLOOD_CPU=-mno-simd128." } }
+    let link = ""
+    for v in d.visits { if link == "" && v.me != 0 && v.left == 0 { link = "${d.address}/#${v.code}" } }
+    net.Door { way: "Link", open: link != "", state: "Whoever has the link can join.", link }
+}

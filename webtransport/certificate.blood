@@ -1,0 +1,32 @@
+// A certificate as browsers take it from whoever knows its fingerprint: a key on the curve P-256, and good for at most 14 days. Nobody asks who
+// signed it, or for which name.
+namespace webtransport
+
+priv const DAY: i64 = 86_400_000_000_000
+
+struct Papers { identity: tls.ServerIdentity, print: [u8; 32] }
+
+/// It begins a day early, for browsers whose clock is behind.
+fn new_papers(secret: [u8; 32], wall: std.time.Timestamp) -> Papers fails { BadHost } {
+    let validity = tls.CertValidity { not_before: std.time.Timestamp { ns: wall.ns - DAY }, not_after: std.time.Timestamp { ns: wall.ns + GOOD_DAYS * DAY } }
+    let root = new_key(secret, "root")
+    let key = new_key(secret, "key")
+    let serial: [u8; 16] = [0; 16]
+    let _ = std.slice.copy_bytes(mut serial, derive(secret, "serial")[..16])
+    let authority = tls.cert_ca_p256(tls.CertAuthority { common_name: "webtransport", key: root, serial, validity }) catch { e => fail unusable("$e") }
+    let certificate = tls.cert_leaf_p256("webtransport.invalid", validity, authority, root, key, serial) catch { e => fail unusable("$e") }
+    let signs = tls.ServerKey.p256(key) catch { e => fail unusable("$e") }
+    Papers { print: std.crypto.sha256(certificate), identity: tls.ServerIdentity { chain: [certificate], key: signs } }
+}
+
+priv fn unusable(why: str) -> BadHost { BadHost { why: "no certificate for this date: $why" } }
+
+/// Of all 32 bytes, one in four billion is no key on this curve.
+priv fn new_key(secret: [u8; 32], what: str) -> [u8; 32] {
+    let n: u64 = 0
+    while !tls.p256_scalar_valid(derive(secret, "$what $n")) { n += 1 }
+    derive(secret, "$what $n")
+}
+
+/// 32 bytes for one purpose, which say nothing about those for another.
+fn derive(secret: [u8; 32], what: str) -> [u8; 32] { std.hash.blake3_derive_key("webtransport host 1, $what", secret) }

@@ -1,0 +1,38 @@
+/// Steam as one way into a room without a player. The program signs in to Steam by itself, as a game server, and needs no account.
+namespace steam
+
+/// `title` is what Steam shows as the game's name. Whoever comes in needs the word at the end of the door's link, unless the sign lets everybody in, and a
+/// ticket that Steam finds good.
+pub layer Serve(app: u32, title: str): net.Ways needs { net.Ways, Client, std.sys.Clock, std.sys.Random } {
+    let desk: Mutex<Counter> = open_counter(app, title)
+    defer shut_counter(desk)
+    fn open(tag: str, sign: net.Sign) { desk.with { mut d => d.sign = sign.clone() }; net.Ways.open(tag, sign) }
+    fn shut(why: net.Why) { desk.with { mut d => d.shut(why) }; net.Ways.shut(why) }
+    fn knows(text: str) -> Option<str> { net.Ways.knows(text) }
+    fn dial(place: str) -> u8 { net.Ways.dial(place) }
+    fn leave(place: str) { net.Ways.leave(place) }
+    fn wish() -> Option<str> { net.Ways.wish() }
+    fn send(on: net.Line, bytes: [u8]) -> bool { if on.way == WAY { desk.with { mut d => d.send(on.id, bytes) } } else { net.Ways.send(on, bytes) } }
+    fn next(mut into: Vec<u8>) -> Option<net.Tiding> { let now = std.sys.Clock.now(); let own = desk.with { mut d => d.next(mut into, now) }; if own is .Some(_) { own } else { net.Ways.next(mut into) } }
+    fn renew(on: net.Line) { if on.way != WAY { net.Ways.renew(on) } }
+    fn close(on: net.Line, why: net.Why) { if on.way == WAY { desk.with { mut d => d.close(on.id, why) } } else { net.Ways.close(on, why) } }
+    fn proof(on: Option<net.Line>) -> Vec<net.Proof> { let own = desk.with { mut d => d.proof(on) }; own.append_move(net.Ways.proof(on)); own }
+    fn places() -> Vec<str> { let own = desk.with { mut d => d.places() }; own.append_move(net.Ways.places()); own }
+    fn doors() -> Vec<net.Door> { let own = [desk.with { mut d => d.door() }]; own.append_move(net.Ways.doors()); own }
+}
+struct Counter { trouble: Option<NoSteam> = .None, me: u64 = 0, word: str = "", online: bool = false, relay: i32 = 0, sign: net.Sign = net.Sign {}, guests: Vec<Guest> = [], tidings: Vec<net.Tiding> = [] }
+/// Somebody at the server. `checked`: Steam has said that their ticket is good.
+struct Guest { id: u64, handle: u32, who: u64, since: u64, has_word: bool = false, has_ticket: bool = false, checked: bool = false, owner: u64 = 0, told: bool = false }
+
+fn open_counter(app: u32, _title: str) -> Mutex<Counter> needs { Client, std.sys.Random } { let trouble = Client.start(.Server, app); Mutex.new(Counter { trouble, word: net.new_code() }) } // STUB
+fn shut_counter(desk: view Mutex<Counter>) needs { Client } { desk.with { mut d => if d.trouble is .None { d.shut(.Goodbye); Client.stop() } } }
+fn Counter.shut(mut d: Counter, _why: net.Why) needs { Client } { d.guests = [] } // STUB
+fn Counter.send(mut d: Counter, id: u64, bytes: [u8]) -> bool needs { Client } {
+    let .Some(i) = d.guests.find_index({ g => g.id == id && g.told }) else { return false }
+    Client.waiting(d.guests[i].handle) <= QUEUE && Client.send(d.guests[i].handle, bytes, false) == 1
+}
+fn Counter.next(mut d: Counter, mut into: Vec<u8>, _now: u64) -> Option<net.Tiding> needs { Client } { while Client.receive(mut into) is .Some(_) {}; (try d.tidings.remove(0)).ok() } // STUB
+fn Counter.close(mut _d: Counter, _id: u64, _why: net.Why) needs { Client } {} // STUB
+fn Counter.proof(mut d: Counter, on: Option<net.Line>) -> Vec<net.Proof> { if on is .None && d.me != 0 { [net.Proof { id: "steam:${d.me}" }] } else { [] } } // STUB
+fn Counter.places(mut d: Counter) -> Vec<str> { if d.online { ["steam:${d.me}/${d.word}"] } else { [] } }
+fn Counter.door(mut d: Counter) -> net.Door { net.Door { way: "Steam", open: d.online && d.relay == 100, state: if d.trouble is .Some(no) { no.told() } else { "Players can join." } } } // STUB
