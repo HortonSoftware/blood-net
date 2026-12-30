@@ -6,14 +6,18 @@
 /// better home (6.5), a program without a player, and a new match out of one that cannot go on (6.8).
 namespace net
 
-/// Something that comes in pieces: which one, and what is here of it.
-struct Parts { num: u64, mark: u64, bytes: Vec<Vec<u8>> }
-fn Parts.none() -> Parts { Parts { num: 0, mark: 0, bytes: [] } }
+/// Something that comes in pieces: which one, when the last new piece came, and what is here of it.
+struct Parts { num: u64, mark: u64, since: u64, bytes: Vec<Vec<u8>> }
+fn Parts.none() -> Parts { Parts { num: 0, mark: 0, since: 0, bytes: [] } }
 /// Whether a piece is one of these. Pieces of another one begin it anew.
 fn Parts.fits(p: Parts, x: Piece) -> bool { x.mark == p.mark && x.num & WHO == p.num & WHO && x.total == p.bytes.len() }
+/// Whether a piece is late: something newer is on its way from the same machine. After a second without a piece of that it does not count
+/// any more. It may never have been there, and would keep everything else away for good.
+fn Parts.late(p: Parts, x: Piece, now: u64) -> bool { p.bytes.len() > 0 && x.num & WHO == p.num & WHO && x.mark < p.mark && now <= p.since + SILENT }
 /// One more piece. With the last one that was missing all of it comes back.
-fn Parts.take(mut p: Parts, x: Piece, bytes: [u8]) -> Option<Vec<u8>> {
+fn Parts.take(mut p: Parts, x: Piece, bytes: [u8], now: u64) -> Option<Vec<u8>> {
     if !p.fits(x) { p.bytes = [[] for _ in 0..x.total] }
+    if p.bytes[x.index].len() == 0 { p.since = now }
     p.num = x.num
     p.mark = x.mark
     p.bytes[x.index] = bytes.to_vec()
@@ -188,16 +192,16 @@ fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
     if x.what == 1 {
         // Only the list that the room spoke of last, in a word that counts.
         if x.mark != c.spoken || c.spoken == c.listed { return () }
-        if c.pages.take(x, bytes) is .Some(all) && (try List.of(all)) is .Ok(l) && l.mark() == x.mark && l.chairs.len() == c.list.chairs.len() { c.list = l; c.take_list() }
+        if c.pages.take(x, bytes, c.clock) is .Some(all) && (try List.of(all)) is .Ok(l) && l.mark() == x.mark && l.chairs.len() == c.list.chairs.len() { c.list = l; c.take_list() }
         return ()
     }
     if !c.takes(x.num) { return () }
     c.accept(x.num)
     let more = c.lacks || c.wrong is .Some(_) || x.mark > c.confirmed
-    if !more || (c.parts.bytes.len() > 0 && x.num & WHO == c.parts.num & WHO && x.mark < c.parts.mark) { return () }
+    if !more || c.parts.late(x, c.clock) { return () }
     // A new piece is a sign of life, like a new tick.
     if !c.parts.fits(x) || c.parts.bytes[x.index].len() == 0 { c.since = c.clock; c.adrift = false }
-    if c.parts.take(x, bytes) is .Some(all) && (try unpack<W, P>(all, c.setup.seats)) is .Ok(got) && got.tick == x.mark { c.adopt(got) }
+    if c.parts.take(x, bytes, c.clock) is .Some(all) && (try unpack<W, P>(all, c.setup.seats)) is .Ok(got) && got.tick == x.mark { c.adopt(got) }
 }
 /// Goes on from a world that the room sent. This player's own clock runs on if it is not too far off.
 fn Core.adopt<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>, move got: Parcel<W, P>) {
@@ -291,8 +295,9 @@ fn Core.hear_there<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
     if head.kind != PIECE { return () }
     let x = Piece.read(bytes, mut at)?
     if x.what == 1 {
-        let .Some(all) = c.visit.pages.take(x, bytes[at / 8..bytes.len()]) else { return () }
+        let .Some(all) = c.visit.pages.take(x, bytes[at / 8..bytes.len()], c.clock) else { return () }
         let l = List.of(all)?
+        if l.mark() != x.mark { return () }
         // The rules count on their number of seats. A match with another one is no match for this game, whatever its door says.
         if l.chairs.len() != c.setup.seats + 1 { return () }
         // My chair in there, on this visit.
@@ -309,8 +314,8 @@ fn Core.hear_there<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
         let sits = c.visit.list.chairs.find_index({ s => s.taken && s.start == start })
         if sits is .Some(i) && x.num & WHO == (c.visit.list.chairs[i].life.to_u64() << 4 | c.visit.list.place(i)) {
             c.visit.since = c.clock
-            if c.visit.parts.bytes.len() > 0 && x.mark < c.visit.parts.mark { return () }
-            let .Some(all) = c.visit.parts.take(x, bytes[at / 8..bytes.len()]) else { return () }
+            if c.visit.parts.late(x, c.clock) { return () }
+            let .Some(all) = c.visit.parts.take(x, bytes[at / 8..bytes.len()], c.clock) else { return () }
             let got: Parcel<W, P> = unpack(all, c.visit.list.chairs.len() - 1)?
             if got.tick == x.mark { c.move_in(got) }
         }
@@ -368,6 +373,18 @@ fn Core.leave<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
     let there = !c.seek && !c.travels() && c.doorway.place is .None
     c.stay()
     if there { c.quit() }
+    c.status = c.standing()
+}
+/// The same world and the same chairs go on in a match of its own. TO COME: whoever is stuck as well comes along (6.8).
+fn Core.play_on<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
+    if !(c.status is .Retrying) { return () }
+    c.stay()
+    c.part_with()
+    c.opened += 1
+    let (list, me, last) = (c.list.clone(), c.me, c.row(c.tick + KEPT - 1))
+    c.begin_anew(match_number(c.mine.start, c.opened), list, me, number_above(0, c.place(), c.life), c.tick)
+    c.put_row(c.tick + KEPT - 1, last)
+    World.become(mut c.sure, c.world)
     c.status = c.standing()
 }
 /// No search, and no way to another match.
