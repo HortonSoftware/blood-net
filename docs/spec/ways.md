@@ -783,7 +783,7 @@ One search at a time. `Net.rooms()` starts one every 5 s while somebody has aske
 - The best is the match with the most people. Ours is worth one. A match with 2 or more is taken. **Of two matches with one person each, the one with the larger lobby number moves**, so that they do not change places for ever.
 - "Moves" is a wish, `steam:LOBBY`. The room dials it like an invitation.
 - A lobby that refused is left out for 60 s. The list may be some seconds old, so this is normal *(read)*.
-- When somebody comes in, or `seek` is off, the search ends.
+- When somebody comes in, or `seek` is off, or this player sets out for a place, whichever way it belongs to, the search ends, and what it has found counts no more. The next sign says whether it goes on.
 
 ### A server with tickets
 
@@ -1815,6 +1815,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | open matches of this game are listed, others are not | strangers in the same game number |
 | quick match brings two lonely players together | in both orders of their numbers. **Bug: both move** |
 | quick match goes on when a match refuses | |
+| whoever sets out for a friend by another way looks for strangers no longer | and does again after a no. **Bug: Steam's way is not told of it** |
 | a server lets in whoever has its word and a ticket | not without the word, not with a bad or a used ticket. **Bug: the line opens before the ticket** |
 | silent callers do not keep anybody out of a server | 40 of them, without an end. Bug: the newest is turned away |
 | two guests of a server have a line of their own | |

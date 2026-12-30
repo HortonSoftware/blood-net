@@ -18,7 +18,13 @@ pub layer Live(app: u32): net.Ways, Own needs { net.Ways, Client, std.sys.Clock,
     defer shut_desk(desk)
     fn open(tag: str, sign: net.Sign) { desk.with { mut d => d.open(tag, sign) }; net.Ways.open(tag, sign) }
     fn knows(text: str) -> Option<str> { if place_in(text) is .Some(_) { .Some(text.clone()) } else { net.Ways.knows(text) } }
-    fn dial(place: str) -> u8 { let now = std.sys.Clock.now(); if place_in(place) is .Some(goal) { desk.with { mut d => d.dial(goal, now) }; WAY } else { net.Ways.dial(place) } }
+    fn dial(place: str) -> u8 {
+        let now = std.sys.Clock.now()
+        if place_in(place) is .Some(goal) { desk.with { mut d => d.dial(goal, now) }; return WAY }
+        // Whoever goes to somebody by another way looks for strangers no longer. The next sign says whether they do again.
+        desk.with { mut d => d.sign.seek = false }
+        net.Ways.dial(place)
+    }
     fn leave(place: str) { if place_in(place) is .Some(goal) { desk.with { mut d => d.leave(goal) } } else { net.Ways.leave(place) } }
     fn wish() -> Option<str> { let own = desk.with { mut d => d.wish() }; if own is .Some(_) { own } else { net.Ways.wish() } }
     fn shut(why: net.Why) { desk.with { mut d => d.shut(why) }; net.Ways.shut(why) }
@@ -71,8 +77,8 @@ struct Desk {
     checks: Vec<Check> = [], tickets: Vec<Ticket> = [], unproven: Vec<(u64, u64)> = [], names: Vec<(u64, str)> = []
     tokens: Tokens = Tokens {}
 
-    /// Where this player wants to go, and the last thing that was one, and when. The start text counts once.
-    wishes: Vec<str> = [], wished: str = "", wished_at: u64 = 0, has_read: bool = false
+    /// Where this player wants to go, and whether only the search says so. The last such place, and when. The start text counts once.
+    wishes: Vec<(str, bool)> = [], wished: str = "", wished_at: u64 = 0, has_read: bool = false
     asked: Vec<Asked> = [], no_window: bool = false
     /// What friends see. `web`: the place of the way for browsers, or "".
     shown: Vec<(str, str)> = [], show_at: u64 = 0, web: str = ""
@@ -640,16 +646,17 @@ fn Desk.friends(mut d: Desk, now: u64) -> Vec<net.Friend> needs { Client } {
 /// What this program was started with, or started with again.
 fn Desk.read_start(mut d: Desk) needs { Client } { if wish_in(Client.launch_text()) is .Some(place) { d.wants_to(place) } }
 /// This player wants to go there. Steam may tell of one click in two ways, so the same once more within 5 s is none.
-fn Desk.wants_to(mut d: Desk, place: str) {
+/// `found`: nobody has asked for it, the search has found it. So it counts only as long as this player looks for company.
+fn Desk.wants_to(mut d: Desk, place: str, found: bool = false) {
     if d.is_at(place) || place == d.wished && d.now < d.wished_at + 5 * SECOND { return () }
     d.wished = place.clone()
     d.wished_at = d.now
-    d.wishes.retain({ w => w != place })
-    d.wishes.push(place.clone())
+    d.wishes.retain({ w => w.0 != place })
+    d.wishes.push((place.clone(), found))
 }
 fn Desk.is_at(d: Desk, place: str) -> bool { if place_in(place) is .Some(p) { d.is_in(p) } else { place == d.web } }
 fn Desk.wish(mut d: Desk) -> Option<str> {
-    while d.wishes.try_remove(0) is .Some(place) { if !d.is_at(place) { return .Some(place) } }
+    while d.wishes.try_remove(0) is .Some((place, found)) { if !d.is_at(place) && (!found || d.is_seeking()) { return .Some(place) } }
     .None
 }
 
@@ -1072,7 +1079,7 @@ fn Desk.moves(mut d: Desk, all: Vec<(u64, net.Found)>) {
         let better = match best { .None => true, .Some(b) => f.taken > b.1 || f.taken == 1 && b.1 == 1 && lobby < b.0 }
         if better { best = .Some((lobby, f.taken)) }
     }
-    if best is .Some(b) { d.wants_to("steam:${b.0}") }
+    if best is .Some(b) { d.wants_to("steam:${b.0}", true) }
 }
 
 // ---- Achievements ----
