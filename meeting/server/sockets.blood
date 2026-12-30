@@ -1,0 +1,152 @@
+/// The sockets of everybody who has come for the game: what comes out of them goes to the hall, and what the hall says goes in.
+namespace meeting.server
+
+const SECOND: u64 = 1_000_000_000
+/// A round every 2 ms.
+const ROUND: u64 = SECOND / 500
+/// One look at a socket takes at most this much out of it. What is left waits for the next round.
+const LOOK: u64 = 64 * 1024
+const PING: u64 = 15 * SECOND
+/// So long a socket stays after the last word to it. If it were closed while something of theirs lies in it unread, the system would take that word back.
+const LINGER: u64 = SECOND
+
+/// What came over a WebSocket. `Alive`: the answer to a ping. `End`: they said goodbye, or it is nothing that a game would send; nothing is read any more.
+@derive(Eq, Show)
+enum Said { Message(Vec<u8>), Ping(Vec<u8>), Alive, End }
+/// Takes a WebSocket apart. `rest`: the beginning of a frame. `part`: a message of several frames, as far as it has come.
+struct Ear { rest: Vec<u8> = [], part: Option<Vec<u8>> = .None }
+fn Ear.hear(mut e: Ear, bytes: [u8]) -> Vec<Said> {
+    let (all, at, said): (Vec<u8>, u64, Vec<Said>) = (std.mem.replace(mut e.rest, []), 0, [])
+    all.push_bytes(bytes)
+    loop {
+        let (frame, size) = match http.ws_decode_frame(all[at..], web.MESSAGE) {
+            .Frame { frame, consumed } if frame.masked => (frame, consumed)
+            .Incomplete => { e.rest = all[at..].to_vec(); return said }
+            _ => break
+        }
+        at += size
+        if frame.opcode == http.WS_OPCODE_PING { said.push(.Ping(frame.payload)); continue }
+        if frame.opcode == http.WS_OPCODE_PONG { said.push(.Alive); continue }
+        let message = match move e.part.take() {
+            .None if frame.opcode == http.WS_OPCODE_BINARY => frame.payload
+            .Some(begun) if frame.opcode == http.WS_OPCODE_CONTINUATION => { begun.push_bytes(frame.payload); begun }
+            _ => break
+        }
+        if message.len() > web.MESSAGE { break }
+        if frame.fin { said.push(.Message(message)) } else { e.part = .Some(message) }
+    }
+    said.push(.End)
+    said
+}
+
+/// `tx`: what their socket has not taken yet. `named`: they stand in the list of those who have something there. `stuck`: their socket took only a part of it, so the
+/// next try is at the next tick. `over`: since when the hall knows them no more; only their last word is on its way.
+linear struct Line { who: u64, fd: std.os.Fd, ear: Ear, tx: std.bytes.Bytes, pinged: u64, named: bool, stuck: bool, over: Option<u64> }
+/// `hall`: the rules. `out`: what it has said and nobody has got yet. `places`: where each of them stands in `all`. `full`: who has something in `tx`. `read`: what
+/// the last look at a socket brought. `ticked`: the last tick.
+linear struct Sockets { hall: meeting.Hall, out: Vec<meeting.Post>, all: Vec<Line>, places: Map<u64, u64>, full: Vec<u64>, read: std.bytes.Bytes, ticked: u64 }
+fn Sockets.new(move hall: meeting.Hall) -> Sockets {
+    Sockets { hall, out: [], all: [], places: Map.new(), full: [], read: std.bytes.Bytes.with_capacity(LOOK), ticked: 0 }
+}
+
+/// The second thread of the program, until `joined` is closed. With nobody here it sleeps.
+fn attend(joined: std.sync.Channel<http.DetachedConn>, move hall: meeting.Hall) needs { std.sys.Clock, std.sys.Net, std.sys.Random } {
+    let (s, open) = (Sockets.new(move hall), true)
+    while open {
+        let fresh: Vec<http.DetachedConn> = []
+        if s.all.is_empty() { match move (try joined.recv()) { .Ok(conn) => fresh.push(move conn), .Err(_) => {} } }
+        loop { match move joined.try_recv() { .Ok(conn) => fresh.push(move conn), .Err(e) => { open = e == .Empty; break } } }
+        let now = std.sys.Clock.now()
+        for conn in move fresh { let (fd, rx) = (move conn).into_fd(); s.arrive(move fd, rx, now) }
+        s.round(now)
+        let took = std.sys.Clock.now() - now
+        if took < ROUND { std.sys.Clock.sleep(std.time.nanos(ROUND - took)) }
+    }
+    (move s).close_all()
+}
+fn Sockets.round(mut s: Sockets, now: u64) needs { std.sys.Net, std.sys.Random } {
+    if now - s.ticked >= SECOND / 10 { s.ticked = now; s.hall.tick(now, mut s.out); s.tidy(now) }
+    for who in s.hall.due(now) { s.look(who, now) }
+    for post in std.mem.replace(mut s.out, []) { s.put(post, now) }
+    s.send(now)
+}
+/// `rx`: what came right behind the handshake.
+fn Sockets.arrive(mut s: Sockets, move fd: std.os.Fd, rx: [u8], now: u64) needs { std.sys.Net, std.sys.Random } {
+    let .Some(who) = s.hall.open(now) else { return std.sys.Net.close_quiet(move fd) }
+    s.places.insert(who, s.all.len())
+    s.all.push(Line { who, fd: move fd, ear: Ear {}, tx: std.bytes.Bytes.new(), pinged: now, named: false, stuck: false, over: .None })
+    s.hear(s.all.len() - 1, rx, now)
+}
+/// The hall may name somebody whose socket has gone: they hung up on the answer to a wrong code.
+fn Sockets.look(mut s: Sockets, who: u64, now: u64) needs { std.sys.Net, std.sys.Random } {
+    let .Some(i) = s.places.get_cloned(who) else { return }
+    s.read.clear()
+    match (try std.sys.Net.recv_upto(s.all[i].fd, mut s.read, LOOK)) {
+        .Ok(n) if n > 0 => { let bytes = s.read.view_of().to_vec(); s.hear(i, bytes, now) }
+        .Err(e) if e.kind == .WouldBlock => {}
+        _ => s.lose(i, now)
+    }
+}
+fn Sockets.hear(mut s: Sockets, i: u64, bytes: [u8], now: u64) needs { std.sys.Random } {
+    let who = s.all[i].who
+    for said in s.all[i].ear.hear(bytes) {
+        match said {
+            .Message(m) => s.hall.heard(who, m, now, mut s.out)
+            .Alive => s.hall.alive(who, now)
+            .Ping(p) => { s.hall.alive(who, now); s.say(i, http.WS_OPCODE_PONG, p) }
+            .End => { s.hall.gone(who, now, mut s.out); s.end(i, 0) }
+        }
+    }
+}
+fn Sockets.put(mut s: Sockets, post: meeting.Post, now: u64) {
+    let .Some(i) = s.places.get_cloned(post.to) else { return }
+    if s.all[i].over is .Some(_) || post.packet && s.all[i].tx.len() >= meeting.WAITING { return }
+    if !post.bytes.is_empty() { s.say(i, http.WS_OPCODE_BINARY, post.bytes) }
+    if post.last { s.end(i, if post.bytes.is_empty() { 0 } else { now }) }
+}
+fn Sockets.say(mut s: Sockets, i: u64, kind: u8, bytes: [u8]) {
+    http.ws_encode_frame_into(mut s.all[i].tx, true, kind, bytes, .None)
+    if !s.all[i].named { s.all[i].named = true; s.full.push(s.all[i].who) }
+}
+/// Says goodbye. `since`: 0 if there was no last word to wait for.
+fn Sockets.end(mut s: Sockets, i: u64, since: u64) { s.say(i, http.WS_OPCODE_CLOSE, []); s.all[i].over = .Some(since) }
+/// Whoever lets twice as much wait as packets may take reads nothing any more, and goes.
+fn Sockets.send(mut s: Sockets, now: u64) needs { std.sys.Net } {
+    for who in std.mem.replace(mut s.full, []) {
+        let .Some(i) = s.places.get_cloned(who) else { continue }
+        let well = true
+        if !s.all[i].stuck {
+            match (try std.sys.Net.send_from(s.all[i].fd, s.all[i].tx, 0)) {
+                .Ok(n) => s.all[i].tx.consume(n)
+                .Err(e) => well = e.kind == .WouldBlock
+            }
+        }
+        if !well || s.all[i].tx.len() > 2 * meeting.WAITING { s.lose(i, now); continue }
+        s.all[i].stuck = !s.all[i].tx.is_empty()
+        s.all[i].named = s.all[i].stuck
+        if s.all[i].stuck { s.full.push(who) } else if s.all[i].tx.cap() > 8_192 { s.all[i].tx = std.bytes.Bytes.new() }
+    }
+}
+/// At every tick: pings, another try with the sockets that were full, and the end of those that are over.
+fn Sockets.tidy(mut s: Sockets, now: u64) needs { std.sys.Net } {
+    let i = 0
+    while i < s.all.len() {
+        s.all[i].stuck = false
+        if s.all[i].over is .Some(since) {
+            s.read.clear()
+            let open = match (try std.sys.Net.recv_upto(s.all[i].fd, mut s.read, LOOK)) { .Ok(n) => n > 0, .Err(e) => e.kind == .WouldBlock }
+            if !open || now - since >= LINGER { s.close(i); continue }
+        } else if now - s.all[i].pinged >= PING { s.all[i].pinged = now; s.say(i, http.WS_OPCODE_PING, []) }
+        i += 1
+    }
+}
+/// Their socket has ended.
+fn Sockets.lose(mut s: Sockets, i: u64, now: u64) needs { std.sys.Net } { s.hall.gone(s.all[i].who, now, mut s.out); s.close(i) }
+fn Sockets.close(mut s: Sockets, i: u64) needs { std.sys.Net } {
+    let .Ok(l) = move (try s.all.swap_remove(i)) else { return }
+    let _ = s.places.remove(l.who)
+    if i < s.all.len() { s.places.insert(s.all[i].who, i) }
+    l.close()
+}
+fn Sockets.close_all(move s: Sockets) needs { std.sys.Net } { let Sockets { all, .. } = move s; for l in move all { l.close() } }
+fn Line.close(move l: Line) needs { std.sys.Net } { let Line { fd, .. } = move l; std.sys.Net.close_quiet(move fd) }

@@ -1,0 +1,86 @@
+/// The program on 127.0.0.1 without a browser: its command line, the files it hands out, and what goes over its sockets.
+namespace meeting.server
+
+test "a command line of the meeting server that is wrong is told in a sentence" {
+    assert plan(["--folder", "page"]) == .Ok(Plan { folder: "page" })
+    let all = plan(["--stun", "a.example.org:3478", "--port", "0", "--keep", "C:/data", "--folder", "my page", "--stun", "b.example.org:19302"])
+    assert all == .Ok(Plan { port: 0, folder: "my page", keep: "C:/data", stun: ["a.example.org:3478", "b.example.org:19302"] })
+    let wrong: Vec<(Vec<str>, str)> = [
+        ([], "--folder has to say where the page is.")
+        (["--port", "9000"], "--folder has to say where the page is.")
+        (["page"], "There is no \"page\" here, only --folder, --port, --keep and --stun.")
+        (["--folder", "page", "--help"], "There is no \"--help\" here, only --folder, --port, --keep and --stun.")
+        (["--folder"], "Something is missing behind --folder.")
+        (["--folder", "--port", "9000"], "Something is missing behind --folder.")
+        (["--folder", "page", "--keep", ""], "Something is missing behind --keep.")
+        (["--folder", "page", "--port", "65536"], "--port takes a number from 0 to 65535. With 0 the system picks one.")
+        (["--folder", "page", "--port", "-1"], "--port takes a number from 0 to 65535. With 0 the system picks one.")
+        (["--folder", "page", "--port", "http"], "--port takes a number from 0 to 65535. With 0 the system picks one.")
+        (["--folder", "page", "--stun", "stun.example.org"], "--stun takes a name and a port, like stun.example.org:3478.")
+        (["--folder", "page", "--stun", ":3478"], "--stun takes a name and a port, like stun.example.org:3478.")
+        (["--folder", "page", "--stun", "stun.example.org:0"], "--stun takes a name and a port, like stun.example.org:3478.")
+    ]
+    for (args, sentence) in wrong { assert plan(args) == .Err(sentence.clone()) }
+}
+test "players get addresses of the STUN servers, never names" {
+    provide { std.sys.Dns.Memory, std.sys.Stdio.Capture } {
+        std.sys.DnsTable.set("stun.example.org", ["2001:db8::7", "203.0.113.5", "203.0.113.6"])
+        std.sys.DnsTable.set("six.example.org", ["2001:db8::7"])
+        assert addresses(["stun.example.org:3478", "nobody.example.org:3478", "six.example.org:3478", "stun.example.org:19302"]) == ["stun:203.0.113.5:3478", "stun:203.0.113.5:19302"]
+        let told: Option<str> = try std.sys.Stdio.Capture.stderr_text()
+        assert told == .Some("Nobody knows an address for \"nobody.example.org\". It is left out.\nNobody knows an address for \"six.example.org\". It is left out.\n")
+    }
+}
+
+/// Everything that the program needs, with its files in memory.
+priv layer Here = { std.sys.MemFs, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.Env.Empty, std.sys.Dns.Memory, std.sys.Signals.Test, std.sys.Stdio.Capture, std.tasks.PoolTasks }
+/// The server in front, as `main` has it, and `visit` beside it, which gets the port and says what went wrong. The server stops when `visit` is done.
+priv fn beside(p: Plan, visit: u16 -> str) -> (u8, str)
+    needs { std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+    let ready: std.sync.Channel<http.ServerHandle> = std.sync.Channel.unbounded()
+    defer (move ready).close_drain { move h => h.release() }
+    scope {
+        let guest = fork {
+            let handle: Option<http.ServerHandle> = try ready.recv()
+            match move handle {
+                .Some(h) => { let said = visit(h.port()); h.shutdown(); h.release(); said }
+                .None => "it did not start"
+            }
+        }
+        let code = serve(p, { handle => match move ready.try_send(handle.share()) { .Ok(_) => {}, .Err(.Full(h)) | .Err(.Closed(h)) => h.release() } })
+        ready.close()
+        (code, (move guest).join_ok())
+    }
+}
+/// Sends `words` as they are, and returns the head and the body of what comes back until the server closes. A body in chunks is put together.
+priv fn ask(port: u16, words: str) -> (str, Vec<u8>) needs { std.sys.Clock, std.sys.Net } {
+    let (all, far): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), std.sys.Clock.now() + 20 * SECOND)
+    let .Ok(fd) = move (try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)) else { return ("nobody listens", []) }
+    let _ = try std.sys.Net.send(fd, std.bytes.of_str(words))
+    let _ = try std.sys.Net.set_nonblocking(fd, true)
+    loop {
+        match (try std.sys.Net.recv_upto(fd, mut all, 65_536)) {
+            .Ok(0) => break
+            .Ok(_) => {}
+            .Err(e) => { if e.kind != .WouldBlock || std.sys.Clock.now() > far { break }; std.sys.Clock.sleep(std.time.millis(1)) }
+        }
+    }
+    std.sys.Net.close_quiet(move fd)
+    let cut = std.bytes.find(all.view_of(), 0, all.len(), std.bytes.of_str("\r\n\r\n"))
+    if cut == all.len() { return ("no answer", []) }
+    let head = std.text.from_utf8_lossy(all.view_of()[..cut])
+    let rest = all.view_of()[cut + 4..].to_vec()
+    (head, rest)
+}
+priv fn see_page(port: u16) -> str needs { std.sys.Clock, std.sys.Net } {
+    let (head, body) = ask(port, "GET / HTTP/1.1\r\nHost: here\r\n\r\n")
+    "$head | ${body.len()}"
+}
+test "trial" {
+    provide { Here } {
+        let _ = try std.sys.Fs.make_dir_all("page")
+        let _ = try std.sys.write_text("page/index.html", "<!doctype html><title>game</title>")
+        let (code, said) = beside(Plan { folder: "page", port: 0, keep: "keep" }, see_page)
+        assert "$code $said" == "0"
+    }
+}
