@@ -39,8 +39,8 @@ struct Match { game: u64, base: u64, sure: Vec<u64>, over: Option<Vec<u64>> }
 /// was. The worlds up to the one before tick `odd` were spoiled on purpose.
 @derive(Copy) struct Seen { start: u64, game: u64, word: u64, at: u64, line: u64, num: u64, floor: u64, confirmed: u64, settled: u64, odd: u64, rule: net.Rule }
 /// A press that has arrived before its tick was closed, and whose it is. `tick` is one more, 0 for none. Not `sure`: with the same mail came what
-/// says whose seat it is, perhaps only after it.
-@derive(Copy) struct InTime { tick: u64, start: u64, life: u64, press: Press, sure: bool }
+/// says whose seat it is, perhaps only after it. `game`: the match that it is about.
+@derive(Copy) struct InTime { tick: u64, start: u64, life: u64, press: Press, sure: bool, game: u64 = 0 }
 /// The ticks in which a machine could have heard a press of its own player, how many of those cues it has heard, and up to where its ticks were
 /// certain when it listened last. `mute`: since then it went into another match, and what sounds now may be from the one before. Or a world set its own
 /// clock back from `tick`. Then its player presses a second time in the ticks before `until`, and what was heard of the first time stays heard.
@@ -353,10 +353,11 @@ fn Referee.begins(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> u64 fail
     }
     let up = r.grown(i, game, t)?
     r.agreed(l, i)?
-    // It has gone on from the world that somebody spoiled for it.
+    // It has gone on from the world that somebody spoiled for it. Or that was the room before it: whoever has no tick of that one may still have the right world of the ticks before.
     let own = r.seen[i].odd > 0
     if own { r.seen[i].odd = t.cut }
-    let world = if own { l.machines[i].core.before(t.cut) } else { r.histories[up].before(t.cut, seats) }
+    let sum = r.sum(l.machines[i].core.before(t.cut))
+    let world = if own || r.is_right(up, t.cut, sum) { l.machines[i].core.before(t.cut) } else { r.histories[up].before(t.cut, seats) }
     r.opens(game, t, .Some(up), world)
 }
 /// The history that a room with this term grew out of.
@@ -369,7 +370,8 @@ fn Referee.grown(r: Referee, i: u64, game: u64, t: net.Term) -> u64 fails { Wron
 /// A new history from tick `t.cut` on, with the world before it.
 fn Referee.opens(mut r: Referee, game: u64, t: net.Term, up: Option<u64>, move world: Toy) -> u64 {
     let lives = if up is .Some(k) { r.histories[k].lives.clone() } else { Vec.filled(r.seats, 0) }
-    let since = if up is .Some(k) { r.histories[k].since.clone() } else { Vec.filled(r.seats, 0) }
+    // Whoever got a chair with tick `cut` itself has pressed nothing before it, like whoever came later.
+    let since = if up is .Some(k) { [if x == t.cut { x + 1 } else { x } for x in r.histories[k].since] } else { Vec.filled(r.seats, 0) }
     let (sum, first) = (r.sum(world), net.World.fresh(world))
     r.histories.push(History { game, line: t.line, cut: t.cut, up, rows: [], sums: [sum], world, kept: [first], lives, since })
     r.histories.len() - 1
@@ -488,7 +490,9 @@ fn Referee.arrives(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, mail: [Let
         if x.flight.over is .Some(_) || x.flight.start != l.machines[i].start || l.over(x.flight) is .None { continue }
         let at: u64 = 0
         let .Ok(.Some(head)) = (try net.Head.read(x.flight.bytes, mut at)) else { continue }
-        if head.game != l.machines[i].core.game { continue }
+        // The same mail may bring it into that match, and what it reads after that it has.
+        let comes = head.game != l.machines[i].core.game
+        if comes && head.kind != 2 { continue }
         // Last words that somebody else hands on count like those of whoever said them.
         if head.kind == 6 {
             let read: Result<net.Passed<Press>, std.Malformed> = try net.Passed.read(x.flight.bytes, mut at)
@@ -498,15 +502,15 @@ fn Referee.arrives(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, mail: [Let
         let start = x.start
         let read: Result<net.Said<Press>, std.Malformed> = try net.Said.read(x.flight.bytes, mut at)
         let .Ok(said) = read else { continue }
-        if said.heir is .Some(_) { r.arrived(i, head.game, start, said.life) }
+        if said.heir is .Some(_) && !comes { r.arrived(i, head.game, start, said.life) }
         // Whoever sent it may have another life in their next match by now.
         let life = said.life
         // Their chair may come with the same mail, so whose seat it is is seen after the step.
-        let sure = l.machines[i].core.list.chairs.any({ s => s.taken && s.start == start && s.life.to_u64() == life })
-        let closed = l.machines[i].core.confirmed
+        let sure = !comes && l.machines[i].core.list.chairs.any({ s => s.taken && s.start == start && s.life.to_u64() == life })
+        let closed = if comes { 0 } else { l.machines[i].core.confirmed }
         for k in 0..said.pads.len() {
             let t = said.first + k
-            if t >= closed { r.mail.push((i, InTime { tick: t + 1, start, life, press: said.pads[k], sure: sure && t < closed + 128 })) }
+            if t >= closed { r.mail.push((i, InTime { tick: t + 1, start, life, press: said.pads[k], sure: sure && t < closed + 128, game: head.game })) }
         }
     }
 }
@@ -514,7 +518,7 @@ fn Referee.arrives(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, mail: [Let
 fn Referee.reads(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     for x in move std.mem.take(mut r.mail) {
         let .Some(seat) = l.machines[i].core.list.chairs.find_index({ s => s.taken && s.start == x.1.start && s.life.to_u64() == x.1.life }) else { continue }
-        if x.0 != i || seat >= r.seats || seat == l.machines[i].core.me || x.1.tick > l.machines[i].core.confirmed + 128 { continue }
+        if x.0 != i || seat >= r.seats || seat == l.machines[i].core.me || x.1.tick > l.machines[i].core.confirmed + 128 || x.1.game != l.machines[i].core.game { continue }
         let old = r.in_time[i][seat * 128 + (x.1.tick - 1) % 128]
         if old.life != x.1.life || old.tick < x.1.tick || (old.tick == x.1.tick && x.1.sure) { r.in_time[i][seat * 128 + (x.1.tick - 1) % 128] = x.1 }
     }

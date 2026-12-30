@@ -96,6 +96,38 @@ test "referee: a room whose world is spoiled" {
     for w in mut s.l.machines[0].core.ring { w.things[0].hp += 1 }
     assert s.until(30) == "confirmed a wrong world"
 }
+// The world of B is spoiled, and before anybody can compare, A crashes and B holds the room. The others hear of its number, but get no tick of it, and then B crashes too. So the next room
+// begins with the same tick, from the right world, which only B never had. If that one is wrong as well, the referee says so.
+test "referee: whoever has no tick of a room with a spoiled world goes on from the right one" {
+    for right in [true, false] {
+        let s = calm(5)
+        s.spoil(1, 0)
+        s.crash(0)
+        for w in mut s.wheel { w.clear() }
+        while !s.l.machines[1].core.room { assert s.until(1) == "" && s.l.step < 400 }
+        let term = s.l.machines[1].core.term
+        s.crash(1)
+        for w in mut s.wheel { w.retain { x => x.flight.from != 1 } }
+        for k in 2..5 {
+            let bits = net.Bits.new()
+            net.Head { kind: net.ROOM, why: 0, game: s.l.machines[1].core.game }.write(mut bits)
+            // The sum is from before its world was spoiled.
+            let word: net.Word<Press> = net.Word { num: term.num, term: .Some(term), list: s.l.machines[1].core.listed, first: term.cut, margin: 255, lag: 255, sum: s.l.machines[k].core.sum_before(term.cut), rows: [] }
+            word.write(s.l.machines[k].core.row(term.cut - 1), mut bits)
+            s.wheel[(s.l.step + 1) % 1_024 * s.l.n + k].push(Letter { flight: Flight { from: 1, to: k, start: s.l.machines[k].start, due: 0, bytes: bits.finish(), by: s.l.machines[k].known[1].1 }, start: s.l.machines[1].start })
+        }
+        assert s.until(2) == ""
+        for k in 2..5 {
+            if right { break }
+            s.l.machines[k].core.world.things[0].hp += 1
+            for t in term.cut..s.l.machines[k].core.tick { s.l.machines[k].core.ring[t % 128].things[0].hp += 1 }
+        }
+        let what = ""
+        for _ in 0..100 { if what == "" { what = s.until(1) } }
+        assert what == (if right { "" } else { "confirmed a wrong world" })
+        for k in 2..5 { assert s.l.machines[k].core.term.from == term.line && s.l.machines[k].core.term.cut == term.cut || !right }
+    }
+}
 test "referee: two halves that both settle" {
     let s = calm(4)
     for k in 1..4 { s.cut(0, k, 2_000); s.cut(k, 0, 2_000) }
@@ -239,6 +271,30 @@ test "referee: a press is asked for only as far ahead as a machine keeps it" {
     assert s.r.mail.len() == 36
     for x in s.r.mail { assert "${x.1.tick - closed} ${x.1.sure}" == "${x.1.tick - closed} ${x.1.tick - closed <= 128}" }
 }
+// C comes back into the match. In the mail that brings it there a packet of B lies right behind the world. When C holds the room later it closes ticks with what it has of B by then, also
+// when B is gone. A packet about another match counts for nobody, although somebody has the same life there.
+test "referee: a press that is read right after the world that brings somebody into the match can count" {
+    for this in [true, false] {
+        let s = calm(4)
+        s.crash(2)
+        s.comes_back(2, 1)
+        let game = s.l.machines[0].core.game
+        for _ in 0..40 {
+            if s.l.machines[2].core.game == game { break }
+            let bytes = s.l.machines[1].said[0].clone()
+            if !this { bytes[2] ^= 1 }
+            s.wheel[(s.l.step + 1) % 1_024 * s.l.n + 2].push(Letter { flight: Flight { from: 1, to: 2, start: s.l.machines[2].start, due: 0, bytes, by: s.l.machines[2].known[1].1 }, start: s.l.machines[1].start })
+            assert s.until(1) == ""
+        }
+        let (at, has): (u64, u64) = (s.l.machines[2].core.confirmed, 0)
+        for t in at..at + 60 {
+            let (x, y) = (s.l.machines[2].core.others[1].inbox[t % 128].0 == t + 1, s.r.in_time[2][128 + t % 128])
+            if x { has += 1 }
+            assert "$t: ${y.tick == t + 1 && !y.sure}" == "$t: $x"
+        }
+        assert s.l.machines[2].core.game == game && (has > 0) == this
+    }
+}
 test "referee: a press that goes on for too long, and one that ends too early" {
     // The game of a guest is busy, and then the holder's own.
     for (i, long) in [(1u64, true), (1, false), (0, true), (0, false)] {
@@ -256,6 +312,36 @@ test "referee: a press that goes on for too long, and one that ends too early" {
             what = s.until(1)
         }
         assert what == (if long { "a press went on for too long" } else { "a seat was away too early" })
+    }
+}
+// C's game crashed, and A gives its chair back while the lease holds A up. A few ticks later nobody gets A's words any more, only the list, and A crashes. So B's room begins with
+// the very tick that was the first one with C's new life. What C held down before that is over, and not repeated.
+test "referee: whoever came back with the tick where the next room begins has pressed nothing before it" {
+    for right in [true, false] {
+        let s = calm(5)
+        let life = s.l.machines[0].core.list.chairs[2].life
+        s.crash(2)
+        for k in [1u64, 3, 4] { s.cut(k, 0, 200) }
+        assert s.until(36) == "" && s.l.machines[0].core.confirmed == s.l.machines[0].core.settled + 32
+        s.comes_back(2, 1)
+        while s.l.machines[0].core.list.chairs[2].life == life { assert s.until(1) == "" }
+        s.sleep(2, 100, false)
+        assert s.until(2) == ""
+        let cut = s.l.machines[1].core.confirmed
+        for k in [1u64, 3, 4] { s.l.lines[k * s.l.n].dead = 0 }
+        while [1u64, 3, 4].any({ k => s.l.machines[k].core.outdated() }) {
+            for w in mut s.wheel { w.retain { x => x.flight.from != 0 || x.flight.bytes[1] & 7 == net.PIECE } }
+            assert s.until(1) == ""
+        }
+        assert s.r.histories[s.r.seen[0].at].since[2] == cut && s.r.histories[s.r.seen[0].at].end() > cut
+        s.crash(0)
+        for w in mut s.wheel { w.retain { x => x.flight.from != 0 } }
+        let what = ""
+        for _ in 0..60 {
+            if !right { s.l.machines[1].core.others[2].sat = .None }
+            if what == "" { what = s.until(1) }
+        }
+        assert "$right: $what, ${s.l.machines[1].core.term.cut == cut}" == "$right: ${if right { "" } else { "a press went on for too long" }}, true"
     }
 }
 test "referee: a busy machine that stands still" {
