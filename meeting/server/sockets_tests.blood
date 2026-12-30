@@ -115,11 +115,11 @@ fn Stage.next(mut t: Stage, mut c: Caller) -> Option<Heard> needs { std.sys.Cloc
     .None
 }
 fn Stage.close(move t: Stage) needs { std.sys.Net } { let Stage { s, door, .. } = move t; s.close_all(); std.sys.Net.close_quiet(move door) }
-/// How many bytes lie in front of the server in its first socket.
-fn Stage.before_us(t: Stage) -> u64 needs { std.sys.Net } { let n: Option<u64> = try std.sys.Net.readable(t.s.all[0].fd); n ?? 0 }
-fn Stage.wait_for(t: Stage, n: u64) needs { std.sys.Clock, std.sys.Net } {
+/// How many bytes lie in front of the server in its `i`th socket.
+fn Stage.before_us(t: Stage, i: u64) -> u64 needs { std.sys.Net } { let n: Option<u64> = try std.sys.Net.readable(t.s.all[i].fd); n ?? 0 }
+fn Stage.wait_for(t: Stage, i: u64, n: u64) needs { std.sys.Clock, std.sys.Net } {
     let far = std.sys.Clock.now() + 10 * SECOND
-    while t.before_us() < n { assert std.sys.Clock.now() < far; std.sys.Clock.sleep(std.time.millis(1)) }
+    while t.before_us(i) < n { assert std.sys.Clock.now() < far; std.sys.Clock.sleep(std.time.millis(1)) }
 }
 fn enter(badge: net.Badge, code: str, ticket: [u8]) -> Vec<u8> { frame(true, http.WS_OPCODE_BINARY, web.Ask.write(.Enter { badge: badge.write(), code: code.clone(), ticket: ticket.to_vec() })) }
 fn somebody() -> net.Badge needs { std.sys.Random } { provide { net.Shelf.Forget } { net.new_keys().badge } }
@@ -191,9 +191,9 @@ test "the last word gets through, also to somebody who goes on talking and liste
         // The answer comes after a second, and a second later their socket is closed here. They talk nearly as long, and listen only when all is over.
         for i in 0..1_250 {
             if i < 950 {
-                let lies = t.before_us()
+                let lies = t.before_us(0)
                 a.says(.Pass { to: 1, bytes: Vec.filled(400, 0) })
-                t.wait_for(lies + 400)
+                t.wait_for(0, lies + 400)
             }
             t.step()
             if i == 900 { assert t.s.all.len() == 1 }
@@ -273,6 +273,47 @@ test "a socket too many is closed at once" {
         for _ in 0..meeting.GUESTS - 1 { let _ = t.s.hall.open(t.now) }
         let (a, b) = (t.comes([]), t.comes([]))
         assert t.next(mut b) == .Some(.Ended) && a.heard() is .None && t.s.all.len() == 1
+        a.close()
+        b.close()
+        t.close()
+    }
+}
+test "a crowd at the door is let in four at a time, and whoever says nothing takes nobody's turn" {
+    provide { std.sys.Host } {
+        let (t, ann, all): (Stage, net.Badge, Vec<Caller>) = (stage(), somebody(), [])
+        // Every other one of 80 says nothing.
+        for i in 0..80 {
+            let c = t.comes([])
+            if i % 2 == 1 { c.sends(enter(ann, "", [])); t.wait_for(i, 172) }
+            all.push(move c)
+        }
+        let let_in: Vec<u64> = [] // after each of twelve rounds that look at everybody, because so much time has passed
+        for _ in 0..12 { t.now += SECOND / 20; t.step(); let_in.push(t.s.hall.rooms()) }
+        assert let_in == [4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 40, 40]
+        // Whoever is in is no newcomer any more: what all 40 say now is heard in one round.
+        for i in 0..80 { if i % 2 == 1 { all[i].says(.Door { open: true }); t.wait_for(i, 1) } }
+        t.now += SECOND / 20
+        t.step()
+        for i in 0..80 { assert t.before_us(i) == 0 }
+        for c in move all { c.close() }
+        t.close()
+    }
+}
+test "one look takes at most 16 KB, and the rest comes in the next rounds" {
+    provide { std.sys.Host } {
+        let (t, ann) = (stage(), somebody())
+        let a = t.comes(enter(ann, "", []))
+        let b = t.comes(enter(ann, code_of(t.next(mut a)), []))
+        for _ in 0..2 { let _ = t.next(mut b) }
+        let wire: Vec<u8> = []
+        for i in 0..50u8 { let bytes: Vec<u8> = Vec.filled(1_000, 0); bytes[0] = i; wire.append_move(frame(true, http.WS_OPCODE_BINARY, web.Ask.write(.Pass { to: 2, bytes }))) }
+        a.sends(wire)
+        t.wait_for(0, wire.len())
+        t.now += SECOND / 20
+        t.step()
+        let left = t.before_us(0)
+        assert left == wire.len() - 16 * 1024
+        for i in 0..50u8 { assert t.next(mut b) is .Some(.Said(.From { who: 1, bytes })) && bytes[0] == i }
         a.close()
         b.close()
         t.close()
