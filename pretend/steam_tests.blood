@@ -7,7 +7,7 @@ enum Ask {
     Start(steam.Role), Stop, Running, Text, SignIn, Me, Online, Owner, Name(u64), Friends, State(u64), LobbyOf(u64), TextOf(u64)
     Show(str, str), Hide, Window, Pick(u64, str), Invite(u64, u64, str)
     Create(i32, u32), Join(u64), Leave(u64), Members(u64), OwnerOf(u64), Kind(u64, i32), Places(u64, u32), Doors(u64, bool), Write(u64, str, str), Read(u64, str)
-    Search(str, u32), Found(u32)
+    Search(str, u32), Within(i32, u32), Found(u32)
     Call(u64), Take(u32), Close(u32, i32, bool), Send(u32, Vec<u8>, bool), Waiting(u32)
     Ticket(u64), Cancel(u32), Check(u64, Vec<u8>), EndCheck(u64), Unlock(str)
     /// The program ends, and somebody starts it again.
@@ -43,7 +43,8 @@ fn asked(a: Ask, mut ticket: Vec<u8>) -> str needs { steam.Client } {
         .Doors(lobby, open) => "${steam.Client.set_joinable(lobby, open)}"
         .Write(lobby, key, value) => "${steam.Client.set_data(lobby, key, value)}"
         .Read(lobby, key) => steam.Client.data(lobby, key)
-        .Search(tag, most) => "${steam.Client.search(tag, 3, most)}"
+        .Search(tag, most) => "${steam.Client.search(tag, steam.valve.k_ELobbyDistanceFilterWorldwide, most)}"
+        .Within(reach, most) => "${steam.Client.search("floe 3", reach, most)}"
         .Found(i) => "${steam.Client.found(i)}"
         .Call(who) => "${steam.Client.connect(who)}"
         .Take(line) => "${steam.Client.accept(line)}"
@@ -98,12 +99,12 @@ fn told(words: Vec<steam.Word>) -> str {
     plain(std.text.join(all, "; "))
 }
 
-/// What one program shall do, and what it has heard. `idle`: it does not ask for news. `mail`: when, over which line, and what.
-struct Part { asks: Vec<Ask> = [], answers: Vec<str> = [], stands: bool = false, idle: bool = false, words: Vec<steam.Word> = [], mail: Vec<(u64, u32, Vec<u8>)> = [], ticket: Vec<u8> = [] }
+/// What one program shall do, and what it has heard. `idle`: it does not ask for news. `loads`: it does, but reads no mail. `mail`: when, over which line, and what.
+struct Part { asks: Vec<Ask> = [], answers: Vec<str> = [], stands: bool = false, idle: bool = false, loads: bool = false, words: Vec<steam.Word> = [], mail: Vec<(u64, u32, Vec<u8>)> = [], ticket: Vec<u8> = [] }
 /// In each turn it does what it was told, then asks for all news and all mail. `true`: it ended to be started again.
 fn act(town: Town, who: u64, parts: view Shared<Mutex<Vec<Part>>>) -> bool needs { steam.Client, std.sys.Clock } {
     while town.turn(who) {
-        let (asks, stands, idle, ticket) = parts.with_mutex { mut p => (std.mem.take(mut p[who].asks), p[who].stands, p[who].idle, std.mem.take(mut p[who].ticket)) }
+        let (asks, stands, idle, loads, ticket) = parts.with_mutex { mut p => (std.mem.take(mut p[who].asks), p[who].stands, p[who].idle, p[who].loads, std.mem.take(mut p[who].ticket)) }
         let (answers, words, mail): (Vec<str>, Vec<steam.Word>, Vec<(u64, u32, Vec<u8>)>) = ([], [], [])
         let again = false
         for a in asks {
@@ -116,7 +117,7 @@ fn act(town: Town, who: u64, parts: view Shared<Mutex<Vec<Part>>>) -> bool needs
         if stands && !idle {
             while steam.Client.word() is .Some(word) { if word is .Gone { stands = false; words.push(word); break }; words.push(word) }
             let into: Vec<u8> = []
-            while stands && steam.Client.receive(mut into) is .Some(line) { mail.push((std.sys.Clock.now() / MS, line, into.clone())) }
+            while stands && !loads && steam.Client.receive(mut into) is .Some(line) { mail.push((std.sys.Clock.now() / MS, line, into.clone())) }
         }
         parts.with_mutex { mut p => p[who].answers.append_move(answers); p[who].words.append_move(words); p[who].mail.append_move(mail); p[who].stands = stands; p[who].ticket = ticket }
         if again { return true }
@@ -177,6 +178,7 @@ fn Stage.mail(s: Stage, who: u64) -> Vec<(u64, u32, Vec<u8>)> { s.parts.with_mut
 /// The numbers of the packets that came.
 fn Stage.got(s: Stage, who: u64) -> Vec<u32> { [std.bytes.load_u32_le(m.2, 1) for m in s.mail(who)] }
 fn Stage.idle(s: Stage, who: u64, idle: bool) { s.parts.with_mutex { mut p => p[who].idle = idle } }
+fn Stage.loads(s: Stage, who: u64, loads: bool) { s.parts.with_mutex { mut p => p[who].loads = loads } }
 /// Waits until everybody's relay is ready, and forgets the news so far.
 fn Stage.ready(s: Stage) { s.town.wait(1_200); s.forget() }
 fn Stage.forget(s: Stage) { s.parts.with_mutex { mut p => for one in mut p { one.words = []; one.answers = []; one.mail = [] } } }
@@ -306,17 +308,38 @@ impl Scene for Empty {
         s.is(s.ask(2, .Read(LOBBY, "tag")), "")
         s.town.wait(250)
         s.is(s.ask(2, .Read(LOBBY, "tag")), "floe 3")
-        s.tell(1, .Write(LOBBY, "tag", "floe 4")); s.town.wait(200)
+        s.forget(); s.tell(1, .Write(LOBBY, "tag", "floe 4")); s.town.wait(200)
         s.is(s.ask(2, .Read(LOBBY, "tag")), "floe 3")
         s.town.wait(100)
         s.is(s.ask(2, .Read(LOBBY, "tag")), "floe 4")
-        // Nobody is told of it, and an empty text takes the key away.
-        s.is(s.heard(2), "")
+        // Both hear only that something has changed. An empty text takes the key away.
+        let changed: Vec<steam.Word> = [.Other { number: steam.valve.LobbyDataUpdate.NUMBER }]
+        s.is(s.words(1), changed); s.is(s.words(2), changed)
         s.is(s.ask(1, .Write(LOBBY, "tag", "")), "true")
         s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).data.len() }, 0)
         s.is(s.ask(1, .Write(LOBBY, "", "x")), "false")
         s.is(s.ask(2, .Read(LOBBY + 7, "tag")), "")
         s.tell(2, .Leave(LOBBY)); s.tell(1, .Leave(LOBBY))
+    }
+}
+
+test "standin: a lobby that one has left still says who was in it" { provide { Bare, Steam(nobody(), 0) } { assert play<Stays>(three()) == "" } }
+struct Stays {}
+impl Scene for Stays {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby(); s.town.wait(2_500)
+        s.is(s.ask(2, .Members(LOBBY + 1)), "[]")
+        s.tell(2, .Leave(LOBBY)); s.tell(3, .Join(LOBBY)); s.town.wait(3_000)
+        s.is(s.ask(1, .Members(LOBBY)), "[P1, P3]")
+        s.is(s.ask(2, .Members(LOBBY)), "[P1, P2]")
+        s.is(s.ask(2, .OwnerOf(LOBBY)), "0")
+        s.is(s.ask(2, .Read(LOBBY, "tag")), "")
+        s.tell(2, .Join(LOBBY)); s.town.wait(200)
+        s.is(s.ask(2, .Members(LOBBY)), "[P1, P3, P2]")
+        s.tell(3, .Leave(LOBBY)); s.town.wait(3_000)
+        s.tell(2, .Leave(LOBBY)); s.turn()
+        s.is(s.ask(2, .Members(LOBBY)), "[P1, P2]") // as it was the last time
+        s.tell(1, .Leave(LOBBY))
     }
 }
 
@@ -375,6 +398,31 @@ impl Scene for Stale {
         s.forget()
         s.tell(2, .Search("floe 3", 1)); s.town.wait(200); s.tell(2, .Search("floe 3", 2)); s.town.wait(600)
         s.is(s.heard(2), "listed 2")
+    }
+}
+
+test "standin: the search finds what is far away only when it looks everywhere, and last" {
+    let v = three()
+    v.far = [1]
+    provide { Bare, Steam(nobody(), 0) } { assert play<Far>(move v) == "" }
+}
+struct Far {}
+impl Scene for Far {
+    fn plays(s: Stage) {
+        s.ready()
+        s.tell(1, .Create(2, 4)); s.tell(2, .Create(2, 4)); s.town.wait(300)
+        s.tell(1, .Write(LOBBY, "tag", "floe 3")); s.tell(2, .Write(LOBBY + 1, "tag", "floe 3")); s.town.wait(3_100)
+        for reach in 0..3i32 {
+            s.tell(3, .Within(reach, 50)); s.town.wait(500)
+            s.is((reach, s.heard(3), s.ask(3, .Found(0)), s.ask(3, .Found(1))), (reach, "listed 9", "L1", "L2"))
+        }
+        s.forget(); s.tell(3, .Within(3, 50)); s.town.wait(500)
+        s.is(s.heard(3), "listed 10") // of both, and of eight strangers
+        s.is((s.ask(3, .Found(0)), s.ask(3, .Found(9))), ("L1", "L0"))
+        // For her it is the other way round.
+        s.tell(1, .Within(1, 1)); s.town.wait(500)
+        s.is(s.ask(1, .Found(0)), "L0")
+        s.tell(1, .Leave(LOBBY)); s.tell(2, .Leave(LOBBY + 1))
     }
 }
 
@@ -501,7 +549,7 @@ test "standin: whoever is out of reach for half a minute is out of their lobby" 
 struct OutOfReach {}
 impl Scene for OutOfReach {
     fn plays(s: Stage) {
-        s.ready(); s.lobby(); s.town.wait(2_500); s.forget()
+        s.ready(); s.lobby(); s.tell(1, .Write(LOBBY, "tag", "floe 3")); s.town.wait(2_500); s.forget()
         s.valve.with_mutex { mut v => v.cut.push(2) }
         s.town.wait(29_500)
         s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [1, 2])
@@ -509,16 +557,20 @@ impl Scene for OutOfReach {
         s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [1])
         s.is(s.heard(1), "")
         s.is(s.heard(2), "")
-        s.is(s.ask(2, .Members(LOBBY)), "[]")
+        // Ben's own Steam cannot know it, and believes that he is still in it.
+        s.is((s.ask(2, .Members(LOBBY)), s.ask(2, .OwnerOf(LOBBY)), s.ask(2, .Read(LOBBY, "tag"))), ("[P1, P2]", "P1", "floe 3"))
         s.town.wait(2_500)
         s.is(s.heard(1), "members L0")
         s.valve.with_mutex { mut v => v.cut = [] }; s.town.wait(100)
         s.is(s.heard(2), "kicked L0")
+        s.is((s.ask(2, .Members(LOBBY)), s.ask(2, .OwnerOf(LOBBY)), s.ask(2, .Read(LOBBY, "tag"))), ("[]", "0", ""))
         // Somebody whose Steam knows that it is offline is not even told.
-        s.is(s.joins(2, LOBBY), "in 1 L0")
-        s.forget(); s.tell(2, .Join(LOBBY)); s.town.wait(200); s.forget()
-        s.valve.with_mutex { mut v => v.offline.push(2) }; s.town.wait(31_000); s.valve.with_mutex { mut v => v.offline = [] }; s.town.wait(200)
-        s.is(s.heard(2), "offline 3; online")
+        s.tell(2, .Join(LOBBY)); s.town.wait(200); s.is(s.heard(2), "in 1 L0")
+        s.valve.with_mutex { mut v => v.offline.push(2) }; s.town.wait(31_000)
+        s.is(s.ask(2, .Members(LOBBY)), "[P1, P2]")
+        s.valve.with_mutex { mut v => v.offline = [] }; s.town.wait(200)
+        s.is(s.heard(2), "offline 3; offline 3; offline 3; offline 3; online")
+        s.is(s.ask(2, .Members(LOBBY)), "[]")
         s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [1])
         s.tell(1, .Leave(LOBBY))
     }
@@ -749,6 +801,31 @@ impl Scene for Sure {
     }
 }
 
+test "standin: Steam keeps a thousand messages of each line for a program that does not read, and what is sent surely waits" {
+    let v = Valve.new(["", "Ann", "Ben", "Cleo"])
+    v.habits.lost = 0; v.habits.twice = 0; v.habits.late = 0
+    provide { Bare, Steam(nobody(), 0) } { assert play<Unread>(move v) == "" }
+}
+struct Unread {}
+impl Scene for Unread {
+    fn plays(s: Stage) {
+        s.ready(); s.line(0)
+        s.tell(3, .Call(person(2))); s.town.wait(100); s.tell(2, .Take(LINE + 3)); s.town.wait(120); s.forget()
+        s.loads(2, true)
+        for n in 0..1_050u32 { s.tell(1, .Send(LINE, packet(n), false)); if n % 50 == 49 { s.turn() } }
+        for n in 2_000..2_003u32 { s.tell(1, .Send(LINE, word(n), true)) }
+        for n in 3_000..3_010u32 { s.tell(3, .Send(LINE + 2, packet(n), false)) }
+        s.town.wait(500)
+        s.is(s.got(2), [])
+        s.loads(2, false); s.town.wait(200)
+        let (anns, cleos): (Vec<u32>, Vec<u32>) = ([], [])
+        for (_, line, bytes) in s.mail(2) { if line == LINE + 1 { anns.push(std.bytes.load_u32_le(bytes, 1)) } else { cleos.push(std.bytes.load_u32_le(bytes, 1)) } }
+        s.is((anns.len(), anns[999..].to_vec()), (1_003, [999, 2_000, 2_001, 2_002]))
+        s.is(cleos, [n for n in 3_000..3_010u32])
+        s.tell(1, .Close(LINE, 1_000, false)); s.tell(3, .Close(LINE + 2, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false)); s.tell(2, .Close(LINE + 3, 1_000, false))
+    }
+}
+
 /// As large as anything the room sends.
 fn large(n: u32) -> Vec<u8> { let b = packet(n); b.append_move(Vec.filled(net.LINE - b.len(), 7)); b }
 fn calm() -> Valve { let v = two(); v.habits.lost = 0; v.habits.twice = 0; v.habits.late = 0; v }
@@ -936,7 +1013,8 @@ impl Scene for Friends {
         s.is(s.ask(1, .Name(person(2))), "Ben")
         s.is(s.ask(1, .Name(person(3))), "[unknown]")
         s.is(s.ask(1, .Name(0)), "[unknown]")
-        s.is(s.ask(1, .State(person(2))), "1")
+        s.is(s.ask(1, .State(person(2))), "3") // away, and there all the same
+        s.is(s.ask(2, .State(person(1))), "1")
         s.is(s.ask(1, .State(person(3))), "0")
         s.tell(2, .Create(1, 4)); s.tell(2, .Show("connect", "+join steam:7")); s.town.wait(300)
         s.is(s.ask(1, .LobbyOf(person(2))), "L0")
@@ -1035,7 +1113,7 @@ impl Scene for Offline {
         s.tell(1, .Call(person(2))); s.town.wait(200)
         s.is(s.heard(1), "#2 to P2: 1; #2 to P2: 5 (3001)")
         s.tell(1, .Close(LINE + 2, 0, false)); s.tell(1, .Ticket(person(2))); s.town.wait(20_000)
-        s.is(s.heard(1), "#2 to P2: 0")
+        s.is(s.heard(1), "#2 to P2: 0; offline 3; offline 3") // it tries again and again, and says so
         s.tell(1, .Send(LINE, packet(1), false)); s.tell(2, .Send(LINE + 1, packet(2), false)); s.town.wait(100)
         s.is((s.got(1), s.got(2)), ([2], [1]))
         s.valve.with_mutex { mut v => v.offline = [] }; s.town.wait(100)
@@ -1451,7 +1529,7 @@ test "standin: the first look at Steam passes here, and leaves nothing behind" {
         let lines: Vec<str> = [
             "A session         open after 0 ms, for Ann", "The relay         ready after 1000 ms", "20 lobbies        the slowest after 220 ms, all of them left again"
             "                  \"you are in\" came before \"it is there\" 20 times", "                  its data could be read at once 20 times"
-            "What Steam said   63 messages, numbers that nobody here knows: [304, 1222]", ""
+            "What Steam said   135 messages, numbers that nobody here knows: [304, 1222, 505]", ""
         ]
         assert said == std.text.join(lines, "\n") && end == "passed"
         let v = two()
