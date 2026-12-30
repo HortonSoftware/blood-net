@@ -1,0 +1,395 @@
+/// The picture, the letters, the mixer, the hands and the stage. Nothing here needs a machine.
+namespace screen
+
+const GROUND: u32 = 0xff30_2010
+const RED: u32 = 0xff20_30f0
+/// Every sign that ASCII can show.
+const SIGNS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!\"#$$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+
+test "every glass gets a whole number and at least 320 by 180" {
+    // The table of docs/spec/game.md, 3.1.
+    for (glass, times, picture) in [((1_366u64, 768u64), 4u64, (341u64, 192u64)), ((1_280, 800), 4, (320, 200)), ((1_920, 1_080), 6, (320, 180)), ((2_560, 1_440), 8, (320, 180)), ((3_840, 2_160), 12, (320, 180)), ((1_170, 2_532), 6, (195, 422)), ((1_080, 2_400), 6, (180, 400)), ((2_400, 1_080), 6, (400, 180))] {
+        let (v, n) = fit(glass.0, glass.1)
+        assert (n, v.wide, v.high) == (times, picture.0, picture.1)
+    }
+    let wide: u64 = 320
+    while wide <= 7_680 {
+        let high: u64 = 180
+        while high <= 4_320 {
+            for (w, h) in [(wide, high), (high, wide)] {
+                let (v, times) = fit(w, h)
+                let (least, most): ((u64, u64), (u64, u64)) = if w >= h { ((320, 180), (640, 400)) } else { ((180, 320), (400, 640)) }
+                assert v.wide >= least.0 && v.high >= least.1
+                assert v.wide <= most.0 && v.high <= most.1
+                assert v.wide * times <= w && v.high * times <= h
+                // One more would leave too little, and the margin is narrower than one dot, unless the picture is as large as it may be.
+                assert w / (times + 1) < least.0 || h / (times + 1) < least.1
+                assert w - v.wide * times < times || v.wide == most.0
+                assert h - v.high * times < times || v.high == most.1
+            }
+            high += 37
+        }
+        wide += 37
+    }
+    // A window that is being made smaller than anybody can play in, or minimised, ends nothing.
+    assert fit(0, 0) == (View { wide: 1, high: 1 }, 1)
+    assert fit(200, 100) == (View { wide: 200, high: 100 }, 1)
+}
+
+/// Paints once where there is room on all sides, then at every place in and around a small picture of which only some rows are open. There the same
+/// dots have to come out as far as they lie in it, and nothing else may change. The answer: how many dots are wrong.
+priv fn wrong_around(paint: (mut Picture, i32, i32) -> ()) -> u64 {
+    let room: i32 = 70 // more than any operation here reaches from its place
+    let whole = Picture.new()
+    whole.begin(View { wide: 141, high: 141 }, GROUND)
+    paint(mut whole, room, room)
+    let (wide, high, top, bottom) = (37i32, 23i32, 4i32, 19i32)
+    let small = Picture.new()
+    let wrong: u64 = 0
+    for y in -100..high + 100 {
+        if (y < top - 12 || y > bottom + 12) && y % 11 != 0 { continue } // near the edges every place, farther away some
+        for x in -100..wide + 100 {
+            if (x < -12 || x > wide + 12) && x % 9 != 0 { continue }
+            small.begin(View { wide: 37, high: 23 }, GROUND)
+            small.rows(top, bottom)
+            paint(mut small, x, y)
+            for row in 0..high {
+                for column in 0..wide {
+                    let (dx, dy) = (column - x + room, row - y + room)
+                    let seen = row >= top && row < bottom && dx >= 0 && dx < 141 && dy >= 0 && dy < 141
+                    let wanted = if seen { whole.dots[(dy * 141 + dx).to_u64()] } else { GROUND }
+                    if small.dots[(row * wide + column).to_u64()] != wanted { wrong += 1 }
+                }
+            }
+        }
+    }
+    wrong
+}
+test "nothing is painted outside of the picture" {
+    assert wrong_around({ p, x, y => p.dot(x, y, RED) }) == 0
+    assert wrong_around({ p, x, y => p.bar(x, y, 45, 5, RED) }) == 0
+    assert wrong_around({ p, x, y => p.tint(x, y, 9, 30, RED, 100) }) == 0
+    assert wrong_around({ p, x, y => p.frame(x, y, 40, 6, RED) }) == 0
+    assert wrong_around({ p, x, y => p.disc(x, y, 6, RED, 100) }) == 0
+    assert wrong_around({ p, x, y => p.ring(x, y, 9, 2, RED, 100) }) == 0
+    assert wrong_around({ p, x, y => p.line(x, y, x + 41, y - 9, RED) }) == 0
+    assert wrong_around({ p, x, y => p.line(x, y, x - 13, y + 29, RED) }) == 0
+    let art = Art.read("01.2\n.00.\n2..1")
+    assert wrong_around({ p, x, y => p.stamp(art, x, y, [RED, 0xff00_0000, 0xffff_ffff]) }) == 0
+    assert wrong_around({ p, x, y => p.stamp(art, x, y, [RED, 0xff00_0000, 0xffff_ffff], true) }) == 0
+    assert wrong_around({ p, x, y => p.write("Ag;", x, y, RED) }) == 0
+    assert wrong_around({ p, x, y => p.write_middle("Q j", x, y, RED, 2) }) == 0
+}
+test "painting ends, whatever the numbers are" {
+    let wild = [std.i32.MIN, -1_000_000_000, -40, 0, 1, 1_000_000_000, std.i32.MAX]
+    let p = Picture.new()
+    let art = Art.read("01\n1.")
+    p.begin(View { wide: 37, high: 23 }, GROUND)
+    for x in wild { for y in wild { for size in wild {
+        p.dot(x, y, RED)
+        p.bar(x, y, size, 5, RED)
+        p.tint(x, y, 5, size, RED, 4_000_000_000)
+        p.frame(x, y, size, size, RED)
+        p.disc(x, y, size, RED)
+        p.ring(x, y, size, 3, RED)
+        p.ring(x, y, 3, size, RED)
+        p.ring(5, 5, x, y, RED)
+        p.line(x, y, size, 5, RED)
+        p.line(5, size, x, y, RED)
+        p.stamp(art, x, y, [RED])
+        p.write("Ag", x, y, RED, size)
+        p.write_middle("Ag", x, y, RED, size)
+        p.rows(x, y)
+        p.rows(std.i32.MIN, std.i32.MAX)
+    } } }
+    // And what is far larger than the picture still lies where it should.
+    p.begin(View { wide: 37, high: 23 }, GROUND)
+    p.bar(-1_000_000_000, 3, 1_000_000_010, 1_000_000_000, RED)
+    for y in 0..23u64 { for x in 0..37u64 { assert (p.dots[y * 37 + x] == RED) == (x < 10 && y >= 3) } }
+    p.begin(View { wide: 37, high: 23 }, GROUND)
+    p.disc(-1_000_000, 11, 1_000_005, RED)
+    for x in 0..37u64 { assert (p.dots[11 * 37 + x] == RED) == (x <= 5) }
+}
+/// The dot `x`, `y` from the middle of a picture of 21 by 21.
+priv fn at(p: Picture, x: i32, y: i32) -> u32 { p.dots[((10 + y) * 21 + 10 + x).to_u64()] }
+test "a line has both its ends and a circle is as wide as it says" {
+    for y in -9..=9i32 { for x in -9..=9i32 {
+        let p = Picture.new()
+        p.begin(View { wide: 21, high: 21 }, GROUND)
+        p.line(10, 10, 10 + x, 10 + y, RED)
+        let dots = [i for i in 0..21 * 21u64 if p.dots[i] == RED]
+        assert p.dots[10 * 21 + 10] == RED && p.dots[((10 + y) * 21 + 10 + x).to_u64()] == RED
+        assert dots.len() == std.num.max(x.abs(), y.abs()).to_u64() + 1 // no gap and no corner
+        // Never farther than half a dot from the true line.
+        for i in dots {
+            let (dx, dy) = ((i % 21).to_i32() - 10, (i / 21).to_i32() - 10)
+            assert (dx * y - dy * x).abs() * 2 <= std.num.max(x.abs(), y.abs())
+        }
+    } }
+    for radius in 0..=9i32 {
+        let disc = Picture.new()
+        disc.begin(View { wide: 21, high: 21 }, GROUND)
+        disc.disc(10, 10, radius, RED)
+        for k in -10..=10i32 {
+            assert (at(disc, k, 0) == RED) == (k.abs() <= radius)
+            assert (at(disc, 0, k) == RED) == (k.abs() <= radius)
+            for l in -10..=10i32 { assert at(disc, k, l) == at(disc, l, k) && at(disc, k, l) == at(disc, -k, l) }
+        }
+        // A ring is a circle without the smaller one inside, each dot painted once.
+        for thick in 0..=radius + 2 {
+            let (ring, hole) = (Picture.new(), Picture.new())
+            ring.begin(View { wide: 21, high: 21 }, GROUND)
+            hole.begin(View { wide: 21, high: 21 }, GROUND)
+            ring.ring(10, 10, radius, thick, RED, 100)
+            if thick <= radius { hole.disc(10, 10, radius - thick, RED) }
+            for i in 0..21 * 21u64 { assert ring.dots[i] == if disc.dots[i] == RED && hole.dots[i] != RED { mix(GROUND, RED, 100) } else { GROUND } }
+        }
+    }
+    assert half_width(5, 6) == -1 && half_width(5, -6) == -1 && half_width(0, 0) == 0
+}
+test "a drawing shows its digits and nothing else" {
+    let p = Picture.new()
+    let art = Art.read("""
+
+        0.1
+        2
+        .7.0
+        """)
+    assert (art.wide, art.high) == (4, 3) // a row that is too short is empty at its end
+    p.begin(View { wide: 6, high: 5 }, 0)
+    p.stamp(art, 1, 1, [10, 11, 12]) // there is no colour for the 7
+    assert p.dots == [0, 0, 0, 0, 0, 0, 0, 10, 0, 11, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0]
+    p.begin(View { wide: 4, high: 3 }, 0)
+    p.stamp(art, 0, 0, [10, 11, 12], true)
+    assert p.dots == [0, 11, 0, 10, 0, 0, 0, 12, 10, 0, 0, 0]
+    let none = Art.read("")
+    assert (none.wide, none.high) == (0, 0)
+    p.stamp(none, 0, 0, [10])
+    // Colours: red lies in the lowest byte. 0 of 256 shows nothing, 256 and more cover.
+    assert ink(0x123456) == 0xff56_3412
+    assert mix(0xff10_2030, 0xff50_6070, 0) == 0xff10_2030
+    assert mix(0xff10_2030, 0xff50_6070, 256) == 0xff50_6070
+    assert mix(0xff10_2030, 0xff50_6070, 1_000) == 0xff50_6070
+    assert mix(0xff00_00ff, 0xffff_00ff, 128) == 0xff7f_00ff
+    // One number for the whole picture: another dot, another place or another shape is another number.
+    let sums: Vec<u64> = []
+    for (wide, at, dot) in [(6u64, 0u64, 1u32), (6, 1, 1), (6, 1, 2), (4, 1, 1)] {
+        p.begin(View { wide, high: 12 / wide }, 0)
+        p.dots[at] = dot
+        assert !sums.contains(p.sum())
+        sums.push(p.sum())
+    }
+}
+
+/// One sign on its own, painted at 2, 2 of a picture of 12 by 14.
+priv fn alone(mut p: Picture, sign: u32) -> Vec<u32> {
+    p.begin(View { wide: 12, high: 14 }, 0)
+    p.write(std.text.from_scalar(sign), 2, 2, 1)
+    p.dots.clone()
+}
+test "every letter can be read and no two are alike" {
+    let p = Picture.new()
+    assert p.can_write(SIGNS)
+    assert p.letters.len() == 94
+    let (signs, drawings): (Vec<u32>, Vec<Vec<u32>>) = ([], [])
+    for sign in SIGNS.chars() {
+        let now = alone(mut p, sign)
+        let wide = p.width(std.text.from_scalar(sign))
+        // It begins at the place it was written to, ends where its width says and is at most nine rows high, so that lines do not touch.
+        let (left, right, top, bottom) = (12i32, -1i32, 14i32, -1i32)
+        for i in 0..now.len() { if now[i] != 0 {
+            let (x, y) = ((i % 12).to_i32(), (i / 12).to_i32())
+            left = std.num.min(left, x); right = std.num.max(right, x); top = std.num.min(top, y); bottom = std.num.max(bottom, y)
+        } }
+        assert left == 2 && right == 1 + wide
+        assert top >= 2 && bottom <= 2 + 8
+        // Only these hang below the line.
+        assert "gjpqy,;_".contains(std.text.from_scalar(sign)) == (bottom > 2 + 6)
+        if std.text.is_ascii_upper(sign.to_u8()) || std.text.is_ascii_digit(sign.to_u8()) { assert top == 2 && bottom == 2 + 6 }
+        for k in 0..signs.len() {
+            let differing = [i for i in 0..now.len() if now[i] != drawings[k][i]].len()
+            assert differing >= 1
+            // Letters and digits stand in codes that somebody reads out, so one dot between them is not enough.
+            if std.text.is_ascii_alnum(sign.to_u8()) && std.text.is_ascii_alnum(signs[k].to_u8()) { assert differing >= 2 }
+        }
+        let code: u32 = sign
+        signs.push(code)
+        drawings.push(now)
+    }
+    // No drawing has a row too many, not even the last one of the list.
+    for l in p.letters { assert l.rows.len() <= 9 && l.rows[l.rows.len() - 1] != 0 }
+    // One dot between two letters, five for a blank.
+    assert p.width("AA") == 11 && p.width("A A") == 15 && p.width("A") == 5 && p.width("") == 0
+    // Twice as large is every dot four times.
+    let (small, large) = (alone(mut p, 'g'), Picture.new())
+    large.begin(View { wide: 24, high: 28 }, 0)
+    large.write("g", 4, 4, 1, 2)
+    for y in 0..28u64 { for x in 0..24u64 { assert large.dots[y * 24 + x] == small[y / 2 * 12 + x / 2] } }
+}
+test "accents are dropped, other scripts are not written" {
+    let p = Picture.new()
+    assert p.can_write("Zoë") && p.can_write("José") && p.can_write("Łukasz Ångström") && p.can_write("")
+    assert p.width("Zoë") == p.width("Zoe")
+    assert !p.can_write("Ζωή") && !p.can_write("Zoe ♥") && !p.can_write("ゾエ") && !p.can_write("a\tb")
+    for (with, without) in [("José", "Jose"), ("Łukasz Ångström", "Lukasz Angstrom"), ("ÀÇÈÌÑÒÙÝŸŽ", "ACEINOUYYZ"), ("àçèìñòùýÿžſ", "aceinouyyzs"), ("Kim’s", "Kim's"), ("a – b — c", "a - b - c")] {
+        p.begin(View { wide: 90, high: 9 }, 0)
+        p.write(with, 0, 0, 1)
+        let first = p.dots.clone()
+        p.begin(View { wide: 90, high: 9 }, 0)
+        p.write(without, 0, 0, 1)
+        assert first == p.dots
+    }
+    // All of them from U+00C0 to U+017F, but for the two that are no letters.
+    for sign in 0xC0..=0x17Fu32 { assert p.can_write(std.text.from_scalar(sign)) == (sign != 0xD7 && sign != 0xF7) }
+}
+
+test "a stick in its dead zone rests, at its end it is 127" {
+    for y in -82..=82i32 { for x in -82..=82i32 {
+        let (x, y) = (x * 97, y * 97)
+        let inside = x * x + y * y <= 7_849 * 7_849
+        if inside { assert cut_dead_zone(x, y) == (0, 0) }
+    } }
+    assert cut_dead_zone(7_849, 0) == (0, 0) && cut_dead_zone(0, -7_849) == (0, 0) && cut_dead_zone(-5_550, 5_550) == (0, 0)
+    assert cut_dead_zone(32_767, 0) == (127, 0) && cut_dead_zone(-32_768, 0) == (-127, 0)
+    assert cut_dead_zone(0, 32_767) == (0, 127) && cut_dead_zone(0, -32_768) == (0, -127)
+    // In between evenly, without a jump, and in every direction the way it is pushed.
+    let before: i32 = 0
+    for x in 7_849..=32_767i32 {
+        let (now, across) = cut_dead_zone(x, 0)
+        assert across == 0 && now >= before && now <= before + 1
+        assert (now * 24_918 - (x - 7_849) * 127).abs() <= 24_918
+        before = now
+    }
+    assert before == 127
+    assert cut_dead_zone(32_767, 32_767) == (89, 89) && cut_dead_zone(-32_768, 32_767) == (-89, 89)
+    assert cut_dead_zone(std.i32.MIN, std.i32.MAX) == (-89, 89) && cut_dead_zone(std.i32.MIN, std.i32.MIN) == (-89, -89)
+}
+test "the keys win over the stick, and what was struck is told by its name" {
+    let h = Hands.of(LEFT | BUTTON, UP | YES | MENU, (50, -60), .Keys)
+    assert (h.x, h.y, h.button) == (-127, 0, true)
+    assert h.up && h.yes && h.menu && !h.down && !h.left && !h.right && !h.back
+    assert h.by is .Keys
+    let h = Hands.of(LEFT | RIGHT | UP | DOWN, DOWN | LEFT | RIGHT | BACK, (50, -60), .Gamepad)
+    assert (h.x, h.y, h.button) == (50, -60, false) // keys that cancel each other are none
+    assert h.down && h.left && h.right && h.back && !h.up && !h.yes && !h.menu
+    assert (Hands.of(0, 0, (400, -400), .Gamepad).x, Hands.of(0, 0, (400, -400), .Gamepad).y) == (127, -127)
+    assert (Hands.of(DOWN | RIGHT, 0, (0, 0), .Keys).x, Hands.of(DOWN | RIGHT, 0, (0, 0), .Keys).y) == (127, 127)
+    // Up to half of its reach a stick leans nowhere, beyond it one way and never two.
+    assert lean(63, 63) == 0 && lean(-63, 0) == 0 && lean(0, 0) == 0
+    assert lean(64, 63) == RIGHT && lean(-64, 63) == LEFT && lean(63, 64) == DOWN && lean(63, -64) == UP
+    assert lean(127, 0) == RIGHT && lean(0, -127) == UP && lean(std.i32.MIN, 0) == LEFT && lean(0, std.i32.MAX) == DOWN
+}
+
+/// `count` numbers that are all `value`.
+priv fn flat(count: u64, value: i16) -> Vec<i16> { Vec.filled(count, value) }
+test "a thirteenth sound takes the place of the one nearest to its end" {
+    // Every sound is another power of two, so the sum tells which of them are to be heard. The one with the number 7 is the shortest.
+    let sounds: Vec<Vec<i16>> = []
+    for i in 0..14u64 { sounds.push(flat(if i == 7 { 500 } else { 1_000 + i }, (1i32 << i.to_i32()).to_i16())) }
+    let m = Mixer.new(move sounds)
+    for i in 0..12u64 { m.play(i) }
+    let silence = flat(200, 0)
+    for n in m.mix(silence) { assert n == 0xfff }
+    m.play(12)
+    for n in m.mix(silence) { assert n == 0x1fff - (1 << 7) }
+    // Nearest to its end is the one that ends first: at four times its pace that is number 11, although it has the most numbers left.
+    let sounds: Vec<Vec<i16>> = []
+    for i in 0..14u64 { sounds.push(flat(if i == 11 { 3_000 } else { 1_000 + i }, (1i32 << i.to_i32()).to_i16())) }
+    let m = Mixer.new(move sounds)
+    for i in 0..12u64 { m.play(i, 256, 0, if i == 11 { 1_024 } else { 256 }) }
+    let _ = m.mix(silence)
+    m.play(12)
+    for n in m.mix(silence) { assert n == 0x1fff - (1 << 11) }
+    // Whatever is asked for beyond that, twelve stay, and when they have ended it is quiet.
+    for _ in 0..50u64 { m.play(3) }
+    let _ = m.mix(flat(2 * 1_100, 0))
+    for n in m.mix(silence) { assert n == 0 }
+
+    // The sum is cut, never wrapped.
+    for (value, most) in [(32_767i16, 32_767i16), (-32_767, -32_767)] {
+        let loud = Mixer.new([flat(100, value)])
+        for _ in 0..12u64 { loud.play(0) }
+        for n in loud.mix(flat(200, value)) { assert n == most }
+    }
+}
+/// 1,000 pairs of one sound over silence.
+priv fn once(line: Vec<i16>, loud: i32, side: i32, pace: u64) -> Vec<i16> {
+    let m = Mixer.new([line.clone()])
+    m.play(0, loud, side, pace)
+    m.mix(flat(2_000, 0))
+}
+test "a sound has its loudness, its side and its pace" {
+    let line: Vec<i16> = []
+    for i in 0..400i32 { line.push((i * 50).to_i16()) }
+    let same = once(line, 256, 0, 256)
+    for i in 0..1_000u64 { assert same[i * 2] == same[i * 2 + 1] && same[i * 2] == if i < 400 { line[i] } else { 0 } }
+    let half = once(line, 128, 0, 256)
+    for i in 0..400u64 { assert half[i * 2] == line[i] / 2 }
+    let (left, right) = (once(line, 256, -256, 256), once(line, 256, 256, 256))
+    for i in 0..400u64 { assert left[i * 2] == line[i] && left[i * 2 + 1] == 0 && right[i * 2] == 0 && right[i * 2 + 1] == line[i] }
+    let fast = once(line, 256, 0, 512)
+    for i in 0..1_000u64 { assert fast[i * 2] == if i < 200 { line[i * 2] } else { 0 } }
+    // In between two numbers it takes what lies between them: a line stays a line, and a bell stays clear.
+    let slow = once(line, 256, 0, 192)
+    for i in 0..530u64 { assert (slow[i * 2].to_i32() - i.to_i32() * 50 * 3 / 4).abs() <= 1 }
+    // What is under it stays under it, and what cannot be played is left out.
+    let m = Mixer.new([[], [100, 100]])
+    m.play(0); m.play(2); m.play(1, 0); m.play(1, -5)
+    assert m.mix([1, 2, 3, 4, 5, 6]) == [1, 2, 3, 4, 5, 6]
+    m.play(1)
+    assert m.mix([1, 2, 3, 4, 5, 6]) == [101, 102, 103, 104, 5, 6]
+}
+
+test "hands are taken one after the other" {
+    let stage = Shared.new_mutex(Stage {})
+    let from: u64 = 0
+    provide { std.sys.Clock.Test, Acted(stage.share()) } {
+        assert Screen.hands().x == 0 && Screen.hands().text == "" // nobody has put anything in yet
+        stage.with_mutex { mut s =>
+            s.hands.push(Hands { x: 1, yes: true })
+            s.hands.push(Hands { x: 2, text: "hello", mouse: .Some((5, 6)) })
+            s.hands.push(Hands { x: 3, y: -4, button: true, up: true, down: true, left: true, right: true, yes: true, back: true, menu: true, taps: [(1, 2)], text: "x", fingers: [Finger { id: 7, x: 8, y: 9 }], by: .Fingers })
+        }
+        let first = Screen.hands()
+        assert first.x == 1 && first.yes
+        let second = Screen.hands()
+        assert second.x == 2 && second.text == "hello" && second.mouse == .Some((5, 6)) && !second.yes
+        let third = Screen.hands()
+        assert third.x == 3 && third.up && third.taps == [(1, 2)] && third.text == "x"
+        for _ in 0..3u64 {
+            let h = Screen.hands()
+            assert (h.x, h.y, h.button) == (3, -4, true) && h.fingers == [Finger { id: 7, x: 8, y: 9 }] && h.by is .Fingers
+            assert !h.up && !h.down && !h.left && !h.right && !h.yes && !h.back && !h.menu
+            assert h.taps.len() == 0 && h.text == "" && h.mouse is .None
+        }
+        // And what the game does stands on the stage. Nothing of it takes any time.
+        from = std.sys.Clock.now()
+        assert Screen.next()
+        assert std.sys.Clock.now() == from + 8_000_000
+        let p = Picture.new()
+        p.begin(Screen.view(), RED)
+        Screen.show(p)
+        assert Screen.hungry() == 800
+        Screen.sound([1, -7, 5, 3])
+        assert Screen.copy("a link") is .Copied
+        Screen.typing(true)
+        stage.with_mutex { mut s =>
+            assert (s.wide, s.high, s.shown) == (320, 180, 1) && (s.heard, s.loudest) == (2, 7)
+            assert s.typing
+            assert s.dots.len() == 320 * 180 && s.dots[0] == RED && s.copied == ["a link"]
+            s.open = false
+            s.looks = 3
+            s.asked = 0
+            s.sends = .Failed
+        }
+        assert !Screen.next()
+        assert (Screen.seen(), Screen.seen(), Screen.seen(), Screen.seen()) == (false, false, true, false)
+        assert Screen.copy("again") is .Failed
+    }
+    Shared.release_mutex(move stage)
+    // Without any machine a game ends at once.
+    provide { Screen.Closed } {
+        assert !Screen.next() && Screen.hungry() == 0 && Screen.copy("x") is .Failed && Screen.seen()
+        assert Screen.view() == View { wide: 320, high: 180 } && Screen.hands().text == ""
+    }
+}

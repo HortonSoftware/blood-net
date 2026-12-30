@@ -5,67 +5,31 @@
 ///
 /// The second line starts a program of ours as Steam would, after the same yes: so a person tries the game over Steam before it has a number of its own.
 ///
-/// It opens a session as Valve's example game, waits for the relay, makes 20 lobbies one after the other, writes into each and reads it back, leaves each and
-/// ends. It calls nobody, invites nobody, joins nothing, changes no status and unlocks nothing. Exit code 0: all of it was as we take for granted.
+/// What the first line looks at is in steam/look.blood. Exit code 0: all of it was as we take for granted.
 namespace steam.first
 
+/// Valve's example game, which every account may play.
 const APP: u32 = 480
-const LOBBIES: u64 = 20
-
-/// What was not as it has to be.
-struct Surprise { what: str }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let leave = steam.session.leave()
+    if !leave.is_given() { say("Nothing was opened."); return 1 }
+    if std.sys.Env.arg(1) == .Some("--start") { return provide { std.sys.Host } { start(std.sys.Env.arg(2) ?? "") } }
     provide { std.sys.Host, steam.session.Real(leave), steam.Valve } {
-        if std.sys.Env.arg(2) == .Some("--start") { return if leave.is_given() { start(std.sys.Env.arg(3) ?? "") } else { 1 } }
-        match (try look()) {
-            .Ok(_) => { say("PASSED. Twice in a row counts: please start it once more."); 0 }
+        match (try steam.look(APP)) {
+            .Ok(_) => { say("PASSED. Twice in a row counts: please start it once more, a minute from now."); 0 }
             .Err(s) => { say("NOT PASSED: ${s.what}"); 1 }
         }
     }
 }
-
-fn look() needs { steam.Client, std.sys.Clock, std.sys.Stdio } fails { Surprise } {
-    let began = ms()
-    if steam.Client.start(.Player, APP) is .Some(no) { fail Surprise { what: no.told() } }
-    defer steam.Client.stop()
-    say("A session         open after ${ms() - began} ms, for ${steam.Client.name(steam.Client.me())}")
-    let seen = Seen {}
-    let ready = seen.wait(30_000) { w => w is .Relay { state: 100 } }
-    if ready is .None { fail Surprise { what: "the relay was not ready after 30 seconds" } }
-    say("The relay         ready after ${ready ?? 0} ms")
-    let (slowest, in_first, at_once) = (0u64, 0u64, 0u64)
-    for i in 1..LOBBIES + 1 {
-        let l = one_lobby(mut seen, i)?
-        slowest = std.num.max(slowest, l.after)
-        if l.in_first { in_first += 1 }
-        if l.at_once { at_once += 1 }
-    }
-    say("$LOBBIES lobbies        the slowest after $slowest ms, all of them left again")
-    say("                  \"you are in\" came before \"it is there\" $in_first times")
-    say("                  its data could be read at once $at_once times")
-    say("What Steam said   ${seen.all} messages, numbers that nobody here knows: ${seen.strange}")
-    if seen.odd.len() > 0 { fail Surprise { what: "these messages have another size than in steam/valve/structs.blood: ${seen.odd}" } }
-}
-/// How long the answer took, which of the two answers came first, and whether what was written could be read at once.
-struct OneLobby { after: u64, in_first: bool, at_once: bool }
-/// Everything that Steam said: how many, the numbers that are not in our table, and those that are and had another size.
-struct Seen { all: u64 = 0, strange: Vec<i32> = [], odd: Vec<i32> = [] }
-/// Asks every 10 ms until such a word comes. How many milliseconds that took; `.None`: longer than `most`.
-fn Seen.wait(mut _s: Seen, _most: u64, _such: (steam.Word) -> bool) -> Option<u64> needs { steam.Client, std.sys.Clock } { .None } // STUB
-/// Friends only, 4 places, the data "tag", "seats", "taken" and "name". Fails after 5 seconds, or if Steam says no, or if another text comes back.
-fn one_lobby(mut _s: Seen, i: u64) -> OneLobby needs { steam.Client, std.sys.Clock } fails { Surprise } { // STUB
-    if steam.Client.create_lobby(1, 4) == 0 { fail Surprise { what: "lobby $i could not be asked for" } }
-    OneLobby { after: 0, in_first: false, at_once: false }
-}
-fn ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
 fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(text) }
-/// Runs `program`, which stands beside this one, with the names around it that Steam gives a game, and waits until it has ended.
+
+/// Runs `program` out of the folder that we stand in, with the names around it that Steam gives a game, and waits until it has ended.
 fn start(program: str) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    let run = std.sys.RawCommand { argv: [std.bytes.Bytes.from_vec(std.bytes.of_str(program))], cwd: "", env: try around() }
-    let told: Option<std.sys.Exit> = try std.sys.run_raw_inherit(run, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true })
-    if told is .Some(.Code { code }) { code } else { say("$program could not be started."); 1 }
+    // A name without a folder would be looked for everywhere but here.
+    let run = std.sys.RawCommand { argv: [std.bytes.Bytes.from_vec(std.bytes.of_str(".\\$program"))], cwd: "", env: try around() }
+    let told: Option<std.sys.Exit> = try std.sys.run_raw_inherit(run, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true })
+    if told is .Some(.Code { code }) { code } else { say("$program could not be started, or did not end by itself."); 1 }
 }
 fn around() -> std.sys.EnvMap needs { std.sys.Env } fails { std.Malformed } {
     let own = std.sys.EnvMap.from_entries_in(std.sys.EnvCase.host(), std.sys.Env.vars_bytes())?
