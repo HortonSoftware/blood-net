@@ -56,6 +56,48 @@ test "goodbye: a word that an older life hides is for nobody else" {
     assert s.num() == again && s.core().given.len() == 0 && !s.core().room
 }
 
+// B leaves, gives its word to A and is back at once, with a new life. C has not heard of that: by its list the old one still sits there. What the
+// new one says yes to is no yes of the old one, whose word A has.
+test "goodbye: whoever is back at once says yes for nobody else" {
+    let s = scene(3, 2)
+    let (m, t, new) = (s.num(), s.first(), s.life(1) % 127 + 1)
+    for _ in 0..3 { s.says(1, net.Said { heir: .Some(0), ..farewell(m, m, t - 5) }); s.steps(1) }
+    for _ in 0..200 {
+        s.says(1, net.Said { life: new, ..lost(s.core().agreed, m, t) })
+        s.steps(1)
+        assert !s.core().room
+    }
+    assert s.core().others[1].said.first == t - 5
+}
+
+// A gives its word to somebody who has B's chair by now. The one before had it when C last had a list, and left without the word. C is the lowest one
+// that is left, but the word is not for C: the new one has it. The other way round nobody takes a word that was meant for the one before them.
+test "goodbye: a word for somebody new is for nobody else" {
+    let s = scene(3, 2)
+    let (m, t, new) = (s.num(), s.first(), s.life(1) % 127 + 1)
+    for _ in 0..3 { s.says(1, net.Said { heir: .Some(0), ..farewell(m, m, t) }); s.steps(1) }
+    let next = net.number_above(m, 1, new)
+    for _ in 0..3 { s.says(0, net.Said { heir: .Some(new << 4 | 1), speaks: s.group([1]), ..farewell(next, m, t) }); s.steps(1) }
+    s.steps(300)
+    assert s.core().given.len() == 0 && !s.core().room
+
+    let me = scene(3, 2)
+    let before = me.core().life % 127 + 1
+    for _ in 0..5 { me.says(1, net.Said { heir: .Some(before << 4 | 2), ..farewell(m, m, t) }); me.steps(1) }
+    assert me.core().given.len() == 0 && me.sent(net.NO) == 0
+}
+
+// A holds the room and has given B a chair of which B has not heard, or the other way round. B's words are nothing to A then. It gets A's list, sees
+// that by that it is somebody else, and comes anew.
+test "list: somebody with another life than in the room's list comes anew" {
+    let l = started(3, Line {}, 1)
+    let old = l.machines[1].core.life
+    l.machines[0].core.list.chairs[1].life = (old % 127 + 1).to_u8()
+    l.machines[0].core.changed()
+    l.play(300)
+    assert l.whole() && l.taken(0) == 3 && l.machines[1].core.me == 1 && l.machines[1].core.life == l.machines[0].core.list.chairs[1].life.to_u64() && l.machines[1].core.life != old
+}
+
 // Four. A has crashed, and B leaves so soon after that that it may not know it yet. C and D alone are two of four: they need its word. While
 // they look for a new room no picture stands still for long.
 test "goodbye: a guest who leaves just after the holder crashed costs nobody the match" (seed: u64) {
@@ -109,7 +151,7 @@ test "goodbye: whoever takes over on the way out stays until the others have com
     assert s.core().room && s.taken() == 4
     s.says(2, voice(next, next, s.first()))
     s.steps(2)
-    assert s.taken() == 1 && s.said(2)?.heir == .Some(2) && s.said(2)?.state == next
+    assert s.taken() == 1 && heir_of(s.said(2)?) == .Some(2) && s.said(2)?.state == next
 }
 
 // A has crashed, and B's page is closed and cannot wait. C and D were heard just now, and D has more ticks. Or nobody was, and D was the last.
@@ -124,7 +166,7 @@ test "goodbye: whoever cannot wait gives its word to somebody who is there" {
         s.steps(if late { 12 } else { 1 })
         s.lab.machines[1].core.go()
         s.steps(1)
-        assert s.said(2)?.heir == .Some(3) && s.said(2)?.num == m && s.taken() == 1
+        assert heir_of(s.said(2)?) == .Some(3) && s.said(2)?.num == m && s.taken() == 1
     }
 }
 
@@ -231,7 +273,8 @@ test "door: a copied start speaks for nobody, also when its owner was away" {
         if step == 130 { for i in others { l.meet(1, i) } }
         l.play(1)
         let (w, num) = (l.machines[0].core.head(net.PLAYER), l.machines[0].core.term.num)
-        net.Said { heir: .Some(2), fit: 0, ..voice(num, num, l.machines[0].core.confirmed) }.write(mut w)
+        let heir = l.machines[0].core.list.chairs[2].life.to_u64() << 4 | 2
+        net.Said { life: life.to_u64(), heir: .Some(heir), fit: 0, ..voice(num, num, l.machines[0].core.confirmed) }.write(mut w)
         let bytes = w.finish()
         for to in others { l.flying.push(Flight { from: 3, to, start: l.machines[to].start, due: l.step + 1, bytes: bytes.clone() }) }
     }
@@ -293,10 +336,9 @@ test "door: a copied start brings nobody a world" {
 test "line: the newest one of somebody counts" {
     let s = scene(3, 1)
     let (m, t, new) = (s.num(), s.first(), net.Peer { id: 1_005 })
-    let (w, who) = (s.head(net.PLAYER), net.Who { start: s.lab.machines[2].start, ids: ["key:2"], name: "" })
-    voice(m, m, t + 5).write(mut w)
+    let (bytes, who) = (s.spoken(2, voice(m, m, t + 5)), net.Who { start: s.lab.machines[2].start, ids: ["key:2"], name: "" })
     s.lab.machines[1].news.push(.Came { peer: new, who })
-    s.lab.machines[1].news.push(.Packet { from: new, bytes: w.finish() })
+    s.lab.machines[1].news.push(.Packet { from: new, bytes })
     s.steps(1)
     assert s.core().others[2].said.first == t + 5 && s.core().line(2) == .Some(new)
 }
