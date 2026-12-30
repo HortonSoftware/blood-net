@@ -71,7 +71,7 @@ fn Core.hear_said<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.others[p].doubt = 0
     c.others[p].parted = if x.heir is .None { 0 } else if new == old && x.heir == c.others[p].said.heir { c.others[p].parted + 1 } else { 1 }
     if (x.state, x.first) > (old.1, old.2) { c.others[p].grew = now }
-    let (num, speaks) = (x.num, x.speaks)
+    let num = x.num
     x.pads = []
     c.others[p].said = x
     c.inherit()
@@ -80,13 +80,19 @@ fn Core.hear_said<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
         Head { kind: NO, why: Why.Goodbye.number().to_u64(), game: c.game }.write(mut w)
         c.send(from, w)
     }
-    // Rule 3: who may say yes. A machine that hears its room does not help to replace it, unless the room itself asks for that, or
-    // whoever has the room's word.
-    let boss = c.term.num
-    let theirs = boss & WHO == (c.others[p].life << 4 | p) || life_of(speaks, owner(boss)) == owner_life(boss)
-    if num > c.agreed && (c.adrift || theirs) { c.promise(num) }
+    // An heir takes the ticks that it lacks before it says yes: they come with the last words, and after its yes they might count no more.
+    let waits = c.others[p].said.heir == .Some(c.place()) && c.behind(p) && c.takes(c.others[p].said.state)
+    if num > c.agreed && c.follows(p) && !waits { c.promise(num) }
     c.settle()
 }
+/// Rule 3: whose numbers it may say yes to. A machine that hears its room does not help to replace it, unless the room itself asks for
+/// that, or whoever has the room's word.
+fn Core.follows<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
+    let boss = c.term.num
+    c.adrift || boss & WHO == (c.others[p].life << 4 | p) || life_of(c.others[p].said.speaks, owner(boss)) == owner_life(boss)
+}
+/// Whether somebody knows more than this machine.
+fn Core.behind<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { rank(c.term.num, c.confirmed) < rank(c.others[p].said.state, c.others[p].said.first) }
 /// Whether somebody has said their last words. Two packets in a row have to say the same: one may be spoiled, and somebody would lose their
 /// word who is still there.
 fn Core.has_left<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { c.others[p].life > 0 && c.others[p].parted >= 2 && c.others[p].said.heir is .Some(_) }
@@ -94,8 +100,11 @@ fn Core.has_left<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { c.others[p].life >
 fn Core.inherit<W, P, C>(mut c: Core<W, P, C>) {
     for p in 0..PLACES {
         if !c.has_left(p) || c.given.contains(one(p, c.others[p].life)) || !c.meant(p) { continue }
-        let (num, state, first, speaks) = (c.others[p].said.num, c.others[p].said.state, c.others[p].said.first, c.others[p].said.speaks)
-        if c.agreed < num || rank(c.term.num, c.confirmed) < rank(state, first) { continue }
+        let (num, speaks) = (c.others[p].said.num, c.others[p].said.speaks)
+        if c.behind(p) { continue }
+        // The ticks are here for which its yes had to wait.
+        if num > c.agreed && c.follows(p) { c.promise(num) }
+        if num > c.agreed { continue }
         c.given.push(one(p, c.others[p].life))
         for k in 0..PLACES { if life_of(speaks, k) > 0 && !c.given.contains(one(k, life_of(speaks, k))) { c.given.push(one(k, life_of(speaks, k))) } }
     }
@@ -203,8 +212,21 @@ fn Core.wanted<W, P: Copy, C>(c: Core<W, P, C>) -> u64 {
     out
 }
 
+/// Who knows most of those who said yes to this machine, if it may not take from them what it lacks. Then it can never begin.
+fn Core.above<W, P, C>(c: Core<W, P, C>) -> Option<u64> {
+    if c.agreed <= c.term.num || !c.named(c.agreed) { return .None }
+    let (most, who): (u64, Option<u64>) = (rank(c.term.num, c.confirmed), .None)
+    for p in 0..PLACES {
+        let o = c.others[p]
+        let know = rank(o.said.state, o.said.first)
+        if know <= most || o.said.num != c.agreed || o.said.heir is .Some(_) || o.said.fit == 0 || c.takes(o.said.state) { continue }
+        if o.life > 0 && life_of(c.term.rule.members, p) == o.life && o.heard + LATELY >= c.clock { most = know; who = .Some(p) }
+    }
+    who
+}
 /// Whether to name somebody: whoever is to be the room now, or, if this one is it, itself again.
 fn Core.decide<W, P: Copy, C>(mut c: Core<W, P, C>) {
+    if c.adrift && c.above() is .Some(p) { c.promise(number_above(c.top, p, c.others[p].life)); return () }
     if c.clock < c.said + c.patience() { return () }
     if c.adrift {
         if pick(c.term.rule, c.voices(), true, c.term.num, c.tries) is .Some(p) { c.promise(number_above(c.top, p, life_of(c.term.rule.members, p))) }
