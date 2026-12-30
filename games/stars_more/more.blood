@@ -1,0 +1,53 @@
+/// Stars with a button, a sound, an end and eight players: what docs/first-game.md proposes in part 7, all at once.
+namespace stars.more
+
+@derive(Copy, Default, net.Pad) pub struct Pad { x: i8, y: i8, run: bool }
+@derive(Copy, Eq, net.Cue) pub enum Cue { Caught { who: u8 } }
+@derive(net.World) pub struct Runner { @net.World(smooth: 40) x: i32, @net.World(smooth: 40) y: i32, points: u32, mark: net.Mark }
+@derive(net.World) pub struct World { runners: Vec<Runner>, star: u32, rng: std.rand.Rng }
+pub fn World.new() -> World { World { runners: [Runner { x: 40 + i * 30, y: 90, points: 0, mark: net.Mark.new() } for i in 0..8i32], star: 4_340, rng: std.rand.seeded(1) } }
+fn World.star_at(w: World) -> (i32, i32) { (20 + (w.star % 280).to_i32(), 20 + (w.star / 280 % 130).to_i32()) }
+
+impl net.Rules<Pad, Cue> for World {
+    fn tick(mut w: World, seats: [net.Seat<Pad>], mut cues: Vec<Cue>) {
+        if w.runners.len() != 8 { w = World.new() }
+        for r in mut w.runners { r.x = std.num.clamp(r.x, 10, 310); r.y = std.num.clamp(r.y, 10, 170) }
+        for i in 0..8u64 {
+            let .Here(pad) = seats[i] else { continue }
+            let fast = if pad.run { 2 } else { 1 }
+            w.runners[i].x += pad.x.to_i32() / 50 * fast
+            w.runners[i].y += pad.y.to_i32() / 50 * fast
+            if (w.runners[i].x - w.star_at().0).abs() + (w.runners[i].y - w.star_at().1).abs() > 12 { continue }
+            w.runners[i].points = std.num.min(w.runners[i].points, 98) + 1
+            w.star = w.rng.below(36_400).to_u32()
+            cues.push(.Caught { who: i.to_u8() })
+            if w.runners[i].points >= 10 { for r in mut w.runners { r.points = 0 } }
+        }
+    }
+}
+/// A tenth of a second that grows quieter: 880 waves and 48,000 numbers a second.
+fn beep() -> Vec<i16> { [(((n * 1_760 / 48_000) % 2 * 2 - 1) * (4_800 - n)).to_i16() for n in 0..4_800i32] }
+
+pub struct Game { pub picture: screen.Picture = screen.Picture.new(), pub inviting: bool = false, pub mixer: screen.Mixer = screen.Mixer.new([beep()]) }
+pub fn Game.frame(mut g: Game, mut room: net.Room<World, Pad, Cue>) needs { net.Net, screen.Screen } {
+    let hands = screen.Screen.hands()
+    room.step(Pad { x: hands.x.to_i8(), y: hands.y.to_i8(), run: hands.button })
+    for c in room.cues() { match c { .Caught { who } => g.mixer.play(0, if who.to_u64() == room.me() { 256 } else { 90 }) } }
+    let silence: Vec<i16> = Vec.filled(screen.Screen.hungry() * 2, 0)
+    screen.Screen.sound(g.mixer.mix(silence))
+    if hands.yes && !hands.button { room.invite(); g.inviting = true }
+    for d in room.doors() { if g.inviting && d.link != "" { g.inviting = screen.Screen.copy(d.link) is .Failed } }
+    if hands.text != "" { room.join(hands.text.trim()) }
+    if hands.back { room.leave() }
+    let (w, colours): (view World, [u32; 8]) = (room.world(), [0xE4572E, 0x2B7FD4, 0x3FA34D, 0xD25FB0, 0x7A5AC8, 0x1F9E9E, 0xB8860B, 0x5C6470])
+    g.picture.begin(screen.Screen.view(), screen.ink(0xF4F1E8))
+    g.picture.disc(w.star_at().0, w.star_at().1, 4, screen.ink(0xF5B700))
+    for i in room.players().map({ p => p.seat }) {
+        g.picture.disc(w.runners[i].x, w.runners[i].y, 8, screen.ink(colours[i]))
+        g.picture.write_middle("${w.runners[i].points}", w.runners[i].x, w.runners[i].y - 3, screen.ink(0xFFFFFF))
+    }
+    screen.Screen.show(g.picture)
+}
+pub fn play() needs { net.Net, screen.Screen, std.tasks.Tasks } {
+    net.play(World.new(), seats: 8) { mut room => let g = Game {}; while screen.Screen.next() { g.frame(mut room) } }
+}

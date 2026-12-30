@@ -69,7 +69,7 @@ pub fn notices(others: str, lock: str, mut wrong: Vec<str>) {
     for line in lock.lines() {
         if !line.trim().starts_with("url: \"") { continue }
         let from = std.text.split(line, "\"")[1].replace(".git", "")
-        if !others.contains(from) { wrong.push("THIRD_PARTY.md does not name $from") }
+        if !lines.any({ l => l.contains(from) && l.contains("Copyright (c)") }) { wrong.push("THIRD_PARTY.md does not say whose $from is") }
     }
 }
 /// What stands between the first two ``` below a heading.
@@ -94,13 +94,22 @@ pub fn forbidden(files: Vec<str>, headers: str, mut wrong: Vec<str>) {
     }
 }
 
-/// Packages that no member of the workspace covers: nobody would test them or look at them, and nobody would say so.
+/// Blood's files that no member of the workspace covers: nobody would test them or look at them, and nobody would say so.
 pub fn outsiders(files: Vec<str>, workspace: str, mut wrong: Vec<str>) {
+    let said = std.text.join([std.text.split(line, "//")[0].clone() for line in workspace.lines()], "\n")
+    let parts = std.text.split(said, "members: [")
+    let members = if parts.len() == 2 { std.text.split(parts[1], "]")[0].clone() } else { "" }
     for file in files {
-        if !file.ends_with("/package.blood") { continue }
-        let folder = file[..file.len() - "/package.blood".len()].clone()
+        // `tools/refused` is wrong on purpose, and `accept.refused.main` looks at it.
+        if !file.ends_with(".blood") || file == "workspace.blood" || file.starts_with("tools/refused/") { continue }
+        // The folder of its package: the nearest one that has a manifest.
+        let folder = file.clone()
+        loop {
+            folder = match try std.text.rfind(folder, "/") { .Ok(at) => folder[..at].clone(), .Err(_) => "" }
+            if folder == "" || files.contains("$folder/package.blood") { break }
+        }
         let around = match try std.text.rfind(folder, "/") { .Ok(at) => "${folder[..at]}/*", .Err(_) => "*" }
-        if !workspace.contains("\"$folder\"") && !workspace.contains("\"$around\"") { wrong.push("$folder is no member in workspace.blood") }
+        if folder == "" || !members.contains("\"$folder\"") && !members.contains("\"$around\"") { wrong.push("$file belongs to no member in workspace.blood") }
     }
 }
 
@@ -108,9 +117,12 @@ pub fn outsiders(files: Vec<str>, workspace: str, mut wrong: Vec<str>) {
 /// are two at least, all of the same commit, and nothing serious is open in any of them.
 pub fn reviewed(text: str, mut wrong: Vec<str>) -> Option<str> {
     let (parts, seen): (Vec<str>, str) = ([p.clone() for p in "\n$text".split("\n## ")], "")
-    for i in 1..parts.len() {
-        let (commits, open) = (values(parts[i], "Commit:"), values(parts[i], "Serious findings open:"))
-        if commits.len() != 1 || open != ["0"] || !whole(commits[0]) || i > 1 && commits[0] != seen {
+    for i in 0..parts.len() {
+        let commits = [line["Commit:".len()..].trim().clone() for line in parts[i].lines() if line.starts_with("Commit:")]
+        // In whatever style it is written: what is not read here, nobody would miss.
+        let open = [line.trim().clone() for line in parts[i].lines() if std.text.ascii_lower_str(line).contains("findings open")]
+        if i == 0 && open.is_empty() { continue }
+        if i == 0 || commits.len() != 1 || open != ["Serious findings open: 0"] || !whole(commits[0]) || i > 1 && commits[0] != seen {
             wrong.push("docs/REVIEW.md, \"${parts[i].lines()[0]}\": it needs one line \"Commit: \" with the whole hash, the same in all reviews, and one line \"Serious findings open: 0\"")
             return .None
         }
@@ -120,11 +132,10 @@ pub fn reviewed(text: str, mut wrong: Vec<str>) -> Option<str> {
     .Some(seen)
 }
 priv fn whole(commit: str) -> bool { commit.len() == 40 && std.bytes.of_str(commit).all({ c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f' }) }
-/// What stands behind `name` wherever a line begins with it.
-priv fn values(text: str, name: str) -> Vec<str> { [line[name.len()..].trim().clone() for line in text.lines() if line.starts_with(name)] }
 
 priv fn git(args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let run = std.sys.command("git")
+    for a in ["-c", "core.quotepath=off"] { std.sys.arg(mut run, a) } // else it writes foreign letters in names as numbers
     for a in args { std.sys.arg(mut run, a) }
     std.sys.Process.run_status(run)?.stdout
 }

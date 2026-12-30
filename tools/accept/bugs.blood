@@ -1,5 +1,6 @@
 /// Bugs planted on purpose, one at a time, each in a copy of this repository. The test named as its finder passes without the bug
 /// and has to fail with it. The plan wants at least 12 in the room, which is the folder `net`; every other part has its own.
+/// `b run accept.bugs.main -- net/ udp/` plants only those whose file begins so, and never counts as the whole.
 namespace accept.bugs
 
 /// In `file`, `was` stands exactly once and becomes `now`. Then the test `finder` must fail.
@@ -8,32 +9,43 @@ pub struct Bug { pub file: str, pub was: str, pub now: str, pub finder: str }
 pub fn planted() -> Vec<Bug> {
     let all: Vec<Bug> = []
     all.append_move(accept.tools_bugs())
+    all.append_move(accept.room_bugs())
     all.append_move(accept.agree_bugs())
+    all.append_move(accept.keys_bugs())
     all.append_move(accept.floe_bugs())
     all.append_move(accept.rules_bugs())
     all
 }
 
-const WORKERS: u64 = 4
+const WORKERS: u64 = 6
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let bugs = planted()
-        let rounds = std.tasks.for_n_bounded(WORKERS, WORKERS) { w => hunt(bugs, w) }
+        let only = std.os.args()
+        let bugs = [move b for b in move planted() if only.is_empty() || only.any({ start => b.file.starts_with(start) })]
+        // A test that fails without the bug as well finds nothing. All finders run at once, in a copy like those with a bug.
+        let finders: Vec<str> = []
+        for b in bugs { if !finders.contains(b.finder) { finders.push(b.finder.clone()) } }
+        copy_to("out/bugs/0")?
+        for part in in_parts(finders, 20_000) {
+            let without = accept.judge(.Passes(part.len()), look("out/bugs/0", part)?)
+            if !without.good { std.sys.Stdio.eprintln("Without a bug the tests that should find them do not pass: ${without.says}"); return 1 }
+        }
         let missed: Vec<str> = []
+        let rounds = std.tasks.for_n_bounded(WORKERS, WORKERS) { w => hunt(bugs, w) }
         for round in move rounds { for m in move round { missed.push(m) } }
         for m in missed { std.sys.Stdio.eprintln(m) }
         let room = [b.file.clone() for b in bugs if b.file.starts_with("net/")].len()
         std.sys.Stdio.write_out("${bugs.len() - missed.len()} of ${bugs.len()} planted bugs found, $room of them in the room\n")?
-        if missed.is_empty() && room >= 12 { 0 } else { 1 }
+        if missed.is_empty() && room >= 12 && only.is_empty() { 0 } else { 1 }
     }
 }
 
-/// One worker: every fourth bug, in a copy of its own. What was not found.
+/// One worker: every sixth bug, in a copy of its own. What was not found.
 priv fn hunt(bugs: Vec<Bug>, worker: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
     let missed: Vec<str> = []
     let home = "out/bugs/$worker"
-    let made = try copy_to(home)
+    let made: Result<(), std.sys.IoError> = if worker == 0 { .Ok(()) } else { try copy_to(home) } // the first copy is there
     for i in 0..bugs.len() {
         if i % WORKERS != worker { continue }
         let why = match made { .Err(e) => "the copy failed: $e", .Ok(_) => try_bug(home, bugs[i]) ?? "it could not be planted" }
@@ -42,13 +54,16 @@ priv fn hunt(bugs: Vec<Bug>, worker: u64) -> Vec<str> needs { std.sys.Fs, std.sy
     missed
 }
 
-/// Everything that git keeps, so nothing that was built comes along.
-priv fn copy_to(home: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+/// The files that git keeps.
+pub fn kept() -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
     let list = std.sys.command("git")
-    std.sys.arg(mut list, "ls-files")
+    for a in ["-c", "core.quotepath=off", "ls-files"] { std.sys.arg(mut list, a) } // else foreign letters come as numbers
+    [path.clone() for path in std.sys.Process.run_status(list)?.stdout.lines() if !path.is_empty()]
+}
+/// Those files and no others, so nothing that was built comes along.
+priv fn copy_to(home: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     if std.sys.Fs.exists(home)? { std.sys.Fs.remove_tree(home)? }
-    for path in std.sys.Process.run_status(list)?.stdout.lines() {
-        if path.is_empty() { continue }
+    for path in kept()? {
         let to = "$home/$path"
         std.sys.Fs.make_dir_all((try std.path.parent(to)).ok() ?? home)?
         std.sys.Fs.write(to, std.sys.Fs.read(path)?)?
@@ -59,21 +74,30 @@ priv fn try_bug(home: str, bug: Bug) -> str needs { std.sys.Fs, std.sys.Process 
     let path = "$home/${bug.file}"
     let good = std.sys.Fs.read_text(path)?
     if good.split(bug.was).len() != 2 { return "the line is not there exactly once" }
-    // A test that fails without the bug as well finds nothing.
-    let before = accept.judge(.Passes(1), look(home, bug.finder)?)
-    if !before.good { return "even without the bug: ${before.says}" }
     std.sys.write_text(path, good.replace(bug.was, bug.now))?
-    let after = try look(home, bug.finder)
+    let after = try look(home, [bug.finder.clone()])
     std.sys.write_text(path, good)?
     match move after { .Ok(o) => accept.judge(.Finds, o).says, .Err(e) => "blood did not start: $e" }
 }
 
-/// Runs one test of a copy.
-priv fn look(home: str, test_: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+/// The names in parts of `most` letters: Windows takes no command longer than 32,767. A name that is longer by itself is a part by itself.
+fn in_parts(names: Vec<str>, most: u64) -> Vec<Vec<str>> {
+    let (parts, letters): (Vec<Vec<str>>, u64) = ([], most)
+    for name in names {
+        // Each comes with " -k " and two quotes.
+        if letters + name.len() + 6 > most { parts.push([]); letters = 0 }
+        parts[parts.len() - 1].push(name.clone())
+        letters += name.len() + 6
+    }
+    parts
+}
+
+/// Runs tests of a copy, by their names.
+priv fn look(home: str, tests: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
     let run = std.sys.command("blood")
-    for a in ["test", "--exact", "-k"] { std.sys.arg(mut run, a) }
-    std.sys.arg(mut run, test_)
+    for a in ["test", "--exact"] { std.sys.arg(mut run, a) }
+    for t in tests { std.sys.arg(mut run, "-k"); std.sys.arg(mut run, t) }
     std.sys.in_dir(mut run, home)
-    std.sys.timeout(mut run, 600_000_000_000)
+    std.sys.timeout(mut run, 900_000_000_000)
     std.sys.Process.run_status(run)?
 }
