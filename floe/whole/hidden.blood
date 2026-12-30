@@ -32,20 +32,33 @@ fn many_keys(seconds: u64) -> Vec<window.Stroke> {
 }
 priv fn hold(mut out: Vec<window.Stroke>, key: i32, from: u64, till: u64) { out.push(window.Stroke { turn: from, key, down: true }); out.push(window.Stroke { turn: till, key, down: false }) }
 
-/// Alone against three bots, for 400 pictures, 60 a second. The match begins after half a second, the round runs from 2.5 s on.
-fn alone_in_window(hands: str) -> str needs { net.Net, net.Shelf, screen.Screen, floe.Prize, std.tasks.Tasks } {
-    net.play(floe.rules.World.new(7), seats: floe.SEATS) { mut room =>
-        let (g, seen, places): (floe.Game, Seen, Vec<i32>) = (floe.Game.new(true), Seen {}, [])
-        for turn: u64 in 1..=400 {
-            if !screen.Screen.next() || !g.frame(mut room) { break }
-            seen.note(room)
-            if turn == 161 || turn == 189 { places.push(seen.x) }
+/// For a match each picture is a sixtieth of a second, however long it took. The strokes count pictures: on a busy PC, by its own clock, the bots would be there before them.
+layer Pictures(move time: Shared<Mutex<u64>>): std.sys.Clock {
+    fn now() -> u64 { time.with_mutex { mut t => t } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+/// Alone against three bots, for 400 pictures. The match begins after half a second, the round runs from 2.5 s on.
+fn alone_in_window(hands: str) -> str needs { net.Net, net.Shelf, screen.Screen, floe.Prize, std.sys.Clock, std.tasks.Tasks } {
+    let (time, told) = (Shared.new_mutex(1_000_000_000u64), "")
+    provide { Pictures(time.share()), net.Net.Alone } {
+        told = net.play(floe.rules.World.new(7), seats: floe.SEATS) { mut room =>
+            let (g, seen, places): (floe.Game, Seen, Vec<i32>) = (floe.Game.new(true), Seen {}, [])
+            for turn: u64 in 1..=400 {
+                if !screen.Screen.next() || !g.frame(mut room) { break }
+                time.with_mutex { mut t => t += 16_666_667 }
+                seen.note(room)
+                if turn == 161 || turn == 189 { places.push(seen.x) }
+            }
+            assert seen.frames == 400
+            assert seen.phase is .Play
+            let far = (places[1] - places[0]) / floe.rules.PIXEL
+            assert far > 8
+            assert seen.dashed != 0
+            "400 pictures in a window with $hands, $far px and a dash"
         }
-        assert seen.frames == 400
-        assert seen.phase is .Play
-        let far = (places[1] - places[0]) / floe.rules.PIXEL
-        assert far > 8
-        assert seen.dashed != 0
-        "400 pictures in a window with $hands, $far px and a dash"
     }
+    Shared.release_mutex(move time)
+    told
 }
