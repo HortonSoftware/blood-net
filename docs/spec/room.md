@@ -1943,13 +1943,13 @@ Four more of the breaker's 18 are planted in the ground: half is enough (random 
 
 The package `agree` is in the repository. It proves the rules of part 6, not the code. There is no time and no network in it: anybody may name anybody at any moment, any packet may arrive at any later moment, twice or never, and whoever crashed does nothing any more. So what holds in it holds at any timing. A player in it is a life at a place, as in every packet: somebody new at a place is somebody else, and last words say for whom they are by both (new). None of its rules asks for more than a machine in that place can know (new). It looks for two things that must never be: two halves go on; somebody who said yes has to go back. The stories look for a third (new): the last one left has opened a new match, and the old one goes on.
 
-`agree.main` walks every case of five small matches (measured):
+`agree.main` walks every case of five small matches (measured). The first one already sees a word that is used twice, because a tick of the old room is settled with it:
 
-| Players | Numbers | Ticks | Who leave | Cases | What the first one does not see |
+| Players | Numbers | Ticks | Who leave | Cases | What it adds to the first one |
 |---|---|---|---|---|---|
 | 3 | 2 | 2 | 2 | 6,507,702 | |
 | 3 | 3 | 1 | nobody | 3,119,198 | a machine that names itself and forgets its older yes |
-| 3 | 3 | 2 | 2, the first of them at once | 2,555,794 | a word that was used and forgotten is used once more |
+| 3 | 3 | 2 | 2, the first of them at once | 2,555,794 | whoever takes a word that was used begins a room of their own with it |
 | 4 | 1 | 2 | 1 | 881,279 | |
 | 4 | 1 | 1 | 2 | 5,128,518 | two who want the word of the same one; somebody new at a place who is taken for the one before |
 
