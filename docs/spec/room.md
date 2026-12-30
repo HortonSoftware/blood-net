@@ -1749,6 +1749,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | goodbye: a guest takes the last ticks of its room before it says yes to the heir | 6.6, point 4 |
 | goodbye: last words that somebody hands on count like the leaver's own | 6.6, point 2. Only with their start, from the second one on, and only for the heir |
 | goodbye: whoever has heard last words hands them on to the heir | 4.2: every 8 steps, until it has them; to nobody who is silent; nothing without a say |
+| goodbye: whoever holds the room hears of a goodbye from the others when that line is dead | 6.6, point 2: the holder is the heir of a guest. Its seat is free within a second, on four real machines |
 | goodbye: a word that only somebody else has heard finds its heir | 6.6, point 2. Four real machines, one has crashed |
 | packets: last words that are handed on are read back the same | 3.8 |
 | goodbye: a word that was used and forgotten is for nobody | 6.6, point 4. The scene stands below this table |
