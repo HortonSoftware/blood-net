@@ -2,6 +2,7 @@
 /// whoever wants to see them.
 namespace floe
 
+@derive(Copy)
 enum When { Lobby, Count, Early, Cracks, Splash, Fish, Won }
 struct Moment { name: str, when: When, view: screen.View, by: screen.By, page: Option<Page> }
 
@@ -32,39 +33,71 @@ pub fn moment_names() -> Vec<str> { let names = [m.name.clone() for m in moments
 pub fn paint_moment(n: u64) -> screen.Picture {
     let all = moments()
     if n >= all.len() { return sheet() }
-    let m: view Moment = all[n]
     let g = Game.of(Taste {}, true)
-    let f = Facts { alone: false, hosts: true, people: [(1, "Robin"), (3, "Alex")], steam: true, link: "https://play.example.org/#ABCDE23456", code: "ABCDE23456" }
-    let w = play_until(m.when)
-    f.playing = !(w.phase is .Lobby)
-    f.again = m.when is .Won
-    if m.name == "line-down" { f.away = true; f.broken = true; f.trouble = "${net.Status.Retrying}" }
-    if m.page is .Some(page) { g.menu.turn_to(page); if page is .Join { g.menu.text = "ABCD23" } }
-    g.paint(w, Sight { me: 0, names: ["Kim", "Robin", "", "Alex"], named: true }, ["Kim", "Robin", "Walrus", "Alex"], f, m.view, m.by)
+    g.paint_at(all[n], play_until(all[n].when), all[n].view, all[n].by)
     let Game { picture, .. } = g
     picture
 }
+/// Paints the world `w` as the moment `m` has it, in a picture of any size.
+fn Game.paint_at(mut g: Game, m: Moment, w: rules.World, view: screen.View, by: screen.By) {
+    let f = Facts { alone: false, hosts: true, people: [(1, "Robin"), (3, "Alex")], steam: true, link: "https://play.example.org/#ABCDE23456", code: "ABCDE23456" }
+    f.playing = !(w.phase is .Lobby)
+    f.again = m.when is .Won
+    if m.name == "line-down" { f.away = true; f.broken = true; f.trouble = "${net.Status.Retrying}" }
+    g.menu = Menu.new()
+    if m.page is .Some(page) { g.menu.turn_to(page); if page is .Join { g.menu.text = "ABCD23" } }
+    // The names stand there as long as in the game: until a round is on its way.
+    let named = w.phase is (.Lobby | .Ready) || (w.phase is .Play && w.clock < GO)
+    g.paint(w, Sight { me: 0, names: ["Kim", "Robin", "", "Alex"], named }, ["Kim", "Robin", "Walrus", "Alex"], f, view, by)
+}
 
-/// A match from the number 7 with one person, who goes in circles and dashes now and then, and three bots, up to the first
+/// A match from the number 7 with one person, who runs around the middle of the floe and dashes now and then, and three bots, up to the first
 /// tick of that kind.
 fn play_until(when: When) -> rules.World {
     let (w, cues): (rules.World, Vec<rules.Cue>) = (rules.World.new(7), [])
     for t in 0..30_000u32 {
-        let pad = rules.Pad { stick: (t / 40 % 32 + 1).to_u8(), button: t % 120 > 90, start: t > 90, ..rules.Pad.default() }
+        // Halfway between around and inwards, or they would slide off.
+        let (x, y) = (w.animals[0].x, w.animals[0].y)
+        let pad = rules.Pad { stick: rules.way_of(-y - x, x - y) + 1, button: t % 120 > 90, start: t > 90 && !(when is .Lobby), ..rules.Pad.default() }
         cues.clear()
         w.turn([.Here(pad), .Empty, .Empty, .Empty], mut cues)
         let there = match when {
-            .Lobby => t == 80
-            .Count => w.phase is .Ready && w.clock == 50
-            .Early => w.phase is .Play && w.clock == 200
-            .Cracks => w.phase is .Play && w.clock == 1_200
-            .Splash => w.phase is .Play && cues.any({ c => c is .Splash { .. } })
-            .Fish => w.phase is .Over && w.clock == 30
-            .Won => w.phase is .Won && w.clock == 200
+            .Lobby => t > 60 && all_apart(w)
+            .Count => w.phase is .Ready && w.clock == 28 // the walrus has just landed, the seal is still in the air
+            .Early => w.phase is .Play && w.clock == 75
+            .Cracks => w.phase is .Play && breaks_all_over(w)
+            // The rings and the drops of a fall are at their best a fifth of a second after it.
+            .Splash => w.phase is .Play && just_fell(w)
+            .Fish => w.phase is .Over && w.clock == 30 && w.winner != rules.NOBODY && w.animals[w.winner.to_u64()].state is .Stands
+            .Won => w.phase is .Won && w.clock >= 60 && w.animals[w.winner.to_u64()].state is .Stands
         }
         if there { return w }
     }
+    // A moment that never comes must not go by as a picture of something else.
+    assert false
     w
+}
+/// All four stand, and one sees each of them alone.
+fn all_apart(w: rules.World) -> bool {
+    for i in 0..rules.SEATS {
+        if !(w.animals[i].state is .Stands) { return false }
+        for k in 0..i { if rules.far(w.animals[i].x - w.animals[k].x, w.animals[i].y - w.animals[k].y) < 32 * rules.PIXEL { return false } }
+    }
+    true
+}
+fn just_fell(w: rules.World) -> bool {
+    for i in 0..rules.SEATS { if w.animals[i].state is .Swims && since(w.tick, w.animals[i].fell) == 12 { return true } }
+    false
+}
+/// Pieces have gone, and at once one sinks, one trembles and one has got its first cracks.
+fn breaks_all_over(w: rules.World) -> bool {
+    let (gone, sinks, trembles, cracks): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for piece in 0..rules.PIECES {
+        let ends = rules.breaks_at(w.ground, piece)
+        if ends == rules.NEVER_THERE { continue }
+        if ends <= w.age { gone += 1 } else if ends - w.age <= 14 { sinks += 1 } else if ends - w.age <= 50 { trembles += 1 } else if ends - w.age <= 100 { cracks += 1 }
+    }
+    gone >= 8 && sinks > 0 && trembles > 0 && cracks > 0
 }
 
 /// One match that every machine has to compute and paint alike: `ticks` of it from the number 7. The presses come out of dice, and people come, go
@@ -100,7 +133,9 @@ pub const KNOWN: u64 = 0 // STUB: written in once it has run
 pub fn paint_icon() -> screen.Picture {
     let p = screen.Picture.new()
     p.begin(screen.View { wide: 16, high: 16 }, screen.ink(NOTHING))
-    paint_animal(mut p, kinds()[0], faces(), Pose { kind: 0, hat: HATS[0], x: 8, y: 12, radius: 6 })
+    paint_animal(mut p, kinds()[0], faces(), Pose { hat: HATS[0], x: 8, y: 12, radius: 6, bobble_y: 1 })
+    // The line over the bobble would lie outside.
+    p.bar(7, 0, 2, 1, p.dots[6])
     p
 }
 pub const NOTHING: u32 = 0xFF00FF
@@ -112,7 +147,7 @@ fn sheet() -> screen.Picture {
     for state in 0..8i32 {
         for kind in 0..4i32 {
             for turn in 0..8i32 {
-                let pose = Pose { kind: kind.to_u64(), hat: HATS[kind.to_u64()], x: state % 2 * 240 + turn * 30 + 15, y: state / 2 * 136 + kind * 34 + 27, face: (turn * 4).to_u8() }
+                let pose = Pose { hat: HATS[kind.to_u64()], x: state % 2 * 240 + turn * 30 + 17, y: state / 2 * 136 + kind * 34 + 27, face: (turn * 4).to_u8() }
                 match state {
                     1 => pose.step = 256
                     2 => pose.radius = 11
