@@ -71,14 +71,16 @@ const FRESH: u64 = 30 * SECOND
 const MEETINGS: u64 = 8
 /// So many packets that tell nothing are looked at in one go: more than a socket holds of them at a time, so nobody hides a good one behind rubbish.
 const ROUND: u64 = 1_024
+/// So long after one try to have the port the next one follows.
+const AGAIN: u64 = 3 * SECOND
 
 /// Everything that this way knows.
 linear struct Desk {
     port: u16, shown: str
     /// What a stranger has to know. Drawn when the program starts, and nowhere but in the link at the door.
     word: str
-    /// One, or none: nobody was called so far, or there is no network. `taken`: the port cannot be had.
-    sockets: Vec<Socket>, taken: bool
+    /// One, or none: nobody was called so far, or there is no network. `taken`: the port could not be had when it was `tried` last.
+    sockets: Vec<Socket>, taken: bool, tried: u64
     keys: net.Keys
     /// For the cookies: the newer secret, the one before it, and when the newer one was due.
     secrets: [Vec<u8>; 2], drawn: u64
@@ -103,8 +105,9 @@ struct Met { badge: net.Badge, key: str, seal: net.Seal, used: u64 }
 /// What is kept of a start whose place somebody else has taken: the SHA-256 of its badge, and the count of the newest packet that has opened. Whoever comes back
 /// with it is a stranger and gets a new seal, under which nothing opens that came before.
 @derive(Copy) struct Past { who: [u8; 32], last: u64 }
-/// One end of a line. `address` never changes: whoever moves to another one calls again. `mine` stands on what comes in, `theirs` on what goes out.
-@derive(Copy) struct End { id: u64, met: u64, address: std.sys.SocketAddr, mine: u64, theirs: u64, heard: u64 }
+/// One end of a line. `address` never changes: whoever moves to another one calls again. `mine` stands on what comes in, `theirs` on what goes out. `inside`: where they are
+/// in their own network, once they have said so.
+@derive(Copy) struct End { id: u64, met: u64, address: std.sys.SocketAddr, mine: u64, theirs: u64, heard: u64, inside: Option<std.sys.SocketAddr> = .None }
 /// `Dial`: this player wants to go there, and hears if it comes to nothing. `Once`: tried, and forgotten if nobody answers. `Again`: until a line stands or they do
 /// not belong here any more.
 @derive(Copy, Eq) enum Goal { Dial, Once, Again }
@@ -125,14 +128,14 @@ struct Call {
 /// it. `start`: of which start of their program the last line was. A server that fell over and stands again has the same key. `lost`: since when there is no line to them.
 struct Home { address: std.sys.SocketAddr, word: str, key: str, start: [u8; 32], lost: Option<u64> = .None }
 /// Somebody in the match has told where another one is. They are called as soon as the room says that they have a seat, and no line to them stands.
-struct Told { key: str, address: std.sys.SocketAddr, by: str, until: u64 }
+struct Told { key: str, address: std.sys.SocketAddr, inside: Option<std.sys.SocketAddr>, by: str, until: u64 }
 
 fn open_desk(port: u16, shown: str) -> Mutex<Desk> needs { net.Shelf, std.sys.Net, std.sys.Clock, std.sys.Random } { Mutex.new(new_desk(port, shown, std.sys.Clock.now())) }
 fn new_desk(port: u16, shown: str, now: u64) -> Desk needs { net.Shelf, std.sys.Net, std.sys.Random } {
     let sockets: Vec<Socket> = Vec.new_linear()
     if port != 0 { if move open_socket(port, shown) is .Some(s) { sockets.push(move s) } } // without a port the first call opens it
     let taken = port != 0 && sockets.is_empty()
-    Desk { port, shown: shown.clone(), word: net.new_code(), sockets: move sockets, taken, keys: net.new_keys(), secrets: [net.draw(32), net.draw(32)], drawn: now, now }
+    Desk { port, shown: shown.clone(), word: net.new_code(), sockets: move sockets, taken, tried: now, keys: net.new_keys(), secrets: [net.draw(32), net.draw(32)], drawn: now, now }
 }
 fn shut_desk(move desk: Mutex<Desk>) needs { std.sys.Net } { end_desk((move desk).into_inner()) }
 fn end_desk(move d: Desk) needs { std.sys.Net } {
@@ -214,18 +217,25 @@ fn Desk.door(mut d: Desk) -> net.Door needs { std.sys.Net } {
         else if d.sign.guests == .Nobody { "Nobody can join just now." }
         else if d.sign.taken >= d.sign.seats { "The match is full." }
         else { "" }
-    if no == "" { net.Door { way: "Address", open: true, state: "Whoever has the address can join.", link: d.link() } } else { net.Door { way: "Address", open: false, state: no } }
+    let link = if no == "" { d.link() } else { "" }
+    let state = if no != "" { no }
+        else if link == "" { "This PC has no address that others could type." }
+        else if link.starts_with("127.") && !d.shown.starts_with("127.") { "This address leads only to this PC. It has no other to show." }
+        else { "Whoever has the address can join." }
+    net.Door { way: "Address", open: link != "", state, link }
 }
 /// What others type to come in here; "" if this machine has no address.
 priv fn Desk.link(mut d: Desk) -> str needs { std.sys.Net } {
-    let ip: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(d.shown)
-    if ip is .None {
-        // A machine changes its network while the program runs. But a game may draw its doors sixty times a second, and looking takes a while.
-        let old = if d.looked is .Some(at) { d.now - at >= 10 * SECOND } else { true }
-        if old { d.own = own_address(); d.looked = .Some(d.now) }
-        ip = try std.sys.IpAddr.parse(d.own)
-    }
-    if ip is .Some(a) { place_of(std.sys.SocketAddr.from_ip(a, d.port), d.word) } else { "" }
+    if d.own_ip() is .Some(a) { place_of(std.sys.SocketAddr.from_ip(a, d.port), d.word) } else { "" }
+}
+/// The address that this machine shall show, or the one that it has in its own network.
+priv fn Desk.own_ip(mut d: Desk) -> Option<std.sys.IpAddr> needs { std.sys.Net } {
+    let shown: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(d.shown)
+    if shown is .Some(_) { return shown }
+    // A machine changes its network while the program runs. But a game may draw its doors sixty times a second, and looking takes a while.
+    let old = if d.looked is .Some(at) { d.now - at >= 10 * SECOND } else { true }
+    if old { d.own = own_address(); d.looked = .Some(d.now) }
+    try std.sys.IpAddr.parse(d.own)
 }
 
 // What comes in.
@@ -380,7 +390,7 @@ priv fn Desk.take_ok(mut d: Desk, from: std.sys.SocketAddr, session: u64, sealed
         d.tidings.push(.Refused(WAY, net.Why.from(said[8])))
     } // else they may not have heard yet who belongs there, and this call goes on
 }
-priv fn Desk.take_box(mut d: Desk, from: std.sys.SocketAddr, session: u64, sealed: Vec<u8>, mut into: Vec<u8>) -> Option<net.Line> needs { std.sys.Random } {
+priv fn Desk.take_box(mut d: Desk, from: std.sys.SocketAddr, session: u64, sealed: Vec<u8>, mut into: Vec<u8>) -> Option<net.Line> needs { std.sys.Net, std.sys.Random } {
     let i = d.ends.find_index({ e => e.mine == session && same(e.address, from) })?
     let plain: Vec<u8> = []
     if !d.met[d.ends[i].met].seal.unwrap(sealed, mut plain) || plain.is_empty() { return .None }
@@ -394,21 +404,27 @@ priv fn Desk.take_box(mut d: Desk, from: std.sys.SocketAddr, session: u64, seale
             d.tidings.push(.Shut(line, why))
             d.gone(ended, why)
         }
-        .Meet { address, key } => d.take_meet(i, address, "key:${std.enc.hex_32(key)}")
+        .Meet { address, key, inside } => d.take_meet(i, address, inside, "key:${std.enc.hex_32(key)}")
+        .Inside(address) => {
+            // Those who are in one home with them hear of it at once, and not in the next round. But only the first time: nobody makes this machine send by saying it again.
+            if d.ends[i].inside is .None && d.belongs(d.met[d.ends[i].met].key) { d.newcomer = true; d.due = 0 }
+            d.ends[i].inside = .Some(address)
+        }
     }
     .None
 }
 /// MEET counts only from the machine that holds the room. Which line leads there this way does not know: `Sign.host` is a number of `net.Lines`. So it is taken from
 /// people who belong here, and the room's own list says whether the one they tell of does. All that somebody in the match can do with a lie is to let this program
 /// knock at a few wrong addresses.
-priv fn Desk.take_meet(mut d: Desk, i: u64, address: std.sys.SocketAddr, key: str) {
+priv fn Desk.take_meet(mut d: Desk, i: u64, address: std.sys.SocketAddr, inside: Option<std.sys.SocketAddr>, key: str) needs { std.sys.Net } {
     let by = d.met[d.ends[i].met].key.clone()
     if !d.belongs(by) || key == by || key == d.keys.badge.id() { return }
     d.told.retain({ t => t.by != by || t.key != key })
     let theirs = [j for j in 0..d.told.len() if d.told[j].by == by] // the oldest first
     if theirs.len() >= MEETINGS { let _ = try d.told.remove(theirs[0]) }
-    d.told.push(Told { key: key.clone(), address, by, until: d.now + FRESH })
+    d.told.push(Told { key: key.clone(), address, inside, by, until: d.now + FRESH })
     d.due = 0
+    if d.own_ip() is .Some(ip) { let _ = d.say(i, Note.write(.Inside(std.sys.SocketAddr.from_ip(ip, d.sockets[0].port())))) }
 }
 
 // Lines and calls.
@@ -479,6 +495,7 @@ priv fn Desk.out(d: Desk, to: std.sys.SocketAddr, bytes: [u8]) -> bool needs { s
 priv fn Desk.look_after(mut d: Desk) needs { std.sys.Net, std.sys.Random } {
     d.due = d.now + SECOND / 100
     d.turn_secrets()
+    d.try_the_port()
     for i in 0..d.homes.len() {
         let stands = d.ends.any({ e => d.met[e.met].key == d.homes[i].key })
         if stands { d.homes[i].lost = .None } else if d.homes[i].lost is .None { d.homes[i].lost = .Some(d.now) }
@@ -488,6 +505,17 @@ priv fn Desk.look_after(mut d: Desk) needs { std.sys.Net, std.sys.Random } {
     while i < d.calls.len() { if d.go_on(i) { i += 1 } else { let _ = try d.calls.swap_remove(i) } }
     d.call_told()
     d.introduce_all()
+}
+/// Whoever had the port may be gone meanwhile: an old start of the same server, which was still saying goodbye. As long as this program has a line or calls somebody from
+/// another port it stays there, because all of them know it by that one.
+priv fn Desk.try_the_port(mut d: Desk) needs { std.sys.Net } {
+    if !d.taken || d.now - d.tried < AGAIN || !d.ends.is_empty() || !d.calls.is_empty() { return }
+    d.tried = d.now
+    let .Some(own) = move open_socket(d.port, d.shown) else { return }
+    let old: Option<Socket> = try d.sockets.pop()
+    if move old is .Some(s) { (move s).close() }
+    d.sockets.push(move own)
+    d.taken = false
 }
 /// A cookie is good for 30 to 60 seconds: until its secret has been replaced twice.
 priv fn Desk.turn_secrets(mut d: Desk) needs { std.sys.Random } {
@@ -534,16 +562,16 @@ priv fn Desk.ring(mut d: Desk, i: u64) needs { std.sys.Net } {
 priv fn Desk.call_told(mut d: Desk) needs { std.sys.Random } {
     let i = 0
     while i < d.told.len() {
-        let (key, address, by) = (d.told[i].key.clone(), d.told[i].address, d.told[i].by.clone())
+        let (key, by, places) = (d.told[i].key.clone(), d.told[i].by.clone(), [d.told[i].address, d.told[i].inside ?? d.told[i].address])
         if d.now >= d.told[i].until { let _ = try d.told.remove(i); continue }
         if d.sign.host is .None || !d.sign.seated.contains(key) || d.reaches(key) || d.calls.count({ c => c.by == by }) >= MEETINGS { i += 1; continue }
         let _ = try d.told.remove(i)
-        if !d.calls.any({ c => c.key == key && same(c.address, address) }) { d.call(.Once, address, key, by, d.now, 0) }
+        for address in places { if !d.calls.any({ c => c.key == key && same(c.address, address) }) { d.call(.Once, address, key, by, d.now, 0) } }
     }
 }
 /// The machine that holds the room tells each two people with a seat and a line where the other one is. Both call at once, so that both routers have seen a packet go
 /// out before one comes in. At once when somebody has come, but once a second at most: it costs a packet for each two of them, and whoever comes and goes without end
-/// shall not make this machine send without end.
+/// shall not make this machine send without end. Where somebody is inside their own network hears only who comes from the same public address.
 priv fn Desk.introduce_all(mut d: Desk) needs { std.sys.Net } {
     let ago = if d.introduced is .Some(at) { d.now - at } else { INTRODUCE }
     if d.sign.host is .Some(_) || ago < if d.newcomer { SECOND } else { INTRODUCE } { return }
@@ -559,7 +587,13 @@ priv fn Desk.introduce_all(mut d: Desk) needs { std.sys.Net } {
     if here.len() < 2 { return } // nobody was told anything, so whoever comes next need not wait
     d.introduced = .Some(d.now)
     d.newcomer = false
-    for a in here { for b in here { if a != b { let _ = d.say(a, Note.write(.Meet { address: d.ends[b].address, key: d.met[d.ends[b].met].badge.key })) } } }
+    for a in here {
+        for b in here {
+            if a == b { continue }
+            let inside: Option<std.sys.SocketAddr> = if d.ends[a].address.ip() == d.ends[b].address.ip() { d.ends[b].inside } else { .None }
+            let _ = d.say(a, Note.write(.Meet { address: d.ends[b].address, key: d.met[d.ends[b].met].badge.key, inside }))
+        }
+    }
 }
 /// The same address and port. An address inside one network only may carry the number of a network card, and that is not always there.
 fn same(a: std.sys.SocketAddr, b: std.sys.SocketAddr) -> bool { a.port() == b.port() && a.ip() == b.ip() }

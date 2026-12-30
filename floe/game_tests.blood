@@ -53,6 +53,31 @@ test "what the doors say stands in the menu" {
     }
 }
 
+test "whoever looks for others or for a friend reads how Steam stands" {
+    let doors: Shared<Mutex<Vec<net.Door>>> = Shared.new_mutex([])
+    defer { Shared.release_mutex(move doors) }
+    let missing = "Steam is not running. Start it and it will be found."
+    provide { std.sys.Clock.Test, Porch(doors.share(), []) } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.of(Taste {}, true)
+        g.menu.turn_to(.Friends)
+        room.seek()
+        room.step(rules.Pad.default())
+        for (open, state, foot, page) in [
+            (false, missing.clone(), missing.clone(), missing.clone())
+            (true, "Everybody can join.", "Looking for other players ...", "No friend is online.")
+            // The search has found somebody, and this player is on the way to them.
+            (false, "Nobody can join just now.", "Looking for other players ...", "Nobody can join just now.")
+        ] {
+            doors.with_mutex { mut d => d.clear(); d.push(net.Door { way: "Steam", open, state: state.clone() }) }
+            let f = g.facts(room)
+            std.test.assert_eq(state, f.trouble, foot)
+            std.test.assert_eq(state, g.menu.says(f), page)
+        }
+        room.close()
+    }
+}
+
 test "what cannot be copied is told, so that one can read it out" {
     let stage = Shared.new_mutex(screen.Stage { hungry: 0 })
     defer { Shared.release_mutex(move stage) }
@@ -164,6 +189,30 @@ test "a match that one plays alone stands still while the menu is open, and goes
     }
 }
 
+test "a match that one plays alone waits while nobody can see it, and goes on where it was" {
+    let stage = Shared.new_mutex(screen.Stage { hungry: 0, looks: 60 })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.new(true)
+        keys(mut g, mut room, stage, "--y")
+        for _ in 0..200 { keys(mut g, mut room, stage, "-") }
+        assert room.world().phase is .Play && !room.world().paused
+        // A call comes: the phone goes into the pocket. So it is behind another tab, and in a window that somebody has made small.
+        stage.with_mutex { mut s => s.looks = std.u64.MAX }
+        let before = room.world().tick
+        for _ in 0..90 { keys(mut g, mut room, stage, "-") }
+        let (tick, clock) = (room.world().tick, room.world().clock)
+        assert room.world().paused && tick - before <= 62
+        for _ in 0..300 { keys(mut g, mut room, stage, "-") }
+        assert room.world().tick == tick && room.world().clock == clock
+        stage.with_mutex { mut s => s.looks = 1 }
+        for _ in 0..60 { keys(mut g, mut room, stage, "-") }
+        assert room.world().tick >= tick + 58 && !room.world().paused
+        room.close()
+    }
+}
+
 fn touch(fingers: [screen.Finger], taps: [(i32, i32)]) -> screen.Hands { screen.Hands { fingers: [f for f in fingers], taps: [t for t in taps], by: .Fingers } }
 test "with fingers one thumb steers, the other one is the button, and in a match the corner is the menu" {
     let stage = Shared.new_mutex(screen.Stage { hungry: 0, looks: 60, view: screen.View { wide: 390, high: 180, touch: true } })
@@ -229,6 +278,55 @@ test "in the lobby a tap on a row is a row, and everything else plays" {
         let f = g.facts(room)
         for at in [x, 90, 20] { assert g.thumbs([screen.Finger { id: 6, x: at, y }], f, view).len() == 0 }
         for at in [invite.x + 9, 90, 140] { assert g.thumbs([screen.Finger { id: 7, x: at, y: invite.y + 9 }], f, view).len() == 1 }
+        room.close()
+    }
+}
+
+/// Takes the row `what`, which has to stand in the picture, with a finger or a click, and lets go.
+fn takes(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.Cue>, stage: view Shared<Mutex<screen.Stage>>, by: screen.By, what: str) needs { net.Net, net.Shelf, screen.Screen, Prize, std.sys.Clock.TestControl, std.test.Asserts } {
+    let (f, view, there) = (g.facts(room), screen.Screen.view(), false)
+    for s in g.menu.spots(g.picture, f, view) { if word(s.row, f, view.touch) == what && !there {
+        there = true
+        next(mut g, mut room, stage, screen.Hands { taps: [(s.x + s.wide / 2, s.y + s.high / 2)], by })
+        next(mut g, mut room, stage, screen.Hands { by })
+    } }
+    std.test.assert_msg(there, "no row $what")
+}
+test "in the lobby the thumbs and the space bar are the animal's again once a finger or a click is back on the first page" {
+    for (by, view) in [(screen.By.Fingers, screen.View { wide: 195, high: 422, touch: true }), (.Keys, WIDE)] {
+        let stage = Shared.new_mutex(screen.Stage { hungry: 0, looks: 60, view })
+        defer { Shared.release_mutex(move stage) }
+        provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+            let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+            let g = Game.new(true)
+            for _ in 0..3 { next(mut g, mut room, stage, screen.Hands { by }) }
+            takes(mut g, mut room, stage, by, "Settings")
+            assert g.menu.open && g.menu.page is .Settings
+            takes(mut g, mut room, stage, by, "Back")
+            // The space bar is a yes as well.
+            for n: i32 in 0..20 { next(mut g, mut room, stage, if view.touch { touch([screen.Finger { id: 5, x: 40, y: 200 - n }, screen.Finger { id: 6, x: 150, y: 150 }], []) } else { screen.Hands { y: -127, button: true, yes: n == 0 } }) }
+            let w = room.world()
+            assert w.phase is .Lobby && w.animals[0].face == 24 && w.animals[0].puff > 9
+            room.close()
+        }
+    }
+}
+
+// A page says first whether fingers play, and only then it asks the gamepad. So in the picture of its first press both stand there.
+test "on a phone the first press of a gamepad's Start opens the menu in the lobby, and the second one begins" {
+    let stage = Shared.new_mutex(screen.Stage { hungry: 0, looks: 60, view: screen.View { wide: 195, high: 422, touch: true } })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.new(true)
+        for _ in 0..3 { next(mut g, mut room, stage, touch([], [])) }
+        next(mut g, mut room, stage, screen.Hands { menu: true, by: .Gamepad })
+        stage.with_mutex { mut s => s.view = screen.View { wide: 195, high: 422 } }
+        next(mut g, mut room, stage, screen.Hands { by: .Gamepad })
+        assert g.menu.open && room.world().phase is .Lobby
+        next(mut g, mut room, stage, screen.Hands { menu: true, by: .Gamepad })
+        for _ in 0..5 { next(mut g, mut room, stage, screen.Hands { by: .Gamepad }) }
+        assert room.world().phase is .Ready
         room.close()
     }
 }

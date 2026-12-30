@@ -75,7 +75,7 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<World, Pad, ()>) needs { net.N
     if hands.back { room.leave(); g.inviting = false } // Escape
     if hands.text != "" { room.join(hands.text.trim()); g.inviting = false } // what was pasted
     // The first link goes into the clipboard as soon as there is one. Until then the foot says how that way stands. Steam invites in a window of its own.
-    let ask = "Enter: invite   Ctrl+V: join"
+    let ask = if view.touch { "" } else { "Enter: invite   Ctrl+V: join" } // a phone has no such keys: there one comes in by a link
     let hint = ask.clone()
     for d in room.doors() {
         if !g.inviting || d.way == "Steam" { continue }
@@ -105,8 +105,8 @@ From the top:
 
 - **`SEATS`** and **`RULES`**: only games in which both are the same can meet.
 - **`Pad`** is what one player holds down: whole numbers and `bool`s, at most 128 bits. It goes out sixty times a second, so a lost packet loses nothing.
-- **`World`** is everything that the rules read and change. It holds numbers, `bool`s, texts, `Vec`s, `Option`s, and structs and enums of these. Each struct of yours gets the line `mark: net.Mark = net.Mark.new()`: with it Blood refuses code that changes a copy by mistake. `smooth: 40` makes a number move evenly on every screen; a jump of more than 40 stays a jump.
-- **`tick`** is the rules: one sixtieth of a second, for all players at once. `seats[i]` is `.Here(pad)` for somebody who plays, `.Away` for somebody whose line is down, `.Empty` for nobody. Between two people a seat is `.Empty` for at least one tick: that is the moment to clear away what the last one left.
+- **`World`** is everything that the rules read and change. It holds numbers, `bool`s, texts, `Vec`s, `Option`s, and structs and enums of these. Each struct of yours gets the line `mark: net.Mark = net.Mark.new()`: with it Blood refuses code that changes a copy by mistake. A list of plain numbers, such as the cells of a board, has no mark: put `@net.World(value: true)` in front of it, and change it only through the world, `w.cells[3] = 1`. `smooth: 40` makes a number move evenly on every screen; a jump of more than 40 stays a jump.
+- **`tick`** is the rules: one sixtieth of a second, for all players at once. `seats[i]` is `.Here(pad)` for somebody who plays, `.Away` for somebody whose line is down, `.Empty` for nobody. Between two people a seat is `.Empty` for at least one tick: that is the moment to clear away what the last one left. The rules do not say who has just come. For a match that begins anew as soon as two are there, keep a `bool` in the world that says how it was in the tick before, and compare.
 - **`Game.frame`** is one picture. Ask `hands` once in it and hand the answer on, because a press is told only once. `room.step(pad)` takes in what came and runs the ticks that are due. `room.world()` is what you paint. Painting never changes the world.
 - **`room`** is the match. `invite` opens the door to people who were invited, and `doors` then has a link for them. `join` takes a link. `leave` goes out and plays on alone. `play_on` goes on without people whose line is down.
 
@@ -119,7 +119,7 @@ namespace mine
 fn player(stage: view Shared<Mutex<screen.Stage>>, port: u16) needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Net } {
     provide { net.Shelf.Forget, net.Ways.None, udp.Live(port, "127.0.0.1"), net.Lines(net.game("mine", RULES)), screen.Acted(stage.share()) } { play() }
 }
-/// The next thing that this player does.
+/// What this player does from now on: the stick and the button stay as they are until something else comes, everything else counts once.
 fn does(stage: view Shared<Mutex<screen.Stage>>, move h: screen.Hands) { stage.with_mutex { mut s => s.hands.push(h) } }
 /// What this player has copied, "" before that.
 fn link(stage: view Shared<Mutex<screen.Stage>>) -> str { stage.with_mutex { mut s => if s.copied.len() > 0 { s.copied[0].clone() } else { "" } } }
@@ -270,13 +270,23 @@ If `out\mine.exe` is missing although the build said nothing, Windows Defender m
 .\b test games/mine
 ```
 
-The last line counts: `passed=3 failed=0`. What it calls `refused` did not even start, and why stands above.
+The last line counts: `passed=3 failed=0`. What it calls `refused` did not even start, and why stands above. `cached` is what has not changed since it last passed: it is not played again. One test alone: `.\b test games/mine -k "two players"`.
 
 - **two players meet, and both see the same** plays what you did in part 4, with two players in one program, real packets and no window. Nobody sees or hears it.
 - **rules: a tick takes nothing but its world and the presses** plays ten seconds. Type `.\b test games/mine --engine vm --tag rules` as well: then Blood refuses rules that take the time, chance or anything else from outside, also where the first check cannot see it.
-- **rules: no world and no press ends a tick** writes wild numbers into matches that run. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program. If it fails, type `.\b test games/mine --engine native`: that names the line. With `--seeds 0:300` behind it, it tries 300 matches instead of eight.
+- **rules: no world and no press ends a tick** writes wild numbers into matches that run. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program. If it fails, type `.\b test games/mine --engine native`: that names the line. With `--seeds 0:300` behind it, it tries 300 matches instead of eight, and skips the other two tests.
 
 Keep all three in your own game. The last one fits every game as it is. In the first one `blue(..) > 50` is "the disc of the second player is there", and `x: 127` is what that player then does: take something that your game knows. It compares the two pictures above the foot, so paint nothing there that only one of the two sees. In the second one, change what is pressed and what must have come of it.
+
+**To see what the two see**, without a window, put this into the tests, and `keep(one, "one")` and `keep(two, "two")` in front of the line with `one.with_mutex { mut s => s.open = false }`. When the test is through, `out\one.png` and `out\two.png` are the last picture of each:
+
+```
+/// The last picture of this player as a file in `out`, each dot three by three.
+fn keep(stage: view Shared<Mutex<screen.Stage>>, name: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all("out")
+    let _ = try std.sys.Fs.write("out/$name.png", stage.with_mutex { mut s => screen.png(s.dots, s.wide, 3) })
+}
+```
 
 ## 6. When Blood says no
 
@@ -390,7 +400,8 @@ A name such as "save" is made of lower-case letters and `-`; what begins with `n
 | **Its size** | This game paints 320 by 180 dots for every screen. To fill each one, give `begin` what `Screen.view()` says, and paint by `g.picture.wide` and `high`: at least 320 by 180, on a phone held upright 180 by 320 |
 | **A stick for phones**, `screen/touch.blood` | `read` makes `x`, `y` and a button out of `fingers`, `paint` shows both |
 | **The sound**, `screen/mixer.blood` | `Mixer.new([one, two])`, `play(0, loud, side, pace)`: 256 is as it was made, `side` goes from -256 to 256. `send()` once in every picture |
-| **The room**, `net/room.blood` | `world()`, `cues()`, and `sure()` for what must not be a guess. `me()`, the own seat; `players()`, each with `seat`, `here`, `host` for the one who opened the match, and `name`, which only Steam knows. `status()`: `.Alone`, `.Open`, `.Seeking`, `.Joining`, `.Joined`, `.Retrying` or `.Out(why)`, and in a text a sentence for the player. `trouble()`. `invite()`, `join(link)`, `leave()`, `play_on()`. `seek()` goes to any open match, or opens this one to everybody. Only the host can say who may come without an invitation, `admit(.Friends)`, `admit(.Everybody)` or `admit(.Nobody)`, and send somebody out, `kick(seat)` or, for good, `ban(seat)`. `doors()`, each with `way`, `open`, `state` and `link`. `friends()` and `matches()`, each with a `place` for `join`: ask in every picture while you show them |
+| **The room**, `net/room.blood` | `world()`, `cues()`, and `sure()` for what must not be a guess. `me()`, the own seat; `players()`, each with `seat`, `here`, `host` for the one who opened the match, and `name`, which only Steam knows. `status()`: `.Alone`; `.Open`, the door is open and nobody else is here yet; `.Joined`, somebody else is in the match, for the host as well; `.Seeking`, `.Joining`, `.Retrying` or `.Out(why)`; and in a text a sentence for the player. `trouble()`. `invite()`, `join(link)`, `leave()`, `play_on()`. With Steam `seek()` goes to any open match, or opens this one to everybody. Only the host can say who may come without an invitation, `admit(.Friends)`, `admit(.Everybody)` or `admit(.Nobody)`, and send somebody out, `kick(seat)` or, for good, `ban(seat)`. `doors()`, each with `way`, `open`, `state` and `link`. `friends()` and `matches()`, each with a `place` for `join`: ask in every picture while you show them |
+| **A player in a test**, `screen/stage.blood` | `Stage`: `hands`, what this player does next, one after the other; `dots`, `wide` and `high`, the last picture; `copied`; `open`, and `false` closes the game; `view`, another size or a phone |
 | **A larger example**, [`floe`](../floe) | bots, menus, music, a shaking picture |
 
 ## Blood in short
