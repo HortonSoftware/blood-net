@@ -1,0 +1,175 @@
+namespace steam
+
+/// Where Valve has something: "sizeof(LobbyEnter_t)" or "offsetof(LobbyEnter_t, m_bLocked)", for either way of packing. The C++ compiler has compared
+/// every one of these lines with Valve's own headers, see `records`.
+fn place(valves: str, what: str, p: steam.valve.Pack) -> u64 {
+    let behind = valves.split("static_assert($what == AT(")
+    assert behind.len() == 2
+    let both = behind[1].split(")")[0].split(", ")
+    std.num.parse_u64(both[if p is .Large { 0 } else { 1 }]) ?? 0
+}
+/// The place of a field in the record around it. "A_t.m_x B_t.m_y": `m_x` is a record of the kind `B_t`, and `m_y` lies in it.
+fn way_to(valves: str, field: str, p: steam.valve.Pack) -> u64 {
+    let at = 0u64
+    for step in field.split(" ") { at += place(valves, "offsetof(${step.replace(".", ", ")})", p) }
+    at
+}
+/// A record as Valve's library would write it: rubbish in every byte, and then the fields, each where Valve has it, with so many bytes.
+fn page(valves: str, record: str, p: steam.valve.Pack, fields: Vec<(str, u64, u64)>) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.filled(place(valves, "sizeof($record)", p), 0xEE)
+    for (field, value, size) in fields { put(mut bytes, way_to(valves, if field.contains(".") { field } else { "$record.$field" }, p), value, size) }
+    bytes
+}
+fn put(mut bytes: Vec<u8>, at: u64, value: u64, size: u64) { for i in 0..size { bytes[at + i] = ((value >> (i * 8)) & 255).to_u8() } }
+
+const LOBBY: u64 = 109_775_241_000_000_001
+const ANN: u64 = 76_561_197_960_265_729
+const BEN: u64 = 76_561_197_960_265_730
+
+/// Every record that `said` reads, once as an answer to a call where it can be one, and the word that has to come out of it.
+fn letters(valves: str, p: steam.valve.Pack) -> Vec<(steam.valve.Letter, Word)> {
+    let line = "SteamNetConnectionStatusChangedCallback_t"
+    let (info, them) = ("$line.m_info SteamNetConnectionInfo_t", "$line.m_info SteamNetConnectionInfo_t.m_identityRemote SteamNetworkingIdentity")
+    let join = page(valves, "GameRichPresenceJoinRequested_t", p, [("m_steamIDFriend", BEN, 8)])
+    let text = b"+join web:ABCDEFGHJK\x00"
+    for i in 0..text.len() { put(mut join, way_to(valves, "GameRichPresenceJoinRequested_t.m_rgchConnect", p) + i, text[i].to_u64(), 1) }
+    let made: Vec<(str, u64, u64)> = [("m_eResult", 25, 4), ("m_ulSteamIDLobby", LOBBY, 8)]
+    let entered: Vec<(str, u64, u64)> = [("m_ulSteamIDLobby", LOBBY, 8), ("m_rgfChatPermissions", 0, 4), ("m_bLocked", 0, 1), ("m_EChatRoomEnterResponse", 4, 4)]
+    let called: Vec<(str, u64, u64)> = [
+        ("m_hConn", 77, 4), ("$them.m_eType", 16, 4), ("$them.m_cbSize", 8, 4), ("$them.m_szUnknownRawString", BEN, 8), ("$info.m_hListenSocket", 5, 4)
+        ("$info.m_eState", 4, 4), ("$info.m_eEndReason", 1_006, 4), ("m_eOldState", 3, 4)
+    ]
+    let ours: Vec<(str, u64, u64)> = [("m_hConn", 78, 4), ("$them.m_eType", 1, 4), ("$info.m_hListenSocket", 0, 4), ("$info.m_eState", 1, 4), ("$info.m_eEndReason", 0, 4)]
+    [
+        (steam.valve.Letter { number: steam.valve.SteamServersConnected.NUMBER, bytes: page(valves, "SteamServersConnected_t", p, []) }, .Online)
+        (steam.valve.Letter { number: steam.valve.SteamServerConnectFailure.NUMBER, bytes: page(valves, "SteamServerConnectFailure_t", p, [("m_eResult", 3, 4)]) }, .Offline { result: 3 })
+        (steam.valve.Letter { number: steam.valve.SteamServersDisconnected.NUMBER, bytes: page(valves, "SteamServersDisconnected_t", p, [("m_eResult", 6, 4)]) }, .Offline { result: 6 })
+        (steam.valve.Letter { number: steam.valve.IPCFailure.NUMBER, bytes: page(valves, "IPCFailure_t", p, []) }, .Gone)
+        (steam.valve.Letter { number: steam.valve.SteamShutdown.NUMBER, bytes: page(valves, "SteamShutdown_t", p, []) }, .Gone)
+        (steam.valve.Letter { number: steam.valve.AppResumingFromSuspend.NUMBER, bytes: page(valves, "AppResumingFromSuspend_t", p, []) }, .Woke)
+        (steam.valve.Letter { number: steam.valve.NewUrlLaunchParameters.NUMBER, bytes: page(valves, "NewUrlLaunchParameters_t", p, []) }, .StartText)
+        (steam.valve.Letter { number: steam.valve.ValidateAuthTicketResponse.NUMBER, bytes: page(valves, "ValidateAuthTicketResponse_t", p, [("m_SteamID", BEN, 8), ("m_eAuthSessionResponse", 3, 4), ("m_OwnerSteamID", ANN, 8)]) }, .Checked { who: BEN, answer: 3, owner: ANN })
+        (steam.valve.Letter { number: steam.valve.GetAuthSessionTicketResponse.NUMBER, bytes: page(valves, "GetAuthSessionTicketResponse_t", p, [("m_hAuthTicket", 9, 4), ("m_eResult", 1, 4)]) }, .Ticket { ticket: 9, result: 1 })
+        (steam.valve.Letter { number: steam.valve.GameLobbyJoinRequested.NUMBER, bytes: page(valves, "GameLobbyJoinRequested_t", p, [("m_steamIDLobby", LOBBY, 8), ("m_steamIDFriend", BEN, 8)]) }, .Invited { lobby: LOBBY, by: BEN })
+        (steam.valve.Letter { number: steam.valve.GameRichPresenceJoinRequested.NUMBER, bytes: join }, .JoinText { text: "+join web:ABCDEFGHJK" })
+        (steam.valve.Letter { number: steam.valve.LobbyCreated.NUMBER, call: 41, bytes: page(valves, "LobbyCreated_t", p, made) }, .Created { call: 41, result: 25, lobby: LOBBY })
+        (steam.valve.Letter { number: steam.valve.LobbyCreated.NUMBER, bytes: page(valves, "LobbyCreated_t", p, made) }, .Created { call: 0, result: 25, lobby: LOBBY })
+        (steam.valve.Letter { number: steam.valve.LobbyEnter.NUMBER, call: 42, bytes: page(valves, "LobbyEnter_t", p, entered) }, .Entered { call: 42, lobby: LOBBY, answer: 4 })
+        (steam.valve.Letter { number: steam.valve.LobbyEnter.NUMBER, bytes: page(valves, "LobbyEnter_t", p, entered) }, .Entered { call: 0, lobby: LOBBY, answer: 4 })
+        (steam.valve.Letter { number: steam.valve.LobbyMatchList.NUMBER, call: 43, bytes: page(valves, "LobbyMatchList_t", p, [("m_nLobbiesMatching", 50, 4)]) }, .Listed { call: 43, count: 50 })
+        (steam.valve.Letter { number: steam.valve.LobbyChatUpdate.NUMBER, bytes: page(valves, "LobbyChatUpdate_t", p, [("m_ulSteamIDLobby", LOBBY, 8), ("m_ulSteamIDUserChanged", ANN, 8), ("m_ulSteamIDMakingChange", BEN, 8)]) }, .Members { lobby: LOBBY })
+        (steam.valve.Letter { number: steam.valve.LobbyKicked.NUMBER, bytes: page(valves, "LobbyKicked_t", p, [("m_ulSteamIDLobby", LOBBY, 8), ("m_ulSteamIDAdmin", BEN, 8), ("m_bKickedDueToDisconnect", 1, 1)]) }, .Kicked { lobby: LOBBY })
+        (steam.valve.Letter { number: steam.valve.SteamNetConnectionStatusChanged.NUMBER, bytes: page(valves, line, p, called) }, .Line { line: 77, who: BEN, state: 4, reason: 1_006, ours: false })
+        // Ours, and nobody has proven yet who is at the other end.
+        (steam.valve.Letter { number: steam.valve.SteamNetConnectionStatusChanged.NUMBER, bytes: page(valves, line, p, ours) }, .Line { line: 78, who: 0, state: 1, reason: 0, ours: true })
+        (steam.valve.Letter { number: steam.valve.SteamRelayNetworkStatus.NUMBER, bytes: page(valves, "SteamRelayNetworkStatus_t", p, [("m_eAvail", 0xFFFF_FFFF, 4)]) }, .Relay { state: -1 })
+    ]
+}
+
+test "every record that we read comes out of Valve's bytes" {
+    provide { std.sys.Host } {
+        let valves = std.sys.Fs.read_text("tools/steam/positions.cpp")?
+        for p in [steam.valve.Pack.Large, steam.valve.Pack.Small] {
+            let seen: Set<i32> = Set.new()
+            for (letter, word) in letters(valves, p) { assert said(letter, p) == word; let _ = seen.insert(letter.number) }
+            // Nobody is told of an answer that is ready: `next_letter` fetches it at once.
+            let ready = steam.valve.Letter { number: steam.valve.SteamAPICallCompleted.NUMBER, bytes: page(valves, "SteamAPICallCompleted_t", p, [("m_hAsyncCall", 44, 8), ("m_iCallback", 513, 4), ("m_cubParam", 12, 4)]) }
+            let .Some(done) = ready.announces(p) else { assert false; return () }
+            assert (done.async_call, done.callback, done.param) == (44, 513, 12)
+            let _ = seen.insert(ready.number)
+            for number in KNOWN { assert knows(number) && seen.contains(number) }
+            assert seen.len() == KNOWN.len()
+
+            // The four that no letter brings.
+            let envelope = steam.valve.CallbackMsg.read(page(valves, "CallbackMsg_t", p, [("m_hSteamUser", 1, 4), ("m_iCallback", 504, 4), ("m_pubParam", LOBBY, 8), ("m_cubParam", 24, 4)]), 0, p)
+            assert (envelope.callback, envelope.pub_param, envelope.cub_param) == (504, LOBBY, 24)
+            let message = steam.valve.SteamNetworkingMessage.read(page(valves, "SteamNetworkingMessage_t", p, [("m_pData", LOBBY, 8), ("m_cbSize", 1_100, 4), ("m_conn", 77, 4)]), 0, p)
+            assert (message.data, message.size, message.conn) == (LOBBY, 1_100, 77)
+            let game = steam.valve.FriendGameInfo.read(page(valves, "FriendGameInfo_t", p, [("m_gameID", 480, 8), ("m_steamIDLobby", LOBBY, 8)]), 0, p)
+            assert (game.game_id, game.steam_id_lobby) == (480, LOBBY)
+            let line = steam.valve.SteamNetConnectionRealTimeStatus.read(page(valves, "SteamNetConnectionRealTimeStatus_t", p, [("m_cbPendingUnreliable", 8_800, 4), ("m_cbPendingReliable", 4_097, 4)]), 0, p)
+            assert (line.pending_unreliable, line.pending_reliable) == (8_800, 4_097)
+        }
+    }
+}
+
+test "a record of another size is not read" {
+    provide { std.sys.Host } {
+        let valves = std.sys.Fs.read_text("tools/steam/positions.cpp")?
+        for p in [steam.valve.Pack.Large, steam.valve.Pack.Small] {
+            for (letter, _) in letters(valves, p) {
+                let (number, call, right) = (letter.number, letter.call, letter.bytes.len())
+                for size in [1u64, right - 1, right + 1, right + 4] {
+                    if size == right || size == 0 { continue }
+                    assert said(steam.valve.Letter { number, call, bytes: Vec.filled(size, 0) }, p) == (.Other { number })
+                }
+                // Without a single byte an answer says that Steam could not ask, and news says nothing.
+                assert said(steam.valve.Letter { number, call, bytes: [] }, p) == (if call != 0 { Word.Failed { call } } else { Word.Other { number } })
+            }
+            for size in [0u64, 15, 17] { assert steam.valve.Letter { number: steam.valve.SteamAPICallCompleted.NUMBER, bytes: Vec.filled(size, 0) }.announces(p) is .None }
+        }
+        // What nobody here knows is counted by its number, whatever its size.
+        assert said(steam.valve.Letter { number: 304, bytes: Vec.filled(16, 0) }, .Large) == (.Other { number: 304 }) && !knows(304)
+    }
+}
+
+test "what starts a game holds one place or none" {
+    let (lobby, server, person) = ("$LOBBY", "90071996842377217", "$ANN")
+    for (text, wish) in [
+        ("+connect_lobby $lobby", "steam:$lobby")
+        ("+join steam:$lobby", "steam:$lobby")
+        ("+join steam:$server/ABCDEFGHJK", "steam:$server/ABCDEFGHJK")
+        ("+join web:ABCDEFGHJK", "web:ABCDEFGHJK")
+        // Around it stands whatever Windows, Steam or a stranger wrote there. The first that is a place counts.
+        ("\"C:\\Games\\Floe 2\\floe.exe\" -novid  +connect_lobby $lobby +password x", "steam:$lobby")
+        ("+connect_lobby +join +connect_lobby nothing +connect_lobby $lobby +join web:ABCDEFGHJK", "steam:$lobby")
+        // Not a lobby: somebody's own number, too many digits, a sign, zeros in front, a letter behind.
+        ("+connect_lobby $person", ""), ("+connect_lobby 99999999999999999999999", ""), ("+connect_lobby +$lobby", ""), ("+connect_lobby 0$lobby", ""), ("+connect_lobby ${lobby}x", "")
+        ("+connect_lobby $server", ""), ("+join steam:$server", ""), ("+join steam:$lobby/ABCDEFGHJK", ""), ("+join steam:$server/ABCDEFGHJ", ""), ("+join steam:$server/abcdefghjk", "")
+        ("+join steam:$server/ABCDEFGHJK/ABCDEFGHJK", ""), ("+join web:ABCDEFGHJKL", ""), ("+join web:", ""), ("+join steam:", "")
+        // An address never comes out, however it is wrapped.
+        ("+connect 192.168.1.1:7777", ""), ("+join 192.168.1.1:7777", ""), ("+connect_lobby 192.168.1.1:7777", ""), ("+join [::1]:7777", ""), ("+join steam:192.168.1.1:7777", "")
+        ("+join web:192.168.1.1:7777", ""), ("+join web:https://example.com/#ABCDEFGHJK", ""), ("+join https://example.com/#ABCDEFGHJK", ""), ("+join udp:example.com:7777", "")
+        ("$lobby", ""), ("steam:$lobby", ""), ("+connect_lobby", ""), ("+join", ""), ("", ""), (" ", "")
+    ] { assert "$text -> ${wish_in(text) ?? ""}" == "$text -> $wish" }
+    assert place_in("steam:$lobby") == .Some(.Lobby(LOBBY))
+    assert place_in("steam:$server/ABCDEFGHJK") == .Some(.Server { id: 90071996842377217, word: b"ABCDEFGHJK" })
+}
+
+test "no number of Valve's is typed by hand" {
+    provide { std.sys.Host } {
+        let (numbers, found, looked): (Set<str>, Vec<str>, u64) = (Set.new(), [], 0)
+        for line in std.sys.Fs.read_text("steam/valve/structs.blood")?.lines() {
+            if line.starts_with("pub const ") && line.contains(".NUMBER: i32 = ") { let _ = numbers.insert(line.split(" = ")[1].clone()) }
+        }
+        assert numbers.len() > 80 && numbers.contains("504")
+        let files: Vec<str> = ["pretend/steam.blood"]
+        for entry in std.fs_ops.walk_dir("steam")? { if entry.path.ends_with(".blood") && !entry.path.ends_with("_tests.blood") && !entry.path.replace("\\", "/").starts_with("steam/valve/") { files.push(entry.path.clone()) } }
+        for file in files {
+            for line in std.sys.Fs.read_text(file)?.lines() {
+                looked += 1
+                for n in numbers_in(line) { if numbers.contains(n) { found.push("$file: ${line.trim()}") } }
+            }
+        }
+        let nothing: Vec<str> = []
+        assert found == nothing && looked > 500
+    }
+    // And the look itself sees one.
+    assert numbers_in("    match l.number { 1_221 => 0x15u64, x504 => 5u8 } // 703") == ["1221", "0x15u64", "5u8"]
+}
+/// The numbers in a line of code, without their "_". What stands behind "//" is for people.
+fn numbers_in(line: str) -> Vec<str> {
+    let (out, word, letters): (Vec<str>, str, Vec<u8>) = ([], "", std.bytes.of_str(line))
+    let (i, quoted) = (0u64, false)
+    while i <= letters.len() {
+        let c = if i < letters.len() { letters[i] } else { ' ' }
+        if c == '"' { quoted = !quoted }
+        if std.text.is_ascii_alnum(c) || c == '_' { word.push_byte(c) } else {
+            if word.len() > 0 && std.text.is_ascii_digit(word.byte(0)) { out.push(word.replace("_", "")) }
+            word = ""
+            if c == '/' && !quoted && i + 1 < letters.len() && letters[i + 1] == '/' { return out }
+        }
+        i += 1
+    }
+    out
+}

@@ -121,64 +121,46 @@ fn end(session: view Mutex<Vec<Session>>) needs { C, Opener } { // STUB: message
 
 fn Session.word(mut s: Session) -> Option<Word> needs { C } {
     if !s.asking { steam.valve.Dispatch.run_frame(s.pipe); s.asking = true }
-    while steam.valve.next_letter(s.pipe) is .Some(letter) {
-        return .Some(match move letter {
-            .Answer(done) => answered(s.pipe, done)
-            .Other(l) => said(l)
-        })
-    }
+    if steam.valve.next_letter(s.pipe) is .Some(letter) { return .Some(said(letter, steam.valve.Pack.here())) }
     s.asking = false
     .None
 }
-/// The answer to a call of ours.
-fn answered(pipe: i32, done: steam.valve.SteamAPICallCompleted) -> Word needs { steam.valve.Dispatch } {
-    let call = done.async_call
-    let .Some(bytes) = steam.valve.answer(pipe, done) else { return .Failed { call } }
-    answer_in(call, done.callback, bytes)
-}
-fn answer_in(call: u64, number: i32, b: [u8]) -> Word {
-    let p = steam.valve.Pack.here()
-    let n = b.len()
-    match number {
-        steam.valve.LobbyCreated.NUMBER if n == steam.valve.LobbyCreated.size(p) => { let l = steam.valve.LobbyCreated.read(b, 0, p); .Created { call, result: l.result, lobby: l.steam_id_lobby } }
-        steam.valve.LobbyEnter.NUMBER if n == steam.valve.LobbyEnter.size(p) => { let l = steam.valve.LobbyEnter.read(b, 0, p); .Entered { call, lobby: l.steam_id_lobby, answer: l.e_chat_room_enter_response } }
-        steam.valve.LobbyMatchList.NUMBER if n == steam.valve.LobbyMatchList.size(p) => .Listed { call, count: steam.valve.LobbyMatchList.read(b, 0, p).lobbies_matching }
-        other => .Other { number: other }
-    }
-}
-/// The records that this file reads. If one of them comes as `Other`, it has another size than the binding was made for.
+/// The records that are read here and in `letters.blood`. If one of them comes as `Other`, it has another size than the binding was made for.
 pub fn knows(number: i32) -> bool { KNOWN.any({ n => n == number }) }
-const KNOWN: [i32; 18] = [
+const KNOWN: [i32; 19] = [
     steam.valve.SteamServersConnected.NUMBER, steam.valve.SteamServerConnectFailure.NUMBER, steam.valve.SteamServersDisconnected.NUMBER, steam.valve.IPCFailure.NUMBER
     steam.valve.ValidateAuthTicketResponse.NUMBER, steam.valve.GetAuthSessionTicketResponse.NUMBER, steam.valve.GameLobbyJoinRequested.NUMBER
     steam.valve.GameRichPresenceJoinRequested.NUMBER, steam.valve.LobbyEnter.NUMBER, steam.valve.LobbyChatUpdate.NUMBER, steam.valve.LobbyMatchList.NUMBER
-    steam.valve.LobbyKicked.NUMBER, steam.valve.LobbyCreated.NUMBER, steam.valve.SteamShutdown.NUMBER, steam.valve.AppResumingFromSuspend.NUMBER
-    steam.valve.NewUrlLaunchParameters.NUMBER, steam.valve.SteamNetConnectionStatusChanged.NUMBER, steam.valve.SteamRelayNetworkStatus.NUMBER
+    steam.valve.LobbyKicked.NUMBER, steam.valve.LobbyCreated.NUMBER, steam.valve.SteamAPICallCompleted.NUMBER, steam.valve.SteamShutdown.NUMBER
+    steam.valve.AppResumingFromSuspend.NUMBER, steam.valve.NewUrlLaunchParameters.NUMBER, steam.valve.SteamNetConnectionStatusChanged.NUMBER
+    steam.valve.SteamRelayNetworkStatus.NUMBER
 ]
-/// Everything else. A record that has not the size this binding was made for is `Other` and is counted, never read.
-fn said(move l: steam.valve.Record) -> Word {
-    let p = steam.valve.Pack.here()
-    let steam.valve.Record { number: which, bytes: b } = move l
-    let n = b.len()
-    match which {
-        steam.valve.SteamServersConnected.NUMBER => .Online
-        steam.valve.SteamServerConnectFailure.NUMBER if n == steam.valve.SteamServerConnectFailure.size(p) => .Offline { result: steam.valve.SteamServerConnectFailure.read(b, 0, p).result }
-        steam.valve.SteamServersDisconnected.NUMBER if n == steam.valve.SteamServersDisconnected.size(p) => .Offline { result: steam.valve.SteamServersDisconnected.read(b, 0, p).result }
-        steam.valve.ValidateAuthTicketResponse.NUMBER if n == steam.valve.ValidateAuthTicketResponse.size(p) => { let r = steam.valve.ValidateAuthTicketResponse.read(b, 0, p); .Checked { who: r.steam_id, answer: r.auth_session_response, owner: r.owner_steam_id } }
-        steam.valve.GetAuthSessionTicketResponse.NUMBER if n == steam.valve.GetAuthSessionTicketResponse.size(p) => { let r = steam.valve.GetAuthSessionTicketResponse.read(b, 0, p); .Ticket { ticket: r.auth_ticket, result: r.result } }
-        steam.valve.GameLobbyJoinRequested.NUMBER if n == steam.valve.GameLobbyJoinRequested.size(p) => { let r = steam.valve.GameLobbyJoinRequested.read(b, 0, p); .Invited { lobby: r.steam_id_lobby, by: r.steam_id_friend } }
-        steam.valve.GameRichPresenceJoinRequested.NUMBER if n == steam.valve.GameRichPresenceJoinRequested.size(p) => .JoinText { text: steam.valve.GameRichPresenceJoinRequested.read(b, 0, p).connect }
-        steam.valve.LobbyEnter.NUMBER if n == steam.valve.LobbyEnter.size(p) => { let r = steam.valve.LobbyEnter.read(b, 0, p); .Entered { call: 0, lobby: r.steam_id_lobby, answer: r.e_chat_room_enter_response } }
-        steam.valve.LobbyChatUpdate.NUMBER if n == steam.valve.LobbyChatUpdate.size(p) => .Members { lobby: steam.valve.LobbyChatUpdate.read(b, 0, p).steam_id_lobby }
-        steam.valve.LobbyKicked.NUMBER if n == steam.valve.LobbyKicked.size(p) => .Kicked { lobby: steam.valve.LobbyKicked.read(b, 0, p).steam_id_lobby }
-        steam.valve.IPCFailure.NUMBER | steam.valve.SteamShutdown.NUMBER => .Gone
-        steam.valve.AppResumingFromSuspend.NUMBER => .Woke
-        steam.valve.NewUrlLaunchParameters.NUMBER => .StartText
+/// A letter of Valve's in our words. A record that has not the size this binding was made for is `Other` and is counted, never read.
+fn said(l: steam.valve.Letter, p: steam.valve.Pack) -> Word {
+    let (call, n) = (l.call, l.bytes.len())
+    if call != 0 && n == 0 { return .Failed { call } }
+    match l.number {
+        steam.valve.SteamServersConnected.NUMBER if n == steam.valve.SteamServersConnected.size(p) => .Online
+        steam.valve.SteamServerConnectFailure.NUMBER if n == steam.valve.SteamServerConnectFailure.size(p) => .Offline { result: steam.valve.SteamServerConnectFailure.read(l.bytes, 0, p).result }
+        steam.valve.SteamServersDisconnected.NUMBER if n == steam.valve.SteamServersDisconnected.size(p) => .Offline { result: steam.valve.SteamServersDisconnected.read(l.bytes, 0, p).result }
+        steam.valve.ValidateAuthTicketResponse.NUMBER if n == steam.valve.ValidateAuthTicketResponse.size(p) => { let r = steam.valve.ValidateAuthTicketResponse.read(l.bytes, 0, p); .Checked { who: r.steam_id, answer: r.auth_session_response, owner: r.owner_steam_id } }
+        steam.valve.GetAuthSessionTicketResponse.NUMBER if n == steam.valve.GetAuthSessionTicketResponse.size(p) => { let r = steam.valve.GetAuthSessionTicketResponse.read(l.bytes, 0, p); .Ticket { ticket: r.auth_ticket, result: r.result } }
+        steam.valve.GameLobbyJoinRequested.NUMBER if n == steam.valve.GameLobbyJoinRequested.size(p) => { let r = steam.valve.GameLobbyJoinRequested.read(l.bytes, 0, p); .Invited { lobby: r.steam_id_lobby, by: r.steam_id_friend } }
+        steam.valve.GameRichPresenceJoinRequested.NUMBER if n == steam.valve.GameRichPresenceJoinRequested.size(p) => .JoinText { text: steam.valve.GameRichPresenceJoinRequested.read(l.bytes, 0, p).connect }
+        steam.valve.LobbyCreated.NUMBER if n == steam.valve.LobbyCreated.size(p) => { let r = steam.valve.LobbyCreated.read(l.bytes, 0, p); .Created { call, result: r.result, lobby: r.steam_id_lobby } }
+        steam.valve.LobbyEnter.NUMBER if n == steam.valve.LobbyEnter.size(p) => { let r = steam.valve.LobbyEnter.read(l.bytes, 0, p); .Entered { call, lobby: r.steam_id_lobby, answer: r.e_chat_room_enter_response } }
+        steam.valve.LobbyMatchList.NUMBER if n == steam.valve.LobbyMatchList.size(p) => .Listed { call, count: steam.valve.LobbyMatchList.read(l.bytes, 0, p).lobbies_matching }
+        steam.valve.LobbyChatUpdate.NUMBER if n == steam.valve.LobbyChatUpdate.size(p) => .Members { lobby: steam.valve.LobbyChatUpdate.read(l.bytes, 0, p).steam_id_lobby }
+        steam.valve.LobbyKicked.NUMBER if n == steam.valve.LobbyKicked.size(p) => .Kicked { lobby: steam.valve.LobbyKicked.read(l.bytes, 0, p).steam_id_lobby }
+        steam.valve.IPCFailure.NUMBER if n == steam.valve.IPCFailure.size(p) => .Gone
+        steam.valve.SteamShutdown.NUMBER if n == steam.valve.SteamShutdown.size(p) => .Gone
+        steam.valve.AppResumingFromSuspend.NUMBER if n == steam.valve.AppResumingFromSuspend.size(p) => .Woke
+        steam.valve.NewUrlLaunchParameters.NUMBER if n == steam.valve.NewUrlLaunchParameters.size(p) => .StartText
         steam.valve.SteamNetConnectionStatusChanged.NUMBER if n == steam.valve.SteamNetConnectionStatusChanged.size(p) => {
-            let r = steam.valve.SteamNetConnectionStatusChanged.read(b, 0, p)
+            let r = steam.valve.SteamNetConnectionStatusChanged.read(l.bytes, 0, p)
             .Line { line: r.conn, who: r.info.identity_remote.steam_id() ?? 0, state: r.info.state, reason: r.info.end_reason, ours: r.info.listen_socket == 0 }
         }
-        steam.valve.SteamRelayNetworkStatus.NUMBER if n == steam.valve.SteamRelayNetworkStatus.size(p) => .Relay { state: steam.valve.SteamRelayNetworkStatus.read(b, 0, p).avail }
+        steam.valve.SteamRelayNetworkStatus.NUMBER if n == steam.valve.SteamRelayNetworkStatus.size(p) => .Relay { state: steam.valve.SteamRelayNetworkStatus.read(l.bytes, 0, p).avail }
         number => .Other { number }
     }
 }
