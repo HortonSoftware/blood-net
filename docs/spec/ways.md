@@ -121,6 +121,9 @@ pub struct Who {
     pub name: str = ""
     /// "steam:..." of the one whose copy of the game this is, if Steam said that it is borrowed; else "".
     pub owner: str = ""
+    /// Whether they are where this player wants to go: since the last `dial` they have named a place that is tried for it, or their line leads to
+    /// the address that was asked for. Without a `dial` nobody is.
+    pub there: bool = false
 }
 
 /// Who may come in without having been invited.
@@ -260,7 +263,8 @@ What the comments do not say:
 - **`next`** gives one thing at a time. The caller asks until `.None`. In one call at most 1,024 tidings are looked at; the rest waits for the next call.
 - **`send`** makes no queue anywhere. A packet that a line cannot take now is left out, and the room says everything again.
 - **`part`** closes for good and tells nothing back. The same person may come again as another peer, unless they are banned. With `Goodbye` it says that this machine leaves their match. A room says it to everybody of a match that it leaves, after its last words.
-- **`who`** may know more later: a name, a second id, the owner of a borrowed copy. Ask again once a second.
+- **`who`** may know more later: a name, a second id, the owner of a borrowed copy, and whether they are `there`. Ask again once a second.
+- **`who(peer).there`** says who may answer for the place of the last `dial` (new). Their greeting has named one of the places that are tried for it, or the room or lobby into which that way has got (after a ban a room has another link, and with a ticket the old one still leads there), or a way has met them at the address that was asked for: `Proof.place`, which plain UDP fills in for an address and Steam for a server. Once so, it stays so until the next `dial` or `open`, because whoever sets out themselves names no places any more. Everybody else only stands at the door, and a room takes no answer from them ([Strangers](#8-strangers)).
 - **`shut`** leaves every place. After it all functions but `now`, `wish`, `who`, `doors`, `friends` and `rooms` do nothing until the next `open` or `dial`. It also ends this start: `who(.None).start` is another number from then on, because a room that was closed has forgotten what it promised. To everybody else the next room of this program is somebody new. News that still wait are thrown away and every peer is forgotten, without a `Left`: whoever comes to the next room is told with `Came`, under another number.
 - **`Hidden(true)`** says that this machine may be stopped. A page behind another tab goes on by the beat of a worker ([Hidden pages](#hidden-pages)), but a phone stops it whenever it likes.
 
@@ -378,7 +382,7 @@ What `net/lines.blood` does step by step:
 While a `dial` is under way:
 
 - **This machine's greeting names no places.** Otherwise two who are on the way into the same match would lead each other to where they come from.
-- **The greeting of everybody who does not sit in the present match counts.** Of what it names, each kind of place that was not tried yet is tried as well, but never one of the present match. The host may be a page although the invitation led into a lobby. The room knocks at the same people.
+- **Only the greeting of whoever is `there` counts.** Of what it names, each kind of place that was not tried yet is tried as well, but never one of the present match. The host may be a page although the invitation led into a lobby. Whoever only calls this player leads them nowhere.
 - **Nobody is asked whether this match has banned them.** Whoever was thrown out here may hold the other one. The room gives them no seat here all the same.
 
 **Whoever belongs nowhere is let go.** A peer that has no seat, is not the host and names none of these places for 30 s gets BYE with `NotInvited`, and the room hears `Left(peer, .NotInvited)`. Not while a `dial` is under way. That is for people who were refused and stay at the line.
@@ -1463,6 +1467,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share. For new lines the same holds once more | "ten thousand first words leave nothing behind", "whoever has a seat gets in while strangers knock without end" |
 | WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Whoever has eight addresses can still keep newcomers out for as long as they go on, with seven they cannot; five are enough for somebody who can also write the addresses of others on packets *(measured: build-webtransport)*. Newcomers play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
 | Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second, from all strangers together 120. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at | "sixteen silent lines at the door, and the next one still gets in", "a crowd at the door takes nothing from those who play", "a way that floods does not starve the others" |
+| The way to another match | Only whoever is `there` has a say: the `NO`, the list and the places of anybody else count for nothing. Whoever names the place that this player asks for, and so knows the link, can still say no in the name of that match | "somebody is where this player wants to go when they name that place, or when their line leads to that address", "door: whoever only stands at the door neither ends the way to somebody else nor leads it to themselves" |
 
 **What nothing here helps against:**
 
@@ -1652,6 +1657,10 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | two who are on the way to the same match do not lead each other astray | both dial at the same moment. Bug: places are named during a `dial` |
 | an invitation into a lobby leads to a host who is a page | the greeting of another guest leads into the room of the meeting server |
 | whoever was refused and stays at the line is let go after 30 s | |
+| somebody is where this player wants to go when they name that place, or when their line leads to that address | `who(peer).there`: before a `dial`, during it, after whoever is there has set out themselves, and after the next `open`. Bugs: what the way has proven is not looked at; it is forgotten when they name nothing any more; it stays after the `open` |
+| whoever only calls somebody who is on the way leads them to no other place | an old mate calls a player who asks for an address. Bug: every greeting counts |
+| whoever this player has asked for before does not answer for the next place | first an address, then a lobby; and somebody who was turned away here stands at the door |
+| lines: a no of somebody who was refused here is not the answer of another match | over the stand-in of Steam. **Bug: `there` is true for everybody** |
 | a program that ended without a goodbye goes back by itself | with its shelf kept, within 5 minutes. Not after a goodbye, not in a server, and an invitation comes first. If their match has gone, the player reads no refusal: they only started the game. Bug: a goodbye does not empty the entry |
 | sixteen silent lines at the door, and the next one still gets in | also a player with a seat who comes back |
 | a crowd at the door takes nothing from those who play | 40 strangers send all they can, and nobody with a seat loses a packet. **Bug: each line has its own share only** |

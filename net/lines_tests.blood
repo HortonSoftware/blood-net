@@ -74,6 +74,53 @@ test "after greeting 255 comes number 1, on both sides" {
     }
 }
 
+/// The line with number 3 leads to an address. And whoever asks for a room gets into number 9: it had another link before.
+layer AtAddress: Ways needs { Ways } {
+    fn places() -> Vec<str> { ["web:9"] }
+    fn proof(on: Option<Line>) -> Vec<Proof> { if on is .Some(line) { [Proof { id: "key:${line.id}", place: if line.id == 3 { "10.0.0.3:1" } else { "" } }] } else { [] } }
+    ..
+}
+fn greets(mut t: Table, line: u64, move places: Vec<str>) needs { Ways, Shelf, std.sys.Random } {
+    let before: u8 = for k in t.lines { if k.line.id == line { break k.hello.mine } } else { 0 }
+    let into = Hello { mine: before + 1, yours: 1, start: 100 + line, game: "floe", rules: 3, places }.write()
+    let _ = t.take(.Packet(Line { way: 1, id: line }), mut into, 0)
+}
+fn there(mut t: Table) -> Vec<u64> needs { Ways, Shelf, std.sys.Random } { [n for n: u64 in 1..4 if t.who(.Some(Peer { id: n })).there] }
+
+test "somebody is where this player wants to go when they name that place, or when their line leads to that address" {
+    provide { OneTable, AnyPlace, AtAddress } {
+        let (t, into): (Table, Vec<u8>) = (Table { game: "floe", rules: 3, up: true, sign: Sign { host: .Some(Peer { id: 9 }) } }, [])
+        for n: u64 in 1..4 { let _ = t.take(.Open(Line { way: 1, id: n }), mut into, 0); greets(mut t, n, []) }
+        assert there(mut t).is_empty()
+        assert t.dial("web:1", 1) && there(mut t).is_empty()
+        greets(mut t, 1, ["web:1"])
+        assert there(mut t) == [1]
+        greets(mut t, 2, ["web:9"])
+        assert there(mut t) == [1, 2]
+        greets(mut t, 2, [])
+        // Whoever sets out themselves names nothing any more, and may still answer.
+        greets(mut t, 1, [])
+        assert there(mut t) == [1, 2]
+        // Room 9 is not what was asked for.
+        assert t.dial("10.0.0.3:1", 2)
+        greets(mut t, 2, ["web:9"])
+        assert there(mut t) == [3]
+        t.open(Sign { host: .Some(Peer { id: 9 }) })
+        // Room 9 is where this player comes from.
+        t.places = [Stay { place: "web:9", ours: true }]
+        assert t.dial("web:1", 2) && there(mut t).is_empty()
+        t.open(Sign {})
+        assert there(mut t).is_empty()
+        // This player is a guest and in room 1 already. Somebody of another match may be there as well.
+        t.places = [Stay { place: "web:1", ours: true }]
+        t.sign.host = .Some(Peer { id: 9 })
+        greets(mut t, 1, ["web:1"])
+        assert there(mut t).is_empty() && t.dial("web:1", 3) && t.asked == 0 && there(mut t) == [1]
+        t.open(Sign {})
+        assert there(mut t).is_empty()
+    }
+}
+
 /// A machine that has got into room 1, and everybody has proven the number of their line.
 layer InRoomOne: Ways needs { Ways } {
     fn places() -> Vec<str> { ["web:1"] }
