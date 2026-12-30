@@ -106,6 +106,14 @@ priv fn Desk.page(mut d: Desk) -> browser.Page needs { browser.Browser, std.sys.
 }
 /// Lets the host work for so many milliseconds.
 priv fn Desk.work_for(mut d: Desk, ms: u64) needs { std.sys.Clock, std.sys.Net } { for _ in 0..ms { d.work(); std.time.sleep(std.time.millis(1)) } }
+/// The host sends small numbered packets until more than `many` things have come to the page, or until the page is gone. How many went out.
+priv fn Desk.pour(mut d: Desk, page: browser.Page, many: u64) -> u64 needs { browser.Browser, std.sys.Clock, std.sys.Net } fails { browser.Trouble } {
+    let sent: u64 = 0
+    while d.host.count() == 1 && (std.num.parse_u64(page.run("came")?) ?? 0) <= many {
+        for _ in 0..40 { for _ in 0..5 { if d.host.send(1, [(sent + 1 & 255).to_u8(), (sent + 1 >> 8).to_u8()]) { sent += 1 } }; d.work_for(1) }
+    }
+    sent
+}
 /// Until a packet lies in the socket. The host does not see it yet.
 priv fn Desk.is_called(d: Desk) needs { std.sys.Clock, std.sys.Net } {
     let late = std.sys.Clock.now() + 10_000 * MS
@@ -133,10 +141,7 @@ priv fn Desk.call(d: Desk, page: browser.Page, n: u64, pass: str) needs { browse
             d.call(page, 1, "")?
             // The line stands, and nobody looks.
             d.until(page, "came === 1")?
-            let sent: u64 = 0
-            while (std.num.parse_u64(page.run("came")?) ?? 0) <= 3_000 {
-                for _ in 0..40 { for _ in 0..5 { if d.host.send(1, [(sent + 1 & 255).to_u8(), (sent + 1 >> 8).to_u8()]) { sent += 1 } }; d.work_for(1) }
-            }
+            let sent = d.pour(page, 3_000)?
             d.work_for(200)
             let lost = sent - ((std.num.parse_u64(page.run("came")?) ?? 1) - 1)
             // First that it stands: only packets are left out.
@@ -169,6 +174,106 @@ priv fn Desk.call(d: Desk, page: browser.Page, n: u64, pass: str) needs { browse
             // Chrome finishes the handshake that it has begun, and hangs up at once. So the first one may have come, but is not here any more.
             assert d.host.count() == 1 && d.story.any({ s => s.ends_with(" came: me=second") })
             assert page.run("look()")? == "[[5,2]]"
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+/// The page enters a room of its own at this meeting server. The number of its socket is 9, and its own in the room is 1.
+priv fn enter(page: browser.Page, address: str) needs { browser.Browser, std.sys.Clock, std.sys.Random } fails { browser.Trouble } {
+    let _ = page.run("web.web_call(9, ...at(${browser.quoted("${address.replace("http:", "ws:")}/meet")})), came = 0")?
+    page.until("came === 1", 10_000)?
+    trial.browsers.must(page.run("look()")? == "[[1,9]]", "no socket to $address")?
+    let badge = provide { net.Shelf.Forget } { net.new_keys().badge }
+    let words = web.Ask.write(.Enter { badge: badge.write(), code: "", ticket: [] })
+    let _ = page.run("bytes.set([${std.text.join([("$b") for b in words], ",")}], 32768), web.web_tell(9, 32768, ${words.len()}), came = 0")?
+    page.until("came === 1", 10_000)?
+    trial.browsers.must(page.run("look()[0].slice(0, 5)")? == "[3,9,1,1,1]", "the server at $address did not let the page in")?
+}
+
+@timeout(ms: 120_000) @tag("browser") test "whatever a page has open is closed when its game looks no more, and not before in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            with_a_server("a dead game", trial.browsers.MODULE, { address => try {
+                enter(page, address)?
+                let _ = page.run("came = 0, all = [], 0")?
+                d.call(page, 1, "")?
+                d.until(page, "came === 1")?
+                // A game that looks once in 6,000 packets is slow. One that lets 8,192 go by is dead.
+                for many in [6_000u64, 12_000] {
+                    let _ = d.pour(page, many)?
+                    assert d.host.count() == 1 && page.run("web.web_next(0, 16384) > 0")? == "true"
+                }
+                let _ = d.pour(page, 24_000)?
+                d.until(page, "all.push(...look().filter(([kind]) => kind !== 6)), all.length === 2")?
+                assert page.run("all.sort()")? == "[[2,9],[7,1]]"
+                assert d.story.any({ s => s == "1 left" })
+                assert browser.Browser.complaints() == []
+            } })?
+        }) == ""
+    }
+}
+
+@timeout(ms: 90_000) @tag("browser") test "nothing queues behind 16 KB, neither in front of a line nor of a socket in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            with_a_server("nothing queues", trial.browsers.MODULE, { address => try {
+                enter(page, address)?
+                d.call(page, 1, "")?
+                d.until(page, "look().length === 1")?
+                // 1,000 bytes each, to the host and to one's own number in the room. The 17th still goes, because then there are 16,000 or 16,048 in front of it.
+                assert page.run("many = (send, n = 0) => { while (n < 100 && send()) n++; return n }, many(() => web.web_send(1, 0, 1000))")? == "17"
+                assert page.run("bytes.set([2, 1, 0], 0), many(() => web.web_tell(9, 0, 1003))")? == "17"
+                // As soon as they are out there is room again.
+                d.until(page, "web.web_send(1, 0, 1000) === 1")?
+                d.until(page, "web.web_tell(9, 0, 1003) === 1")?
+                d.until(page, "look().some(([kind, n, back, me]) => kind === 3 && n === 9 && back === 5 && me === 1)")?
+                assert browser.Browser.complaints() == []
+            } })?
+        }) == ""
+    }
+}
+
+/// Two lines of one page, 2 and 3. Each gets the other's description as it is, the second one twice. What was sent before they stood, how long the longest packet is
+/// with its number, what came behind one that is too long, how many of a hundred one could send at once, and what is told when 2 is dropped.
+priv const TO_MYSELF: str = r#"(async () => {
+    const next = async () => { for (;;) { const all = look(); if (all.length) return all; await new Promise(done => setTimeout(done, 5)) } }
+    const meet = (n, [[, , ...card]]) => { const text = at(String.fromCharCode(...card)); web.web_meet(n, ...text, ...text) }
+    const told = [], open = []
+    web.web_begin(2, 1, 0, 0); web.web_begin(3, 0, 0, 0)
+    meet(3, await next())
+    told.push(web.web_send(2, 0, 9))
+    const answer = await next()
+    meet(2, answer); meet(2, answer)
+    while (open.length < 2) open.push(...await next())
+    told.push(open.sort().join(' '))
+    web.web_send(3, 0, 16000)
+    told.push((await next())[0].length)
+    bytes.set([7, 8, 9]); web.web_send(3, 0, 16001); web.web_send(3, 0, 3)
+    told.push((await next()).join(' '))
+    let n = 0
+    while (n < 100 && web.web_send(2, 0, 1000)) n++
+    told.push(n)
+    while (!web.web_send(2, 0, 1)) await new Promise(done => setTimeout(done, 5))
+    web.web_drop(2)
+    told.push(web.web_send(2, 0, 9))
+    const gone = []
+    while (!gone.length) gone.push(...(await next()).filter(([kind]) => kind !== 6))
+    told.push(gone.join(' '))
+    return told.join('; ')
+})()"#
+@timeout(ms: 90_000) @tag("browser") test "a page's lines over WebRTC open, carry, choke and end in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            assert d.page()?.run(TO_MYSELF)? == "0; 5,2 5,3; 16002; 6,2,7,8,9; 17; 0; 7,3"
             assert browser.Browser.complaints() == []
         }) == ""
     }
