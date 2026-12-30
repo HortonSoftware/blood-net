@@ -1,11 +1,37 @@
+/// That the proofs hear what other programs say, and read it as it was meant.
 namespace floe.whole
 
-test "a program that is silent for a second is not given up, and one that has ended is" {
+@timeout(ms: 60_000)
+test "another program is heard on both its outputs, through its silence and to its last word" {
     provide { std.sys.Host } {
-        let c = start_file("cmd", ["/c", "ping -n 2 127.0.0.1 >nul & echo Here at last"])?
+        // It says something, is silent for a second, says something on its other output, and ends.
+        let c = start_any("cmd", ["/c", "echo first 1& ping -n 2 127.0.0.1>nul& echo second 2 1>&2"])?
         defer (move c).end()
-        assert c.says("Here", 20_000)? == "at last"
-        let from = std.sys.Clock.now()
-        assert why(try c.says("Again", 20_000)) != "" && std.sys.Clock.now() < from + 10_000_000_000
+        assert c.says("first", 20_000)? == "1"
+        assert c.says("second", 20_000)? == "2"
+        // What it has said once can be asked for again.
+        assert c.says("first", 0)? == "1"
+        // A word that cannot come any more is not waited for, and what came instead is told.
+        let before = std.sys.Clock.now()
+        let trouble = why(try c.says("third", 40_000))
+        assert trouble.contains("third") && trouble.contains("second 2")
+        assert std.sys.Clock.now() - before < 20_000_000_000
+        match try start("no-such-program", []) {
+            .Ok(c) => { (move c).end(); assert false }
+            .Err(t) => assert t.what.starts_with("out/no-such-program.exe did not start: ")
+        }
     }
+}
+
+test "what a player writes at the end is read as it was meant" {
+    let seen = floe.Witness { seen: [(64, 1234), (128, 5678)] }
+    let players = [net.Player { seat, id: "", name: "Kim", here: seat != 1, host: seat == 0 } for seat: u64 in 0..3]
+    for (trouble, reads) in [("", "-"), ("The worlds differ since tick 8.", "The worlds differ since tick 8.")] {
+        let r = report(Seen { players: [p.clone() for p in players], phase: .Play, tick: 36_012, trouble: trouble.clone(), witness: seen.clone(), ..Seen {} }.written())
+        assert r.people == 2 && r.trouble == reads && r.seen.seen == seen.seen
+    }
+    // Whoever has written nothing yet, or something else, has trouble.
+    for line in ["", "here", "here 2 phase", "The address is not free."] { assert report(line).trouble.starts_with("no report: ") }
+    let ways = trial.counted([trial.Count { line: net.Line { way: 2, id: 1 }, came: 40, went: 3 }, trial.Count { line: net.Line { way: 1, id: 1 }, came: 5, went: 6 }, trial.Count { line: net.Line { way: 2, id: 2 }, came: 2, went: 0 }])
+    assert came(ways, "Link") == 42 && came(ways, "Steam") == 5 && came(ways, "Address") == 0
 }

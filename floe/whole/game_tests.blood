@@ -1,0 +1,381 @@
+/// The rules of the frame around the room, each in whole games of several players on made-up time.
+namespace floe.whole
+
+/// Presses the button again and again, always with the very next frame, and the picture of that frame knows it. Then the animal dashes back towards the middle.
+fn presses(t: Table, i: u64) {
+    let at: view Place = t.at[i]
+    for n: u64 in 0..12 {
+        assert t.until(5_000) { => let s = at.now(); s.puff == 0 && s.stands && s.tick > s.dashed + 40 }
+        t.wait(17 * n)
+        let s = at.now()
+        let way = floe.rules.way_of(-s.x, -s.y)
+        at.stage.with_mutex { mut s => s.hands = [screen.Hands { x: floe.rules.way_x(way) / 2, y: floe.rules.way_y(way) / 2, button: true }] }
+        t.wait(17)
+        assert at.now().frames == s.frames + 1 && at.now().puff > 0
+        at.stage.with_mutex { mut s => s.hands = [screen.Hands { x: floe.rules.way_x(way) / 2, y: floe.rules.way_y(way) / 2 }, screen.Hands {}] }
+    }
+}
+test "a press is in the picture of the same frame" {
+    let t = Table.new([Place.new(), Place.new()])
+    defer { (move t).end() }
+    t.valve.with_mutex { mut v => v.habits.travel = 60 } // 120 ms there and back, and 14 of 100 packets lost
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(t.valve.share(), 0) } {
+        scope {
+            let games = fork { t.games(1) }
+            t.sit_down()
+            presses(t, 0)
+            assert t.meet(2)
+            presses(t, 1)
+            presses(t, 0)
+            t.get_up()
+            (move games).join_ok()
+        }
+    }
+}
+
+test "a start that is held is let go once everybody has begun" {
+    let t = Table.new([Place.new(), Place.new()])
+    defer { (move t).end() }
+    t.valve.with_mutex { mut v => v.habits.lost = 30 }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(t.valve.share(), 0) } {
+        scope {
+            let games = fork { t.games(1) }
+            t.sit_down()
+            assert t.meet(2)
+            for n: u64 in 1..=2 {
+                t.at[0].keys("y")
+                assert t.until(10_000) { => t.at[0].phase() is .Play && t.at[1].phase() is .Play }
+                for i in 0..2 { assert t.at[i].now().begun == n }
+                // In the menu two rows up from "Continue" is "End match". It is over, and the lobby stays a lobby.
+                t.at[0].keys("muuy")
+                assert t.until(5_000) { => t.at[0].phase() is .Lobby && t.at[1].phase() is .Lobby }
+                t.wait(10_000)
+                for i in 0..2 { assert t.at[i].phase() is .Lobby && t.at[i].now().begun == n }
+            }
+            t.get_up()
+            (move games).join_ok()
+        }
+    }
+    assert t.valve.with_mutex({ mut v => v.broken.clone() }) == []
+}
+
+test "whoever leaves while the line is down does not take the others with them" {
+    let t = Table.new([Place.new() for _ in 0..4])
+    defer { (move t).end() }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(t.valve.share(), 0) } {
+        scope {
+            let games = fork { t.games(1) }
+            t.sit_down()
+            assert t.meet(4)
+            t.at[0].keys("y")
+            assert t.until(10_000) { => t.at[1].phase() is .Play && t.at[3].phase() is .Play }
+            // Kim and Sam are gone from the net. Robin and Alex are only half of the table: both are asked what to do.
+            t.valve.with_mutex { mut v => v.cut = [1, 3] }
+            assert t.until(10_000) { => t.at[1].status() is .Retrying && t.at[3].status() is .Retrying }
+            t.wait(3_500)
+            t.at[3].keys("ddy")
+            t.wait(1_000)
+            let alex = t.at[3].now()
+            assert alex.status is .Alone && alex.players.len() == 1 && alex.phase is .Lobby
+            // Robin is asked as before, and plays on without the others.
+            assert t.at[1].status() is .Retrying
+            t.at[1].keys("dy")
+            t.wait(500)
+            let robin = t.at[1].now()
+            t.wait(1_000)
+            assert t.at[1].status() is .Joined && t.at[1].people() == 1 && !(t.at[1].phase() is .Lobby) && t.at[1].tick() > robin.tick + 50
+            assert t.at[3].status() is .Alone && t.at[3].phase() is .Lobby
+            t.get_up()
+            (move games).join_ok()
+        }
+    }
+}
+
+test "an open menu closes when the match begins" {
+    let t = Table.new([Place.new(), Place.new()])
+    defer { (move t).end() }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(t.valve.share(), 0) } {
+        scope {
+            let games = fork { t.games(1) }
+            t.sit_down()
+            assert t.meet(2)
+            // Robin looks at the settings while Kim begins.
+            t.at[1].keys("mdy")
+            t.wait(300)
+            t.at[0].keys("y")
+            assert t.until(10_000) { => t.at[1].phase() is .Play }
+            let before = t.at[1].now()
+            for _ in 0..24 { t.at[1].does(screen.Hands { x: if before.x > 0 { -127 } else { 127 } }) }
+            t.wait(500)
+            assert (t.at[1].now().x - before.x).abs() > 8 * floe.rules.PIXEL
+            t.get_up()
+            (move games).join_ok()
+        }
+    }
+}
+
+/// Kim alone has two fish and stands, all the others swim: with the next tick the match is Kim's.
+fn nearly_won() -> floe.rules.World {
+    let w = floe.rules.World.new(7)
+    w.phase = .Play; w.clock = 300; w.age = 300; w.round = 4
+    for i in 0..floe.SEATS { w.animals[i].by = if i == 0 { .Person } else { .Bot }; w.animals[i].state = if i == 0 { .Stands } else { .Swims } }
+    w.animals[0].fish = 2
+    w
+}
+fn has_nearly_won(t: Table) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } {
+    provide {
+        pretend.Clock(t.town.clock()), pretend.Dice(1), net.Shelf.Forget, net.Ways.None, pretend.Steam(t.valve.share(), 1), steam.Live(480)
+        net.Lines(net.game("floe", floe.RULES)), screen.Acted(t.at[0].stage.share()), Medals(t.at[0].won.share())
+    } { sit_in(t.town, 1, nearly_won(), t.at[0].seen) }
+}
+test "the achievement comes once, for a match won against another person" {
+    // Alone against bots, so not for this.
+    let one = Table.new([Place.new()])
+    defer { (move one).end() }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(one.valve.share(), 0) } {
+        scope {
+            let kim = fork { has_nearly_won(one) }
+            one.town.enter(1)
+            one.wait(5_000)
+            let s = one.at[0].now()
+            assert s.phase is .Won && s.winner == 0 && one.at[0].medals() == 0
+            one.town.close(1)
+            (move kim).join_ok()
+        }
+    }
+    // Two people and no bots. Robin walks off the ice in every round, and while 30 of 100 packets are lost many ticks are run again.
+    let t = Table.new([Place.with("goal 0 bots 3"), Place.new()])
+    defer { (move t).end() }
+    t.valve.with_mutex { mut v => v.habits.lost = 30 }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(t.valve.share(), 0) } {
+        scope {
+            let games = fork { t.games(1) }
+            t.sit_down()
+            assert t.meet(2)
+            for n: u64 in 1..=2 {
+                // The first match begins with Enter, the next one with the button of both.
+                for i in 0..2 { t.at[i].keys(if n == 1 { "y" } else { "o-" }) }
+                assert t.until(20_000) { => t.at[0].phase() is .Ready }
+                for _ in 0..600 {
+                    if t.at[0].phase() is .Won { break }
+                    let s = t.at[1].now()
+                    let way = floe.rules.way_of(s.x, s.y)
+                    for _ in 0..6 { t.at[1].does(screen.Hands { x: floe.rules.way_x(way) / 2, y: floe.rules.way_y(way) / 2 }) }
+                    t.wait(100)
+                }
+                t.wait(5_000)
+                assert t.at[0].phase() is .Won && t.at[0].now().winner == 0 && t.at[1].now().winner == 0
+                assert t.at[0].medals() == n && t.at[1].medals() == 0
+            }
+            t.get_up()
+            (move games).join_ok()
+        }
+    }
+}
+
+test "a friend is invited from the list and is in the match" {
+    let t = Table.new([Place.new(), Place.new()])
+    defer { (move t).end() }
+    // A Steam that cannot open a window of its own over the game.
+    t.valve.with_mutex { mut v => v.habits.window = pretend.NEVER; v.friends = [(1, 2)] }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(t.valve.share(), 0) } {
+        scope {
+            let games = fork { t.games(1) }
+            t.sit_down()
+            t.wait(3_000)
+            // "Invite", there "Steam friends" is the first row, and there Robin.
+            t.at[0].keys("mdyy")
+            t.wait(3_000)
+            assert t.at[0].reads("Robin")
+            t.at[0].keys("y")
+            t.wait(1_500)
+            assert t.at[0].reads("Invited.")
+            assert t.valve.with_mutex({ mut v => v.invited.clone() }) == ["2 by 1"]
+            t.accept(2, 1)
+            assert t.until(10_000) { => t.at[0].people() == 2 && t.at[1].people() == 2 }
+            t.get_up()
+            (move games).join_ok()
+        }
+    }
+    let (windows, broken) = t.valve.with_mutex { mut v => (v.windows.clone(), v.broken.clone()) }
+    assert windows == [] && broken == []
+}
+
+test "when the first at the table leaves the lobby, the settings stay" {
+    let t = Table.new([Place.with("goal 2 bots 2"), Place.with("goal 1 bots 1")])
+    defer { (move t).end() }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(t.valve.share(), 0) } {
+        scope {
+            let games = fork { t.games(1) }
+            t.sit_down()
+            t.wait(500)
+            assert t.at[1].now().goal == 1 && t.at[1].now().bots == 1
+            assert t.meet(2)
+            t.wait(500)
+            assert t.at[1].now().goal == 2 && t.at[1].now().bots == 2
+            // In a lobby with others "Leave" is the last row.
+            t.at[0].keys("muy")
+            assert t.until(5_000) { => t.at[0].people() == 1 && t.at[1].people() == 1 }
+            t.wait(2_000)
+            let s = t.at[1].now()
+            assert s.phase is .Lobby && s.goal == 2 && s.bots == 2 && t.at[1].taste() == "goal 1 bots 1"
+            // Robin is the first now and reads the same, and from here on it is Robin who decides.
+            t.at[1].keys("mdddy")
+            t.wait(1_500)
+            assert t.at[1].reads("Hard") && t.at[1].now().bots == 2
+            t.at[1].keys("ddy")
+            t.wait(1_500)
+            assert t.at[1].now().goal == 0 && t.at[1].now().bots == 2
+            t.get_up()
+            (move games).join_ok()
+        }
+    }
+}
+
+/// Each of `here` goes through their own menu to "First to" and presses it, and then presses Enter in the lobby. Only `first` can do both.
+fn decides_alone(t: Table, first: u64, here: Vec<u64>) {
+    for i in here {
+        let goal = t.at[first].now().goal
+        // "Play" stands only in the menu of the first, so for the others every row is one higher.
+        t.at[i].keys(if i == first { "mddyddybb" } else { "mdyddybb" })
+        t.wait(1_500)
+        for k in here { assert (t.at[k].now().goal != goal) == (i == first) }
+        t.at[i].keys("y")
+        t.wait(1_500)
+        for k in here { assert (t.at[k].phase() is .Lobby) == (i != first) }
+        if i != first { continue }
+        t.at[i].keys("muuy")
+        assert t.until(5_000) { => for k in here { if !(t.at[k].phase() is .Lobby) { return false } }; true }
+    }
+}
+@timeout(ms: 60_000)
+test "the menu and the rules agree on who is first at the table" {
+    let t = Table.new([Place.new() for _ in 0..3])
+    defer { (move t).end() }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(t.valve.share(), 0) } {
+        scope {
+            let games = fork { t.games(1) }
+            t.sit_down()
+            assert t.meet(3)
+            decides_alone(t, 0, [0, 1, 2])
+            // Kim's line breaks. The other two go on, and as long as Kim is away the lower of them is the first.
+            t.valve.with_mutex { mut v => v.cut = [1] }
+            t.wait(4_000)
+            assert t.at[1].people() == 2 && t.at[2].people() == 2
+            decides_alone(t, 1, [1, 2])
+            // After a minute the match is Robin's. Kim finds back to the lowest seat, and it stays Robin's.
+            t.wait(65_000)
+            t.valve.with_mutex { mut v => v.cut = [] }
+            assert t.until(30_000) { => for i in 0..3 { if t.at[i].people() != 3 { return false } }; true }
+            assert t.at[0].now().me == 0 && t.at[1].now().me == 1
+            decides_alone(t, 1, [0, 1, 2])
+            t.get_up()
+            (move games).join_ok()
+        }
+    }
+}
+
+/// Kim's menu, the page of the person in the row `at` of "Invite", where "Steam friends" is row 0, and there "Remove". Whoever opens a page of a person cannot press
+/// anything on it for half a second.
+fn removes(t: Table, at: u64) {
+    t.at[0].keys("mdy${"d".repeat(at)}y")
+    t.wait(700)
+    t.at[0].keys("ybb")
+}
+test "who is not let in plays on, who is sent out is in the lobby" {
+    let t = Table.new([Place.new() for _ in 0..5])
+    defer { (move t).end() }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(t.valve.share(), 0) } {
+        scope {
+            let games = fork { t.games(1) }
+            t.sit_down()
+            assert t.meet(4)
+            // Lou is in a round of their own and accepts the invitation as well. All four seats are taken.
+            t.at[4].keys("y")
+            assert t.until(5_000) { => t.at[4].phase() is .Play }
+            t.accept(5, 1)
+            assert t.until(5_000) { => t.at[4].status() is .Out(.Full) }
+            let tick = t.at[4].tick()
+            t.wait(1_500)
+            assert t.at[4].reads("This match is full.") && !(t.at[4].phase() is .Lobby) && t.at[4].tick() > tick + 80 && t.at[4].people() == 1
+            t.wait(4_000)
+            assert !t.at[4].reads("This match is full.") && t.at[0].people() == 4
+
+            // Kim begins, and sends Robin out in the middle of the round.
+            t.at[0].keys("y")
+            assert t.until(5_000) { => t.at[1].phase() is .Play }
+            removes(t, 1)
+            assert t.until(5_000) { => t.at[1].status() is .Out(.Removed) }
+            t.wait(1_500)
+            let robin = t.at[1].now()
+            assert robin.phase is .Lobby && robin.players.len() == 1 && t.at[1].reads("You were removed from this match.")
+            for i in [0u64, 2, 3] { assert t.at[i].people() == 3 && !(t.at[i].phase() is .Lobby) }
+            t.get_up()
+            (move games).join_ok()
+        }
+    }
+}
+
+test "as soon as somebody has come the door is for friends only" {
+    let t = Table.new([Place.new() for _ in 0..4])
+    defer { (move t).end() }
+    t.valve.with_mutex { mut v => v.friends = [(1, 4)] }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(t.valve.share(), 0) } {
+        scope {
+            let games = fork { t.games(1) }
+            t.sit_down()
+            t.wait(3_000)
+            // The page "Join": from its first row two up is "Anybody".
+            t.at[0].keys("mddyuuy")
+            t.wait(5_000)
+            assert t.at[0].status() is .Seeking
+            t.at[1].keys("mddyuuy")
+            assert t.until(20_000) { => t.at[0].people() == 2 && t.at[1].people() == 2 }
+            removes(t, 1)
+            assert t.until(5_000) { => t.at[0].people() == 1 }
+            // A search shows the lobbies as they were three seconds ago. After that Sam looks for anybody, too, and does not find Kim. Alex is Kim's friend and presses
+            // "Join Game".
+            t.wait(4_000)
+            t.at[2].keys("mddyuuy")
+            t.wait(15_000)
+            assert t.at[0].people() == 1 && t.at[2].people() == 1
+            t.accept(4, 1)
+            assert t.until(10_000) { => t.at[0].people() == 2 && t.at[3].people() == 2 }
+            t.get_up()
+            (move games).join_ok()
+        }
+    }
+}
+
+test "nothing meant for the last match is held down in the new one" {
+    let (town, valve): (pretend.Town, Shared<Mutex<pretend.Valve>>) = (pretend.Town.new(3), Shared.new_mutex(pretend.Valve.new(["", "", "", "Robin"])))
+    let (one, two, robin) = (Place.new(), Place.new(), Place.new())
+    defer { (move town).end(); Shared.release_mutex(move valve); (move one).end(); (move two).end(); (move robin).end() }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(valve.share(), 0) } {
+        scope {
+            let first = fork { without_a_player(town, valve, 1, one) }
+            town.enter(1)
+            let second = fork { without_a_player(town, valve, 2, two) }
+            town.enter(2)
+            let player = fork { with_steam(town, valve, 3, robin) }
+            town.enter(3)
+            assert until(town, 10_000) { => one.steam_link() != "" && two.steam_link() != "" }
+            robin.does(screen.Hands { text: one.steam_link() })
+            assert until(town, 10_000) { => robin.now().on_a_server() && one.people() == 1 }
+            // The first program stops without a word. Robin, alone in its room, presses Play before anybody can know that, and nobody answers.
+            valve.with_mutex { mut v => v.cut = [1] }
+            town.wait(100)
+            robin.keys("y")
+            assert until(town, 10_000) { => robin.status() is .Retrying }
+            // In the room of the second one Robin is the first at the table again. Its lobby stays a lobby.
+            robin.does(screen.Hands { text: two.steam_link() })
+            assert until(town, 10_000) { => robin.status() is .Joined && two.people() == 1 }
+            town.wait(5_000)
+            assert robin.phase() is .Lobby && two.phase() is .Lobby && robin.now().on_a_server()
+            for who: u64 in 1..=3 { town.close(who) }
+            (move first).join_ok()
+            (move second).join_ok()
+            (move player).join_ok()
+        }
+    }
+}

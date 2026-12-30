@@ -4,26 +4,27 @@ namespace floe.whole
 linear struct Child { io: std.sys.IoChild, out: std.bytes.Bytes, err: std.bytes.Bytes }
 
 /// `program`: a name in `out`, built before.
-fn start(program: str, args: [str]) -> Child needs { std.sys.Process } fails { browser.Trouble } { start_file("out/$program.exe", args)? }
-fn start_file(file: str, args: [str]) -> Child needs { std.sys.Process } fails { browser.Trouble } {
-    let run = std.sys.command(file)
+fn start(program: str, args: [str]) -> Child needs { std.sys.Process } fails { browser.Trouble } { start_any("out/$program.exe", args)? }
+fn start_any(path: str, args: [str]) -> Child needs { std.sys.Process } fails { browser.Trouble } {
+    let run = std.sys.command(path)
     for a in args { std.sys.arg(mut run, a) }
     let quiet = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
-    let io = try { std.sys.spawn_io(run, quiet)? } catch { std.sys.IoError { path, kind } => fail browser.Trouble { what: "$file did not start: ${kind.message()} ($path). Build it first. If it was just built, Windows Defender may have taken it away: Windows Security, Protection history" } }
+    let io = try { std.sys.spawn_io(run, quiet)? } catch { std.sys.IoError { kind, .. } => fail browser.Trouble { what: "$path did not start: ${kind.message()}. Build it first. If it was just built, Windows Defender may have taken it away: Windows Security, Protection history" } }
     Child { io, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() }
 }
 /// Waits until it has written a line that begins with `name`, on either of its outputs, and gives back what stands behind it.
 fn Child.says(mut c: Child, name: str, ms: u64) -> str needs { std.sys.Clock } fails { browser.Trouble } {
-    let end = std.sys.Clock.now() + ms * 1_000_000
-    while std.sys.Clock.now() < end {
+    let (end, silent) = (std.sys.Clock.now() + ms * 1_000_000, false)
+    while true {
         for all in [std.text.from_utf8_lossy(c.out.view_of()), std.text.from_utf8_lossy(c.err.view_of())] {
             let lines = all.split("\n")
             // The last piece is a line that has not ended yet.
             for i in 0..lines.len() - 1 { if lines[i].starts_with(name) { return lines[i][name.len()..].trim().clone() } }
         }
-        // A program that is silent for so long is an error here. One that has ended gives nothing, at once.
+        if silent || std.sys.Clock.now() >= end { break }
+        // An error: nothing came within that time. Nothing without an error: that output has ended.
         let ended = (try c.io.read_stdout_within(mut c.out, 50_000_000)) is .Ok(0)
-        if (try c.io.read_stderr_within(mut c.err, 50_000_000)) is .Ok(0) && ended { break }
+        silent = (try c.io.read_stderr_within(mut c.err, 50_000_000)) is .Ok(0) && ended
     }
     fail browser.Trouble { what: "no line \"$name\" within $ms ms, only: ${std.text.from_utf8_lossy(c.out.view_of())} ${std.text.from_utf8_lossy(c.err.view_of())}" }
 }
