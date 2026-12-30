@@ -10,7 +10,7 @@ const CHOKED = 16384 // bytes that may wait in front of a socket or a line befor
 const LARGEST = 16000 // no single thing is larger
 const KEPT = 1024 // packets in the list; a page that does not look for a while finds the newest
 const DEAD = 8192 // packets lost that way without one look: the game behind the list is dead
-const OURS = 'blood-net' // the name of the lock, and how every name on a shelf begins
+const OURS = 'blood-net' // the name of the browser's lock, and how every name on a shelf begins
 
 // A browser may load a page in secret before its player has asked for it. That one waits here, else it would sit down in a match.
 if (document.prerendering) await new Promise(done => document.addEventListener('prerenderingchange', done, { once: true }))
@@ -20,20 +20,30 @@ const store = name => { try { return globalThis[name] } catch { return null } }
 let shelf = null, gone = false, looked = false
 // page.js listens to this event once the game has looked for the first time.
 const elsewhere = () => { if (gone && looked) queueMicrotask(() => dispatchEvent(new Event('elsewhere'))) }
-// Two tabs are two players: the first has the lock and the browser's own shelf. With fingers the newest tab is the player, because each link
-// that is tapped in a chat opens another one: it takes the lock away, and the older tab keeps nothing any more and says goodbye.
-const has_lock = () => new Promise(tell => {
+const has_lock = (name, steal) => new Promise(tell => {
   if (!navigator.locks) return tell(true)
-  const late = new AbortController(), fingers = matchMedia('(pointer: coarse)').matches
+  const late = new AbortController()
   let had = false
   const keep = () => { had = true; tell(true); return new Promise(() => {}) }
   const lose = () => { tell(false); if (had) { gone = true; shelf = null; elsewhere() } }
-  navigator.locks.request(OURS, fingers ? { steal: true } : { signal: late.signal }, keep).catch(lose)
+  navigator.locks.request(name, steal ? { steal } : { signal: late.signal }, keep).catch(lose)
   setTimeout(() => late.abort(), 1000) // a page that is loaded again meets its old self here, which lets go within the second
 })
-// Every other tab has a shelf that lasts as long as itself. It stays with that one when it is loaded again, even if the first has gone by then.
-const tabs = store('sessionStorage'), own = Object.keys(tabs ?? {}).some(name => name.startsWith(OURS))
-shelf = !own && await has_lock() ? store('localStorage') : tabs
+// Two tabs are two players. The first has the browser's lock and the shelf that outlives it. With fingers the newest tab is the player, because each link
+// that is tapped in a chat opens another one: it takes the lock away, and the older tab keeps nothing any more and says goodbye.
+// Every other tab has a shelf that lasts as long as itself, and a lock whose name stands there. So it stays who it is when it is loaded again, even if the
+// first has gone by then. Whoever copies a tab copies that shelf too. The copy does not get the lock, and begins as somebody new.
+const tabs = store('sessionStorage'), own = tabs?.getItem(OURS)
+if (own && await has_lock(own)) shelf = tabs
+else {
+  for (const name of Object.keys(tabs ?? {})) if (name.startsWith(OURS)) tabs.removeItem(name)
+  if (await has_lock(OURS, matchMedia('(pointer: coarse)').matches)) shelf = store('localStorage')
+  else {
+    shelf = tabs
+    const name = `${OURS} ${Math.random()}`
+    try { tabs.setItem(OURS, name); has_lock(name) } catch {}
+  }
+}
 
 export function lines({ memory, soon }) {
   const list = [], sockets = new Map(), all = new Map(), kept = new Map()
@@ -151,7 +161,7 @@ export function lines({ memory, soon }) {
     web_reach(n, at, count) {
       const [address, print = ''] = text(at, count).split('#'), line = { ahead: 0 }
       all.set(n, line)
-      if (!/^[0-9a-f]{64}$/.test(print)) return end(n, line)
+      if (!/^[0-9a-f]{64}$/i.test(print)) return end(n, line)
       const value = Uint8Array.from(print.match(/../g), pair => parseInt(pair, 16))
       try { line.road = new WebTransport(address, { serverCertificateHashes: [{ algorithm: 'sha-256', value }] }) } catch { return end(n, line) }
       line.road.closed.catch(() => {}).then(() => end(n, line))
