@@ -159,7 +159,7 @@ The ice is whole, everybody plays about, whoever fell climbs back. From tick 151
 
 ### 1.8 Bots
 
-Bots are part of the tick. They see only the world and use only its dice, so they are the same on every machine, and nobody sends anything about them. A bot thinks in every 24th, 12th or 6th tick, each seat 7 ticks after the one before, and keeps to its plan (`plan`, `press`) in between. For 14 ticks after a hit harder than 30 it thinks nothing: people need as long to see what happened to them. The numbers stand in `Skill` in `floe/rules/bots.blood`, tuned by counting rounds.
+Bots are part of the tick. They see only the world and use only its dice, so they are the same on every machine, and nobody sends anything about them. A bot thinks in every 24th, 12th or 6th tick and keeps to its plan (`plan`, `press`) in between. The seats take turns in equal steps, 6 ticks for easy ones and 3 for normal and hard ones, so of the hard ones two think at a time. With unequal steps one seat won 26 of 100 rounds; when all hard ones thought in the same tick they copied each other, and a quarter of their rounds lasted 41 s or more *(measured)*. For 14 ticks after a hit harder than 30 it thinks nothing: people need as long to see what happened to them. The numbers stand in `Skill` in `floe/rules/bots.blood`, tuned by counting rounds.
 
 | | Easy | Normal | Hard |
 |---|---|---|---|
@@ -167,7 +167,7 @@ Bots are part of the tick. They see only the world and use only its dice, so the
 | Aims | up to 3 of 32 directions off | up to 2 off | exactly |
 | Aims at where the other one will be in | 0 ticks | 0 | 7 |
 | Whom | the nearest | the nearest | within 22 px whoever has the most fish, else the nearest |
-| Begins to puff up, once a push would go outwards | at 1 in 8 thoughts | 1 in 4 | 1 in 6 |
+| Begins to puff up, once a push would go outwards | at 1 in 8 thoughts | 1 in 4 | 1 in 8 |
 | Holds the button | 10 to 45 ticks, by chance | as long as the way needs | as long as the way needs |
 | Looks whether a dash that misses ends on ice | never | every other time | always |
 | Saves itself with a dash when it hangs over the water | never | every other time | always |
@@ -805,7 +805,7 @@ The names below are the names in the code, word for word. No name stands twice i
 
 | Test | Shows |
 |---|---|
-| the same number and the same presses give the same match | For 8 seeds two worlds get the same 3,600 ticks of random presses for four people: the same sum (`floe.sum_of`) after every 60. One other press in tick 1,800 gives other sums from then on |
+| the same number and the same presses give the same match | For 8 seeds two worlds get the same 3,600 ticks of random presses for four people: the same sum (`floe.sum_of`) after every 60. One other push, in the first tick from 1,800 on in which seat 0 stands in a round, gives another sum at once |
 | every number of a strange world is brought into its bounds, and no other is touched | 1.5, "Numbers of a strange world": at its bound a number stays, one beyond it is cut or counted round. **Bug:** the direction of the last hit is not |
 | the stick moves at 84 pixels a second, halfway at half of it | From rest at -50 px, stick to the right, 90 ticks: 357 units a tick; halfway 179; while it puffs 134. All three to the last unit |
 | a short press dashes about 40 pixels, a full one 100 | From rest at -50 px, stick to the right in the tick of letting go and then nobody pushes: after one tick held 35 to 50 px within 130 ticks, after 45 held 95 to 115 px. Both are at rest then |
@@ -830,7 +830,7 @@ The names below are the names in the code, word for word. No name stands twice i
 | stop leads back to the lobby, with new ice and without fish | as its name says |
 | the pause stops everything for one person and nothing for two | In Play, one person with `pause`: 60 ticks change nothing, not even `tick`. With a second one, also `Away`, it goes on. In the lobby it does nothing. **Bug:** it stops for two |
 | only the first person at the table decides, and only in the lobby | `goal` and `bots` of seat 1 do nothing while seat 0 is here; in Play nobody's do. **Bug:** they count in mid-match |
-| whoever opened the match is first at the table, whatever their seat, and when they go the settings stay | `host` on seat 2 counts before seat 0. They are `Away`, or gone: seat 0 is first, and `goal` and `bots` are what they were |
+| whoever opened the match is first at the table, whatever their seat, and when they go the settings stay | `host` on seat 2 counts before seat 0. They are `Away`, or gone: seat 0 is first, and `goal` and `bots` are what they were. **Bug:** nobody asks who says `host` |
 | whoever comes takes over the bot, and a button that they hold does nothing | In mid-round a bot's seat becomes `Here`: same place, same fish, and no dash, although the bot had begun one. As a swimmer with the button down they throw nothing until it was let go and pressed again. With the button down in Won they have not asked for another match. **Bug:** the held button counts |
 | whoever comes where nobody played begins in the water, and stands in the next round | as its name says |
 | whoever is away is played by a bot and finds their animal again | `Away` for 300 ticks: it moves. `Here` again: same seat, same fish, `by` is Person |
@@ -854,7 +854,7 @@ The names below are the names in the code, word for word. No name stands twice i
 
 | Test | Shows |
 |---|---|
-| a bot thinks every 24th, 12th or 6th tick, each seat seven ticks after the one before | as its name says |
+| a bot thinks every 24th, 12th or 6th tick, and the seats take turns in equal steps | also from the last seat to the first. **Bug:** seven ticks from each to the next |
 | a bot goes for the nearest one who stands, a hard one for whoever has the most fish close by | as its name says |
 | a bot pushes only outwards, and else first goes behind the other one | **Bug:** the spot behind them never lies beyond the middle |
 | easy bots aim badly, normal ones less so, and hard ones exactly and ahead | as its name says |
@@ -870,11 +870,13 @@ The names below are the names in the code, word for word. No name stands twice i
 
 | Test | Shows |
 |---|---|
-| rounds between bots are fair to every seat and corner, and none is too short or too long | 400 rounds of normal bots, 150 each of easy and hard ones. Of those decided every seat and every corner won 15 to 35 of 100. At most a tenth are draws. The shortest takes 3 s or more, the middle one 20 to 40 s, 95 of 100 at most 55 s, the longest 62 s. In more than half of all pieces of ten seconds somebody falls. At least one snowball in twenty hits. **Bug:** bots dash at every thought |
+| rounds between bots are fair to every seat and corner, and none is too short or too long | 400 rounds of normal bots, 150 each of easy and hard ones. Of those decided every seat and every corner won 15 to 35 of 100. At most a tenth are draws. The shortest takes 3 s or more, the middle one 20 to 40 s, 95 of 100 at most 55 s, the longest 62 s. In more than half of the whole pieces of ten seconds after the first one somebody falls. At least one snowball in twenty hits. **Bug:** bots dash at every thought |
 | hard bots beat normal ones, and normal ones easy ones | Two against two in every order of seats, 200 rounds each: hard against easy wins 60 of 100 or more, neighbours 55 |
 | whoever counts rounds sees what is wrong with them | Counts made by hand, each with one bound broken: `Rounds.wrong` names that one |
 
-**Thousands:** `out/floe-tools.exe rounds 10000`, in the acceptance: ten thousand rounds each of easy, normal and hard bots with the same bounds, but 23 to 27 of 100 for every seat and every corner, and 1,000 rounds for each pair of strengths. If a bound does not hold, the numbers of 1.4 and 1.8 are turned, never the bound. The first to turn: too long, `45` in `breaks_at` up; too many draws, the 70 px from which bots push; hard bots too weak, `lead`; a seat better than the others, the order in which `nearest` looks.
+**Thousands:** `out/floe-tools.exe rounds 10000`, in the acceptance: ten thousand rounds each of easy, normal and hard bots with the same bounds, but 23 to 27 of 100 for every seat and every corner, and 1,000 rounds for each pair of strengths. If a bound does not hold, the numbers of 1.4 and 1.8 are turned, never the bound. The first to turn: too long, `45` in `breaks_at` up; too many draws, the 70 px from which bots push; hard bots too weak, `lead`; too many very short ones, `dashes` up; a seat better than the others, when the seats think (1.8).
+
+*(measured)*: the shortest round takes 3.2 s, the middle one 26 to 28 s, 95 of 100 at most 37 s, the longest 45.5 s. Every seat and every corner wins 24.4 to 26.0 of 100. Two against two, hard bots win 90 of 100 rounds against easy and 72 against normal ones, normal ones 82 against easy.
 
 `floe/whole/guess_tests.blood`:
 
