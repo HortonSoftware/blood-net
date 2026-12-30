@@ -1073,9 +1073,11 @@ If the holder does not have that tick any more, it sends its newest world, and `
 
 **One list.** The holder alone changes it. Each change adds 1 to `changes`; a call that changes nothing, such as `admit` with the door as it stands, adds nothing, or no guest would ever have the newest list. Every word carries the mark of the right list, every guest says whether it has it, and gets the pieces if not. A machine that takes over goes on with the list it has. If the holder crashed before anybody had its last change, that change is lost: whoever sat down in that moment has no chair, hears `STRANGER` and knocks again.
 
-**Lives.** Two different starts must never have the same life at the same place while anybody still counts it. So (new):
+**Lives.** Two different starts must never have the same life at the same place while anybody still counts it, and neither must two stays of one start: whoever comes anew has forgotten what it said. So (new):
 
-- Whoever sits down gets the next number after the chair's last one, leaving out each number that the list, the present rule, the rule before or a given word still has at that place. After 127 comes 1. A chair that nobody had yet begins with `1 + mixed(start, visit) % 127`, so that two histories seldom give the same one. Whoever opens a match has life 1.
+- Whoever sits down gets the next life after the chair's last one, leaving out each number that the list, the present rule, the rule before or a given word still has at that place. After 127 comes 1. A chair that nobody had yet begins with `1 + mixed(start, visit) % 127`, so that two histories seldom give the same one. Whoever opens a match has life 1.
+- The next life is as many further as the place of the room that gives it, plus one (new). Two rooms that do not hear each other go on from the same last life, so with steps of one both would give the same. 127 is a prime number: with each of these steps a life comes again only after all others.
+- Nobody takes a life at a place where this start had it before in this match (new). It has forgotten what it said under it, and its word would count twice. It knocks once more, on another visit, and gets another life. A program remembers its last 64 stays.
 - A machine turns starts into lives only with a list of its own history. When it goes over into a number of another history, it forgets every word that it was given, who had a chair before and whose old program is gone for good (6.8), in that step and never later: in another history the same life may be somebody else's; its list is right if the mark is the same. Until the right one is there it begins no room, takes no word and says `fit` 0. When it is there, whoever has the same place and the same life but another `start` than before is somebody new: what they said, and a word of theirs, is forgotten. While nobody holds the room, whoever has the list gives it to the others (3.3). The price: if nobody who is left has it, they name nobody. One press helps (6.8).
 - Whoever only lacks the last change of its own history says `listed: false` and keeps its `fit`. Else every change would leave nobody to name for a round trip.
 
@@ -1613,6 +1615,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | rule: two lives at one place are not a third | 6.6, last rule: `Rule.of` before `\|` |
 | over: a match is over only when enough can never come together again | 6.8, second case |
 | life: a number that is still counted is not given again | 5.8: after 127 comes the first one that nobody counts |
+| life: no two rooms give the same one next | 5.8: the rooms at all nine places go on from the same list, and each gives all 127 lives before one comes again |
 | pick: nobody asks alone | 6.5, point 1 |
 | pick: whoever knows most, and the third attempt names another | 6.5, points 3 and 4 |
 | pick: only somebody whom enough hear and who hears them | 6.5, point 2; the breaker's `p-middle` |
@@ -1684,6 +1687,8 @@ These have to be there at the end. The files have more small ones beside them, f
 | goodbye: a word for somebody new is for nobody else | 6.6, point 4. And the other way round: somebody new takes no word that was meant for the one before |
 | goodbye: whoever is back at once says yes for nobody else | 3.1: a machine with an old list does not give their yes to the life before |
 | list: somebody with another life than in the room's list comes anew | 3.1, 3.3: the holder's list tells them |
+| list: the next life of a chair is that of the room that gives it | 5.8: A comes back while B or C holds the room |
+| list: nobody takes a life that they have had before | 5.8: the room gives C the same life as before, C knocks once more and gets the next one |
 | goodbye: the first words of a stay may be its last | 6.6, point 4 |
 | goodbye: the last words of whoever had the chair before still count | 6.6, point 4. Only from their start, only last words, only while they have a say |
 | goodbye: a word that waits for a tick waits on when the chair has somebody else | 6.6, point 4 |
@@ -1985,6 +1990,8 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever was wrong twice is as good as anybody | 5.6 | - | wrong: whoever was wrong twice is not named while there is somebody else |
 | The visit is not looked at | 5.1, line 4 | - | door: a knock that comes late gives no chair |
 | Whoever comes back keeps the old life | 5.3 | - | door: whoever comes back gets their chair |
+| Every room gives the life right after the last one | 5.8 | S23 in storm-found.md | life: no two rooms give the same one next |
+| Whoever comes anew takes a life that it has had before | 5.8 | S23 in storm-found.md | list: nobody takes a life that they have had before |
 | The bans do not travel with the list | 5.7 | - | door: somebody banned stays out, also after the room has moved |
 | Only the `start` is compared, and the newest line with it counts; the same, and the first line counts | 3.1 | - | door: a copied start speaks for nobody, also when its owner was away (both) |
 | `STRANGER` counts only from the holder of my term | 3.3 | - | sleep: whoever lost their chair while they slept gets another one, also when the room has moved |
