@@ -98,8 +98,8 @@ test "who has nothing to say for a minute stays in" {
     r.pace = 10
     r.visit("/kiwi")?
     r.run(60_000)
-    // To know that costs one packet a second, both ways together.
-    assert r.story() == ["1 came: "] && r.guests[0].is_in && r.launched < 100
+    // To know that costs two packets a second, both ways together.
+    assert r.story() == ["1 came: "] && r.guests[0].is_in && r.launched < 140
 }
 
 test "one page too many is refused, and one comes in as soon as there is room" {
@@ -156,9 +156,10 @@ test "a packet of 1,100 bytes fits from the first moment, and one that no road t
     assert r.host.mail.len() == 2 && r.host.mail[1] is .Packet { data, .. } && data == longest
 }
 
-/// A match in which both sides send sixty packets a second, and the road breaks for `cut` ms. Before that it lost `lost` packets on their way to the page, one by one: each time
-/// the engine lets less be on the way at once. Gives how long after the break the page gets a packet, and how old that one is.
-fn after_a_break(late: u64, lost: u64, cut: u64) -> (u64, u64) fails { BadHost, bquic.BadClientConfig, bquic.h3.BadConfig, tls.BadServerName } {
+/// A match in which both sides send sixty packets a second, but a `mute` page none, and the road breaks for `cut` ms. Before that it lost `lost` packets on
+/// their way to the page, one by one: each time the engine lets less be on the way at once. Gives how long after the break the page gets a packet, and
+/// how old that one is.
+fn after_a_break(late: u64, lost: u64, mute: bool, cut: u64) -> (u64, u64) fails { BadHost, bquic.BadClientConfig, bquic.h3.BadConfig, tls.BadServerName } {
     let r = new_road(8)?
     defer (move r).wipe()
     r.pace = 4
@@ -176,7 +177,7 @@ fn after_a_break(late: u64, lost: u64, cut: u64) -> (u64, u64) fails { BadHost, 
         r.cut = if r.ms >= begin && r.ms < end { .Some(home(0)) } else { .None }
         r.deaf = if r.ms < begin && (begin - r.ms) % 200 < 16 && begin - r.ms <= 200 * lost { .Some(home(0)) } else { .None }
         r.host.send(1, [(r.ms >> (8 * (i % 4))).to_u8() for i in 0..100])
-        r.guests[0].send([0; 48])
+        if !mute { r.guests[0].send([0; 48]) }
         for _ in 0..4 {
             r.step()
             if r.ms <= end { r.guests[0].came.clear() }
@@ -191,8 +192,13 @@ test "after a break of any length a page gets a fresh packet at once, and no old
     for cut in [200u64, 700, 1500, 2500, 3500, 6000] {
         for (late, lost) in [(25u64, 0u64), (25, 6), (60, 0)] {
             // The host has to hear the page first, and then its own packet has to get there. Before either, up to a tick of 16 ms goes by.
-            let (after, age) = after_a_break(late, lost, cut)?
+            let (after, age) = after_a_break(late, lost, false, cut)?
             assert after <= 2 * late + 32 && age <= late + 12
+        }
+        // A page that says nothing by itself has to be asked first, which the host does every second.
+        for lost in [0u64, 3] {
+            let (after, age) = after_a_break(25, lost, true, cut)?
+            assert after <= 1000 + 3 * 25 + 48 && age <= 25 + 12
         }
     }
 }
