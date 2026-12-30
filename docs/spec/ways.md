@@ -1655,10 +1655,13 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | whoever was banned here can still take this player into their own match | Bug: the bans of the old sign are asked on the way |
 | two who are on the way to the same match do not lead each other astray | both dial at the same moment. Bug: places are named during a `dial` |
 | an invitation into a lobby leads to a host who is a page | the greeting of another guest leads into the room of the meeting server |
+| a server whose match a player holds is still in it | a player's machine holds the room for 40 s, and all three hear each other all the time. **Bug: only whoever has a seat belongs to the match** |
+| whoever leaves and can tell nobody leaves the lobby and the room as well | also if it held the room, if somebody else had left before, and if only the server was there. Bugs: whoever left before still counts; the server does not |
 | whoever was refused and stays at the line is let go after 30 s | |
 | a program that ended without a goodbye goes back by itself | with its shelf kept, within 5 minutes. Not after a goodbye, not in a server, and an invitation comes first. If their match has gone, the player reads no refusal: they only started the game. Bug: a goodbye does not empty the entry |
 | sixteen silent lines at the door, and the next one still gets in | also a player with a seat who comes back |
 | a crowd at the door takes nothing from those who play | 40 strangers send all they can, and nobody with a seat loses a packet. **Bug: each line has its own share only** |
+| whoever shares a place finds everybody there, whatever happened before | random: three to six programs and three ways, one to three minutes of coming, going, crashes, sleeps, cuts, bans, floods and new addresses, and then quiet. In one of four a server, which loses its room to a player when it stands still. **Bug: only whoever has a seat belongs to the match** |
 
 ### Steam, over the stand-in
 
