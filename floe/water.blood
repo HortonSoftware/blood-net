@@ -11,64 +11,76 @@ struct Floor {
     middles: Vec<(i32, i32)> // in pixels
     pieces: Vec<u8> // 255: water
     marks: Vec<u8> // see below
+    calm: Vec<u32> // the colour of a pixel while nothing happens to its piece. 0: it lies at an edge, so it depends on what is above and below
 }
 const PLAIN: u8 = 0
 const SPECK: u8 = 1 // a grain of snow
 const SEAM_SEEN: u8 = 2 // on the border of a piece, always faintly to be seen
 const SEAM_HIDDEN: u8 = 3 // on the border, seen only when the piece cracks
-/// 16 and more: on one of the three cracks that run out from the middle of the piece, that many pixels less 16 away from it.
+/// 16 and more: on one of the cracks that run out from the middle of the piece, that many pixels less 16 along it.
 const VEIN: u8 = 16
 
 fn Floor.new(ground: u64) -> Floor {
     let ends = [rules.breaks_at(ground, piece) for piece in 0..rules.PIECES]
     let middles: Vec<(i32, i32)> = []
     for piece in 0..rules.PIECES { let (x, y) = rules.piece_at(ground, piece); middles.push((x / rules.PIXEL, y / rules.PIXEL)) }
-    let owners = [nearest(middles, i % ACROSS - HALF, i / ACROSS - HALF) for i in 0..ACROSS * ACROSS]
+    let cells = [rules.cell_of(at * rules.PIXEL) for at in -HALF..HALF]
     let (pieces, marks): (Vec<u8>, Vec<u8>) = ([], [])
-    for i in 0..owners.len() {
-        let piece = owners[i]
-        if ends[piece] == rules.NEVER_THERE { pieces.push(255); marks.push(PLAIN); continue }
-        pieces.push(piece.to_u8())
+    for y in 0..ACROSS { for x in 0..ACROSS {
+        let piece = nearest(middles, cells[x.to_u64()], cells[y.to_u64()], x - HALF, y - HALF)
+        pieces.push(if ends[piece] == rules.NEVER_THERE { 255 } else { piece.to_u8() })
+    } }
+    for i in 0..pieces.len() {
+        if pieces[i] == 255 { marks.push(PLAIN); continue }
         let h = rules.stir(ground ^ (i << 20))
-        let border = owners[std.num.min(i + 1, owners.len() - 1)] != piece || owners[std.num.min(i + ACROSS.to_u64(), owners.len() - 1)] != piece
-        let (dx, dy) = ((i % ACROSS.to_u64()).to_i32() - HALF - middles[piece].0, (i / ACROSS.to_u64()).to_i32() - HALF - middles[piece].1)
-        marks.push(if border { if h % 3 == 0 { SEAM_SEEN } else { SEAM_HIDDEN } } else if on_vein(rules.stir(ground ^ piece), dx, dy) { VEIN + rules.far(dx, dy).to_u8() } else if h % 40 == 0 { SPECK } else { PLAIN })
+        let border = pieces[std.num.min(i + 1, pieces.len() - 1)] != pieces[i] || pieces[std.num.min(i + ACROSS.to_u64(), pieces.len() - 1)] != pieces[i]
+        marks.push(if border { if h % 3 == 0 { SEAM_SEEN } else { SEAM_HIDDEN } } else if h % 40 == 0 { SPECK } else { PLAIN })
     }
-    Floor { ground, ends, middles, pieces, marks }
+    for piece in 0..rules.PIECES { if ends[piece] != rules.NEVER_THERE { veins(mut marks, pieces, piece, middles[piece], rules.stir(ground ^ piece)) } }
+    let calm: Vec<u32> = []
+    for i in 0..pieces.len() {
+        let inside = i >= ACROSS.to_u64() && i + ACROSS.to_u64() < pieces.len() && pieces[i - ACROSS.to_u64()] == pieces[i] && pieces[i + ACROSS.to_u64()] == pieces[i]
+        calm.push(if !inside || pieces[i] == 255 { 0 } else { resting(marks[i], pieces[i].to_u64()) })
+    }
+    Floor { ground, ends, middles, pieces, marks, calm }
 }
-/// The piece whose middle is nearest, as `rules.piece_under` finds it: it is one of the nine around.
-fn nearest(middles: Vec<(i32, i32)>, x: i32, y: i32) -> u64 {
-    let (column, row) = (rules.cell_of(x * rules.PIXEL), rules.cell_of(y * rules.PIXEL))
+/// The piece whose middle is nearest, as `rules.piece_under` finds it: it is one of the nine around the cell.
+fn nearest(middles: Vec<(i32, i32)>, column: i32, row: i32, x: i32, y: i32) -> u64 {
     let (best, least): (u64, i32) = (0, std.i32.MAX)
     for r in std.num.max(row - 1, 0)..std.num.min(row + 2, rules.ROW) {
         for c in std.num.max(column - 1, 0)..std.num.min(column + 2, rules.ROW) {
             let i = (r * rules.ROW + c).to_u64()
-            let d = (middles[i].0 - x) * (middles[i].0 - x) + (middles[i].1 - y) * (middles[i].1 - y)
-            if d < least { best = i; least = d }
+            let (dx, dy) = (middles[i].0 - x, middles[i].1 - y)
+            if dx * dx + dy * dy < least { best = i; least = dx * dx + dy * dy }
         }
     }
     best
 }
-/// Three cracks run out from the middle of a piece, 11, 10 and 11 of 32 directions apart. Each wavers by a pixel, and a short one leaves it
-/// to one side: that is how ice breaks.
-fn on_vein(h: u64, dx: i32, dy: i32) -> bool {
+/// Three cracks run out from the middle of a piece, 11, 10 and 11 of 32 directions apart. Each wavers by a pixel, and a short one leaves it to one
+/// side: that is how ice breaks.
+fn veins(mut marks: Vec<u8>, pieces: Vec<u8>, piece: u64, middle: (i32, i32), h: u64) {
     for turn in [0u64, 11, 21] {
-        let (way, bend) = (((h + turn) % 32).to_u8(), (h >> turn) % 4)
-        let along = dx * rules.way_x(way) + dy * rules.way_y(way)
-        let across = dx * rules.way_y(way) - dy * rules.way_x(way)
-        let waver = [0i32, 1, 1, 0][((along.abs() / 768).to_u64() + bend) % 4] * 256
-        if along >= 0 && (across - waver).abs() < 154 { return true } // six tenths of a pixel to each side
+        let (way, bend) = (((h + turn) % 32).to_u8(), (h >> (8 + turn)) % 4)
         let side = ((way.to_u64() + if bend < 2 { 6 } else { 26 }) % 32).to_u8()
-        let (from_x, from_y) = (dx * 256 - 5 * rules.way_x(way), dy * 256 - 5 * rules.way_y(way))
-        let (far, off) = ((from_x * rules.way_x(side) + from_y * rules.way_y(side)) / 256, (from_x * rules.way_y(side) - from_y * rules.way_x(side)) / 256)
-        if far >= 0 && far <= 1_100 && off.abs() < 150 { return true }
+        let (x, y) = (middle.0 * 256 + 128, middle.1 * 256 + 128)
+        for far in 0..18i32 {
+            let waver = [0i32, 1, 1, 0][((far / 3).to_u64() + bend) % 4]
+            vein(mut marks, pieces, piece, x + far * rules.way_x(way) - waver * rules.way_y(way), y + far * rules.way_y(way) + waver * rules.way_x(way), far)
+            if far > 5 && far < 11 { vein(mut marks, pieces, piece, x + 5 * rules.way_x(way) + (far - 5) * rules.way_x(side), y + 5 * rules.way_y(way) + (far - 5) * rules.way_y(side), far) }
+        }
     }
-    false
+}
+/// `x`, `y`: in 256ths of a pixel.
+fn vein(mut marks: Vec<u8>, pieces: Vec<u8>, piece: u64, x: i32, y: i32, far: i32) {
+    let (column, row) = ((x >> 8) + HALF, (y >> 8) + HALF)
+    if column < 0 || column >= ACROSS || row < 0 || row >= ACROSS { return }
+    let i = (row * ACROSS + column).to_u64()
+    if pieces[i].to_u64() == piece && marks[i] <= SPECK { marks[i] = VEIN + far.to_u8() }
 }
 
 /// The sea with its small waves. `x`, `y`: where the middle of the floe is in the picture.
 fn paint_sea(mut p: screen.Picture, x: i32, y: i32, tick: u32) {
-    p.disc(x, y, 132, screen.mix(screen.ink(DEEP), screen.ink(SEA), 128))
+    p.ring(x, y, 132, 12, screen.mix(screen.ink(DEEP), screen.ink(SEA), 128))
     p.disc(x, y, 120, screen.ink(SEA))
     for i in 0..(p.wide / 16 + 1) * (p.high / 12 + 1) {
         let h = rules.stir(i * 977)
@@ -94,9 +106,12 @@ fn Floor.stand(f: Floor, piece: u64, age: u32, tick: u32) -> Stand {
 /// The ice as it stands at this age. Rows from the top, so that each piece covers the side of those behind it.
 fn Floor.paint(f: Floor, mut p: screen.Picture, x: i32, y: i32, age: u32, tick: u32) {
     let stands = [f.stand(piece, age, tick) for piece in 0..rules.PIECES]
+    let resting = [s.there && s.left > rules.WARNING for s in stands]
     for i in 0..ACROSS * ACROSS {
         let piece = f.pieces[i.to_u64()].to_u64()
-        if piece == 255 || !stands[piece].there { continue }
+        if piece == 255 { continue }
+        if resting[piece] && f.calm[i.to_u64()] != 0 { p.dot(x + i % ACROSS - HALF, y + i / ACROSS - HALF, f.calm[i.to_u64()]); continue }
+        if !stands[piece].there { continue }
         let s = stands[piece]
         let (at_x, at_y) = (x + i % ACROSS - HALF + s.off, y + i / ACROSS - HALF + s.sunk)
         let (above, below) = (f.level(stands, i - ACROSS), f.level(stands, i + ACROSS))
@@ -120,13 +135,14 @@ fn Floor.level(f: Floor, stands: Vec<Stand>, i: i32) -> i32 {
     let piece = f.pieces[i.to_u64()].to_u64()
     if piece == 255 || !stands[piece].there { GONE } else { stands[piece].sunk }
 }
+/// The colour of a pixel in the middle of the ice while nothing happens to its piece.
+fn resting(mark: u8, piece: u64) -> u32 { screen.ink(if mark == SEAM_SEEN { SEAM } else if mark == SPECK { SNOW } else { ICE[piece % 3] }) }
 fn Floor.colour(f: Floor, i: u64, piece: u64, s: Stand, above: i32, below: i32) -> u32 {
     let mark = f.marks[i]
-    let plain = screen.ink(ICE[piece % 3])
     // The cracks grow out of the middle, a pixel every 6 ticks, and reach the border when the piece begins to tremble.
     let crack = s.left <= rules.WARNING && mark >= VEIN && (mark - VEIN).to_u32() * 6 <= rules.WARNING - s.left
     let split = s.left <= 60 && (mark == SEAM_SEEN || mark == SEAM_HIDDEN)
-    let out = if crack || split { screen.ink(CLEFT) } else if above == GONE { screen.ink(RIM) } else if below == GONE { screen.ink(SHADE) } else if mark == SEAM_SEEN { screen.ink(SEAM) } else if mark == SPECK { screen.ink(SNOW) } else { plain }
+    let out = if crack || split { screen.ink(CLEFT) } else if above == GONE { screen.ink(RIM) } else if below == GONE { screen.ink(SHADE) } else { resting(mark, piece) }
     // It turns darker from the moment it trembles, and quickly once it sinks.
     if s.left > 60 { out } else if s.left > 20 { screen.mix(out, screen.ink(SIDE[0]), 60 - s.left) } else { screen.mix(out, screen.ink(SIDE[1]), 30 * s.sunk.to_u32() + 20) }
 }
