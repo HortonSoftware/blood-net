@@ -11,6 +11,8 @@ enum Row { Play, Continue, PlayOn, Invite, Join, Settings, EndMatch, Leave, Quit
 enum Deed { Play, PlayOn, End, Leave, Stop, Quit, Open, Window, Ask { friend: str }, Send, Join { place: str }, Anybody, Sound { to: i32 }, Music { to: i32 }, Goal { to: u8 }, Bots { to: u8 }, Remove { seat: u64 }, Ban { seat: u64 } }
 
 struct Friend { id: str, name: str, place: str }
+/// Whether this player can change how the match is played now: the rules take that in the lobby only, and from the first at the table.
+fn Facts.decides(f: Facts) -> bool { f.first && !f.playing }
 /// All that the menus know of what is outside.
 struct Facts {
     playing: bool = false // a match has begun
@@ -25,6 +27,7 @@ struct Facts {
     link: str = "" // what to send to somebody
     code: str = "" // the same, short enough to be read out
     state: str = "" // why there is no link
+    steam_says: str = "" // how the way over Steam stands
     trouble: str = "" // what goes wrong now, as a sentence
     waits: str = "" // on whom everybody waits
     again: bool = false // the match is over and this player has not yet asked for another one
@@ -34,10 +37,10 @@ struct Facts {
     quits: bool = true // a page cannot close itself
 }
 
-/// `open`: the menu has the stick and the button. In the lobby the first page is always to be seen, open or not. `at`: the row that is marked. `top`: the
-/// first one that was to be seen in the last picture. `pointed`: where the mouse was.
-struct Menu { open: bool, page: Page, at: u64, top: u64, pointed: Option<(i32, i32)>, text: str, told: str, told_till: u64, leant: u32, again: u64, clicked: bool }
-fn Menu.new() -> Menu { Menu { open: false, page: .Home, at: 0, top: 0, pointed: .None, text: "", told: "", told_till: 0, leant: 0, again: 0, clicked: false } }
+/// `open`: the menu has the stick and the button. In the lobby the first page is always to be seen, open or not. `at`: the row that is marked, and `mark` what stands
+/// in it, as in `mark_of`. `deaf`: until then no row is taken. `top`: the first row that was to be seen in the last picture. `pointed`: where the mouse was.
+struct Menu { open: bool, page: Page, at: u64, mark: str, deaf: u64, top: u64, pointed: Option<(i32, i32)>, text: str, told: str, told_till: u64, leant: u32, again: u64, clicked: bool }
+fn Menu.new() -> Menu { Menu { open: false, page: .Home, at: 0, mark: "", deaf: 0, top: 0, pointed: .None, text: "", told: "", told_till: 0, leant: 0, again: 0, clicked: false } }
 
 fn Menu.rows(m: Menu, f: Facts) -> Vec<Row> {
     let out: Vec<Row> = []
@@ -81,31 +84,50 @@ fn Menu.step(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (
     let out: Vec<Deed> = []
     m.clicked = false
     if now >= m.told_till { m.told = "" }
+    m.keep_up(f, now)
+    let page = m.page
+    m.take(p, f, h, stick, view, now, mut out)
+    m.mark = if m.page == page { m.mark_of(f) } else { "" }
+    out
+}
+/// People come and go, and the rows with them. The mark stays with its own row. If that one is gone, the mark stands on another one, and for half a second that is
+/// not taken: whoever presses now meant the one that they saw.
+fn Menu.keep_up(mut m: Menu, f: Facts, now: u64) {
+    if m.page is .Person { seat } && !f.people.any({ x => x.0 == seat }) { m.turn_to(.Invite); m.deaf = now + 500_000_000 }
+    if m.mark == "" || m.mark_of(f) == m.mark { return }
+    let (rows, mark) = (m.rows(f), m.mark.clone())
+    if rows.find_index({ row => key_of(row, f) == mark }) is .Some(i) { m.at = i } else { m.deaf = now + 500_000_000 }
+}
+fn Menu.mark_of(m: Menu, f: Facts) -> str { let rows = m.rows(f); key_of(rows[std.num.min(m.at, rows.len() - 1)], f) }
+/// A row by its own name, wherever it stands: a friend's by their id.
+fn key_of(row: Row, f: Facts) -> str { if row is .Friend { at } && at < f.friends.len() { f.friends[at].id.clone() } else { "$row" } }
+
+fn Menu.take(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (i32, i32), view: screen.View, now: u64, mut out: Vec<Deed>) {
     if m.open && h.back { m.go_back() } else if m.open && h.menu {
         // On a gamepad the button that opened the menu on "Play" also takes it: Start, Start.
-        if m.page is .Home && m.at == 0 && m.rows(f)[0] == .Play { m.press(.Play, 1, f, mut out); return out }
-        m.open = false
-    } else if h.menu { m.open = true; m.page = .Home; m.at = 0; m.clicked = true }
+        if m.page is .Home && m.at == 0 && m.rows(f)[0] == .Play { m.press(.Play, 1, f, mut out); return }
+        m.close()
+    } else if h.menu { m.turn_to(.Home); m.clicked = true }
     // A link that is pasted anywhere is where this player wants to go. Letters that somebody types come one by one.
     let pasted = tidy_place(h.text)
-    if pasted.len() >= 6 { m.open = false; m.page = .Home; out.push(.Join { place: pasted }); return out }
+    if pasted.len() >= 6 { m.close(); out.push(.Join { place: pasted }); return }
     if m.page is .Join { for sign in h.text.chars() { m.type_in(sign) } }
     m.top = m.first(m.sheet(p, f, view).fit, m.rows(f).len())
     let spots = m.spots(p, f, view)
     // The mouse marks a row when it moves. One that lies still leaves the mark to the keys.
-    if h.mouse != m.pointed {
+    if h.mouse is .Some(at) && h.mouse != m.pointed {
         m.pointed = h.mouse
-        if h.mouse is .Some(at) { for s in spots { if s.holds(at) { m.at = s.at } } }
+        for s in spots { if s.holds(at) { m.at = s.at } }
     }
     for tap in h.taps {
-        if view.touch && f.playing && in_corner(view, tap.0, tap.1) { m.open = !m.open; m.page = .Home; m.clicked = true; return out }
-        for s in spots { if s.holds(tap) { m.at = s.at; m.press(s.row, 1, f, mut out); return out } }
+        if view.touch && f.playing && in_corner(view, tap.0, tap.1) { if m.open { m.close() } else { m.turn_to(.Home) }; m.clicked = true; return }
+        for s in spots { if s.holds(tap) { m.at = s.at; m.press(s.row, 1, f, mut out); return } }
     }
     let rows = m.rows(f)
     if !m.open {
         // Enter begins from the lobby. The button does not: it belongs to the animal, although it also means yes.
         if h.yes && !h.button && !f.playing && rows[0] == .Play { m.press(.Play, 1, f, mut out) }
-        return out
+        return
     }
     let moved = m.lean(h, stick, now)
     let last = rows.len() - 1
@@ -113,26 +135,26 @@ fn Menu.step(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (
     if moved == screen.DOWN { m.at = if m.at == last { 0 } else { m.at + 1 }; m.clicked = true }
     if moved == screen.UP { m.at = if m.at == 0 { last } else { m.at - 1 }; m.clicked = true }
     if (moved == screen.LEFT || moved == screen.RIGHT) && (rows[m.at] is .Sound || rows[m.at] is .Music || rows[m.at] is .Goal || rows[m.at] is .Bots) { m.press(rows[m.at], if moved == screen.LEFT { -1 } else { 1 }, f, mut out) }
-    if h.yes { m.press(if rows[m.at] is .Place { .Go } else { rows[m.at] }, 1, f, mut out) }
-    out
+    if h.yes && now >= m.deaf { m.press(if rows[m.at] is .Place { .Go } else { rows[m.at] }, 1, f, mut out) }
 }
-/// Keys move one row for each press; a stick moves one row when it leans over, and again after 0.4 s and then every 0.12 s.
+/// Keys move one row for each press, and so does a stick that leans over. One that is held moves on after 0.4 s, then every 0.12 s.
 fn Menu.lean(mut m: Menu, h: screen.Hands, stick: (i32, i32), now: u64) -> u32 {
     let key = if h.up { screen.UP } else if h.down { screen.DOWN } else if h.left { screen.LEFT } else if h.right { screen.RIGHT } else { 0 }
     let leans = if h.by is .Gamepad { screen.lean(stick.0, stick.1) } else { 0 }
     let fresh = leans != m.leant
     m.leant = leans
-    if key != 0 { return key }
+    // A window tells of a stick that leans over as of a key, too. That is one press and not two.
+    if key != 0 { m.again = now + 400_000_000; return key }
     if leans == 0 || (!fresh && now < m.again) { return 0 }
     m.again = now + if fresh { 400_000_000 } else { 120_000_000 }
     leans
 }
 fn Menu.go_back(mut m: Menu) {
     m.clicked = true
-    m.at = 0
-    match m.page { .Home => m.open = false, .Friends | .Person { .. } => m.page = .Invite, _ => m.page = .Home }
+    match m.page { .Home => m.close(), .Friends | .Person { .. } => m.turn_to(.Invite), _ => m.turn_to(.Home) }
 }
-fn Menu.turn_to(mut m: Menu, page: Page) { m.open = true; m.page = page; m.at = 0; m.text = "" }
+fn Menu.turn_to(mut m: Menu, page: Page) { m.open = true; m.page = page; m.at = 0; m.mark = ""; m.text = "" }
+fn Menu.close(mut m: Menu) { m.open = false; m.page = .Home }
 fn Menu.type_in(mut m: Menu, sign: u32) {
     if sign == 8 && m.text.len() > 0 { let shorter = m.text[0..m.text.len() - 1].clone(); m.text = shorter }
     if sign > 32 && sign < 127 && m.text.len() < 200 { m.text = "${m.text}${std.text.from_scalar(sign)}" }
@@ -150,25 +172,25 @@ fn tidy_place(text: str) -> str {
 fn Menu.press(mut m: Menu, row: Row, by: i32, f: Facts, mut out: Vec<Deed>) {
     m.clicked = true
     match row {
-        .Play => { m.open = false; out.push(.Play) }
-        .Continue => m.open = false
-        .PlayOn => { m.open = false; out.push(.PlayOn) }
+        .Play => { m.close(); out.push(.Play) }
+        .Continue => m.close()
+        .PlayOn => { m.close(); out.push(.PlayOn) }
         .Invite => { m.turn_to(.Invite); out.push(.Open) }
         .Join => m.turn_to(.Join)
         .Settings => m.turn_to(.Settings)
-        .EndMatch => { m.open = false; out.push(.End) }
-        .Leave => { m.open = false; m.page = .Home; out.push(if f.away && !f.broken { .Stop } else { .Leave }) }
-        .Quit => out.push(.Quit)
+        .EndMatch => { m.close(); out.push(.End) }
+        .Leave => { m.close(); out.push(if f.away && !f.broken { .Stop } else { .Leave }) }
+        .Quit => { m.close(); out.push(.Quit) }
         .Steam => { m.turn_to(.Friends); out.push(.Window) }
-        .Friend { at } => if at < f.friends.len() { if m.page is .Join { m.open = false; m.page = .Home; out.push(.Join { place: f.friends[at].place.clone() }) } else { out.push(.Ask { friend: f.friends[at].id.clone() }) } }
+        .Friend { at } => if at < f.friends.len() { if m.page is .Join { m.close(); out.push(.Join { place: f.friends[at].place.clone() }) } else { out.push(.Ask { friend: f.friends[at].id.clone() }) } }
         .Send => out.push(.Send)
         .Place => {}
-        .Go => { let place = tidy_place(m.text); if place != "" { m.open = false; m.page = .Home; out.push(.Join { place }) } }
-        .Anybody => { m.open = false; m.page = .Home; out.push(.Anybody) }
+        .Go => { let place = tidy_place(m.text); if place != "" { m.close(); out.push(.Join { place }) } }
+        .Anybody => { m.close(); out.push(.Anybody) }
         .Sound => out.push(.Sound { to: (f.taste.sound + by + 5) % 5 })
         .Music => out.push(.Music { to: (f.taste.music + by + 5) % 5 })
-        .Goal => if f.first { out.push(.Goal { to: ((f.goal.to_i32() + by + 3) % 3).to_u8() }) }
-        .Bots => if f.first { out.push(.Bots { to: ((f.bots.to_i32() + by + 4) % 4).to_u8() }) }
+        .Goal => if f.decides() { out.push(.Goal { to: ((f.goal.to_i32() + by + 3) % 3).to_u8() }) }
+        .Bots => if f.decides() { out.push(.Bots { to: ((f.bots.to_i32() + by + 4) % 4).to_u8() }) }
         .Person { seat } => m.turn_to(.Person { seat })
         .Remove { seat } => { m.turn_to(.Invite); out.push(.Remove { seat }) }
         .Ban { seat } => { m.turn_to(.Invite); out.push(.Ban { seat }) }
@@ -184,6 +206,15 @@ fn word(row: Row, f: Facts, touch: bool) -> str {
         .Anybody => "Anybody", .Sound => "Sound", .Music => "Music", .Goal => "First to", .Bots => "Bots", .Remove { .. } => "Remove", .Ban { .. } => "Ban", .Back => "Back"
         .Friend { at } => if at < f.friends.len() { f.friends[at].name.clone() } else { "" }
         .Person { seat } => { for person in f.people { if person.0 == seat { return person.1.clone() } }; "" }
+    }
+}
+
+/// What stands at the right of a row: how a setting is. Sound and music have four squares instead.
+fn value(row: Row, f: Facts) -> str {
+    match row {
+        .Goal => "${rules.goal_of(f.goal)}"
+        .Bots => match f.bots { 1 => "Easy", 2 => "Hard", 3 => "None", _ => "Normal" }
+        _ => ""
     }
 }
 
