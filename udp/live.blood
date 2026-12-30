@@ -18,7 +18,11 @@ pub layer Live(port: u16, shown: str): net.Ways needs { net.Ways, net.Shelf, std
     fn shut(why: net.Why) { desk.with { mut d => d.shut(why) }; net.Ways.shut(why) }
     fn send(on: net.Line, bytes: [u8]) -> bool { if on.way == WAY { desk.with { mut d => d.send(on.id, bytes) } } else { net.Ways.send(on, bytes) } }
     fn next(mut into: Vec<u8>) -> Option<net.Tiding> { let own_first = desk.with { mut d => d.turn() }; next_of(own_first, desk, mut into) }
-    fn renew(on: net.Line) { if on.way == WAY { desk.with { mut d => d.renew(on.id) } } else { net.Ways.renew(on) } }
+    fn renew(on: net.Line) {
+        if on.way != WAY { net.Ways.renew(on); return }
+        let now = std.sys.Clock.now()
+        desk.with { mut d => d.renew(on.id, now) }
+    }
     fn close(on: net.Line, why: net.Why) { if on.way == WAY { desk.with { mut d => d.close(on.id, why) } } else { net.Ways.close(on, why) } }
     fn proof(on: Option<net.Line>) -> Vec<net.Proof> { let own = desk.with { mut d => d.proof(on) }; own.append_move(net.Ways.proof(on)); own }
     fn places() -> Vec<str> { net.Ways.places() }
@@ -52,8 +56,9 @@ const PAUSES: [u64; 3] = [250_000_000, 500_000_000, 1_000_000_000]
 const PATIENCE: u64 = 5 * SECOND
 /// So long after one try the next one to somebody who belongs here begins; the last for all that follow.
 const GAPS: [u64; 4] = [1_000_000_000, 2_000_000_000, 4_000_000_000, 5_000_000_000]
-/// A line on which nothing has come for so long is quiet. Every line carries a word a second.
-const QUIET: u64 = 3 * SECOND
+/// A line on which nothing has come for so long is quiet. Every line carries a word a second. Less than the 3 s after which `net.Lines` asks for another line: it and this
+/// way read their clocks a moment apart, and a question that comes too early is not asked again for 5 s.
+const QUIET: u64 = SECOND * 5 / 2
 /// So long somebody whom this player dialled is called again although they have no seat.
 const FAITH: u64 = 300 * SECOND
 /// How many starts of programs are remembered.
@@ -170,8 +175,10 @@ fn Desk.send(mut d: Desk, id: u64, bytes: [u8]) -> bool needs { std.sys.Net } {
     if bytes.is_empty() || bytes.len() > net.LINE { return false }
     if d.ends.find_index({ e => e.id == id }) is .Some(i) { d.say(i, bytes) } else { false }
 }
-/// Makes another line beside this one. Not if one is being made, and not if one to them stands on which something comes.
-fn Desk.renew(mut d: Desk, id: u64) needs { std.sys.Random } {
+/// Makes another line beside this one. Not if one is being made, and not if one to them stands on which something comes. By the time of now: `net.Lines` asks for it before
+/// it asks for news, and by the time of the turn before the line would still be good.
+fn Desk.renew(mut d: Desk, id: u64, now: u64) needs { std.sys.Random } {
+    d.pass(now)
     if d.ends.find_index({ e => e.id == id }) is .Some(i) { d.again(d.ends[i], d.now, 0) }
 }
 /// Nothing more is told of it, also if it has ended a moment ago and that is still to be told.
