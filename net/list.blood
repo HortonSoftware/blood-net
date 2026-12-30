@@ -29,7 +29,7 @@ struct List {
     @net.World(value: true) chairs: Vec<Chair>
     @net.World(value: true) banned: Vec<str>
 }
-/// Longer texts are cut at a letter. The oldest bans make room for new ones.
+/// The most that a list holds of anything. `sit` and `ban` keep to it, `of` refuses more.
 const IDS: u64 = 3
 const ID: u64 = 80
 const NAME: u64 = 128
@@ -37,6 +37,19 @@ const BANS: u64 = 32
 
 fn List.new(seats: u64) -> List {
     List { guests: 0, host: 0, changes: 0, out_of: 0, chairs: [Chair { life: 0, taken: false, start: 0, visit: 0, ids: [], name: "" } for _ in 0..seats + 1], banned: [] }
+}
+/// Somebody sits down on chair `i`, on this visit of theirs and with this life. What no list may hold is left out: an id that is empty
+/// or too long, the weakest ones beyond three, and the end of a long name.
+fn List.sit(mut l: List, i: u64, who: Who, life: u64, visit: u64) {
+    let ids = [id.clone() for id in who.ids if id.len() > 0 && id.len() <= ID]
+    ids.truncate(IDS)
+    l.chairs[i] = Chair { life: life.to_u8(), taken: true, start: who.start, visit: visit.to_u8(), ids, name: who.name[0..who.name.floor_char_boundary(NAME)].clone() }
+}
+/// Whoever has this id does not come back. The oldest ban makes room for the new one.
+fn List.ban(mut l: List, id: str) {
+    if id.len() == 0 || id.len() > ID || l.banned.contains(id) { return () }
+    if l.banned.len() >= BANS { let _ = try l.banned.remove(0) }
+    l.banned.push(id.clone())
 }
 /// The next life for whoever sits down on chair `i`: none that a rule, the one before it or a given word still counts there. Those
 /// are the `groups`, as in `Rule.members`.
@@ -49,17 +62,19 @@ fn List.next_life(l: List, i: u64, groups: [u64]) -> u64 {
 }
 /// Which place chair `i` is: the last one is the program without a player.
 fn List.place(l: List, i: u64) -> u64 { if i + 1 == l.chairs.len() { HOUSE } else { i } }
-/// The 24 bits by which a room tells which list is the right one.
+/// The 24 bits by which a room tells which list is the right one: how often it has changed, and the upper end of its sum. The lower end does not see
+/// the last two bytes of a list.
 fn List.mark(l: List) -> u64 {
     let bytes: Vec<u8> = []
     World.write(l, mut bytes)
-    (l.changes.to_u64() << 16) | (sum(bytes) & 65_535)
+    (l.changes.to_u64() << 16) | (sum(bytes) >> 48)
 }
 /// Reads a list that came in pieces. One that cannot be a list is refused as a whole.
 fn List.of(bytes: [u8]) -> List fails { std.Malformed } {
     let at: u64 = 0
     let l: List = World.read(bytes, mut at)?
-    let fits = at == bytes.len() && l.guests < 4 && l.chairs.len() >= 2 && l.chairs.len() <= PLACES && l.host.to_u64() < PLACES && l.banned.len() <= BANS
+    let host = l.host.to_u64()
+    let fits = at == bytes.len() && l.guests < 4 && l.chairs.len() >= 2 && l.chairs.len() <= PLACES && (host == HOUSE || host + 1 < l.chairs.len()) && l.banned.len() <= BANS
     if !fits { fail std.Malformed { at } }
     for i in 0..l.chairs.len() {
         let c = l.chairs[i]
