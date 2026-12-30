@@ -1,10 +1,11 @@
-/// Compares every declaration under `steam/valve` with Valve's own headers, and ends with 0 if all of them agree.
+/// Compares everything of Valve's that is written down in the folder `steam` with Valve's own headers, and ends with 0 if all of
+/// it agrees. No test on a stand-in could see such a mistake, only a person who starts the game with the real Steam.
 ///
 /// Valve lets nobody else give its headers away, so they are not in this repository: the first run fetches them, each with the
 /// checksum it had when the declarations were written. The C++ compiler then says for every system whether a function takes and
 /// returns what we think, also behind every pointer, whether a number is the one we wrote down, and where each field lies. Names
-/// it cannot compare: functions and parameters are held against Valve's own list. Last, a C++ program fills every record by
-/// Valve's own names, once as on Windows and once as elsewhere, and Blood reads what it wrote.
+/// it cannot compare: functions and parameters are held against the lines of the headers that declare them. Last, a C++ program
+/// fills every record by Valve's own names, once as on Windows and once as elsewhere, and Blood reads what it wrote.
 namespace records
 
 /// Valve's SDK 1.61, in a public copy.
@@ -77,19 +78,24 @@ fn same_files(folder: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Mal
 /// Writes what we declare as C++ that only compiles if Valve declares the same, and compiles it for every system.
 fn declared(tools: str, valve: str) -> (u64, u64) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Trouble } {
     let text: Vec<str> = ["#include \"../../tools/steam/signature.h\"", "#include \"../../tools/steam/positions.cpp\""]
-    let (functions, numbers, record, symbols) = (0u64, 0u64, "", 0u64)
+    let (functions, numbers, record) = (0u64, 0u64, "")
     let theirs = valves_names(valve)?
-    let strange: Vec<str> = []
-    for line in std.sys.Fs.read_text("steam/valve/functions.blood")?.lines() {
-        if line.contains(" = \"Steam") { symbols += 1 }
-        if !line.starts_with("    fn ") { continue }
-        text.push(function(line)?)
-        functions += 1
-        if misnamed(line, theirs) is .Some(why) { strange.push(why) }
+    let (ours, named, strange): (Set<str>, Vec<str>, Vec<str>) = (Set.new(), [], [])
+    for entry in std.fs_ops.walk_dir("steam")? {
+        if !entry.path.ends_with(".blood") { continue }
+        for line in std.sys.Fs.read_text(entry.path)?.lines() {
+            named.append_move(valves_words(line))
+            if !line.starts_with("    fn ") || !line.contains(" = \"Steam") { continue }
+            text.push(function(line)?)
+            functions += 1
+            let _ = ours.insert(Declared.of(line).symbol.clone())
+            if misnamed(line, theirs.names) is .Some(why) { strange.push(why) }
+        }
     }
-    if symbols != functions { strange.push("$symbols of Valve's functions are named, but only $functions were understood") }
+    // A function that is only looked for by its name, a declaration on two lines, the version of an interface.
+    for name in named { if !ours.contains(name) && !theirs.text.contains("\"$name\"") { strange.push("\"$name\" is neither declared here nor written in Valve's headers") } }
     for s in strange { std.sys.Stdio.eprintln("  $s") }
-    if !strange.is_empty() { fail Trouble { what: "steam/valve/functions.blood: ${strange[0]}" } }
+    if !strange.is_empty() { fail Trouble { what: strange[0].clone() } }
     for file in ["consts", "structs"] {
         for line in std.sys.Fs.read_text("steam/valve/$file.blood")?.lines() {
             // The comment above a record has Valve's name for it.
@@ -136,23 +142,41 @@ fn function(line: str) -> str fails { Trouble } {
     "FUNCTION(${d.symbol}, \"${std.text.join(kinds, " ")}\")"
 }
 
-/// Valve's own names for what each of its functions takes.
-fn valves_names(valve: str) -> Map<str, Vec<str>> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Trouble } {
-    let text = std.sys.Fs.read_text("$valve/steam/steam_api.json")?
-    let list = std.json.Value.parse(text) catch { _ => fail Trouble { what: "steam_api.json is not JSON" } }
-    let names: Map<str, Vec<str>> = Map.new()
-    for group in ["interfaces", "structs"] {
-        for owner in each(list, group) {
-            for method in each(owner, "methods") { names.insert(word(method, "methodname_flat"), [word(p, "paramname") for p in each(method, "params")]) }
+/// What Valve's headers say: all their text, and for each function the names of what it takes.
+struct Headers { text: str = "", names: Map<str, Vec<str>> = Map.new() }
+fn valves_names(valve: str) -> Headers needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let h = Headers {}
+    for (_, file) in wanted()? {
+        if !file.ends_with(".h") { continue }
+        let text = std.text.from_utf8_lossy(std.sys.Fs.read("$valve/steam/$file")?)
+        for line in text.lines() {
+            // S_API bool SteamAPI_ISteamUser_Ping( ISteamUser* self, int nHow );
+            if !line.starts_with("S_API ") { continue }
+            let (open, close) = (std.text.find(line, "(") ?? 0, closing(line))
+            if close == line.len() { continue } // it goes on in the next line, and is none of ours
+            h.names.insert(last_word(line[..open]), [last_word(one) for one in apart(line[open + 1..close]) if last_word(one) != "self"])
         }
+        h.text.push(text)
     }
-    names
+    h
 }
-fn each(of: std.json.Value, name: str) -> Vec<std.json.Value> {
-    let .Some(list) = of.get_view(name) else { return [] }
-    [list.at(i) ?? std.json.Value.Null for i in 0..list.len()]
+/// The name at the end of a declaration in C: `pchName` of `const char *pchName`.
+fn last_word(s: str) -> str {
+    let (letters, from) = (std.bytes.of_str(s.trim()), s.trim().len())
+    while from > 0 && (std.text.is_ascii_alnum(letters[from - 1]) || letters[from - 1] == '_') { from -= 1 }
+    s.trim()[from..].clone()
 }
-fn word(of: std.json.Value, name: str) -> str { (of.get(name) ?? std.json.Value.Null).as_str() ?? "" }
+/// The texts in a line of ours that can only be names of Valve's: a function, or an interface with its version of three digits.
+fn valves_words(line: str) -> Vec<str> {
+    let (parts, out): (Vec<str>, Vec<str>) = ([p.clone() for p in line.split("\"")], [])
+    for i in 0..parts.len() {
+        let (p, letters) = (parts[i].clone(), std.bytes.of_str(parts[i]))
+        if i % 2 == 0 || !std.text.ascii_lower_str(p).starts_with("steam") || last_word(p) != p { continue }
+        let numbered = p.len() > 3 && [b for b in letters[p.len() - 3..] if std.text.is_ascii_digit(b)].len() == 3
+        if numbered || p.starts_with("SteamAPI_") || p.starts_with("SteamGameServer_") || p.starts_with("SteamInternal_") { out.push(p) }
+    }
+    out
+}
 
 /// What is wrong with the names in a declaration: two functions or two numbers of the same kind that changed places look right
 /// to a compiler.
@@ -166,7 +190,7 @@ fn misnamed(line: str, theirs: Map<str, Vec<str>>) -> Option<str> {
     let accessor = symbol[..version].clone().replace("_SteamAPI", "")
     if version < symbol.len() && plain(accessor) == "steamapisteam$name" { says = true }
     if !says { return .Some("${d.name} is not what $symbol says") }
-    let .Some(valves) = theirs.lookup(symbol) else { return .None }
+    let .Some(valves) = theirs.lookup(symbol) else { return .Some("$symbol stands on no line of Valve's headers") }
     let ours: Vec<str> = []
     for (how, _) in d.takes {
         let said = match try std.text.rfind(how, " ") { .Ok(at) => how[at + 1..].clone(), .Err(_) => how.clone() }
@@ -235,7 +259,7 @@ fn number(what: str) -> str fails { Trouble } {
         "i64" => "i8"
         "f32" => "f4"
         "f64" => "f8"
-        _ => fail Trouble { what: "steam/valve/functions.blood has a type this check does not know: $what" }
+        _ => fail Trouble { what: "a declaration has a type this check does not know: $what" }
     }
 }
 
