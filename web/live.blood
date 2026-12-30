@@ -20,8 +20,11 @@ pub struct Desk {
     bans: Vec<(str, u64)> = []
     /// Where pages find this program itself, and when it looks again.
     link: str = "", looks: u64 = 0
-    /// What is told next, with its bytes, and where this player wants to go.
-    tidings: Vec<(net.Tiding, Vec<u8>)> = [], wishes: Vec<str> = []
+    /// What is told next, with its bytes, and where this player wants to go. `wanted`: the code of the last link that they have opened or typed, until they shut their door. Only for that
+    /// room the way opens it again.
+    tidings: Vec<(net.Tiding, Vec<u8>)> = [], wishes: Vec<str> = [], wanted: str = ""
+    /// When this player was sent last to somebody else who is at home in the room of their match, and whether they are on the way there: that room stays the one of their match.
+    moved: u64 = 0, over: bool = false
     /// Why the server makes no room for this match.
     state: Option<net.Why> = .None
     /// What was put on the shelf as "net-ticket". `lost`: the code of a room where this player's other self is now.
@@ -39,12 +42,15 @@ struct Visit {
     /// Until when: for a dial somebody of the match there has to greet, a quest is given up, the last goodbye is out. `greeted`: somebody has.
     until: u64 = 0, greeted: bool = false
     /// "" until a new room has got one. `ticket`: with it the server lets this machine in again. `been`: it was in there. `there`: of the others with a seat in its match, those who were
-    /// in there as well, and so have a ticket of their own. `company`: when somebody else had a seat in its match last.
-    code: str = "", ticket: Vec<u8> = [], stun: Vec<str> = [], been: bool = false, there: Vec<str> = [], company: u64 = 0
+    /// in there as well, and so have a ticket of their own. `company`: when somebody else had a seat in its match last. `coded`: when the server gave the room the code that it has now.
+    code: str = "", ticket: Vec<u8> = [], stun: Vec<str> = [], been: bool = false, there: Vec<str> = [], company: u64 = 0, coded: u64 = 0
+    /// For a quest: the empty wish went out, so that the door opens and this becomes the room of its player's match. For a dial: when the room gives it up, by the clock.
+    wished: bool = false, ends: u64 = 0
     /// The socket, 0: none now, and since when it is called, or ENTER is out. How many calls in a row came to nothing, and when the next one is due.
     n: u32 = 0, up: bool = false, called: u64 = 0, tries: u64 = 0, next: u64 = 0
-    /// This machine's number in the room, 0: it is not in there over this socket. When the server said something last, and when it was asked for a word.
-    me: u16 = 0, heard: u64 = 0, asked: u64 = 0
+    /// This machine's number in the room, 0: it is not in there over this socket. `since`: when it came in, or when its player set out for this room once more. `lost`: when a line to
+    /// somebody there was closed last since then, 0: none; four seconds later if they have not let this player in. When the server said something last, and when it was asked for a word.
+    me: u16 = 0, since: u64 = 0, lost: u64 = 0, heard: u64 = 0, asked: u64 = 0
     /// Who else is there, and who has just gone: their numbers and keys.
     members: Vec<Member> = [], gone: Vec<(u16, str)> = []
     /// What the server was told over this socket: the last DOOR and when, and whom to throw out. `anew`: somebody has come or gone since.
@@ -52,8 +58,10 @@ struct Visit {
 }
 /// Somebody else in that room. `line`: the relayed line to them, 0: it does not stand. `since`: when they came or a line may stand again, `said`: when the last HERE went out,
 /// `known`: they have shown that they are who their badge says, and have not just copied it. `heard`: something of theirs has opened since then. `deaf`: until then nothing is taken from
-/// them. `named`: the server says that they have a seat in the match of this room, or have made the room.
-@derive(Copy) struct Member { number: u16, met: u64, named: bool, line: u64 = 0, since: u64, said: u64 = 0, known: bool = false, heard: bool = false, deaf: u64 = 0 }
+/// them. `named`: the server says that they have a seat in the match of this room, or have made the room. `last`: when something of theirs opened last, and `says`: what stood in their
+/// last HERE.
+@derive(Copy)
+struct Member { number: u16, met: u64, named: bool, line: u64 = 0, since: u64, said: u64 = 0, known: bool = false, heard: bool = false, deaf: u64 = 0, last: u64 = 0, says: u8 = 0 }
 /// Somebody who was in a room with this machine.
 struct Met {
     badge: net.Badge, key: str, seal: net.Seal, used: u64
@@ -86,6 +94,10 @@ const EVER: u64 = std.u64.MAX
 const HERE: u8 = 16
 const HEARD: u8 = 1 // something of theirs has opened here
 const HOME: u8 = 2 // this room is that of the sender's match
+const WAITS: u8 = 4 // the sender is alone and on the way there, and will be at home if nobody else is
+const OPEN: u8 = 8 // the sender's match lets them in
+const OTHERS: u8 = 16 // the sender does not play alone
+const APART: u8 = 32 // they have no seat in the sender's match
 const AGAIN: u8 = 17
 const CARD: u8 = 18
 const REACH: u8 = 19
@@ -99,6 +111,10 @@ const PATIENCE: u64 = 8 * SECOND
 /// up sooner, and calls more often, gets in later and later.
 const LINK: u64 = 100 * SECOND
 const PASS: u64 = 180 * SECOND
+/// So long somebody on the way waits in a room where nobody is at home, and so long after their last word somebody there counts as awake.
+const WHILE: u64 = 3 * SECOND
+/// A room gives up 40 s after it has set out, and its page may have stood still for nearly all of them. The way has to tell it before that, or nobody asks on.
+const PATIENT: u64 = 35 * SECOND
 /// How many starts of programs are remembered. Of those that nobody needs any more only the last few whole, of the others 40 bytes: a server that runs for weeks shall not grow with each
 /// player who was there once.
 const STARTS: u64 = 1_024
@@ -111,7 +127,7 @@ pub fn at(address: str) -> Shared<Mutex<Desk>> { Shared.new_mutex(Desk { address
 /// `desk` is `web.at(..)`. A page keeps its own share of it from one call to the next.
 pub layer Live(move desk: Shared<Mutex<Desk>>): net.Ways needs { net.Ways, net.Shelf, Pipes, std.sys.Clock, std.sys.Random } {
     fn open(tag: str, sign: net.Sign) { let now = std.sys.Clock.now(); desk.with_mutex { mut d => d.pass(now); d.open(sign) }; net.Ways.open(tag, sign) }
-    fn knows(text: str) -> Option<str> { let own = desk.with_mutex { mut d => d.code_of(text) }; if own is .Some(code) { .Some("web:$code") } else { net.Ways.knows(text) } }
+    fn knows(text: str) -> Option<str> { let own = desk.with_mutex { mut d => d.reads(text) }; if own is .Some(code) { .Some("web:$code") } else { net.Ways.knows(text) } }
     fn dial(place: str) -> u8 {
         let .Some(code) = desk.with_mutex({ mut d => d.room_of(place) }) else { return net.Ways.dial(place) }
         let now = std.sys.Clock.now()
@@ -144,11 +160,13 @@ fn next_of(own_first: bool, desk: view Shared<Mutex<Desk>>, mut into: Vec<u8>) -
     if own is .Some(_) || !own_first { own } else { net.Ways.next(mut into) }
 }
 
-/// The code in a full link to this server, in "web:CODE", or typed. `.None`: no such text, or a link to somebody else's server.
+/// The code in a full link to this server, in "web:CODE", or typed. A chat may have put something of its own behind a `?`. `.None`: no such text, or a link to somebody else's server.
 pub fn place_in(address: str, text: str) -> Option<str> {
     if text.starts_with("web:") { return net.code_in(text[4..]) }
-    if text.starts_with("$address/#") { return net.code_in(text[address.len() + 2..]) }
-    net.code_in(text)
+    if !text.starts_with(address) { return net.code_in(text) }
+    let rest = text[address.len()..]
+    let at = std.text.find(rest, "#") ?? return .None
+    if at == 0 || rest.starts_with("/#") || rest.starts_with("?") || rest.starts_with("/?") { net.code_in(rest[at + 1..]) } else { .None }
 }
 /// Where the WebSocket goes. "": there is no meeting server, or everybody on the way could read and change what it says.
 fn socket_at(address: str) -> str {
@@ -166,12 +184,20 @@ fn Desk.knows_itself(mut d: Desk) needs { net.Shelf, std.sys.Random } { if d.key
 fn Desk.is_right(mut d: Desk) -> bool { let right = d.right ?? computes_right(); d.right = .Some(right); right }
 /// The room that this text leads to, whoever typed it. Without a meeting server no text does.
 fn Desk.code_of(d: Desk, text: str) -> Option<str> { if d.address == "" { .None } else { place_in(d.address, text) } }
+/// The same, and what somebody has typed is where they want to go. The lines write "web:CODE", also when they look for the last match after a crash and nobody has asked for it.
+fn Desk.reads(mut d: Desk, text: str) -> Option<str> {
+    let code = d.code_of(text)?
+    if !text.starts_with("web:") { d.wanted = code.clone() }
+    .Some(code)
+}
 /// The same for a place as the ways write it.
 fn Desk.room_of(d: Desk, place: str) -> Option<str> { if place.starts_with("web:") { d.code_of(place) } else { .None } }
 /// Whether nobody else has a seat in this match.
 fn Desk.is_alone(d: Desk) -> bool { d.owns_room() && (d.sign.taken == 0 || d.sign.seated.is_empty() || d.sign.seated.contains(d.own)) }
 /// Whether the room of this match is that of this machine alone. That of a server without a player is always its own, whoever plays there.
 fn Desk.owns_room(d: Desk) -> bool { d.sign.host is .None && (d.sign.taken <= 1 && d.sign.house.is_empty() || !d.sign.seated.contains(d.own)) }
+/// Whether this is a player who plays alone. A page that sets out with its first step has not put up a sign yet.
+fn Desk.is_single(d: Desk) -> bool { d.is_alone() && d.sign.house.is_empty() }
 
 // ---- What the ways above want ----
 
@@ -181,39 +207,55 @@ fn Desk.open(mut d: Desk, sign: net.Sign) needs { net.Shelf, Pipes, std.sys.Rand
     for id in sign.banned { if !d.bans.any({ b => b.0 == id }) { d.bans.push((id.clone(), d.age)) } }
     d.bans.retain({ b => sign.banned.contains(b.0) })
     let new = [id.clone() for id in sign.seated if !d.sign.seated.contains(id)]
+    if sign.guests is .Nobody && !(d.sign.guests is .Nobody) { d.wanted = "" }
     d.sign = sign.clone()
     d.signed = d.age
     d.visiting = false
+    d.over = false
     d.due = 0
-    // The dial has led in: that is the room of this match now, and it has only one.
-    if d.visits.find_index({ v => v.aim == .Dial }) is .Some(i) {
-        for v in mut d.visits { if v.aim == .Match { v.aim = .Leaving; v.until = d.age + 10 * SECOND } }
-        d.visits[i].aim = .Match
-        d.state = .None
-        // Whoever else is on the way there learns it at once.
-        for m in mut d.visits[i].members { if m.line == 0 && m.deaf <= d.age { m.since = d.age } }
-    }
-    // Whoever stood at the door for too long had their line closed for good. Now they have a seat, and are heard again.
-    for v in mut d.visits { if v.aim == .Match { for m in mut v.members { if m.deaf == EVER && new.contains(d.met[m.met].key) { m.deaf = 0 } } } }
+    if d.visits.find_index({ v => v.aim == .Dial }) is .Some(i) { d.moves_in(i) } // the dial has led in
+    for v in mut d.visits { if v.aim == .Match { for m in mut v.members {
+        // What they were told of this match is from before.
+        if m.line != 0 { m.said = 0 }
+        // Whoever stood at the door for too long had their line closed for good. Now they have a seat, and are heard again.
+        if m.deaf == EVER && new.contains(d.met[m.met].key) { m.deaf = 0 }
+    } } }
     // The page may be gone in the next moment.
     if d.visits.find_index({ v => v.aim == .Match && v.been }) is .Some(i) { Pipes.show(d.visits[i].code); d.keeps(i) }
     if !d.is_alone() { d.ends_all(.Quest) }
 }
+/// That is the room of this match now, and it has only one.
+fn Desk.moves_in(mut d: Desk, i: u64) {
+    for v in mut d.visits { if v.aim == .Match { v.aim = .Leaving; v.until = d.age + 10 * SECOND } }
+    d.visits[i].aim = .Match
+    d.state = .None
+    // Whoever else is there or on the way there learns it at once.
+    for m in mut d.visits[i].members { if m.line != 0 { m.said = 0 } else if m.deaf <= d.age { m.since = d.age } }
+}
 fn Desk.dial(mut d: Desk, code: str) needs { net.Shelf, Pipes } {
     d.visiting = true
+    d.over = false
     d.due = 0
     if !d.is_right() { d.tidings.push((.Refused(WAY, .Differs), [])); return }
     if socket_at(d.address) == "" { d.tidings.push((.Refused(WAY, .WayDown), [])); return }
     d.wishes.retain({ w => w != "web:$code" })
     let ticket = d.ticket_for(code)
     if d.visits.find_index({ v => v.code == code }) is .Some(i) {
-        if d.visits[i].aim == .Match { return }
+        if d.visits[i].aim == .Match {
+            // Somebody else is at home there as well. They learn at once that this player is on the way.
+            d.over = true
+            for m in mut d.visits[i].members { m.said = 0 }
+            return
+        }
         ticket = d.visits[i].ticket.clone()
         // The server has let this machine in while its player was elsewhere: now it greets.
         if d.visits[i].aim != .Leaving && d.visits[i].me != 0 {
             d.visits[i].aim = .Dial
             d.visits[i].greeted = d.visits[i].members.any({ m => m.line != 0 })
             d.visits[i].until = d.age + 15 * SECOND
+            d.visits[i].ends = d.now + PATIENT
+            d.visits[i].since = d.age
+            d.visits[i].lost = 0
             for m in mut d.visits[i].members { m.since = d.age }
             return
         }
@@ -221,10 +263,11 @@ fn Desk.dial(mut d: Desk, code: str) needs { net.Shelf, Pipes } {
     }
     d.ends_all(.Dial)
     d.ends_all(.Quest)
-    d.visits.push(Visit { aim: .Dial, until: d.age + 15 * SECOND, code: code.clone(), ticket })
+    d.visits.push(Visit { aim: .Dial, until: d.age + 15 * SECOND, ends: d.now + PATIENT, code: code.clone(), ticket })
 }
 fn Desk.leave(mut d: Desk, code: str) needs { Pipes } {
     let .Some(i) = d.visits.find_index({ v => v.code == code && (v.aim == .Match || v.aim == .Dial) }) else { return }
+    if d.visits[i].aim == .Match && d.over { return } // the way there is over, and they are at home there as before
     if d.visits[i].aim == .Match { Pipes.show("") }
     d.visits[i].aim = .Leaving
     d.visits[i].until = d.age + 10 * SECOND
@@ -238,6 +281,7 @@ fn Desk.shut(mut d: Desk) needs { Pipes } {
     for m in mut d.met { m.link = ""; m.passes = [] }
     d.tidings = []
     d.wishes = []
+    d.wanted = ""
     d.sign = net.Sign {}
     d.visiting = false
     d.state = .None
@@ -266,6 +310,8 @@ fn Desk.close(mut d: Desk, id: u64, why: net.Why) needs { Pipes } {
     if d.relayed(id) is .Some((i, k)) {
         d.visits[i].members[k].line = 0
         d.visits[i].members[k].heard = false
+        // They do not let this player in: the lines tell why after 3 s, and nobody asks on.
+        d.visits[i].lost = if why is .Goodbye || !parted { d.age } else { d.age + 4 * SECOND }
         d.visits[i].members[k].deaf = if parted { EVER } else { d.age + 5 * SECOND }
         d.visits[i].members[k].since = d.age + 5 * SECOND
     }
@@ -282,8 +328,9 @@ fn Desk.proof(mut d: Desk, on: Option<net.Line>) -> Vec<net.Proof> needs { net.S
     let .Some(line) = on else { return [net.Proof { id: d.own.clone() }] }
     if line.way == WAY && d.whose(line.id) is .Some(m) { [net.Proof { id: d.met[m].key.clone() }] } else { [] }
 }
-/// Also while its socket is down for a moment: it is called again, and nobody shall leave that room because of it.
-fn Desk.places(d: Desk) -> Vec<str> { ["web:${v.code}" for v in d.visits if v.been && (v.aim == .Match || v.aim == .Dial)] }
+/// Also while its socket is down for a moment: it is called again, and nobody shall leave that room because of it. For whoever is just being sent to somebody else in the room of their match
+/// it is none: they would hear that they are there already.
+fn Desk.places(d: Desk) -> Vec<str> { ["web:${v.code}" for v in d.visits if v.been && (v.aim == .Match && d.age - d.moved >= SECOND || v.aim == .Dial)] }
 fn Desk.show(mut d: Desk) -> net.Door {
     let (at, holds, link) = (d.visits.find_index({ v => v.aim == .Match }), d.sign.host is .None, "")
     let no = if !d.is_right() { "This page was built wrongly and cannot play with others. Its maker has to build it with BLOOD_CPU=-mno-simd128." }
@@ -340,8 +387,14 @@ fn Desk.hear(mut d: Desk, heard: Heard, move bytes: Vec<u8>) needs { net.Shelf, 
 }
 /// The page was opened with this behind its address. If it is the room in which this player waited alone before the page was loaded anew, nobody is there and there is nowhere to go: that
 /// is the empty wish, by which the room opens its door again, and it has the same link.
-fn Desk.opened_with(mut d: Desk, text: str) needs { net.Shelf } {
-    let .Some(code) = net.code_in(text) else { return }
+fn Desk.opened_with(mut d: Desk, text: str) needs { net.Shelf, Pipes } {
+    // A link that was damaged on its way is no place, and the player reads that. The page stays in the room of its match, also when it is loaded anew.
+    let .Some(code) = net.code_in(text) else {
+        if d.visits.find_index({ v => v.aim == .Match && v.been }) is .Some(i) { Pipes.show(d.visits[i].code) }
+        d.wishes = ["${d.address}/#$text"]
+        return
+    }
+    d.wanted = code.clone()
     if d.visits.any({ v => v.code == code && (v.aim == .Match || v.aim == .Dial) }) { return }
     d.wishes = [if d.is_alone() && d.own_room() is .Some((own, _)) && own == code { "" } else { "web:$code" }]
 }
@@ -352,6 +405,11 @@ fn Desk.opened_with(mut d: Desk, text: str) needs { net.Shelf } {
 /// when it is loaded anew.
 fn Desk.keeps_room(mut d: Desk) needs { net.Shelf, Pipes } {
     if d.visiting { return }
+    // Whoever has found nobody at home by a link is at home there as soon as their door is open, also if their socket has just broken. If they have a room already, somebody may have its
+    // link: they give it up only for somebody who is there.
+    if !(d.sign.guests is .Nobody) && d.visits.find_index({ v => v.aim == .Quest }) is .Some(i) && (d.is_first(i) || d.visits[i].wished && d.visits[i].me == 0 && d.may_stay(i)) {
+        if !d.visits[i].members.is_empty() || !d.visits.any({ v => v.aim == .Match }) { d.moves_in(i); Pipes.show(d.visits[i].code) }
+    }
     if d.visits.find_index({ v => v.aim == .Match }) is .Some(i) {
         if d.sign.guests is .Nobody && d.is_alone() && d.visits[i].members.is_empty() { Pipes.show(""); d.end(i); d.state = .None } else if d.visits[i].been { d.keeps(i) }
         return
@@ -392,25 +450,34 @@ fn Desk.look_after(mut d: Desk) needs { net.Shelf, Pipes, std.sys.Random } {
         let link = Pipes.reachable()
         if link != d.link { d.link = link; for m in mut d.met { m.reach = 0 } }
     }
-    for i in 0..d.visits.len() {
-        if d.visits[i].aim != .Match && d.visits[i].aim != .Dial { continue }
-        for k in 0..d.visits[i].members.len() { if d.visits[i].members[k].line != 0 { d.goes_direct(i, k) } }
-    }
-    for m in 0..d.met.len() { if d.met[m].link != "" { d.calls(m) } }
+    for i in 0..d.visits.len() { for k in 0..d.visits[i].members.len() { if d.visits[i].members[k].line != 0 && d.plays_along(i, k) { d.goes_direct(i, k) } } }
+    for m in 0..d.met.len() { if d.met[m].link != "" && d.belongs(m) { d.calls(m) } }
     let k = 0
     while k < d.directs.len() { if d.minds_direct(k) { k += 1 } }
 }
 /// `false`: this visit is over.
 fn Desk.minds_visit(mut d: Desk, i: u64) -> bool needs { Pipes, std.sys.Random } {
-    let (age, aim, over) = (d.age, d.visits[i].aim, d.age >= d.visits[i].until)
-    if aim == .Dial && over && !d.visits[i].greeted {
-        // Whoever is in the room and says nothing has a page that stands still, as on a phone that shows something else.
-        let (been, waits) = (d.visits[i].been, !d.visits[i].members.is_empty() && d.is_alone())
+    let (age, aim, first, lost) = (d.age, d.visits[i].aim, d.is_first(i), d.visits[i].lost)
+    // Not if it was awake all the time: a large world may take that long over a slow line.
+    let slept = aim == .Dial && d.now >= d.visits[i].ends && age < d.visits[i].until + 10 * SECOND
+    let over = slept || age >= d.visits[i].until
+    // Whoever has greeted may have gone since, or fallen asleep. The lines give the place up 8 s after they have opened without a word, and 3 s after a goodbye, and then nobody would ask on.
+    let still = !d.visits[i].members.any({ m => m.says & HOME != 0 && m.last > lost && age - m.last < 2 * WHILE })
+    let quiet = still && if lost != 0 { age >= lost + WHILE / 2 } else if d.visits[i].me != 0 { d.has_been(i) } else { over }
+    if aim == .Dial && d.visits[i].greeted && (slept || quiet) { d.visits[i].greeted = false; over = true }
+    // The same for whoever was sent to somebody in the room of their own match. They stay there, and let others in again.
+    if aim == .Match && d.over && d.visits[i].greeted && d.visits[i].me != 0 && quiet { d.visits[i].greeted = false; d.tidings.push((.Refused(WAY, .NoAnswer), [])) }
+    if aim == .Dial && (over || first) && !d.visits[i].greeted {
+        // Whoever is in the room and says nothing has a page that stands still, as on a phone that shows something else. While the socket is down nobody knows who is there.
+        let (been, unsure) = (d.visits[i].been, !d.has_been(i) || !d.visits[i].members.is_empty())
+        let waits = d.is_alone() && (slept || been && (first || unsure))
         if waits { d.asks_on(i) } else { d.end(i) }
-        d.tidings.push((.Refused(WAY, if been { .NoAnswer } else { .WayDown }), []))
+        d.tidings.push((.Refused(WAY, if been || slept { .NoAnswer } else { .WayDown }), []))
         return waits
     }
     if aim == .Quest && over || aim == .Leaving && (over || !d.visits[i].members.any({ m => m.line != 0 })) { d.end(i); return false }
+    // Nobody hears that this player is at home there before their door is open.
+    if aim == .Quest && first && !d.visiting && d.sign.guests is .Nobody && !d.visits[i].wished && d.wishes.is_empty() { d.visits[i].wished = true; d.wishes = [""] }
     if d.visits[i].n == 0 {
         if d.now >= d.visits[i].next { d.rings(i) }
         return true
@@ -426,9 +493,34 @@ fn Desk.minds_visit(mut d: Desk, i: u64) -> bool needs { Pipes, std.sys.Random }
         d.visits[i].asked = age
         let _ = Pipes.tell(d.visits[i].n, Ask.Pass { to: d.visits[i].me, bytes: [0] }.write())
     }
-    if aim == .Match || aim == .Dial { for k in 0..d.visits[i].members.len() { d.greets(i, k) } }
-    if aim == .Match && !d.visiting { d.speaks(i) }
+    if aim == .Match || aim == .Dial || aim == .Quest && !d.visits[i].greeted { for k in 0..d.visits[i].members.len() { d.greets(i, k) } }
+    if aim == .Match && !d.visiting { d.speaks(i); d.turns_to_others(i) }
     true
+}
+/// Whether this machine has been in that room for a while.
+fn Desk.has_been(d: Desk, i: u64) -> bool { d.visits[i].me != 0 && d.age - d.visits[i].since >= WHILE }
+/// Whether this player would be at home in that room if nobody else is: they play alone, have asked for it themselves, and have not shut their door since.
+fn Desk.may_stay(d: Desk, i: u64) -> bool { (d.visits[i].aim == .Dial || d.visits[i].aim == .Quest) && d.visits[i].code == d.wanted && d.is_single() }
+/// Whether they are: nobody is at home there, and of all who could be they have the smallest number. Whoever says nothing may be at home, and their page sleeps.
+fn Desk.is_first(d: Desk, i: u64) -> bool {
+    let (me, age) = (d.visits[i].me, d.age)
+    d.has_been(i) && d.may_stay(i) && !d.visits[i].members.any({ m => age - m.last >= WHILE || m.says & HOME != 0 || m.says & WAITS != 0 && m.number < me })
+}
+/// Two can be at home in one room and not play together: one slept until their line was dead, and meanwhile the other one opened the link. Whoever plays alone goes to whoever does not, and of
+/// two who play alone the one with the larger number goes. Nobody goes who has shut their door, and nobody who plays with somebody else, or with a server without a player. A seat here is no
+/// company if its player is at home in another match in this room. What comes in the first second after a new sign may be from before it, by somebody whose goodbye comes next. And whoever
+/// came less than three seconds ago may have slept, and hears first that the match which goes on here is theirs.
+fn Desk.turns_to_others(mut d: Desk, i: u64) {
+    if d.sign.guests is .Nobody || !d.sign.seated.contains(d.own) || d.age - d.moved < 10 * SECOND || !d.wishes.is_empty() { return }
+    let (me, age, single) = (d.visits[i].me, d.age, d.is_single())
+    let gone = d.visits[i].members.count({ m => m.says & APART != 0 && d.belongs(m.met) })
+    let crew = d.sign.taken + if d.sign.house.is_empty() { 0 } else { 1 }
+    if !single && (!(d.sign.host is .None) || crew > 1 + gone) { return }
+    let there = d.visits[i].members.any({ m =>
+        age - m.last < WHILE && m.last >= d.signed + SECOND && age >= m.since + WHILE && m.says & OPEN != 0
+            && (m.says & OTHERS != 0 || single && m.number < me) && !d.sign.banned.contains(d.met[m.met].key)
+    })
+    if there { d.moved = d.age; d.wishes = ["web:${d.visits[i].code}"] }
 }
 /// There are never more than two sockets at a time. For a third one a room that is being left goes at once, and a quest waits.
 fn Desk.rings(mut d: Desk, i: u64) needs { Pipes } {
@@ -451,10 +543,12 @@ fn Desk.cut(mut d: Desk, i: u64) {
     for m in d.visits[i].members.clone() { d.breaks(m.line, .WayDown) }
     let v = d.visits[i].clone()
     let kept = Visit { aim: v.aim, until: v.until, greeted: v.greeted, code: v.code, ticket: v.ticket, stun: v.stun, been: v.been, there: v.there, company: v.company }
-    d.visits[i] = Visit { tries: v.tries, next: v.next, ..kept }
+    d.visits[i] = Visit { tries: v.tries, next: v.next, wished: v.wished, ends: v.ends, lost: v.lost, ..kept }
 }
 /// A phone loses its room, or stands still, while its player looks into the chat, where they have just sent the link.
 fn Desk.asks_on(mut d: Desk, i: u64) {
+    for m in d.visits[i].members.clone() { d.breaks(m.line, .WayDown) }
+    for m in mut d.visits[i].members { m.line = 0 }
     d.visits[i].aim = .Quest
     d.visits[i].greeted = false
     d.visits[i].until = d.age + 600 * SECOND
@@ -480,6 +574,9 @@ fn Desk.told(mut d: Desk, i: u64, answer: Answer) needs { net.Shelf, Pipes, std.
     match answer {
         .Room { me, code, ticket, stun } => {
             d.visits[i].me = me
+            d.visits[i].since = d.age
+            if d.visits[i].aim == .Dial { d.visits[i].until = std.num.max(d.visits[i].until, d.age + 5 * SECOND) } // whoever has got in late looks round as well
+            if code != d.visits[i].code { d.visits[i].there = []; d.visits[i].coded = d.age }
             d.visits[i].code = code.clone()
             d.visits[i].ticket = ticket.clone()
             d.visits[i].stun = stun.clone()
@@ -547,8 +644,10 @@ fn Desk.speaks(mut d: Desk, i: u64) needs { Pipes } {
     let seated = [m.number for m in d.visits[i].members if m.known && d.sign.includes(d.met[m.met].key)]
     if d.sign.host is .None || d.sign.includes(d.own) { seated.push(d.visits[i].me) }
     // Whoever has a seat and was never in this room has no ticket for it: they came over another way, or the match has just moved here. Until they are here the server lets in whoever
-    // knows the code, also with a shut door. The room itself lets in nobody else.
-    let there = [id.clone() for id in d.sign.seated if d.visits[i].there.contains(id) || d.visits[i].members.any({ m => m.known && d.met[m.met].key == id })]
+    // knows the code, also with a shut door. The room itself lets in nobody else. A ban gives the room another code: whoever could not reach the server just then has no ticket for it, and
+    // still stands in the room until the server sees that they are gone. So only whoever is heard a second later has been there.
+    let fresh = d.visits[i].coded + SECOND
+    let there = [id.clone() for id in d.sign.seated if d.visits[i].there.contains(id) || d.visits[i].members.any({ m => m.known && m.last >= fresh && d.met[m.met].key == id })]
     let lacks = d.sign.seated.any({ id => id != d.own && id.starts_with("key:") && !there.contains(id) })
     d.visits[i].there = there
     let door = Ask.Door { open: lacks || !(d.sign.guests is .Nobody), seated }.write()
@@ -617,17 +716,27 @@ fn Desk.say(mut d: Desk, i: u64, k: u64, plain: [u8]) -> bool needs { Pipes } {
     let sealed = d.keys[0].wrap(d.met[m.met].seal, plain)
     Pipes.tell(d.visits[i].n, Ask.Pass { to: m.number, bytes: sealed }.write())
 }
-/// Until their first word has come: ten a second for 2 s, then one.
+/// Until their first word has come: ten a second for 2 s, then one. After that whoever is at home there says it once a second to everybody who has no seat with them, or with whom they have
+/// none: it can change, and both can be at home there.
 fn Desk.greets(mut d: Desk, i: u64, k: u64) needs { Pipes } {
     let (m, age) = (d.visits[i].members[k], d.age)
-    if m.line != 0 || m.deaf > age || age < m.since { return }
-    if age - m.said >= if age - m.since < 2 * SECOND { SECOND / 10 } else { SECOND } { d.says_here(i, k) }
+    let apart = d.visits[i].aim == .Match && (!d.belongs(m.met) || m.says & APART != 0)
+    if m.line != 0 && m.said != 0 && !apart || m.deaf > age || age < m.since { return }
+    if age - m.said >= if m.line == 0 && age - m.since < 2 * SECOND { SECOND / 10 } else { SECOND } { d.says_here(i, k) }
 }
 fn Desk.says_here(mut d: Desk, i: u64, k: u64) needs { Pipes } {
-    let word: Vec<u8> = [HERE, (if d.visits[i].members[k].heard { HEARD } else { 0 }) | (if d.visits[i].aim == .Match { HOME } else { 0 })]
+    let word: Vec<u8> = [HERE, d.standing(i, k)]
     word.push_u16_le(d.visits[i].me)
     d.visits[i].members[k].said = d.age
     let _ = d.say(i, k, word)
+}
+/// What this member has to know of this machine.
+fn Desk.standing(d: Desk, i: u64, k: u64) -> u8 {
+    let (m, sits) = (d.visits[i].members[k], d.belongs(d.visits[i].members[k].met))
+    let heard = if m.heard { HEARD } else { 0 }
+    if d.visits[i].aim != .Match { return heard | if d.may_stay(i) { WAITS } else { 0 } }
+    let free = !(d.sign.guests is .Nobody) && d.sign.taken < d.sign.seats && !d.sign.banned.contains(d.met[m.met].key)
+    heard | HOME | (if !d.visiting && (sits || free) { OPEN } else { 0 }) | (if d.is_single() { 0 } else { OTHERS }) | if sits { 0 } else { APART }
 }
 /// Something from this member.
 fn Desk.takes(mut d: Desk, i: u64, k: u64, bytes: Vec<u8>) needs { Pipes } {
@@ -642,6 +751,8 @@ fn Desk.takes(mut d: Desk, i: u64, k: u64, bytes: Vec<u8>) needs { Pipes } {
     let here = if plain[0] == HERE { if plain.len() != 4 || std.bytes.load_u16_le(plain, 2) != m.number { return }; plain[1] } else { if !m.known { return }; HEARD | HOME }
     d.visits[i].members[k].known = true
     d.visits[i].members[k].heard = true
+    d.visits[i].members[k].last = d.age
+    if plain[0] == HERE { d.visits[i].members[k].says = here }
     if here & HOME != 0 && !d.visits[i].greeted {
         d.visits[i].greeted = true
         // Now somebody is there. The player is asked once more, and has half a minute.
@@ -665,7 +776,8 @@ fn Desk.takes(mut d: Desk, i: u64, k: u64, bytes: Vec<u8>) needs { Pipes } {
     match plain[0] {
         HERE => {}
         AGAIN => if d.offers(m.met) && takes_turn(mut d.met[m.met].offers, d.age, 10 * SECOND, 80 * SECOND) { d.met[m.met].wants = d.age }
-        CARD => if plain.len() > 5 && plain.len() <= 1_105 { d.takes_card(i, k, std.bytes.load_u32_le(plain, 1), plain[5..].to_vec()) }
+        CARD => if d.plays_along(i, k) && plain.len() > 5 && plain.len() <= 1_105 { d.takes_card(i, k, std.bytes.load_u32_le(plain, 1), plain[5..].to_vec()) }
+        // This player may have got their seat a moment ago without having heard of it, and the next link comes only after a while: it is called as soon as both of them belong here.
         REACH => { let link = std.text.from_utf8_lossy(plain[1..]); if may_reach(d.address, link) { d.met[m.met].link = link; d.met[m.met].linked = d.now } }
         _ => if plain.len() <= net.LINE { d.tidings.push((.Packet(net.Line { way: WAY, id: line }), move plain)) }
     }
@@ -674,6 +786,11 @@ fn Desk.takes(mut d: Desk, i: u64, k: u64, bytes: Vec<u8>) needs { Pipes } {
 // ---- Direct lines ----
 
 fn Direct.is_rtc(x: Direct) -> bool { x.road == .Offer || x.road == .Answer }
+/// Whether they have a seat in this match, or are its program without a player.
+fn Desk.belongs(d: Desk, met: u64) -> bool { d.sign.includes(d.met[met].key) }
+/// Whether this member and this machine play in one match. A direct line tells both ends where the other one is, and each try costs a page a moment of its time. So nobody gets one who has
+/// only opened the link, and whoever is on the way themselves waits until they are in. They all have the relayed line meanwhile.
+fn Desk.plays_along(d: Desk, i: u64, k: u64) -> bool { d.visits[i].aim == .Match && d.belongs(d.visits[i].members[k].met) }
 /// Of two programs the one with the smaller key offers. Two tabs with one key tell each other apart by their starts.
 fn Desk.offers(d: Desk, met: u64) -> bool {
     let (mine, theirs) = (d.keys[0].badge, d.met[met].badge)
