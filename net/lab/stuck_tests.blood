@@ -18,6 +18,36 @@ test "stuck: a room that is given up is no sign of life" {
     for _ in 0..10 { s.steps(1); assert s.core().status is .Retrying }
 }
 
+// A has crashed, and B has heard nothing new for more than a second. Then C is back, says yes to B and has one tick more: in the number that B knows,
+// or in a newer one of A. It hands that tick on, and B begins.
+test "stuck: whoever is stuck takes the ticks that somebody else hands on" {
+    for newer in [false, true] {
+        let s = scene(3, 1)
+        let (m, t) = (s.num(), s.first())
+        s.steps(net.TOLD + 10)
+        assert s.core().status is .Retrying
+        let last = if newer { s.names(m, 0) } else { m }
+        let mine = s.names(last, 1)
+        let term: Option<net.Term> = if newer { .Some(net.Term { num: last, start: t, ..s.core().term }) } else { .None }
+        for _ in 0..3 { s.says(2, lost(mine, last, t + 1)); s.steps(1) }
+        assert !s.core().room
+        s.says(2, lost(mine, last, t + 1))
+        s.rules(2, net.Word { term, ..s.word(last, t, 1) })
+        s.steps(1)
+        assert s.core().room && s.num() == mine && s.core().term.start == t + 1
+    }
+    // Somebody whom B does not know hands on nothing: they are the room. That C has the same place and life by B's old list does not matter.
+    let (s, new) = (scene(3, 1), net.Peer { id: 1_005 })
+    s.lab.machines[1].news.push(.Came { peer: new, who: who(9, 77) })
+    s.steps(net.TOLD + 10)
+    let w = s.head(net.ROOM)
+    s.word(s.names(s.num(), 2), s.first(), 0).write(s.row(s.first()), mut w)
+    s.lab.machines[1].news.push(.Packet { from: new, bytes: w.finish() })
+    s.steps(1)
+    // It has knocked there.
+    assert s.core().trail.again > s.core().clock
+}
+
 // B sleeps. C comes, A goes, and C holds the room. B wakes up with a list on which there is no C. What was sent to it meanwhile waits for it, or is
 // lost.
 test "sleep: a guest finds back to a room held by somebody who came while they slept" (seed: u64) {
@@ -203,6 +233,27 @@ test "stranger: whoever held the room may be in another match by now" {
         }
         assert from == 2 || (s.core().visit.goal == 9_999 && s.core().visit.own)
     }
+}
+
+// A leaves the match, comes back into it, and later holds the room. C's player sits down at another PC, D, and gets C's chair. C is told so, also by A, who
+// has left this very match before.
+test "stranger: whoever has left a match and is in it again answers like anybody else" {
+    let l = apart(4, Line {}, 1)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    l.play(200)
+    let game = l.at_place(0).game
+    l.machines[0].core.leave()
+    l.play(60)
+    l.join(0, 1)
+    l.play(200)
+    assert l.at_place(1).room && l.plays(0, game)
+    l.machines[1].core.leave()
+    l.play(200)
+    assert l.at_place(0).room && l.plays(2, game)
+    l.sits_down(3, 2)
+    l.join(3, 0)
+    l.play(200)
+    assert l.plays(3, game) && l.at_place(3).me == 2 && l.at_place(2).status is .Out(.Elsewhere) && l.at_place(2).game != game
 }
 
 // A holds the room, and D speaks up like a member, whom A does not know. A tells it to knock, whatever match it speaks of: D slept, and meanwhile the
