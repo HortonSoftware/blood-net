@@ -1244,7 +1244,7 @@ A guest that loses every line to the holder, but not to the others, stands still
 - `Hidden(true)`: `fit` is 1, and the holder names somebody better at once, if there is one.
 - A better home than itself has been heard without a gap for 300 steps: a program instead of a page, a program without a player instead of anything.
 
-In both cases every member in its number counts, and the home comes before the knowledge. The holder says yes to the new number, its room ends, and it stays in the match as a guest.
+In both cases every member in its number counts, and the home comes before the knowledge. The holder says yes to the new number, its room ends, and it stays in the match as a guest. From then on it waits for that room like anybody who has said yes, also when nobody but itself had a say (new): somebody who has just sat down may get the room and crash with it, and then this machine has to take it back *(measured: random matches, seeds 4576, 13456, 14585, 14901, 15291, 18238, 19921)*.
 
 In both cases it moves only when it has been here for 40 steps (new). It may have come because the player of the holder before sits down at another machine (5.3), and that one has to have knocked here before it goes back.
 
@@ -1939,6 +1939,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | host: a room that is adrift keeps the order of a host who is a guest | 5.7 |
 | host: whoever turns to somebody else shows nobody the door any more | 5.7 |
 | home: a page that is hidden gives the room away, and one beside a program after five seconds | 6.5 |
+| home: whoever gave the room away as the only one with a say takes it back when nothing comes of it | 6.5: B has only just sat down, gets the room and crashes |
 | house: a program without a player begins again | When the last seat is empty, and after 600 steps without anybody: the first world, an empty list, the door that it asked for |
 | house: a server that was wrong twice begins again and lets people in | 6.8, 4 |
 | house: a server that a guest sends out begins again and lets people in | 6.8, 4: two guests who fell silent, and one alone who takes the room with a changed program |
@@ -2157,6 +2158,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever was wrong twice is as good as anybody | 5.6 | - | wrong: whoever was wrong twice is not named while there is somebody else |
 | The visit is not looked at | 5.1, line 4 | - | door: a knock that comes late gives no chair |
 | A later visit gets a new chair at once, whoever sat down there last | 5.1, line 5 | every knock costs every machine a new list | door: whoever knocks again and again with another visit is given a chair three times a second |
+| Whoever gave the room away as the only one with a say counts as alone and waits for good | 6.5 | seed 4576 and six more | home: whoever gave the room away as the only one with a say takes it back when nothing comes of it |
 | A room that has just begun gives its better home the room back at once, or the holder gives it away for the same knock again and again | 5.3, 6.5 | the room goes to and fro three times a second, and the newcomer never comes in | door: the holder's player gets their chair at a second machine also from a page that gives the room back at once; door: the room moves once for a machine of the holder's player that cannot reach the next one |
 | A dropped word still takes a life; the search for one goes round without end | 5.8 | the room stands still for good | door: words that nobody counts any more take no life; door: whoever comes and goes 64 times between two steps does not stop the room |
 | Whoever is not `there` counts as well: their `NO`, their list, a knock of theirs after 60 steps of this way | 5.1 | the player reads the reason of a stranger, or is in their match | door: whoever only stands at the door neither ends the way to somebody else nor leads it to themselves |
