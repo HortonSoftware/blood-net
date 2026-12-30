@@ -122,8 +122,17 @@ priv fn see_files(h: http.ServerHandle) -> str needs { std.sys.Clock, std.sys.Ne
     if !is_head(only_head, 200, "application/wasm", mark(module())) || !nothing.is_empty() { return "HEAD: $only_head, ${nothing.len()} bytes" }
     let (posted, _) = ask(port, "POST / HTTP/1.1\r\nHost: here\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
     if !posted.starts_with("HTTP/1.1 405 ") { return "POST: $posted" }
-    let (meet, words) = get(port, "/meet", "")
-    if !is_head(meet, 400, "", "") || words != std.bytes.of_str("This address is for the game.") { return "/meet: $meet" }
+    // Half a handshake is none. The second one comes through a web server in front that does not hand WebSockets on.
+    let key = "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+    for more in ["", key.clone(), "Upgrade: websocket\r\n$key", "Upgrade: websocket\r\nConnection: Upgrade\r\n"] {
+        let (meet, words) = get(port, "/meet", more)
+        if !is_head(meet, 400, "", "") || words != std.bytes.of_str("This address is for the game.") { return "/meet with $more: $meet" }
+    }
+    // Whatever stands between a browser and this program adds lines of its own, and cookies may be long.
+    let more = "Cookie: ${"c".repeat(20_000)}\r\n"
+    for i in 0..60 { more.push("X-Line-$i: 1\r\n") }
+    let (long, page) = get(port, "/", more)
+    if !is_head(long, 200, "", mark(page)) || page != std.bytes.of_str(PAGE) { return "with a long head: $long" }
     ""
 }
 test "the meeting server hands out the page as it is, and nothing else from this machine" {

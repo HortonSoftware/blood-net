@@ -83,7 +83,7 @@ layer Door(files: view Vec<File>): http.Exchange needs { Joined } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/meet", 1)?; for i in 0..files.len() { b.add(.Get, files[i].path, (i + 2).to_u32())? } }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if meta.match_status != 0 && meta.match_status != 200 { return .Reply(http.Response.text(meta.match_status, "There is nothing here.")) }
-        if meta.route_id == 1 { return meet(req.header("sec-websocket-key") ?? "") }
+        if meta.route_id == 1 { return meet(req) }
         hand_out(files, meta.route_id.to_u64() - 2, req.header("if-none-match") ?? "")
     }
     fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) { let _ = try head.headers.set("Cache-Control", "no-cache") }
@@ -104,9 +104,11 @@ fn hand_out(files: Vec<File>, i: u64, had: str) -> http.Outcome {
     let _ = try head.headers.set("ETag", files[i].mark)
     .Pull { head, flight: http.FlightId.new(i) }
 }
-fn meet(key: str) -> http.Outcome {
-    let accept = http.websocket_accept_key(key)
-    if accept.is_empty() { return .Reply(http.Response.text(400, "This address is for the game.")) }
+/// Without the whole handshake there is no WebSocket. That is what comes through a web server in front that does not hand them on.
+fn meet(req: http.Request) -> http.Outcome {
+    let asks = std.text.eq_ignore_ascii_case(req.head.upgrade_protocol(req.rx.view_of()) ?? "", "websocket")
+    let accept = http.websocket_accept_key(req.header("sec-websocket-key") ?? "")
+    if !asks || accept.is_empty() { return .Reply(http.Response.text(400, "This address is for the game.")) }
     let head = http.ResponseHead.new(101)
     let _ = try head.headers.set("Connection", "Upgrade")
     let _ = try head.headers.set("Upgrade", "websocket")
@@ -128,7 +130,8 @@ fn serve(p: Plan, ready: http.ServerHandle -> ()) -> u8
     let .Some(page) = files(p.folder) else { std.sys.Stdio.eprintln("There is no page in \"${p.folder}\"."); return 1 }
     let secret = provide { net.Shelf.Folder(if p.keep == "" { net.folder("blood-net-meeting") } else { p.keep.clone() }) } { secret() }
     let stun = addresses(p.stun)
-    let config = http.ServerConfig { port: p.port, max_conns: meeting.GUESTS, drain_ms: 200, config: http.Config { max_body: 0 } }
+    // A browser sends some 20 lines, and whatever stands between it and this program adds its own.
+    let config = http.ServerConfig { port: p.port, max_conns: meeting.GUESTS, drain_ms: 200, config: http.Config { max_body: 0, max_headers: 100, max_head: 32 * 1024 } }
     let .Ok((server, handle)) = move (try http.BoundServer.bind(config)) else { std.sys.Stdio.eprintln("Port ${p.port} of 127.0.0.1 is not free."); return 1 }
     defer handle.release()
     let joined: std.sync.Channel<http.DetachedConn> = std.sync.Channel.unbounded()
