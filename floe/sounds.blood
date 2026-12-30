@@ -18,7 +18,7 @@ fn sounds() -> Vec<Vec<i16>> { [puff(), dash(), bump(), creak(), crack(), splash
 struct Draft { dots: Vec<f64> }
 fn draft(ms: u64) -> Draft { Draft { dots: Vec.filled(ms * 48, 0.0) } }
 
-/// A tone that glides from `hz` to `to`. It is there within 2 ms and then fades to a hundredth.
+/// A tone that glides from `hz` to `to`. It is there within 2 ms, then fades to a hundredth, and what is left goes in the last 2 ms.
 fn Draft.tone(mut d: Draft, from_ms: u64, ms: u64, hz: f64, to: f64, loud: f64) {
     let (long, turn) = (ms * 48, 0.0f64)
     let faded = 1.0f64
@@ -27,10 +27,10 @@ fn Draft.tone(mut d: Draft, from_ms: u64, ms: u64, hz: f64, to: f64, loud: f64) 
         if from_ms * 48 + i >= d.dots.len() { return }
         turn += (hz + (to - hz) * i.to_f64() / long.to_f64()) / 48_000.0
         faded *= fade
-        d.dots[from_ms * 48 + i] += std.f64.sin(turn * std.f64.TAU) * loud * faded * std.num.min(i, 96).to_f64() / 96.0
+        d.dots[from_ms * 48 + i] += std.f64.sin(turn * std.f64.TAU) * loud * faded * std.num.min(std.num.min(i, long - 1 - i), 96).to_f64() / 96.0
     }
 }
-/// Noise from which everything above `hz`, later `to`, is taken away. `soft`: it swells and dies; else it begins at once and fades.
+/// Noise from which everything above `hz`, later `to`, is taken away. `soft`: it swells and dies; else it is there within 1 ms and fades.
 fn Draft.noise(mut d: Draft, from_ms: u64, ms: u64, hz: f64, to: f64, loud: f64, soft: bool) {
     let (long, low) = (ms * 48, 0.0f64)
     let h = from_ms + ms
@@ -40,21 +40,23 @@ fn Draft.noise(mut d: Draft, from_ms: u64, ms: u64, hz: f64, to: f64, loud: f64,
         let at = i.to_f64() / long.to_f64()
         let part = 1.0 - std.f64.exp(-std.f64.TAU * (hz + (to - hz) * at) / 48_000.0)
         low += ((h >> 40).to_f64() / 8_388_608.0 - 1.0 - low) * part
-        d.dots[from_ms * 48 + i] += low * loud * if soft { std.f64.sin(at * std.f64.TAU / 2.0) } else { (1.0 - at) * (1.0 - at) }
+        d.dots[from_ms * 48 + i] += low * loud * if soft { std.f64.sin(at * std.f64.TAU / 2.0) } else { (1.0 - at) * (1.0 - at) * std.num.min(i, 48).to_f64() / 48.0 }
     }
 }
-fn Draft.done(d: Draft) -> Vec<i16> { [(std.num.clamp(x, -1.0, 1.0) * 32_767.0).to_i16() for x in d.dots] }
+/// So quiet that all ten at once, and the music on top, stay below the loudest there is. `over`: upside down, which nobody hears. Three of
+/// the ten are, because then what is loud in one does not add up with what is loud in the others.
+fn Draft.done(d: Draft, over: bool = false) -> Vec<i16> { [(std.num.clamp(x * if over { -0.66 } else { 0.66 }, -1.0, 1.0) * 32_767.0).to_i16() for x in d.dots] }
 
 /// Breathing in: noise that gets brighter, over a tone that climbs.
-fn puff() -> Vec<i16> { let d = draft(260); d.noise(0, 260, 300.0, 1_500.0, 0.5, true); d.tone(0, 260, 180.0, 330.0, 0.10); d.done() }
+fn puff() -> Vec<i16> { let d = draft(260); d.noise(0, 260, 300.0, 1_500.0, 0.6, true); d.tone(0, 260, 270.0, 495.0, 0.10); d.done(true) }
 /// A whoosh.
 fn dash() -> Vec<i16> { let d = draft(200); d.noise(0, 200, 2_600.0, 400.0, 0.7, true); d.tone(0, 120, 420.0, 160.0, 0.12); d.done() }
-/// Two soft bodies: a short low tone and a tap.
-fn bump() -> Vec<i16> { let d = draft(130); d.tone(0, 130, 230.0, 90.0, 0.55); d.noise(0, 25, 1_800.0, 500.0, 0.6, false); d.done() }
+/// Two soft bodies: a short low tone, a tap, and between them a tone that also the small speaker of a phone can give.
+fn bump() -> Vec<i16> { let d = draft(130); d.tone(0, 130, 230.0, 90.0, 0.42); d.tone(0, 90, 560.0, 240.0, 0.32); d.noise(0, 40, 2_200.0, 600.0, 0.55, false); d.done() }
 /// Ice under strain: five ticks, each a little lower.
 fn creak() -> Vec<i16> {
     let d = draft(340)
-    for (at, hz) in [(0u64, 1_400.0f64), (70, 1_250.0), (120, 1_330.0), (210, 1_050.0), (300, 920.0)] { d.tone(at, 30, hz, hz * 0.8, 0.22); d.noise(at, 8, 5_000.0, 2_000.0, 0.3, false) }
+    for (at, hz) in [(0u64, 1_400.0f64), (70, 1_250.0), (120, 1_330.0), (210, 1_050.0), (300, 920.0)] { d.tone(at, 30, hz, hz * 0.8, 0.32); d.noise(at, 8, 5_000.0, 2_000.0, 0.45, false) }
     d.done()
 }
 /// Ice that breaks: a snap, then a low thud.
@@ -68,13 +70,13 @@ fn splash() -> Vec<i16> {
     d.done()
 }
 /// A snowball that is thrown, or that hits: the same soft pat, at another pace.
-fn snowball() -> Vec<i16> { let d = draft(110); d.noise(0, 110, 2_400.0, 700.0, 0.8, false); d.tone(0, 50, 260.0, 180.0, 0.15); d.done() }
+fn snowball() -> Vec<i16> { let d = draft(110); d.noise(0, 110, 2_400.0, 700.0, 0.8, false); d.tone(0, 50, 260.0, 180.0, 0.15); d.done(true) }
 /// A small wooden bar, for 3, 2, 1, and an octave higher for the start.
-fn count() -> Vec<i16> { let d = draft(260); d.tone(0, 260, 523.0, 523.0, 0.35); d.tone(0, 70, 2_092.0, 2_092.0, 0.12); d.done() }
+fn count() -> Vec<i16> { let d = draft(260); d.tone(0, 260, 523.0, 523.0, 0.35); d.tone(0, 70, 2_092.0, 2_092.0, 0.12); d.done(true) }
 /// A little bell.
-fn bell() -> Vec<i16> { let d = draft(700); d.tone(0, 700, 1_047.0, 1_047.0, 0.28); d.tone(0, 420, 2_094.0, 2_094.0, 0.12); d.tone(0, 160, 5_650.0, 5_650.0, 0.05); d.done() }
+fn bell() -> Vec<i16> { let d = draft(700); d.tone(0, 700, 1_047.0, 1_047.0, 0.22); d.tone(0, 420, 2_094.0, 2_094.0, 0.10); d.tone(0, 160, 5_650.0, 5_650.0, 0.04); d.done() }
 /// A step in a menu.
-fn click() -> Vec<i16> { let d = draft(35); d.tone(0, 35, 740.0, 620.0, 0.25); d.done() }
+fn click() -> Vec<i16> { let d = draft(35); d.tone(0, 35, 740.0, 620.0, 0.4); d.done() }
 
 /// Plays what the match has just told. `me`: this player's seat. `loud`: 0 to 4, as set by this player.
 fn hear(mut m: screen.Mixer, cues: Vec<rules.Cue>, w: rules.World, me: u64, loud: i32) {
@@ -88,7 +90,7 @@ fn hear(mut m: screen.Mixer, cues: Vec<rules.Cue>, w: rules.World, me: u64, loud
             .Splash { who } => (SPLASH, 220, who.to_u64(), 256)
             .Throw { who } => (SNOWBALL, 60, who.to_u64(), 380)
             .Snow { who } => (SNOWBALL, 170, who.to_u64(), 230)
-            .Creak { piece } => { at_piece(mut m, CREAK, 60 * loud / 4, w, piece); continue }
+            .Creak { piece } => { at_piece(mut m, CREAK, 90 * loud / 4, w, piece); continue }
             .Crack { piece } => { at_piece(mut m, CRACK, 130 * loud / 4, w, piece); continue }
             .Count { left } => { m.play(COUNT, 150 * loud / 4, 0, if left == 0 { 512 } else { 256 }); continue }
             .Draw => { m.play(COUNT, 170 * loud / 4, 0, 160); continue }
