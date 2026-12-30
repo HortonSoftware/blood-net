@@ -1,4 +1,4 @@
-/// The command line of a server, and its parent on made-up time with rooms that are no processes.
+/// The command line of a server, its parent on made-up time with rooms that are no processes, and the console of both.
 namespace house
 
 fn words(line: str) -> Vec<str> { line.split_whitespace() }
@@ -63,45 +63,40 @@ test "each room has a folder and two ports of its own" {
     assert (parent.own_port(), parent.page_port()) == (0, 0)
 }
 
-/// Rooms that are no processes. `lives`: how long each start of room 2 lasts, in milliseconds, and it stands for good after the last. The others stand until Ctrl+C.
-/// `pressed`: when Ctrl+C is pressed. `leaves`: how long each room then needs for its goodbyes.
-struct MadeUp { lives: Vec<u64> = [], pressed: u64, leaves: Vec<u64>, starts: Vec<(u32, u64)> = [], ends: Vec<u64> = [], done: bool = false }
-layer Rooms.MadeUp(move all: Shared<Mutex<MadeUp>>): Rooms needs { std.sys.Clock, std.sys.Signals.TestControl } {
-    fn start(room: u32) { let now = std.sys.Clock.now() / MILLI; all.with_mutex { mut a => a.starts.push((room, now)) } }
-    fn gone(room: u32) -> Option<str> {
+/// Rooms that are no processes, and a console that keeps what is said. `lives`: how long each start of room 2 lasts, in milliseconds, and it stands for good after the
+/// last. The others stand until Ctrl+C. `pressed`: when Ctrl+C is pressed. `leaves`: how long each room then needs for its goodbyes. `takes`: how long each start takes.
+struct MadeUp { lives: Vec<u64> = [], pressed: u64 = std.u64.MAX, leaves: Vec<u64> = [], takes: u64 = 0, starts: Vec<(u32, u64)> = [], ends: Vec<u64> = [], says: Vec<str> = [] }
+layer Rooms.MadeUp(move all: Shared<Mutex<MadeUp>>): Rooms needs { std.sys.Clock } {
+    fn start(room: u32) {
         let now = std.sys.Clock.now() / MILLI
-        let press = all.with_mutex { mut a => a.press(now) }
-        if press { std.sys.Signals.Test.inject(.Int) }
-        all.with_mutex { mut a => a.ask(room, now) }
+        let takes = all.with_mutex { mut a => a.starts.push((room, now)); a.takes }
+        std.sys.Clock.sleep(std.time.nanos(takes * MILLI))
     }
+    fn gone(room: u32) -> Option<str> { let now = std.sys.Clock.now() / MILLI; all.with_mutex { mut a => a.ask(room, now) } }
+}
+layer Console.MadeUp(move all: Shared<Mutex<MadeUp>>): Console needs { std.sys.Clock } {
+    fn is_over() -> bool { let now = std.sys.Clock.now() / MILLI; all.with_mutex { mut a => now >= a.pressed } }
+    fn say(line: str) { all.with_mutex { mut a => a.says.push(line.clone()) } }
 }
 const MILLI: u64 = 1_000_000
-/// Whether now is the moment for Ctrl+C.
-fn MadeUp.press(mut a: MadeUp, now: u64) -> bool { let due = !a.done && now >= a.pressed; if due { a.done = true }; due }
 fn MadeUp.ask(mut a: MadeUp, room: u32, now: u64) -> Option<str> {
-    if a.done && now >= a.pressed + a.leaves[(room - 1).to_u64()] { return .Some("ended with 0") }
+    if now >= a.pressed && now - a.pressed >= a.leaves[(room - 1).to_u64()] { return .Some("ended with 0") }
     let mine = [s.1 for s in a.starts if s.0 == room]
     if room != 2 || mine.len() > a.lives.len() || now < mine[mine.len() - 1] + a.lives[mine.len() - 1] { return .None }
     a.ends.push(now)
     .Some(if a.lives[mine.len() - 1] == 0 { "could not be started" } else { "ended with 101" })
 }
-/// Runs the parent of three rooms. What it wrote, and when it returned.
-fn run() -> (Vec<str>, u64) needs { Rooms, std.sys.Clock, std.sys.Signals, std.sys.Signals.TestControl, std.sys.Stdio, std.sys.Stdio.CaptureControl } {
-    watch(3)
-    assert std.sys.Signals.Test.open_count() == 0
-    let text = (try std.sys.Stdio.Capture.stdout_text()).ok() ?? ""
-    ([l.clone() for l in text.lines() if l != ""], std.sys.Clock.now() / MILLI)
-}
+/// What has become of them all.
+fn after(move all: Shared<Mutex<MadeUp>>) -> MadeUp { let made = all.with_mutex { mut a => a.clone() }; Shared.release_mutex(move all); made }
 
 test "a room that ends is started again after 1, 2, 4 and up to 60 seconds, and after 1 again once it has stood for ten minutes" {
     let lives: Vec<u64> = [0, 300, 700, 0, 5_000, 400, 100, 599_000, 600_000, 250, 600_000, 300]
     let pauses: Vec<u64> = [1, 2, 4, 8, 16, 32, 60, 60, 1, 2, 1, 2]
     let all = Shared.new_mutex(MadeUp { lives: lives.clone(), pressed: 3_600_000, leaves: [100, 100, 100] })
-    let (says, _) = provide { std.sys.Clock.Test, std.sys.Signals.Test, std.sys.Stdio.Capture, Rooms.MadeUp(all.share()) } { run() }
-    let made = all.with_mutex { mut a => a.clone() }
-    Shared.release_mutex(move all)
+    provide { std.sys.Clock.Test, Console.MadeUp(all.share()), Rooms.MadeUp(all.share()) } { watch(3) }
+    let made = after(move all)
     let words = [if lives[i] == 0 { "could not be started" } else { "ended with 101" } for i in 0..lives.len()]
-    assert says == ["room 2 ${words[i]}, again in ${pauses[i]} s" for i in 0..lives.len()]
+    assert made.says == ["room 2 ${words[i]}, again in ${pauses[i]} s" for i in 0..lives.len()]
     // The others were started once, at the beginning, and nothing happened to them.
     assert [s for s in made.starts if s.0 != 2] == [(1, 0), (3, 0)]
     let starts = [s.1 for s in made.starts if s.0 == 2]
@@ -116,27 +111,53 @@ test "after Ctrl+C the parent starts no room any more and waits five seconds at 
     // Room 2 has fallen over twice and is due while the others say goodbye. Then a room that never ends.
     for (leaves, least) in [([1_500u64, 100, 1_700], 3_700u64), ([100, 100, 90_000], 7_000)] {
         let all = Shared.new_mutex(MadeUp { lives: [100, 100], pressed: 2_000, leaves: leaves.to_vec() })
-        let (says, at) = provide { std.sys.Clock.Test, std.sys.Signals.Test, std.sys.Stdio.Capture, Rooms.MadeUp(all.share()) } { run() }
-        assert says.len() == 2 && all.with_mutex { mut a => a.starts.len() } == 4
+        let at = provide { std.sys.Clock.Test, Console.MadeUp(all.share()), Rooms.MadeUp(all.share()) } { watch(3); std.sys.Clock.now() / MILLI }
+        let made = after(move all)
+        assert made.says.len() == 2 && made.starts.len() == 4
         assert at >= least && at < least + 200
-        Shared.release_mutex(move all)
+    }
+    // It is pressed while the second of the three is being started.
+    let all = Shared.new_mutex(MadeUp { pressed: 40, leaves: [100, 100, 100], takes: 30 })
+    provide { std.sys.Clock.Test, Console.MadeUp(all.share()), Rooms.MadeUp(all.share()) } { watch(3) }
+    assert after(move all).starts == [(1, 0), (2, 30)]
+}
+
+/// A console in which somebody marks text: for two seconds it takes nothing, and then everything.
+layer Marked: std.sys.Stdio {
+    fn read_in(mut _into: std.bytes.Bytes) -> u64 { 0 }
+    fn write_out(bytes: [u8]) { if std.text.from_utf8_lossy(bytes) == "line 0\n" { let _ = std.sync.WaitFlag.new().wait_timeout(2 * SECOND) } }
+    fn write_err_bytes(_bytes: [u8]) {}
+    fn eprintln(_text: str) {}
+    fn is_tty(_fd: i32) -> bool { true }
+}
+test "nobody waits for a console in which somebody marks text" {
+    provide { std.sys.Clock.Live, std.sys.Signals.Test, Marked, std.sys.Threads.Live } {
+        let before = std.sys.Clock.now()
+        let took = provide { Console.Live } {
+            for i in 0..2 * WAITING { Console.say("line $i") }
+            std.sys.Clock.now() - before
+        }
+        assert took < SECOND
     }
 }
 
 test "a room goes on until Ctrl+C or until its window is closed, twice in each tick" {
     for press in [std.sys.Signal.Int, .Term] {
-        provide { std.sys.Clock.Test, std.sys.Signals.Test } {
-            let turns = hold(Plan { room: 2 }) { mut life =>
-                let turns: u64 = 0
-                while std.sys.Clock.now() < SECOND { assert life.goes_on(0); turns += 1 }
-                // A turn that took long is not made up for.
-                std.sys.Clock.sleep(std.time.seconds(3))
-                let before = std.sys.Clock.now()
-                assert life.goes_on(0) && std.sys.Clock.now() == before
-                assert life.goes_on(0) && std.sys.Clock.now() == before + TURN
-                std.sys.Signals.Test.inject(press)
-                assert !life.goes_on(3)
-                turns
+        provide { std.sys.Clock.Test, std.sys.Signals.Test, Marked, std.sys.Threads.Live } {
+            let turns = provide { Console.Live } {
+                hold(Plan { room: 2 }) { mut life =>
+                    let turns: u64 = 0
+                    while std.sys.Clock.now() < SECOND { assert life.goes_on(0); turns += 1 }
+                    // A turn that took long is not made up for.
+                    std.sys.Clock.sleep(std.time.seconds(3))
+                    let before = std.sys.Clock.now()
+                    assert life.goes_on(0) && std.sys.Clock.now() == before
+                    assert life.goes_on(0) && std.sys.Clock.now() == before + TURN
+                    std.sys.Signals.Test.inject(press)
+                    // A game may ask in more than one place.
+                    assert !life.goes_on(3) && !life.goes_on(3)
+                    turns
+                }
             }
             assert turns >= 120 && turns <= 122 && std.sys.Signals.Test.open_count() == 0
         }
@@ -144,14 +165,20 @@ test "a room goes on until Ctrl+C or until its window is closed, twice in each t
 }
 
 test "an empty room that holds too much memory makes place for a fresh one" {
-    assert is_too_large(0, MEMORY + 1) && !is_too_large(0, MEMORY) && !is_too_large(1, MEMORY * 8)
-    // This program knows how much it holds.
-    let holds = std.perf.rss_bytes() ?? 0
-    assert holds > 1_000_000 && holds < MEMORY
+    let all = Shared.new_mutex(MadeUp {})
+    provide { std.sys.Clock.Test, Console.MadeUp(all.share()) } {
+        hold(Plan { room: 2 }) { mut life =>
+            assert life.goes_on(0) // this program holds less than 512 MB
+            life.most = 1024 * 1024
+            assert life.goes_on(1) && !life.goes_on(0) && !life.goes_on(1)
+        }
+    }
+    assert after(move all).says == ["room 2 holds more than 1 MB with nobody in it, so a fresh one takes its place"]
 }
 
 test "a room writes down how others get in, and again only what has changed" {
-    provide { std.sys.Signals.Test, std.sys.Stdio.Capture } {
+    let all = Shared.new_mutex(MadeUp {})
+    provide { std.sys.Clock.Test, Console.MadeUp(all.share()) } {
         let link = net.Door { way: "Address", open: true, state: "Whoever has the address can join.", link: "203.0.113.7:4433/ABCDEFGHJK" }
         let steam = net.Door { way: "Steam", open: false, state: "Steam is starting." }
         hold(Plan { room: 2 }) { mut life =>
@@ -161,9 +188,13 @@ test "a room writes down how others get in, and again only what has changed" {
             // A link of a door that is shut leads nowhere.
             life.tell([steam.clone(), net.Door { open: false, state: "The match is full.", ..link.clone() }])
         }
-        assert std.sys.Stdio.Capture.stdout_text()? == "room 2  Steam: Steam is starting.\nroom 2  Address: 203.0.113.7:4433/ABCDEFGHJK\nroom 2  Steam: steam:90071992547409921/ABCDEFGHJK\nroom 2  Steam: Steam is starting.\nroom 2  Address: The match is full.\n"
     }
+    assert after(move all).says == [
+        "room 2  Steam: Steam is starting.", "room 2  Address: 203.0.113.7:4433/ABCDEFGHJK", "room 2  Steam: steam:90071992547409921/ABCDEFGHJK"
+        "room 2  Steam: Steam is starting.", "room 2  Address: The match is full."
+    ]
 }
+
 test "a room of a server with Steam finds the number of the game around it" {
     provide { std.sys.SystemEnv, std.sys.SystemProcess } {
         assert steam_around(Plan { steam: true }, 480) == ["SteamAppId=480", "SteamGameId=480"]
@@ -173,7 +204,7 @@ test "a room of a server with Steam finds the number of the game around it" {
 }
 /// What Valve's library would find: a program of Windows stands in for the room and writes down what is around it.
 fn steam_around(p: Plan, app: u32) -> Vec<str> needs { std.sys.Env, std.sys.Process } {
-    let run = command_for(p, p.around(app), 1)
+    let run = command_for(p, app, 1)
     run.program = "cmd.exe"
     run.args = ["/c", "set"]
     let told: Option<std.sys.Output> = try std.sys.Process.run_status(run)

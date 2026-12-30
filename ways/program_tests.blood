@@ -46,7 +46,8 @@ test "only programs can open Steam" {
         for c in all {
             if !openers.contains(c.home) { continue }
             if c.path.ends_with("package.blood") && !c.lines.any({ l => l.contains("entry:") }) { wrong.push("${c.home} is no program") }
-            if c.lines.any({ l => l.trim().starts_with("test \"") }) { wrong.push("${c.path} has a test") }
+            // A tag may stand before it: @tag("rules") test "..".
+            if c.lines.any({ l => " ${l.trim()}".contains(" test \"") }) { wrong.push("${c.path} has a test") }
         }
         let nothing: Vec<str> = []
         assert wrong == nothing
@@ -121,17 +122,17 @@ fn told(said: str, room: u32, what: str) -> str {
     last
 }
 
-/// A player without a game, in one of the rooms. `got`: how many packets of others came.
-struct Guest { place: str = "", news: Vec<str> = [], got: u64 = 0, done: bool = false }
+/// A player without a game, in one of the rooms. `got`: how many packets of others came. `gap`: the longest time without one, in milliseconds.
+struct Guest { place: str = "", news: Vec<str> = [], got: u64 = 0, gap: u64 = 0, done: bool = false }
 
 fn visit(guest: view Shared<Mutex<Guest>>) needs { net.Net, std.sys.Clock } {
     let t = trial.Talker {}
     t.go(guest.with_mutex { mut g => g.place.clone() })
     while !guest.with_mutex({ mut g => g.done }) {
         t.turn()
-        let got = 0
-        for o in t.others { got += o.got }
-        guest.with_mutex { mut g => g.news = t.news.clone(); g.got = got }
+        let (got, gap) = (0u64, 0u64)
+        for o in t.others { got += o.got; gap = std.num.max(gap, o.gap) }
+        guest.with_mutex { mut g => g.news = t.news.clone(); g.got = got; g.gap = gap }
         std.sys.Clock.sleep(std.time.millis(8))
     }
     net.Net.shut(.Goodbye)
@@ -140,13 +141,22 @@ fn got(guest: view Shared<Mutex<Guest>>) -> u64 { guest.with_mutex { mut g => g.
 fn news(guest: view Shared<Mutex<Guest>>) -> Vec<str> { guest.with_mutex { mut g => g.news.clone() } }
 fn go_home(guest: view Shared<Mutex<Guest>>) { guest.with_mutex { mut g => g.done = true } }
 
+test "a server with a wrong command line says what is wrong with it, and ends" {
+    provide { std.sys.Host } {
+        assert missing(SERVER) == ""
+        let ran: Option<std.sys.Output> = try std.sys.Process.run_status(server_with(["--rooms", "0"]))
+        let .Some(o) = ran else { return assert "it did not start" == "" }
+        assert o.status is .Code(2) && o.stderr == "--rooms takes a number from 1 to 64.\n" && o.stdout == ""
+    }
+}
+
 test "a room that falls over takes no other with it on 127.0.0.1" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         assert missing(SERVER) == ""
         let .Some(server) = move two_rooms("out/tests/a room falls over") else { return assert "the two rooms did not stand" == "" }
         let (first, second) = (server.link(1), server.link(2))
         let (ann, ben, cem) = (Shared.new_mutex(Guest { place: first }), Shared.new_mutex(Guest { place: second.clone() }), Shared.new_mutex(Guest {}))
-        let (met, before, told_so, anew, met_again, after) = (false, 0u64, false, false, false, 0u64)
+        let (met, before, told_so, anew, met_again, after, gap) = (false, 0u64, false, false, false, 0u64, 0u64)
         scope {
             let a = fork { provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("trial", 1)) } { visit(ann) } }
             let b = fork { provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("trial", 1)) } { visit(ben) } }
@@ -161,12 +171,14 @@ test "a room that falls over takes no other with it on 127.0.0.1" {
             let c = fork { provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("trial", 1)) } { visit(cem) } }
             met_again = server.until { _ => got(cem) > 60 && got(ann) > before + 60 }
             after = got(ann)
+            gap = ann.with_mutex { mut g => g.gap }
             go_home(ann); go_home(ben); go_home(cem)
             (move a).join_ok(); (move b).join_ok(); (move c).join_ok()
         }
         (move server).end()
         assert (met, told_so, anew, met_again) == (true, true, true, true)
-        assert after > before
+        // The second room was gone for more than a second. Nobody in the first one has noticed.
+        assert after > before && gap < 1_000
         let seen = news(ann)
         Shared.release_mutex(move ann); Shared.release_mutex(move ben); Shared.release_mutex(move cem)
         assert seen.len() == 1 && seen[0].ends_with(" came")
@@ -184,7 +196,7 @@ test "Ctrl+C lets every room say goodbye on 127.0.0.1" {
             let a = fork { provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("trial", 1)) } { visit(ann) } }
             let b = fork { provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("trial", 1)) } { visit(ben) } }
             met = server.until { _ => got(ann) > 60 && got(ben) > 60 }
-            // Somebody presses Ctrl+C in the console of the server.
+            // Somebody presses Ctrl+C in the console of the server, and once more while the ways of its rooms are still saying their last words.
             let since = std.sys.Clock.now()
             let press: Option<std.sys.Output> = try std.sys.Process.run_status(server_with(["--ctrl-c", "${server.own.pid()}"]))
             pressed = press is .Some(p) && p.status is .Code(0)
@@ -195,8 +207,10 @@ test "Ctrl+C lets every room say goodbye on 127.0.0.1" {
             (move a).join_ok(); (move b).join_ok()
         }
         let empty = server.is_empty()
+        let said = server.said.clone().into_str_lossy()
         (move server).end()
         assert (met, pressed, parted) == (true, true, true)
+        assert told(said, 1, "Last words") == "said" && told(said, 2, "Last words") == "said"
         assert how is .Some(.Some(.Code(0)))
         assert took < 5_000_000_000
         assert empty
