@@ -71,7 +71,7 @@ export async function play(address, ...parts) {
       const now = performance.now(), pad = gamepad(), box = canvas.getBoundingClientRect(), fresh = pad.bits & ~held
       // In dots of the picture that was shown last. Rounded down: a finger just left of it is not in its first column.
       const place = ([x, y]) => [Math.floor((x - box.left) * ratio() / times), Math.floor((y - box.top) * ratio() / times)]
-      if (fresh) wake()
+      if (fresh) queueMicrotask(wake) // behind this call: to make the sound can take a tenth of a second
       if (fresh & BUTTON) pressed = now
       if (pad.bits || Math.hypot(pad.x, pad.y) > 7849) by = 1
       struck |= fresh | (pad.lean & ~leant)

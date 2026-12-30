@@ -2,19 +2,40 @@
 /// down what it hears. So everything that page.js does can be seen by itself, and nothing has to be built before.
 namespace floe.whole
 
-/// Runs before the page's own scripts. `seen` has what the game heard. What the test puts into it the game does: `picture`, three numbers, the size of the picture and
-/// of one of its dots; `link`, copied with the next Enter or tap; `types`, which begins with a tap; `typing`; `trouble`, an error. Nothing of the PC is touched: clipboard, window for sending, light and
-/// gamepads are made up, and `heard` has what was handed to the loudspeaker.
+/// Runs before the page's own scripts. `heard` has what was handed to the loudspeaker: `gaps`, how many pieces did not begin where the last one ended, and `late`, how many
+/// came after their time. `stood` is the longest time between two pictures, in thousandths of a second: where the whole PC stands still, sound has a gap.
+const HEARD: str = r#"
+  {
+    const heard = globalThis.heard = { contexts: 0, pieces: 0, gaps: 0, late: 0, until: 0, loud: 0, stood: 0, first: null }
+    globalThis.AudioContext = class extends AudioContext { constructor(...all) { super(...all); heard.contexts++; heard.context = this } }
+    const start = AudioBufferSourceNode.prototype.start
+    AudioBufferSourceNode.prototype.start = function (when) {
+      const left = this.buffer.getChannelData(0)
+      heard.first ??= [this.buffer.sampleRate, left[0], this.buffer.getChannelData(1)[0]]
+      if (heard.pieces++ && Math.abs(when - heard.until) > 1e-6) heard.gaps++
+      if (when < this.context.currentTime) heard.late++
+      heard.loud = left.reduce((most, now) => Math.max(most, Math.abs(now)), heard.loud)
+      heard.until = when + this.buffer.duration
+      return start.call(this, when)
+    }
+    let last = Infinity
+    const picture = now => { heard.stood = Math.max(heard.stood, now - last); last = now; requestAnimationFrame(picture) }
+    requestAnimationFrame(picture)
+  }
+"#
+/// Runs behind it. `seen` has what the game heard. What the test puts into it the game does: `picture`, three numbers, the size of the picture and of one of its dots;
+/// `link`, copied with the next Enter or tap; `types`, which begins with a tap; `typing`; `trouble`, an error. Nothing of the PC is touched: clipboard, window for
+/// sending, light and gamepads are made up.
 const MADE_UP: str = r#"
   const seen = globalThis.seen = {
-    frames: 0, longest: 0, glass: [0, 0], flags: 0, now: {}, struck: [], mice: [], taps: [], text: '', hungry: 0, sent: null,
+    frames: 0, glass: [0, 0], flags: 0, now: {}, struck: [], mice: [], taps: [], text: '', hungry: 0, sent: null,
     picture: [320, 180, 1], link: '', types: false, typing: null, trouble: '', starts: 1n, holds: false, causes: {},
   }
   seen.dot = (x, y) => (0xFF000000 | ((x * 31 + y * 57 + 5) % 251) << 16 | ((x * 83 + y * 11 + 90) % 241) << 8 | (x * 7 + y * 101 + 20) % 239) >>> 0
   {
     const memory = new WebAssembly.Memory({ initial: 100 })
     const [GLASS, NUMBERS, TEXT, NEWS, SOUND, DOTS] = [16, 1024, 4096, 8192, 32768, 131072]
-    let env, last = 0, painted = ''
+    let env, painted = ''
     const hands = () => {
       const n = [...new Int32Array(memory.buffer, NUMBERS, env.page_hands(NUMBERS, 80))], rest = n.slice(10)
       const now = { held: n[0], stick: [n[2], n[3]], by: n[4], fingers: Array.from({ length: n[8] }, (_, i) => rest.slice(3 * i, 3 * i + 3)) }
@@ -32,9 +53,7 @@ const MADE_UP: str = r#"
     }
     const frame = () => {
       if (seen.trouble) throw Error(seen.trouble)
-      const now = performance.now()
-      if (seen.frames++) seen.longest = Math.max(seen.longest, now - last)
-      last = now
+      seen.frames++
       const cause = window.event?.type ?? 'picture'
       seen.causes[cause] = (seen.causes[cause] ?? 0) + 1
       seen.flags = env.page_glass(GLASS, GLASS + 4)
@@ -69,18 +88,6 @@ const MADE_UP: str = r#"
       const lock = seen.light.held = { what, release: async () => { seen.light.held = null; lock.onrelease?.() } }
       return lock
     } } })
-
-    const heard = globalThis.heard = { contexts: 0, pieces: 0, gaps: 0, late: 0, since: 0, until: 0, first: null }
-    globalThis.AudioContext = class extends AudioContext { constructor(...all) { super(...all); heard.contexts++; heard.context = this } }
-    const start = AudioBufferSourceNode.prototype.start
-    AudioBufferSourceNode.prototype.start = function (when) {
-      if (!heard.pieces) { heard.since = when; heard.first = [this.buffer.sampleRate, this.buffer.getChannelData(0)[0], this.buffer.getChannelData(1)[0]] }
-      else if (when > heard.until + 1e-6) heard.gaps++
-      if (when < this.context.currentTime) heard.late++
-      heard.pieces++
-      heard.until = when + this.buffer.duration
-      return start.call(this, when)
-    }
   }
 "#
 
