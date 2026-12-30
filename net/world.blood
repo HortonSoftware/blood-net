@@ -284,6 +284,8 @@ const LOST_LIST: str = "a change to a copy of this list would be lost without a 
 const ORDER: str = "two equal maps can have different orders, and then two machines walk through them differently: keep a list, and let things name each other by a number"
 const ITSELF: str = "a thing cannot hold things of its own kind: keep them in one list, and let them name each other by a number"
 const PLAIN: str = "only an `f32`, an `f64` or an `i32` can be smooth, or a struct of such numbers"
+const NO_WAY: str = "`smooth: N` is the longest way that is still shown as a movement: N has to be more than 0"
+const IN_FORM: str = "what is in a form of an enum is never shown on its way: put a number that has to be smooth beside the enum"
 const NOTHING: str = "there is nothing in it: a world has at least one byte for everything"
 const SHUT: str = "Blood cannot look at a thing with a mark that is itself in an `Option` or in a form of an enum: keep it in a list, which may be empty, or write `@net.World(value: true)` above it and only ever replace it as a whole"
 
@@ -317,12 +319,27 @@ fn fits(s: std.meta.Schema, f: std.meta.Field, in_enum: bool) fails { std.meta.R
         fail std.meta.Refused { field: f.name.clone(), reason: SHUT }
     }
     if !value && bare_list(s, f.ty) { fail std.meta.Refused { field: f.name.clone(), reason: LOST_LIST } }
-    if std.meta.attr_int(f.attrs, "smooth", 0)? != 0 {
-        let plain = match std.meta.ty_node(s, f.ty) {
-            .Scalar(.F32) | .Scalar(.F64) | .Scalar(.I32) | .Named { .. } => true
-            _ => false
+    if std.meta.has_attr(f.attrs, "smooth")? {
+        let through: Vec<u64> = []
+        if std.meta.attr_int(f.attrs, "smooth", 0)? <= 0 { fail std.meta.Refused { field: f.name.clone(), reason: NO_WAY } }
+        if in_enum { fail std.meta.Refused { field: f.name.clone(), reason: IN_FORM } }
+        if !moves(s, f.ty, mut through) { fail std.meta.Refused { field: f.name.clone(), reason: PLAIN } }
+    }
+}
+/// Whether a picture can show something in it on its way: a number in the thing itself, or in what its lists hold. In an `Option` or an enum nothing
+/// is smooth.
+fn moves(s: std.meta.Schema, ty: std.meta.Ty, mut seen: Vec<u64>) -> bool {
+    match std.meta.ty_node(s, ty) {
+        .Scalar(.F32) | .Scalar(.F64) | .Scalar(.I32) => true
+        .Named { def, args } => {
+            let .Struct { fields, .. } = std.meta.def_info(s, def).shape else { return false }
+            // What a list holds, and what somebody's own `Pair<f32>` is made of, stands between the angle brackets.
+            if args_of(s, def, args).any({ a => moves(s, a, mut seen) }) { return true }
+            if seen.contains(def.id) { return false }
+            seen.push(def.id)
+            fields.any({ f => moves(s, f.ty, mut seen) })
         }
-        if !plain { fail std.meta.Refused { field: f.name.clone(), reason: PLAIN } }
+        _ => false
     }
 }
 fn path_of(s: std.meta.Schema, def: std.meta.Def) -> str {
