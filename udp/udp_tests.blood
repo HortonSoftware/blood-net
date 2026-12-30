@@ -790,10 +790,26 @@ test "whoever belongs here is called again after 1, 2, 4 and then every 5 second
 test "somebody whom this player dialled is called for five minutes without a seat" {
     provide { Pretend } {
         let w = new_world()
-        w.ann.desk.open(net.Sign { guests: .Everybody, seats: 3 })
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
         w.ben.dial(w.by_road())
         w.run(1_000)
-        assert w.ben.opened == 1
+        // Ann's program starts again and draws another word, and he gets the new link. That word counts from now on.
+        w.road.cut = true
+        w.run(4_000)
+        w.ann.desk.word = "KJHGFEDCBA"
+        w.road.cut = false
+        w.ben.dial(w.by_road())
+        w.run(1_000)
+        assert w.ben.opened >= 2 && w.ben.hears()
+        // Four minutes without a line, twice.
+        for _ in 0..2 {
+            w.road.cut = true
+            w.run(240_000)
+            assert w.ben.talks.is_empty() && w.ann.talks.is_empty()
+            w.road.cut = false
+            w.run(6_000)
+            assert w.ben.hears() && w.ann.hears()
+        }
         w.road.cut = true
         w.run(61_000 + 290_000)
         let late = std.sim.Env.now_ns()
@@ -946,6 +962,43 @@ test "nobody gets in with a badge that somebody else signed, and nobody who was 
         (move ann).end()
     }
 }
+test "whoever is not answered shows themselves four times, sealed anew each time" {
+    provide { Pretend } {
+        let w = new_world()
+        let (silent, shows): (Stranger, Vec<(u64, Vec<u8>)>) = (stranger(9, "10.0.7.7:7000"), [])
+        w.ben.dial("10.0.7.7:7000")
+        w.run(300)
+        let since = std.sim.Env.now_ns()
+        for step in 0..450 {
+            while silent.socket.receive() is .Some(from) {
+                match Word.read(silent.socket.came.view_of()) {
+                    .Some(.Hi { session, start: _ }) => if step == 0 { let _ = silent.socket.send(from, Word.write(.Cookie { session, cookie: Vec.filled(32, 7), badge: silent.keys.badge.write() })) }
+                    .Some(.Show { session: _, cookie: _, badge: _, sealed }) => shows.push(((std.sim.Env.now_ns() - since) / 1_000_000, sealed))
+                    _ => assert false
+                }
+            }
+            w.run(10)
+        }
+        assert about([at for (at, _) in shows], [0, 250, 750, 1_750]) && w.ben.refused.is_empty()
+        for i in 0..4 { for j in 0..i { assert shows[i].1 != shows[j].1 } }
+        w.run(300)
+        assert w.ben.refused == [.NoAnswer]
+        (move silent).end()
+        (move w).end()
+    }
+}
+test "two threads may come with their times in the wrong order" {
+    provide { Pretend } {
+        let w = seated_world()
+        let (line, now, into): (u64, u64, Vec<u8>) = (w.ben.talks[0].id, w.ben.desk.now, [])
+        w.ben.desk.ends[0].heard = now
+        w.ben.desk.due = 0
+        assert w.ben.desk.next(mut into, now - 1_000) is .None && w.ben.desk.now == now
+        w.ben.desk.renew(line)
+        assert w.ben.desk.calls.is_empty()
+        (move w).end()
+    }
+}
 test "of many answers to one try of a call eight are looked at" {
     provide { Pretend } {
         let w = new_world()
@@ -989,6 +1042,11 @@ test "whoever moved to another network is called where they were heard last" {
         assert w.ben.talks.is_empty()
         w.run(5_000)
         assert w.ann.hears() && w.ben.hears()
+        // A call that is under way already does not give up after five seconds, if it is somebody who belongs here.
+        let (key, now) = (w.ann.id(), w.ben.desk.now)
+        w.ben.desk.calls.push(Call { goal: .Once, address: there, word: "", key, session: 1, since: now, next: now })
+        w.ben.close(0, .Silent)
+        assert w.ben.desk.calls.len() == 1 && w.ben.desk.calls[0].goal == .Again && w.ben.desk.calls[0].since == now
         (move w).end()
     }
 }
@@ -1053,6 +1111,22 @@ test "the host introduces people to each other, and they call as soon as the roo
         w.ann.talks = []
         w.run(20_000)
         assert w.ben.shut == [.Goodbye] && w.cat.shut == [.Goodbye] && w.ben.whom() == [w.cat.id()] && w.cat.whom() == [w.ben.id()]
+        (move w).end()
+    }
+}
+test "whoever comes later is introduced at once, and at the address where they are now" {
+    provide { Pretend } {
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Nobody, seats: 4, taken: 3, seated: [w.ann.id(), w.ben.id(), w.cat.id()] })
+        w.ben.dial(w.place())
+        w.run(5_000)
+        w.cat.dial(w.place())
+        w.run(200)
+        assert w.ben.desk.told.len() == 1 && w.cat.desk.told.len() == 1 && w.ben.desk.told[0].address.text() == "10.0.0.3:5003"
+        // Cat goes to another network. Her old line still stands when the next word about her goes out.
+        w.cat.move_to("10.0.0.33:5003")
+        w.run(6_000)
+        assert w.ann.talks.len() == 3 && w.ben.desk.told.len() == 1 && w.ben.desk.told[0].address.text() == "10.0.0.33:5003"
         (move w).end()
     }
 }
