@@ -132,8 +132,10 @@ struct Core<W, P, C> {
     /// Whoever left and gave this machine their word, one life each. Of those who knew more than it did then: how much that was, as `rank` counts it.
     given: Vec<u64>
     lent: Vec<(u64, u64)>
-    /// What the room said last about this player's presses: how many ticks early the newest one was. When the pace was last changed.
+    /// How many ticks early this player's newest press came, by what the room said last and by what this machine has leapt since that press: before which tick, and how many
+    /// ticks at once. When the pace was last changed.
     margin: Option<i64>
+    leaps: Vec<(u64, i64)>
     paced: u64
     newest: (u64, u64)
     /// It cannot go on from what it has and needs the room's world. Or its own turned out wrong: before which tick, and a copy of it. And
@@ -207,7 +209,7 @@ fn Core.new<W: World + std.Storable, P: Pad + Copy + Default, C: Copy>(move worl
         setup: set, me, mine, life: 1, tick: 0, world, ring, heard: [[] for _ in 0..RING], floor: 0, rows, sums: Vec.filled(KEPT, NO_SUM), own: Vec.filled(RING, (0, nothing.clone())), fresh: false, spent: false, busy: false,
         confirmed: 0, settled: 0, sure, pad: nothing, due: now, lean: 0, clock: DAWN, beat: now, called: now, asked: now, peers: [], over: [], game: match_number(start, 1), opened: 1, stays: [],
         list, listed, spoken: listed, root: num, strange: false, term: Term.first(num, 0), agreed: num, least: num, top: num, said: 0, tries: 0, room: true, began: 0, lately: LATELY, held: 0,
-        mark: rank(num, 0), since: DAWN, adrift: false, lost: 0, height: (0, 0), moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], former: [], given: [], lent: [], margin: .None, paced: 0, newest: (0, 0),
+        mark: rank(num, 0), since: DAWN, adrift: false, lost: 0, height: (0, 0), moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], former: [], given: [], lent: [], margin: .None, leaps: [], paced: 0, newest: (0, 0),
         lacks: false, wrong: .None, copy, wrongs: [], parts: Parts.none(), pages: Parts.none(), packs: [], pieces: 0, porter: Porter.new(set.seats + 1), visit: Visit.new(false, 0, 0), visits: 0, trail: Trail.new(0), hidden: false, page: std.os.target() is .Wasm, seek: false, status: .Alone, out: .None, trouble: "",
         first, errands: [], doorway: Doorway {}, shown: (listed + 1, 0, false), leaving: (0, 0), parting: [], turns: [], parted: 0, left: (0, .None), ear: Ear { told: [], done: 0 }, eye: Eye { tick: 0, part: 0.0, last, fresh: true },
     }
@@ -430,7 +432,20 @@ fn Core.pace<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: 
     let .Some(early) = c.margin else { return () }
     if early >= EARLY_LEAST && early <= EARLY_MOST { return () }
     c.paced = c.clock
-    if early > EARLY_MOST { c.lean = 1 } else if early >= 0 { c.lean = early - EARLY_LEAST } else { for _ in 0..std.num.min(EARLY_LEAST - early, 6) { c.play() } }
+    if early > EARLY_MOST { c.lean = 1; return () }
+    if early >= 0 { c.lean = early - EARLY_LEAST; return () }
+    let from = c.tick
+    for _ in 0..std.num.min(EARLY_LEAST - early, 6) { c.play() }
+    let more = (c.tick - from).to_i64()
+    c.leaps.push((from, more))
+    c.margin = .Some(early + more)
+}
+/// The room had every tick before `end` when it said that. What this machine has leapt since the newest press that had come by then is still on the way to it. Over a way of
+/// more than 16 steps there and back this machine would else run the same missing ticks again and again.
+fn Core.hears_early<W, P, C>(mut c: Core<W, P, C>, end: u64, early: i64) {
+    let upto = end.to_i64() + early
+    c.leaps.retain { x => x.0.to_i64() >= upto }
+    c.margin = .Some([x.1 for x in c.leaps].fold(early, { a, b => a + b }))
 }
 
 /// What a tick is run with before the room has spoken of it: this player's own press, and the others go on with what they did. The tick before it has its row.
@@ -566,7 +581,7 @@ fn Core.take_word<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default
     if (x.num, end) >= c.newest {
         c.newest = (x.num, end)
         c.spoken = x.list
-        if x.margin < 255 { c.margin = .Some(x.margin.to_i64() - 127) }
+        if x.margin < 255 { c.hears_early(end, x.margin.to_i64() - 127) }
     }
     let same = term.line == c.term.line
     let keep = if same { c.confirmed } else { std.num.min(c.confirmed, term.cut) }
