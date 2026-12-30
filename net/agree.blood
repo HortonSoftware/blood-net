@@ -110,6 +110,8 @@ fn Core.heed<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
 /// and somebody else has their chair: the same player at another PC, or they themselves, back at once. As long as their life has a say their last words
 /// count all the same (part 6.6).
 fn Core.hear_former<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, from: Peer, start: u64, move x: Said<P>) {
+    // In a newer number than this one the match may have gone on, or may still do so with them (part 6.8).
+    for y in mut c.peers { if y.peer == from { y.begun = std.num.max(y.begun, x.state) } }
     if c.room && p < PLACES && x.heir is .None && c.others[p].told + PIECE_AGAIN <= c.clock { c.send_list(p, from) }
     let .Some(k) = c.former.find_index({ f => f.said.life == x.life && f.start == start && c.machine_of(start, f.ids) == .Some(from) }) else { return () }
     c.hear_late(k, .Some(from), x)
@@ -141,12 +143,14 @@ fn Core.hear_passed<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: 
 fn Core.pass_on<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     if c.comes_anew() || c.clock % LATELY != 0 { return () }
     for (p, start, x) in c.leavers() {
-        let .Some(k) = c.rightful(p, x) else { continue }
+        let .Some(who) = c.rightful(p, x) else { continue }
+        let k = owner(who)
         if !c.counts(one(p, x.life)) || life_of(c.others[k].said.speaks, p) == x.life || c.others[k].heard + LATELY < c.clock { continue }
         let .Some(i) = c.chair(k) else { continue }
         let .Some(to) = c.line(i) else { continue }
         let w = c.head(PASSED)
-        Passed { place: p, start, said: x.clone() }.write(mut w)
+        // They may stand in a number in which nobody can tell them that the one who was named has left without it.
+        Passed { place: p, start, said: Said { heir: .Some(who), ..x.clone() } }.write(mut w)
         c.send(to, w)
     }
 }
@@ -164,11 +168,10 @@ fn Core.behind<W, P, C>(c: Core<W, P, C>, x: Said<P>) -> bool { c.knows() < rank
 fn Core.has_left<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { c.others[p].life > 0 && c.others[p].parted >= 2 && c.others[p].said.heir is .Some(_) }
 /// Takes the words of those who have left (part 6.6), once this machine has said yes to as much as they had. If they knew more than it does it has their
 /// word only lent, and says how much they knew: it may never get those ticks any more, but somebody else here may have them. The words that they had
-/// themselves come along, and what they had only lent stays so. Without the list of this history it does not know whose word it is (part 5.8).
+/// themselves come along, and what they had only lent stays so. It has to know whose word it is.
 fn Core.inherit<W, P: Copy, C>(mut c: Core<W, P, C>) {
-    if c.strange { return () }
     for (p, _, x) in c.leavers() {
-        if c.given.contains(one(p, x.life)) || !c.meant(p, x) { continue }
+        if c.given.contains(one(p, x.life)) || !c.meant(p, x) || !c.knows_who(x.state) { continue }
         // The ticks are here for which its yes had to wait, or they do not come any more: it may not take them, or whoever left is not heard any more. Then nobody
         // sends them before somebody holds the room, and for that the others may need the word.
         if x.num > c.agreed && c.follows(p, x) && !(c.behind(x) && c.takes(x.state) && c.hears_life(p, x.life)) { c.promise(x.num) }
@@ -177,6 +180,9 @@ fn Core.inherit<W, P: Copy, C>(mut c: Core<W, P, C>) {
         for k in 0..PLACES { if life_of(x.speaks, k) > 0 { c.receives(one(k, life_of(x.speaks, k)), if x.less >> k & 1 == 1 { x.need } else { rank(x.state, x.first) }) } }
     }
 }
+/// Whether it knows who is who in this number. With the list of another history it does not (part 5.8), except in the newer number under which that list came. A word
+/// from there is only lent: nobody can count it who stands where this machine stands.
+fn Core.knows_who<W, P, C>(c: Core<W, P, C>, num: u64) -> bool { !c.strange || (num > c.term.num && num == c.source) }
 /// Whether this life was heard just now, also when somebody else has the chair by now.
 fn Core.hears_life<W, P, C>(c: Core<W, P, C>, p: u64, life: u64) -> bool {
     let since = c.clock.saturating_sub(LATELY)
@@ -209,24 +215,37 @@ fn Core.names_me<W, P, C>(c: Core<W, P, C>, x: Said<P>) -> bool { x.heir is .Som
 /// Whether this life has a say in the rule or in the one before.
 fn Core.counts<W, P, C>(c: Core<W, P, C>, word: u64) -> bool { (c.term.rule.of(word) | c.term.before.of(word)) != 0 }
 /// Whether the word of somebody who left is meant for this machine.
-fn Core.meant<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> bool { c.names_me(x) || (c.rightful(p, x) == .Some(c.place()) && life_of(c.term.rule.members, c.place()) == c.life) }
-/// Whose it is, as far as this machine knows: of the one they named or, when that one has left without it, of the lowest place with a say that has not done
-/// the same. That happens when two go at the same moment. Whoever has left takes no word any more, so none is ever counted twice. The one they named is a
-/// person: whoever was at that place before may have left long ago.
+fn Core.meant<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> bool { c.names_me(x) || (c.rightful(p, x) is .Some(who) && c.named(who)) }
+/// Whose it is, by place and life as in `Said.heir`, as far as this machine knows: of the one they named or, when that one has left without it, of the lowest
+/// place with a say that has not done the same. That happens when two go at the same moment. Whoever has left takes no word any more, so none is ever counted
+/// twice. The one they named is a person: whoever was at that place before may have left long ago.
 fn Core.rightful<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> Option<u64> {
     let .Some(heir) = x.heir else { return .None }
-    let (k, members, word) = (owner(heir), c.term.rule.members, one(p, x.life))
+    let (k, word) = (owner(heir), one(p, x.life))
     if c.others[k].life != owner_life(heir) { return .None }
-    if !c.has_left(k) { return .Some(k) }
-    if x.state != c.term.num || !c.without(k, p, word) { return .None }
-    for q in 0..PLACES { if q != p && life_of(members, q) > 0 && !(c.others[q].life == life_of(members, q) && c.without(q, p, word)) { return .Some(q) } }
+    if !c.has_left(k) { return x.heir }
+    // Who has a say hangs on the number of whoever left, not on where this machine stands.
+    let .Some(t) = c.term_of(x.state) else { return .None }
+    if !c.without(t, k, p, word) { return .None }
+    for q in 0..PLACES {
+        let life = life_of(t.rule.members, q)
+        if q != p && life > 0 && !(c.others[q].life == life && c.without(t, q, p, word)) { return .Some(life << 4 | q) }
+    }
     .None
 }
-/// Whether somebody has left and never had the `word` of place `p`, by their last words. They may have had it, used it and not say so: when
-/// they left out of a newer number, when `p` has a say in neither rule, so that they forgot it at once, or when they had the word of an older
-/// life at that place. A word that is used twice makes two matches out of one.
-fn Core.without<W, P, C>(c: Core<W, P, C>, q: u64, p: u64, word: u64) -> bool {
-    c.has_left(q) && life_of(c.others[q].said.speaks, p) == 0 && c.others[q].said.state <= c.term.num && c.counts(word)
+/// The term of this number, if this machine knows it and who is who in it (part 5.8): where it stands, where it stood before, or the newest one of which a room told it, if that came
+/// right out of its own.
+fn Core.term_of<W, P, C>(c: Core<W, P, C>, num: u64) -> Option<Term> {
+    if c.strange { return .None }
+    if num == c.term.num { return .Some(c.term) }
+    if c.trail.term is .Some(t) && t.num == num && (t.line == c.term.line || t.from == c.term.line) { return .Some(t) }
+    if c.trail.terms.find_index({ t => t.num == num }) is .Some(k) { .Some(c.trail.terms[k]) } else { .None }
+}
+/// Whether somebody has left and never had the `word` of place `p`, who stood in the number of this term, by their last words. They may have had it, used it
+/// and not say so: when they left out of a newer number, when `p` has a say in neither rule, so that they forgot it at once, or when they had the word of an
+/// older life at that place. A word that is used twice makes two matches out of one.
+fn Core.without<W, P, C>(c: Core<W, P, C>, t: Term, q: u64, p: u64, word: u64) -> bool {
+    c.has_left(q) && life_of(c.others[q].said.speaks, p) == 0 && c.others[q].said.state <= t.num && (t.rule.of(word) | t.before.of(word)) != 0
 }
 
 /// Rule 6: nobody can take back a tick that enough have.

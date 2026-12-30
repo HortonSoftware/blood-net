@@ -189,6 +189,65 @@ test "goodbye: whoever has heard last words hands them on to the heir" {
         assert if case == 0 || case == 6 { s.sent(net.PASSED) == 11 } else { s.sent(net.PASSED) == 0 }
     }
 }
+// A and B left in the same moment, and each gave the other one its word: so B's is for C, the lowest one with a say in the number out of which they left. But C stands one number further
+// by now, or two; only if that is long ago, or if it lost the thread, it cannot tell: it went over without the list, and got one only in the number after that.
+test "goodbye: the next one takes the word also when it has gone on from the number of whoever left" {
+    for (further, thread, takes) in [(1u64, true, true), (2, true, true), (2, false, false), (8, true, false)] {
+        let s = scene(4, 2)
+        let (m, t, l) = (s.num(), s.first(), net.World.fresh(s.core().list))
+        if !thread { l.changes += 1 }
+        for k in 0..further {
+            let now = s.follows(3, if thread { l.mark() } else { l.mark() + 1 - k })
+            if k + 1 == further && !thread { s.lists(s.peer(3), now, l.mark(), l); s.steps(1) }
+        }
+        assert s.num() > m && s.core().fit() == 3
+        for _ in 0..4 { s.says(0, net.Said { heir: .Some(1), ..farewell(m, m, t) }); s.says(1, net.Said { heir: .Some(0), ..farewell(m, m, t) }); s.steps(1) }
+        s.steps(LONG)
+        assert s.core().given.contains(s.group([1])) == takes
+    }
+}
+// The same, but C still stands in the old number and only heard who has a say in the new one, because ticks were missing. It is a new room, or the old one that asked again. If C never
+// heard that, or the number comes from a history of which it knows nothing, it cannot tell whose the word is.
+test "goodbye: the next one takes the word also when it is still behind the number of whoever left" {
+    for case in 0..4 {
+        let s = scene(4, 2)
+        let (m, t, old) = (s.num(), s.first(), s.core().term)
+        let room: u64 = if case == 1 { 0 } else { 3 }
+        let num = s.names(m, room)
+        let (line, from) = if case == 1 { (old.line, old.from) } else { (num, if case == 0 { old.line } else { net.number_above(0, 3, s.life(3)) }) }
+        let term = net.Term { num, line, from, cut: t + 3, start: t + 3, rule: s.rule([0, 1, 2, 3], room), before: old.rule }
+        if case < 3 { s.rules(room, net.Word { term: .Some(term), ..s.word(num, t, 1) }); s.steps(1) }
+        assert s.num() == m
+        for _ in 0..4 { s.says(0, net.Said { heir: .Some(1), ..farewell(num, num, t + 3) }); s.says(1, net.Said { heir: .Some(0), ..farewell(num, num, t + 3) }); s.steps(1) }
+        s.steps(LONG)
+        assert s.core().given.contains(s.group([1])) == (case < 2) && s.core().given.all({ g => s.core().only_lent(g) })
+    }
+}
+/// The last words that the real machine is just handing on to somebody.
+fn Scene.handed(s: Scene, to: u64) -> Option<net.Passed<Press>> {
+    let out: Option<net.Passed<Press>> = .None
+    for f in s.lab.flying {
+        let at: u64 = 0
+        if f.from == s.me && f.to == to && (try net.Head.read(f.bytes, mut at)) is .Ok(.Some(h)) && h.kind == net.PASSED && (try net.Passed.read<Press>(f.bytes, mut at)) is .Ok(x) { out = .Some(x) }
+    }
+    out
+}
+// A and B left and named each other, so B's word is for C. D knows that, and C may not: it stands in an older number. So D hands B's last words on with C for the one they name, by place
+// and life. As long as D has not heard A's it hands them on to A, as they are. With the list of another history D does not know who is the next one here.
+test "goodbye: whoever hands on last words says whose they are now" {
+    for case in 0..3 {
+        let s = scene(4, 3)
+        let (m, t, seen) = (s.num(), s.first(), 0u64)
+        if case == 2 { s.lab.machines[3].core.strange = true }
+        for k in 0..30 {
+            if k < 4 { s.says(1, net.Said { heir: .Some(0), ..farewell(m, m, t) }); if case != 1 { s.says(0, net.Said { heir: .Some(1), ..farewell(m, m, t) }) } }
+            for i in [0u64, 2] { if i > 0 || case == 1 { s.says(i, lost(m, m, t)) } }
+            s.steps(1)
+            for i in [0u64, 2] { if s.handed(i) is .Some(x) { seen |= 1 << i; assert x.place == 1 && x.said.heir == .Some(s.life(i) << 4 | i) } }
+        }
+        assert seen == (if case == 0 { 4 } else if case == 1 { 1 } else { 0 })
+    }
+}
 // A holds the room and leaves, and its word is for C. B takes the last ticks before it says yes: C may get none of them, and after its yes they count no more.
 // It does not wait for them once C asks for itself.
 test "goodbye: a guest takes the last ticks of its room before it says yes to the heir" {
@@ -748,6 +807,8 @@ test "list: whoever lacks only what has changed since the history right before g
 test "list: whoever went over without its list counts nobody" {
     let s = scene(4, 2)
     let (t, list) = (s.first(), net.World.fresh(s.core().list))
+    // Its old one came under the number out of which D leaves.
+    s.lists(s.peer(0), s.num(), list.mark(), list)
     list.changes += 1
     let n = s.goes_to_b(list, true)
     assert s.num() == n && s.said(1)?.speaks == 0 && s.said(1)?.fit == 0
@@ -759,6 +820,25 @@ test "list: whoever went over without its list counts nobody" {
         s.says(1, net.Said { heir: .Some(2), ..farewell(mine, n, t + 1) })
         s.steps(1)
         assert s.core().room == (k >= 8) && s.core().given.len() == (if k >= 8 { 2 } else { 0 })
+    }
+}
+// B is stuck and has the list of D, who stood in a newer number. So it knows nobody of its own. Then D leaves and gives its word to B. Nobody in B's number can use it, but C stands in
+// D's and lacks only this one: B says that it has it, and lends it. The word of A, who leaves out of B's own number, it does not take: by this list it may be somebody else's there. Nor
+// D's if D stood in a number of C's, unless somebody there gives B the same list once more.
+test "list: whoever knows nobody of its own number lends a word out of a newer one" {
+    for case in 0..3 {
+        let s = scene(4, 1)
+        let (m, t, l) = (s.num(), s.first(), s.missed_d())
+        let from = net.number_above(s.core().top, 3, l.chairs[3].life.to_u64())
+        let num = if case == 0 { from } else { s.names(from, 2) }
+        s.steps(net.TOLD + 4)
+        s.lists(s.peer(3), from, l.mark(), l)
+        s.steps(1)
+        if case == 2 { s.lists(s.peer(2), num, l.mark(), l) }
+        for _ in 0..4 { s.says(0, farewell(num, m, t)); s.says(3, farewell(num, num, t + 3)); s.steps(1) }
+        let x = s.said(2)?
+        assert s.num() == m && x.num == num && x.fit == 0 && s.sent(net.NO) == 0
+        assert if case == 1 { x.speaks == 0 } else { x.speaks == s.group([3]) && x.less == 8 && x.need == net.rank(num, t + 3) }
     }
 }
 // In B's list somebody else has D's seat with the same life. What C knew of D is not about that one, and D's word is not theirs.
