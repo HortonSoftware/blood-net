@@ -175,7 +175,10 @@ fn Referee.look(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong
     let old = r.seen[i]
     let stays = old.start == l.machines[i].start && old.game == l.machines[i].core.game && old.word == word_of(l.machines[i].core)
     r.was[i] = if old.start == l.machines[i].start { old.game } else { 0 }
-    if !stays { r.moved(l, i) }
+    if !stays {
+        if r.was[i] != 0 { r.told(l, i)? }
+        r.moved(l, i)
+    }
     r.follow(l, i)?
     r.compare(l.machines[i].core, i, stays)?
     r.asks(l.machines[i].core, i, stays, old.num)?
@@ -244,26 +247,70 @@ fn Referee.follow(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wro
 }
 /// A room that is new here. Its ticks grew out of some that are known, or somebody has opened a match.
 fn Referee.begins(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> u64 fails { Wrong } {
-    let t = l.machines[i].core.term
-    let (game, seats) = (l.machines[i].core.game, r.seats)
-    let up: Option<u64> = .None
-    if t.from != 0 {
-        let .Some(k) = r.find(game, t.from) else { fail r.wrong(i, "a room began from ticks that nobody has") }
-        k = r.closed_by(k, t.cut)
-        if t.cut > r.histories[k].end() { fail r.wrong(i, "a room began from ticks that nobody has: tick ${t.cut} of ${r.histories[k].end()}") }
-        up = .Some(k)
-        r.agreed(l, i)?
-    } else {
+    let (game, t, seats) = (l.machines[i].core.game, l.machines[i].core.term, r.seats)
+    if t.from == 0 {
         r.matches.push(Match { game, base: t.cut, sure: [], over: .None })
+        return r.opens(game, t, .None, l.machines[i].core.before(t.cut))
     }
-    let own = up is .None || r.seen[i].odd > 0
-    let world = if own { l.machines[i].core.before(t.cut) } else { r.histories[up ?? 0].before(t.cut, seats) }
-    if own && up is .Some(_) { r.seen[i].odd = t.cut }
-    let lives = if up is .Some(k) { r.histories[k].lives.clone() } else { Vec.filled(seats, 0) }
-    let sum = r.sum(world)
-    let first = net.World.fresh(world)
+    let up = r.grown(i, game, t)?
+    r.agreed(l, i)?
+    // It has gone on from the world that somebody spoiled for it.
+    let own = r.seen[i].odd > 0
+    if own { r.seen[i].odd = t.cut }
+    let world = if own { l.machines[i].core.before(t.cut) } else { r.histories[up].before(t.cut, seats) }
+    r.opens(game, t, .Some(up), world)
+}
+/// The history that a room with this term grew out of.
+fn Referee.grown(r: Referee, i: u64, game: u64, t: net.Term) -> u64 fails { Wrong } {
+    let .Some(k) = r.find(game, t.from) else { fail r.wrong(i, "a room began from ticks that nobody has") }
+    k = r.closed_by(k, t.cut)
+    if t.cut > r.histories[k].end() { fail r.wrong(i, "a room began from ticks that nobody has: tick ${t.cut} of ${r.histories[k].end()}") }
+    k
+}
+/// A new history from tick `t.cut` on, with the world before it.
+fn Referee.opens(mut r: Referee, game: u64, t: net.Term, up: Option<u64>, move world: Toy) -> u64 {
+    let lives = if up is .Some(k) { r.histories[k].lives.clone() } else { Vec.filled(r.seats, 0) }
+    let (sum, first) = (r.sum(world), net.World.fresh(world))
     r.histories.push(History { game, line: t.line, cut: t.cut, up, rows: [], sums: [sum], world, kept: [first], lives })
     r.histories.len() - 1
+}
+/// Machine `i` has left its match in this step. If it held the room, it may have closed ticks there first, or even have begun it: whoever makes no step for a
+/// while has several turns at once. The core does not know that any more, but whoever was told of those ticks has them rightly. So they are read
+/// from what it told. What it told nobody, nobody can have.
+fn Referee.told(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong } {
+    let (old, seats) = (r.seen[i], r.seats)
+    let place = old.word.trailing_zeros() / 7
+    let name = old.word >> place * 7 << 4 | place
+    for f in l.flying {
+        if f.over is .Some(_) { continue }
+        let .Ok((game, line, term, first)) = (try news(f.bytes)) else { continue }
+        if line == 0 { line = old.line }
+        if game != old.game || line & NAME_BITS != name { continue }
+        let known = r.find(game, line)
+        if known is .None && term is .Some(t) && t.from != 0 {
+            let up = r.grown(i, game, t)?
+            let world = r.histories[up].before(t.cut, seats)
+            known = .Some(r.opens(game, t, .Some(up), world))
+        }
+        let .Some(at) = known else { continue }
+        if first > r.histories[at].end() { continue }
+        let before = [if first == 0 { net.Seat<Press>.Empty } else { r.did(at, first - 1, s) } for s: u64 in 0..seats]
+        let from: u64 = 0
+        let _ = try net.Head.read(f.bytes, mut from)
+        let read: Result<net.Word<Press>, std.Malformed> = try net.Word.read(f.bytes, mut from, { _ => .Some(before.clone()) })
+        let .Ok(word) = read else { continue }
+        for k in 0..word.rows.len() { if first + k == r.histories[at].end() { r.histories[at].add(word.rows[k].clone(), mut r.bytes) } }
+    }
+}
+/// What a packet of the room says first: the match, the line of ticks if it brings the term, else 0, the term, and the first tick.
+fn news(bytes: [u8]) -> (u64, u64, Option<net.Term>, u64) fails { std.Malformed } {
+    let at: u64 = 0
+    let .Some(head) = net.Head.read(bytes, mut at)? else { fail std.Malformed { at: 0 } }
+    if head.kind != 3 { fail std.Malformed { at: 0 } }
+    let _ = net.take(bytes, mut at, 32)?
+    let term: Option<net.Term> = if net.flag(bytes, mut at)? { .Some(net.Term.read(bytes, mut at)?) } else { .None }
+    let _ = net.take(bytes, mut at, 24)?
+    (head.game, if term is .Some(t) { t.line } else { 0 }, term, net.take(bytes, mut at, 32)?)
 }
 /// Nobody whose yes made this room may have a tick of the one before that it lacks. Only whoever was not heard for 8 steps and knew more is
 /// done without: that yes did not count.
