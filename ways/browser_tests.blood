@@ -18,10 +18,11 @@ priv const ALONE: str = r#"<!doctype html>
   const memory = new ArrayBuffer(65536)
   globalThis.came = 0
   globalThis.web = lines({ memory: () => memory, soon() { came += 1 } })
-  globalThis.at = text => { const data = new TextEncoder().encode(text); new Uint8Array(memory, 32768).set(data); return [32768, data.length] }
+  globalThis.bytes = new Uint8Array(memory)
+  globalThis.at = text => { const data = new TextEncoder().encode(text); bytes.set(data, 32768); return [32768, data.length] }
   globalThis.look = () => {
     const all = []
-    for (let long; (long = web.web_next(0, 16384));) all.push([new Uint8Array(memory)[0], new DataView(memory).getUint32(1, true), ...new Uint8Array(memory, 5, long - 5)])
+    for (let long; (long = web.web_next(0, 16384));) all.push([bytes[0], new DataView(memory).getUint32(1, true), ...bytes.slice(5, long)])
     return all
   }
 </script>
@@ -212,6 +213,42 @@ priv fn Desk.call(d: Desk, page: browser.Page, n: u64, pass: str) needs { browse
     }
 }
 
+@timeout(ms: 90_000) @tag("browser") test "another link in the page's address is told, and the page's own code is not in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            let home = page.run("location.href")?
+            // The match has a code, and the address shows it. Then somebody puts another link into this tab, and goes back.
+            assert page.run("web.web_show(...at('K7QM2X4P9T')), location.href")? == "$home#K7QM2X4P9T"
+            page.run("location.hash = '#ABCDEFGHJK', 0")?
+            d.until(page, "came === 1")?
+            assert page.run("look().map(([kind, , ...text]) => kind + String.fromCharCode(...text)).join()")? == "8ABCDEFGHJK"
+            page.run("addEventListener('hashchange', () => { globalThis.back = true }), history.back(), 0")?
+            page.until("globalThis.back && location.hash === '#K7QM2X4P9T'", 10_000)?
+            // Nobody is in a match any more.
+            assert page.run("web.web_show(0, 0), look().length + ' ' + location.href")? == "0 $home"
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 90_000) @tag("browser") test "what a page keeps comes back whole, and its length is told when there is no room for it in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            assert page.run("bytes.set(Array.from({ length: 3000 }, (_, i) => i % 251)), web.web_put(...at('some name'), 0, 3000)")? == "1"
+            assert page.run("bytes.fill(0, 0, 4000), [web.web_get(...at('some name'), 0, 10), bytes[9], bytes[10]].join()")? == "3000,9,0"
+            assert page.run("web.web_get(...at('some name'), 0, 4000) === 3000 && bytes.slice(0, 3001).every((b, i) => b === (i < 3000 ? i % 251 : 0))")? == "true"
+            assert page.run("web.web_get(...at('another'), 0, 4000)")? == "0"
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
 /// A number as WebAssembly writes it, seven bits in each byte.
 priv fn number_at(bytes: [u8], mut at: u64) -> u64 {
     let (n, shift): (u64, u64) = (0, 0)
@@ -265,7 +302,7 @@ priv const WHICH_BUILD: str = r#"{
   WebAssembly.instantiateStreaming = async (...all) => { const got = await start(...all); globalThis.build = WebAssembly.Module.customSections(got.module, 'build').length; return got }
 }"#
 priv fn new_build() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
-    let (old, new) = (trial.browsers.lay_out("a new build, before", MODULE)?, trial.browsers.lay_out("a new build", MODULE)?)
+    let (old, new) = (trial.browsers.lay_out("a new build, before", trial.browsers.MODULE)?, trial.browsers.lay_out("a new build", trial.browsers.MODULE)?)
     // The same module with one more section, which every browser passes over.
     let module = std.sys.Fs.read("$new/page/trial.wasm") ?? []
     module.push_bytes([0, 6, 5, 'b', 'u', 'i', 'l', 'd'])
@@ -281,7 +318,6 @@ priv fn new_build() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.
     second?
     assert browser.Browser.complaints() == []
 }
-priv const MODULE: str = "out/trial/trial.wasm"
 @timeout(ms: 120_000) @tag("browser") test "a new build is loaded at once in Chrome" {
     provide { Real, browser.Browser.Live(.Chrome) } { assert why(try new_build()) == "" }
 }
@@ -550,8 +586,42 @@ priv fn with_a_server(name: str, module: str, visit: (str) -> Result<(), browser
 /// every later one 1 to 12). So a page makes one for nothing while it is loaded.
 @timeout(ms: 90_000) @tag("browser") test "a page makes its first WebRTC line before anybody comes in Chrome" {
     provide { Real, browser.Browser.Live(.Chrome) } {
-        assert why(try with_a_server("the first line", "out/trial/trial.wasm", { address => try {
+        assert why(try with_a_server("the first line", trial.browsers.MODULE, { address => try {
             browser.open("$address/", trial.browsers.ROADS)?.until("roads.length === 1 && roads[0].name === 'RTCPeerConnection' && roads[0].road.signalingState === 'closed'", 10_000)?
+            at_peace()?
+        } })) == ""
+    }
+}
+
+@timeout(ms: 120_000) @tag("browser") test "a browser without locks, and one that keeps nothing, play on in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        assert why(try with_a_server("odd browsers", trial.browsers.MODULE, { address => try {
+            // As an older browser, or any on a page that does not come over https.
+            let old = browser.open("$address/", "delete Navigator.prototype.locks; delete Document.prototype.prerendering; delete AbortSignal.timeout")?
+            let first = key_in(old)?
+            load_again(old)?
+            let again = key_in(old)?
+            trial.browsers.must(first.starts_with("key:") && first == again, "without locks $first is $again afterwards")?
+            // As in a frame of somebody else's page, or where a player has forbidden it.
+            let bare = browser.open("$address/", "for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(globalThis, name, { get() { throw new DOMException('no', 'SecurityError') } })")?
+            let once = key_in(bare)?
+            load_again(bare)?
+            let twice = key_in(bare)?
+            trial.browsers.must(once.starts_with("key:") && twice.starts_with("key:") && once != twice, "a browser that keeps nothing kept $once, and has $twice")?
+            at_peace()?
+        } })) == ""
+    }
+}
+/// Chrome may load a page while its address is still being typed. It must not sit down in a match, or take the lock from the tab that plays.
+@timeout(ms: 90_000) @tag("browser") test "a page that is loaded in secret begins when its player comes in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        assert why(try with_a_server("in secret", trial.browsers.MODULE, { address => try {
+            let page = browser.open("$address/", "globalThis.secret = true; Object.defineProperty(Document.prototype, 'prerendering', { get: () => secret })")?
+            page.until("new Promise(done => setTimeout(() => done(true), 1500))", 10_000)?
+            let had = page.run("[document.querySelector('pre').textContent, ...Object.keys(localStorage), ...Object.keys(sessionStorage)].join()")?
+            trial.browsers.must(had == "", "nobody has seen the page yet, and there is $had")?
+            let _ = page.run("secret = false, document.dispatchEvent(new Event('prerenderingchange')), 0")?
+            let _ = key_in(page)?
             at_peace()?
         } })) == ""
     }
