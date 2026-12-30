@@ -6,10 +6,12 @@ namespace net.lab
 
 /// What went wrong first, when, and in which machine.
 struct Wrong { step: u64, machine: u64, what: str }
-/// The sentence without its numbers: two matches that go wrong in the same way have the same one.
-fn sentence(what: str) -> str {
+/// The sentence alone, and with what the referee knows of the cause: two matches that go wrong in the same way have the same one.
+fn sentence(what: str) -> str { until(what, { c => c == 58 || c == 44 || (c >= 48 && c <= 57) }) }
+fn cause(what: str) -> str { until(what, { c => c >= 48 && c <= 57 }) }
+fn until(what: str, stops: |u8| -> bool) -> str {
     let end: u64 = 0
-    for c in std.bytes.of_str(what) { if c == 44 || c == 58 || (c >= 48 && c <= 57) { break }; end += 1 }
+    for c in std.bytes.of_str(what) { if stops(c) { break }; end += 1 }
     what[0..end].trim()
 }
 
@@ -40,9 +42,9 @@ struct Match { game: u64, base: u64, sure: Vec<u64>, opened: Option<(u64, u64)> 
 /// The ticks in which a machine could have heard a press of its own player, how many of those cues it has heard, and up to where its ticks were
 /// certain when it listened last. `mute`: it is in another match since then, and what sounds now may be from the one before.
 struct Hearing { could: Vec<u64>, heard: u64, done: u64, mute: bool }
-/// Somebody who said goodbye: their word, the machine that they gave it to, and those that a whole line led to in the steps before `until`. Each
-/// machine with the start that it had.
-struct Gone { game: u64, word: u64, heir: Option<(u64, u64)>, near: Vec<(u64, u64)>, until: u64 }
+/// Somebody who said goodbye: their word, the machine that they gave it to, and to whom a whole line led in every step before `until`. Each machine with
+/// the start that it had. And how many of their last words each start of a program has got: two in a row are believed (part 6.6).
+struct Gone { game: u64, machine: u64, start: u64, word: u64, heir: Option<(u64, u64)>, near: Vec<(u64, u64)>, reached: Vec<u64>, until: u64 }
 
 struct Referee {
     step: u64
@@ -166,7 +168,7 @@ fn Referee.moved(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     if old.start == l.machines[i].start && old.game != 0 {
         let heir: Option<(u64, u64)> = if l.machines[i].core.left.1 is .Some(peer) && l.whom(i, peer) is .Some(k) { .Some((k, l.machines[k].start)) } else { .None }
         let near: Vec<(u64, u64)> = [(k, l.machines[k].start) for k: u64 in 0..l.n if k != i && l.machines[k].core.game == old.game]
-        r.gone.push(Gone { game: old.game, word: old.word, heir, near, until: l.step + 12 })
+        r.gone.push(Gone { game: old.game, machine: i, start: old.start, word: old.word, heir, near, reached: Vec.filled(l.n, 0), until: l.step + 12 })
     }
     for x in mut r.in_time[i] { x.tick = 0 }
     r.last[i] = (0, 0, 0, 0)
@@ -285,10 +287,11 @@ fn Referee.arrives(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, mail: [Let
         let .Ok(.Some(head)) = (try net.Head.read(x.flight.bytes, mut at)) else { continue }
         if head.kind != 2 || head.game != l.machines[i].core.game { continue }
         let (start, life) = (x.start, x.life)
-        let .Some(seat) = l.machines[i].core.list.chairs.find_index({ s => s.taken && s.start == start && s.life.to_u64() == life }) else { continue }
-        if seat >= r.seats || seat == l.machines[i].core.me { continue }
         let read: Result<net.Said<Press>, std.Malformed> = try net.Said.read(x.flight.bytes, mut at)
         let .Ok(said) = read else { continue }
+        if said.heir is .Some(_) { for g in mut r.gone { if g.start == start && g.game == head.game { g.reached[i] += 1 } } }
+        let .Some(seat) = l.machines[i].core.list.chairs.find_index({ s => s.taken && s.start == start && s.life.to_u64() == life }) else { continue }
+        if seat >= r.seats || seat == l.machines[i].core.me { continue }
         let closed = l.machines[i].core.confirmed
         for k in 0..said.pads.len() {
             let t = said.first + k
@@ -407,10 +410,27 @@ fn Referee.last_words(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails {
 fn Referee.crashed(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     let game = l.machines[i].core.game
     for g in l.machines[i].core.given { r.lost.push((game, g)) }
+    for g in mut r.gone { g.reached[i] = 0 }
 }
-/// Once in every step: whom the goodbyes of the last steps can still have reached.
-fn Referee.follows_goodbyes(mut r: Referee, l: Lab<Toy, Press, Heard>) {
-    let _ = (r.step, l.step)
+/// Once in every step: to whom a whole line still leads from those who are saying goodbye. `deaf`: until when each machine loses what is sent to it.
+fn Referee.goodbyes(mut r: Referee, l: Lab<Toy, Press, Heard>, deaf: [u64]) {
+    for g in mut r.gone {
+        if g.until < l.step { continue }
+        let (i, here) = (g.machine, l.machines[g.machine].on && l.machines[g.machine].start == g.start)
+        g.near.retain { x => here && l.lines[i * l.n + x.0].dead <= l.step && deaf[x.0] <= l.step && (l.machines[i].reach >> x.0) & 1 == 1 }
+    }
+}
+/// Whether the word of `g` is with a machine that crashed. Whoever leaves gives all the words that it has to its own heir.
+fn Referee.is_lost(r: Referee, l: Lab<Toy, Press, Heard>, g: Gone) -> bool {
+    if r.lost.contains((g.game, g.word)) { return true }
+    let heir = g.heir
+    for _ in 0..9 {
+        let .Some((k, start)) = heir else { return false }
+        if l.machines[k].on && l.machines[k].start == start && l.machines[k].core.game == g.game { return false }
+        let .Some(j) = r.gone.find_index({ x => x.game == g.game && x.start == start }) else { return true }
+        heir = r.gone[j].heir
+    }
+    false
 }
 /// Whether these lives are more than half of a rule. The chief weighs half a life more.
 fn most_of(rule: net.Rule, lives: [u64]) -> bool {
@@ -423,9 +443,9 @@ fn most_of(rule: net.Rule, lives: [u64]) -> bool {
     }
     here > all
 }
-/// Whether the match `game` can go on, with everybody who is in it and whom they speak for. Whoever said goodbye while a whole line led to somebody
-/// who is still there counts too, but not when their word was with a machine that crashed.
-fn Referee.can_go_on(r: Referee, l: Lab<Toy, Press, Heard>, game: u64) -> bool {
+/// Whether the match `game` can go on, with everybody who is in it and whom they speak for. `gone`: whoever said goodbye while a whole line led to
+/// somebody who is still there counts too, but not when their word was with a machine that crashed.
+fn Referee.can_go_on(r: Referee, l: Lab<Toy, Press, Heard>, game: u64, gone: bool) -> bool {
     let (best, lives): (Option<u64>, Vec<u64>) = (.None, [])
     for k in 0..l.n {
         if !l.machines[k].on || l.machines[k].core.game != game { continue }
@@ -435,9 +455,8 @@ fn Referee.can_go_on(r: Referee, l: Lab<Toy, Press, Heard>, game: u64) -> bool {
     }
     let .Some(b) = best else { return false }
     for x in r.gone {
-        if x.game != game || r.lost.contains((game, x.word)) { continue }
-        if x.heir is .Some((k, start)) && !(l.machines[k].on && l.machines[k].start == start) { continue }
-        if x.near.any({ y => l.machines[y.0].on && l.machines[y.0].start == y.1 && l.machines[y.0].core.game == game }) { lives.push(x.word) }
+        if !gone || x.game != game || r.is_lost(l, x) { continue }
+        for k in 0..l.n { if l.machines[k].on && l.machines[k].core.game == game && (x.reached[k] >= 3 || x.near.contains((k, l.machines[k].start))) { lives.push(x.word) } }
     }
     let t = l.machines[b].core.term
     most_of(t.rule, lives) && (l.machines[b].core.settled > t.start || most_of(t.before, lives))
@@ -446,7 +465,19 @@ fn Referee.can_go_on(r: Referee, l: Lab<Toy, Press, Heard>, game: u64) -> bool {
 /// 600 quiet steps are over. By now every match that can go on has to have done so.
 fn Referee.in_time_again(mut r: Referee, l: Lab<Toy, Press, Heard>) fails { Wrong } {
     r.step = l.step
-    for i in 0..l.n { if l.machines[i].on && l.machines[i].core.status is .Retrying && r.can_go_on(l, l.machines[i].core.game) { fail r.wrong(i, "goes on too late") } }
+    for i in 0..l.n { if l.machines[i].on && l.machines[i].core.status is .Retrying && r.can_go_on(l, l.machines[i].core.game, true) { fail r.wrong(i, "goes on too late: ${r.why(l, i)}") } }
+}
+/// What machine `i` waits for.
+fn Referee.why(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> str {
+    let (game, start) = (l.machines[i].core.game, l.machines[i].start)
+    for k in 0..l.n {
+        if !l.machines[k].on || l.machines[k].core.game != game || !l.machines[k].core.room || l.machines[k].core.status is .Retrying { continue }
+        let other = l.machines[k].start
+        if !l.machines[i].core.list.chairs.any({ x => x.taken && x.start == other }) { return "the room goes on, and it does not know who holds it" }
+        if !l.machines[k].core.list.chairs.any({ x => x.taken && x.start == start }) { return "the room goes on, and it has no chair there any more" }
+        return "the room goes on, and both know each other"
+    }
+    if r.can_go_on(l, game, false) { "nobody holds the room, and enough are there" } else { "nobody holds the room, and enough are there with the words of those who left" }
 }
 /// How far everybody is, a hundred steps before the end.
 fn Referee.remember(mut r: Referee, l: Lab<Toy, Press, Heard>) { for i in 0..l.n { r.late[i] = (l.machines[i].core.game, l.machines[i].core.settled) } }
@@ -456,7 +487,7 @@ fn Referee.finish(mut r: Referee, l: Lab<Toy, Press, Heard>) fails { Wrong } {
     for i in 0..l.n {
         if !l.machines[i].on { continue }
         let (game, settled) = r.late[i]
-        if l.machines[i].core.status is .Retrying || l.machines[i].core.game != game || l.machines[i].core.settled < settled + 50 { fail r.wrong(i, "stands still for good") }
+        if l.machines[i].core.status is .Retrying || l.machines[i].core.game != game || l.machines[i].core.settled < settled + 50 { fail r.wrong(i, "stands still for good${if r.can_go_on(l, l.machines[i].core.game, true) { ": ${r.why(l, i)}" } else { ": too few are left, and nobody was asked" }}") }
     }
     for i in 0..l.n {
         if !l.machines[i].on { continue }
