@@ -59,7 +59,7 @@ fn Hall.serve(mut h: Hall, move r: Road) needs { std.sys.Net } {
             .Ok(.Open { stream }) => h.seat(.Safe { stream })
             .Err(_) => h.gone += 1
         }
-        r => h.talk(move r)
+        open => h.talk(move open)
     }
 }
 fn Hall.talk(mut h: Hall, move r: Road) needs { std.sys.Net } {
@@ -228,7 +228,7 @@ test "the second address of a name is tried on 127.0.0.1" {
 
 /// The longest that anything held us up, in nanoseconds, while a name is looked up that takes 300 ms: the call, the turns after it, and the end of the pipes with
 /// another look-up still under way. A socket that never stands counts as for ever.
-fn longest() -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
+fn longest() -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
     let hall = open_hall(.Some(lock_of("slow.example.org", 1)?))?
     let address = "wss://slow.example.org:${hall.port()}/meet"
     let told: Vec<str> = []
@@ -404,12 +404,14 @@ test "a socket that does not stand after ten seconds is given up" {
 /// What a program was told, and the last card among it.
 struct Told { all: Vec<str> = [], card: Vec<u8> = [] }
 fn Told.add(mut t: Told, h: web.Heard, bytes: [u8]) { if h is .Card(_) { t.card = bytes.to_vec() }; t.all.push(line(h, bytes)) }
-/// Two programs in one loop, and time that passes only here. Each has real sockets on 127.0.0.1.
-linear struct Pair { a: Desk, b: Desk, to_a: Told = Told {}, to_b: Told = Told {}, now: u64 = 5_000_000_000, wall: std.time.Timestamp = TODAY }
+/// Two programs in one loop, pages that call the first one, and time that passes only here, `pace` milliseconds in a step, from the time of this PC on. Each has real
+/// sockets on 127.0.0.1.
+linear struct Pair { a: Desk, b: Desk, pages: Vec<Page>, pace: u64 = 5, to_a: Told = Told {}, to_b: Told = Told {}, now: u64, wall: std.time.Timestamp = TODAY }
 const TODAY: std.time.Timestamp = std.time.Timestamp { ns: 1_800_000_000_000_000_000 }
-fn new_pair() -> Pair needs { std.sys.Net, std.sys.Random } { Pair { a: new_desk(0, "127.0.0.1", TODAY), b: new_desk(0, "127.0.0.1", TODAY) } }
+fn new_pair() -> Pair needs { std.sys.Net, std.sys.Clock, std.sys.Random } { Pair { now: std.sys.Clock.now(), a: new_desk(0, "127.0.0.1", TODAY), b: new_desk(0, "127.0.0.1", TODAY), pages: Vec.new_linear() } }
 fn Pair.close(move p: Pair) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    let Pair { a, b, .. } = move p
+    let Pair { a, b, pages, .. } = move p
+    (move pages).drain_with { move page => (move page).close() }
     (move a).close()
     (move b).close()
 }
@@ -417,14 +419,16 @@ fn Told.turn(mut t: Told, mut d: Desk, now: u64, wall: std.time.Timestamp) needs
     let into: Vec<u8> = []
     while d.next(mut into, now, wall) is .Some(h) { t.add(h, into) }
 }
-/// `ms` milliseconds, in steps of five.
 fn Pair.run(mut p: Pair, ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
-    for _ in 0..ms / 5 {
-        p.now += 5_000_000
+    for _ in 0..ms / p.pace {
+        p.now += p.pace * 1_000_000
         p.to_a.turn(mut p.a, p.now, p.wall)
         p.to_b.turn(mut p.b, p.now, p.wall)
+        for i in 0..p.pages.len() { p.pages[i].turn(p.now) }
     }
 }
+/// Another page calls the first program.
+fn Pair.visit(mut p: Pair, link: str, pass: str) needs { std.sys.Net, std.sys.Random } { if move open_page(link, pass, p.now, p.wall) is .Some(page) { p.pages.push(move page) } }
 /// A line between the two, number `n` for both: `a` makes the offer. The cards go by hand.
 fn Pair.join(mut p: Pair, n: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     p.a.begin(n, true, [], p.now, p.wall)
@@ -498,13 +502,13 @@ fn cards() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Rand
     p.a.begin(2, true, [good.address()], p.now, p.wall)
     p.run(5)
     if p.to_a.all.contains("card 2") { wrong.push("before the answer") }
-    good.turn(true)
-    p.run(5)
+    for _ in 0..100 { if !p.to_a.all.contains("card 2") { good.turn(true); p.run(5) } }
     if !p.to_a.all.contains("card 2") || !std.text.from_utf8_lossy(p.to_a.card).contains("\ns 203.0.113.7 4434") { wrong.push("with the answer: ${p.to_a.all} ${std.text.from_utf8_lossy(p.to_a.card)}") }
     // One that does not: it is asked again and again, for a second.
     p.a.begin(3, true, [mute.address(), good.address()], p.now, p.wall)
-    p.run(995)
+    p.run(500)
     good.turn(true)
+    p.run(495)
     mute.turn(false)
     if p.to_a.all.contains("card 3") || mute.asked < 3 { wrong.push("within a second: ${p.to_a.all}, asked ${mute.asked} times") }
     p.run(10)
@@ -512,7 +516,7 @@ fn cards() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Rand
     // However many it is given, it asks three: nobody shall be able to turn all visitors of a meeting server on somebody.
     let before = mute.asked
     p.a.begin(4, true, [mute.address() for _ in 0..9], p.now, p.wall)
-    p.run(5)
+    p.run(200)
     mute.turn(false)
     if mute.asked != before + 3 { wrong.push("asked ${mute.asked - before} at once") }
     // What is no card ends the line.

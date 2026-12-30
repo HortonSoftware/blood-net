@@ -46,7 +46,7 @@ fn Road.step(move r: Road, goal: http.Url, mut ws: http.WsClient, mut events: Ve
             .Ok(.Open { stream }) => (Road.Safe { stream }).step(goal, mut ws, mut events, now, wall)
             .Err(_) => .None
         }
-        r => (move r).talk(mut ws, mut events)
+        open => (move open).talk(mut ws, mut events)
     }
 }
 /// The first of these addresses that can be tried at all.
@@ -65,9 +65,9 @@ fn answered(fd: std.os.Fd) -> Option<bool> needs { std.sys.Net, std.sys.Poll } {
     let opened: Option<std.sys.Poller> = try std.sys.Poll.open()
     let poller = opened?
     let seen: Vec<std.sys.PollEvent> = []
-    if (try std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable))).is_ok() { let _ = try std.sys.Poll.wait(mut poller, mut seen, .Some(0)) }
-    let _ = try std.sys.Poll.close(mut poller)
-    if seen.is_empty() { return .None }
+    let asked = (try std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable))).is_ok() && (try std.sys.Poll.wait(mut poller, mut seen, .Some(0))).is_ok()
+    let closed = (try std.sys.Poll.close(mut poller)).is_ok()
+    if !asked || !closed || seen.is_empty() { return .None }
     .Some(!seen[0].error && !seen[0].hangup && (try std.sys.Net.connect_finish(fd)).is_ok())
 }
 
@@ -104,7 +104,7 @@ fn Road.read(move r: Road, mut into: std.bytes.Bytes) -> (Road, Option<u64>) nee
             let came = try std.sys.Net.recv_upto(fd, mut into, 16_384)
             (.Bare { fd }, if came is .Ok(0) { .None } else { unless_full(came) })
         }
-        r => (move r, .None)
+        other => (move other, .None)
     }
 }
 /// `.None`: nothing more will go out. 0: nothing for now, the other end or the network is slow.
@@ -112,11 +112,11 @@ fn Road.write(move r: Road, bytes: [u8]) -> (Road, Option<u64>) needs { std.sys.
     match move r {
         .Safe { stream } => { let (next, flow) = (move stream).write(bytes); (.Safe { stream: next }, moved(flow)) }
         .Bare { fd } => { let went = try std.sys.Net.send_vectored2(fd, bytes, b""); (.Bare { fd }, unless_full(went)) }
-        r => (move r, .None)
+        other => (move other, .None)
     }
 }
 priv fn moved(flow: tls.io.Flow) -> Option<u64> { match flow { .Moved { n } => .Some(n), .Blocked => .Some(0), _ => .None } }
-priv fn unless_full(n: Result<u64, std.sys.IoError>) -> Option<u64> { match n { .Ok(n) => .Some(n), .Err(e) => if e.kind is .WouldBlock { .Some(0) } else { .None } } }
+priv fn unless_full(moved: Result<u64, std.sys.IoError>) -> Option<u64> { match moved { .Ok(n) => .Some(n), .Err(e) => if e.kind is .WouldBlock { .Some(0) } else { .None } } }
 
 /// Bytes that have not left this machine yet.
 fn Road.waiting(r: Road) -> u64 { if r is .Safe { stream } { stream.pending_write() } else { 0 } }
