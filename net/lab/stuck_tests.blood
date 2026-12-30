@@ -325,13 +325,13 @@ test "stranger: whoever has left a match and is in it again answers like anybody
     assert l.plays(3, game) && l.at_place(3).me == 2 && l.at_place(2).status is .Out(.Elsewhere) && l.at_place(2).game != game
 }
 
-// D was banned, or its player sits at another PC by now, and D does not know. Whoever holds the room may be somebody whom D has never heard of, but it
+// D was banned or only sent out, or its player sits at another PC by now, and D does not know. Whoever holds the room may be somebody whom D has never heard of, but it
 // believes B. B says it only with the present list, and only to somebody who hears no room.
 test "stranger: a guest tells somebody who is out why, like the room" {
-    for how in 0..6 {
+    for how in 0..7 {
         let s = scene(4, 1)
         let (m, l) = (s.num(), net.World.fresh(s.core().list))
-        if how == 5 { l.chairs[3].start += 1 << 32; l.chairs[3].life += 1 } else { l.chairs[3].taken = false; for id in l.chairs[3].ids.clone() { l.ban(id) } }
+        if how == 5 { l.chairs[3].start += 1 << 32; l.chairs[3].life += 1 } else if how == 6 { l.chairs[3].taken = false; l.sent_out = [l.chairs[3].start] } else { l.chairs[3].taken = false; for id in l.chairs[3].ids.clone() { l.ban(id) } }
         l.changes += 1
         for k in 0..130 {
             let t = s.first()
@@ -342,9 +342,10 @@ test "stranger: a guest tells somebody who is out why, like the room" {
             s.steps(1)
         }
         assert s.core().adrift == (how == 3) && s.core().outdated() == (how == 2)
-        assert s.sent(net.NO) == (if how == 0 || how == 5 { 3 } else { 0 })
+        assert s.sent(net.NO) == (if how == 0 || how >= 5 { 3 } else { 0 })
         if how == 0 { assert s.core().porter.answers[0].why is .Some(.Banned) }
         if how == 5 { assert s.core().porter.answers[0].why is .Some(.Elsewhere) }
+        if how == 6 { assert s.core().porter.answers[0].why is .Some(.Removed) }
     }
 }
 // B was banned, or its player sits at another PC by now, and whoever was in the match then has gone. Only somebody is left who came after all that B knows, or
@@ -363,6 +364,39 @@ test "stranger: whoever is stuck believes anybody in the match that they are out
         s.steps(1)
         assert s.core().game != game && s.core().status is .Out(.Elsewhere)
     }
+}
+// A holds the room and has sent C out. C's machine knocks at the match that it still takes for its own, and then its player asks for the place. It is sent out
+// once more, and when the line is back much later it speaks as if it still had its chair.
+test "stranger: whoever was sent out gets a chair only for a knock of their player" {
+    let s = scene(3, 0)
+    let start = s.core().list.chairs[2].start
+    s.lab.machines[0].core.send_out(2, false)
+    s.steps(30)
+    for own in [false, true] {
+        let (visit, no) = (s.core().list.chairs[2].visit.to_u64() + 1, s.sent(net.NO))
+        let w = net.Bits.new()
+        net.Head { kind: net.KNOCK, why: 0, game: if own { 0 } else { s.core().game } }.write(mut w)
+        net.Knock { shape: s.core().shape(), house: false, visit }.write(mut w)
+        s.hand(2, w.finish())
+        s.steps(2)
+        assert s.core().list.sent_out == (if own { [] } else { [start] }) && s.taken() == (if own { 3 } else { 2 }) && s.sent(net.NO) == (if own { no } else { no + 1 })
+    }
+    s.lab.machines[0].core.send_out(2, false)
+    s.steps(200)
+    s.lab.meet(0, 2)
+    s.steps(2)
+    let (m, t) = (s.num(), s.first())
+    s.says(2, lost(m, m, t))
+    s.steps(2)
+    assert s.core().porter.answers.len() == 1 && s.core().porter.answers[0].why is .Some(.Removed)
+    // The last eight are remembered, each once.
+    for k in 0..12u64 {
+        s.lab.machines[0].core.list.sit(2, net.Who { start: 5_000 + k / 2 * 2 }, 9, 0)
+        s.lab.machines[0].core.send_out(2, false)
+    }
+    s.lab.machines[0].core.list.sit(2, net.Who { start: 1 }, 9, 0)
+    for k in 0..3 { s.lab.machines[0].core.list.chairs[2].start = [1u64, 2, 3][k]; s.lab.machines[0].core.send_out(2, false) }
+    assert s.core().list.sent_out == [5_002, 5_004, 5_006, 5_008, 5_010, 1, 2, 3]
 }
 // The same among real machines. Nobody reaches D while it is banned and E comes. Later E holds the room, whom D does not know.
 test "stranger: whoever was banned and did not hear it learns it, whoever holds the room by now" (seed: u64) {
@@ -1184,6 +1218,34 @@ test "again: a server starts again, and its only player goes on there" {
     l.join(0, 1)
     l.play(300)
     assert l.whole() && l.machines[0].core.game == l.machines[1].core.game && l.machines[0].core.me == 8 && l.machines[1].core.list.chairs[8].taken
+}
+// Here the server does not look for its old match: it stands there empty, with the first world. The ways of its only player find it again. In the second round
+// C plays there too and falls asleep, so the match may go on with C. In the third one the server stands up at another PC, and the first may only be asleep.
+// Then B has to press. In the last one C has started its game again and knocks at B's: the two go on with the world that they had.
+test "again: a server starts again and knows nothing of its match, and its only player goes over to it" {
+    for what in 0..4u64 {
+        let l = served(3, Line {}, 1)
+        for i in 1..(if what % 2 == 1 { 3u64 } else { 2 }) { l.join(i, 0); l.play(100) }
+        l.play(200)
+        if what == 1 { l.machines[2].asleep = l.step + 5_000 }
+        if what == 3 { l.crash(2) }
+        l.crash(0)
+        l.play(60)
+        if what == 3 { l.again(2); l.join(2, 1) }
+        l.setup.player = false
+        if what == 2 { l.sits_down(0, 0) } else { l.again(0) }
+        l.setup.player = true
+        l.machines[0].core.admit(.Everybody)
+        l.play(60)
+        assert l.machines[1].core.status is .Retrying
+        l.meet(1, 0)
+        // A stranger with a match of their own says nothing about the server.
+        if what == 2 { l.machines[2].core.admit(.Everybody); l.meet(1, 2) }
+        l.play(200)
+        if what == 3 { assert l.machines[1].core.opened == 2 && l.machines[1].core.world.count > 400 && l.plays(2, l.machines[1].core.game) && l.taken(0) == 1; continue }
+        if what > 0 { assert l.machines[1].core.status is .Retrying && l.taken(0) == 1; continue }
+        assert l.plays(1, l.machines[0].core.game) && l.taken(0) == 2 && l.machines[0].core.room && l.machines[0].core.opened == 1
+    }
 }
 // C has left long ago, as one should. Then A's game crashes, and A comes back. Nobody has to press anything here either.
 test "again: somebody had left before, and the host of the two who stayed starts their game again" {

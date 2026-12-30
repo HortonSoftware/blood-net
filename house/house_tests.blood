@@ -78,8 +78,11 @@ layer Rooms.MadeUp(move all: Shared<Mutex<MadeUp>>): Rooms needs { std.sys.Clock
 layer Console.MadeUp(move all: Shared<Mutex<MadeUp>>): Console needs { std.sys.Clock } {
     fn is_over() -> bool { let now = std.sys.Clock.now() / MILLI; all.with_mutex { mut a => now >= a.pressed } }
     fn say(line: str) { all.with_mutex { mut a => a.says.push(line.clone()) } }
+    fn lines() -> std.sync.Sink<str> { nobody() }
     fn held() -> u64 { all.with_mutex { mut a => a.holds } }
 }
+/// Whatever is put in here is lost.
+fn nobody() -> std.sync.Sink<str> { let all: std.sync.Channel<str> = std.sync.Channel.new(1); let into = all.sink(); (move all).release(); into }
 const MILLI: u64 = 1_000_000
 fn MadeUp.ask(mut a: MadeUp, room: u32, now: u64) -> Option<str> {
     if now >= a.pressed && now - a.pressed >= a.leaves[(room - 1).to_u64()] { return .Some("ended with 0") }
@@ -145,7 +148,7 @@ test "nobody waits for a console in which somebody marks text" {
 
 test "a room goes on until Ctrl+C or until its window is closed, twice in each tick" {
     for press in [std.sys.Signal.Int, .Term] {
-        provide { std.sys.Clock.Test, std.sys.Signals.Test, Marked, std.sys.Threads.Live, Windows } {
+        provide { std.sys.Clock.Test, std.sys.Signals.Test, Marked, std.sys.Process.Test, std.sys.Threads.Live, Windows } {
             let turns = provide { Console.Live } {
                 hold(Plan { room: 2 }) { mut life =>
                     let turns: u64 = 0
@@ -168,7 +171,7 @@ test "a room goes on until Ctrl+C or until its window is closed, twice in each t
 
 test "an empty room that holds too much memory makes place for a fresh one" {
     let all = Shared.new_mutex(MadeUp {})
-    provide { std.sys.Clock.Test, Console.MadeUp(all.share()) } {
+    provide { std.sys.Clock.Test, std.sys.Process.Test, std.sys.Threads.Live, Console.MadeUp(all.share()) } {
         hold(Plan { room: 2 }) { mut life =>
             all.with_mutex { mut a => a.holds = MEMORY }
             assert life.goes_on(0)
@@ -177,6 +180,30 @@ test "an empty room that holds too much memory makes place for a fresh one" {
         }
     }
     assert after(move all).says == ["room 2 holds more than 512 MB with nobody in it, so a fresh one takes its place"]
+}
+
+/// A console that hands on what is said.
+layer Console.Handed(move into: std.sync.Sink<str>): Console {
+    defer let_go(move into)
+    fn is_over() -> bool { false }
+    fn say(line: str) { let _ = into.try_send("$line\n") }
+    fn lines() -> std.sync.Sink<str> { into.share() }
+    fn held() -> u64 { 0 }
+}
+fn let_go(move into: std.sync.Sink<str>) { (move into).release() }
+test "a room that stands still says so and makes place for a fresh one, but not while it starts or is only slow" {
+    let l = Looks {}
+    for _ in 0..1_000 { assert !l.again(0) }
+    for turns in 1..100 { for _ in 0..STILL { assert !l.again(turns) } }
+    assert l.again(99)
+
+    let said: std.sync.Channel<str> = std.sync.Channel.new(4)
+    provide { std.sys.Clock.Test, std.sys.Process.Test, std.sys.Threads.Live, Console.Handed(said.sink()) } {
+        // A thousandth of a second between two looks. The made-up process does not really end, so this one goes on as soon as the line is there.
+        let line = hold_watched(Plan { room: 2 }, MILLI) { mut life => assert life.goes_on(3); said.recv_timeout(20 * SECOND) }
+        assert line == .Ok("room 2 stands still, so a fresh one takes its place\n")
+    }
+    (move said).release()
 }
 
 test "memory that nobody touches counts as well" {
@@ -190,7 +217,7 @@ test "memory that nobody touches counts as well" {
 
 test "a room writes down how others get in, and again only what has changed" {
     let all = Shared.new_mutex(MadeUp {})
-    provide { std.sys.Clock.Test, Console.MadeUp(all.share()) } {
+    provide { std.sys.Clock.Test, std.sys.Process.Test, std.sys.Threads.Live, Console.MadeUp(all.share()) } {
         let link = net.Door { way: "Address", open: true, state: "Whoever has the address can join.", link: "203.0.113.7:4433/ABCDEFGHJK" }
         let steam = net.Door { way: "Steam", open: false, state: "Steam is starting." }
         hold(Plan { room: 2 }) { mut life =>

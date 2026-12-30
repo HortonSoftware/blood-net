@@ -3,31 +3,52 @@ namespace agree
 
 /// How many stories were told, and in how many of them something happened that a proof has to have seen: a story in which nothing
 /// happens would be right as well.
-@derive(Copy)
-pub struct Told {
-    pub stories: u64 = 0,
+struct Told {
+    stories: u64 = 0,
     /// The match went on in another room. A room began that would not have without the word of somebody who had left.
-    pub moved: u64 = 0, pub by_heir: u64 = 0,
+    moved: u64 = 0, by_heir: u64 = 0,
+    /// Such a word was needed and came with the yes of a guest. A tick was settled only because a guest spoke for others as well.
+    by_guest: u64 = 0, guest_tick: u64 = 0,
     /// Somebody took a word whose heir had left without it.
-    pub by_other: u64 = 0,
+    by_other: u64 = 0,
     /// A machine forgot a word that counts no more.
-    pub forgot: u64 = 0,
+    forgot: u64 = 0,
     /// A room began with the yes of somebody who knew more by then than whoever began it.
-    pub old_yes: u64 = 0,
+    old_yes: u64 = 0,
+    /// Somebody was the last one left and opened a new match.
+    alone: u64 = 0,
 }
-pub fn Told.add(mut t: Told, o: Told) {
-    t.stories += o.stories; t.moved += o.moved; t.by_heir += o.by_heir; t.by_other += o.by_other; t.forgot += o.forgot; t.old_yes += o.old_yes
+fn Told.add(mut t: Told, o: Told) {
+    t.stories += o.stories; t.moved += o.moved; t.by_heir += o.by_heir; t.by_guest += o.by_guest; t.guest_tick += o.guest_tick
+    t.by_other += o.by_other; t.forgot += o.forgot; t.old_yes += o.old_yes; t.alone += o.alone
+}
+/// In ten thousand stories each of these happens so often at least. Otherwise they show nothing, however many there are.
+const LEAST: Told = Told { stories: 10_000, moved: 5_000, by_heir: 2_000, by_guest: 250, guest_tick: 200, by_other: 3_000, forgot: 400, old_yes: 5, alone: 1_000 }
+/// What happened in too few of the stories.
+fn Told.lacks(t: Told) -> Option<str> {
+    for (what, seen, least) in [
+        ("the match moved", t.moved, LEAST.moved), ("the word of somebody who had left counted", t.by_heir, LEAST.by_heir),
+        ("a word counted with the yes of a guest", t.by_guest, LEAST.by_guest), ("a word counted for the ticks of a guest", t.guest_tick, LEAST.guest_tick),
+        ("somebody else than the heir took a word", t.by_other, LEAST.by_other), ("a word was forgotten", t.forgot, LEAST.forgot), ("a yes had grown old", t.old_yes, LEAST.old_yes),
+        ("the last one left opened a new match", t.alone, LEAST.alone),
+    ] { if t.stories == 0 || seen < least * t.stories / LEAST.stories { return .Some("too little to see: $what in $seen of ${t.stories} stories") } }
+    .None
 }
 
-struct Story { m: Agree, s: State, acts: Vec<Act>, told: Told, r: std.rand.Rng }
+/// `gone`: who has opened a new match, and what the old one was like then.
+struct Story { m: Agree, s: State, acts: Vec<Act>, told: Told, r: std.rand.Rng, gone: Option<(u8, State)> = .None }
 
 /// `a` happens, if the rules allow it.
 fn Story.does(mut t: Story, a: Act) fails { Wrong } {
+    t.looks()
+    // Whoever has opened a new match does nothing in the old one any more.
+    if t.gone is .Some((who, _)) && who == t.s.actor(a) { return () }
     let .Some(after) = t.m.next(t.s, a) else { return () }
     t.notes(a, after)
     t.s = after
     t.acts.push(a)
     if after.broken() is .Some(why) { fail wrong(why, t.acts) }
+    if t.gone is .Some((who, then)) && after.goes_on(then) { fail wrong("$who has opened a new match, and the old one goes on", t.acts) }
 }
 fn Story.notes(mut t: Story, a: Act, after: State) {
     match a {
@@ -35,13 +56,29 @@ fn Story.notes(mut t: Story, a: Act, after: State) {
             let x = after.terms[term.to_u64()]
             let (me, old) = (t.s.who[x.owner.to_u64()], t.s.terms[x.base.to_u64()])
             if !enough(old.rule, old.chief, x.yes) { t.told.by_heir = 1 }
+            if !enough(old.rule, old.chief, x.yes | me.held) { t.told.by_guest = 1 }
             for i: u8 in 0..t.m.players { if x.yes & bit(i) != 0 && t.s.who[i.to_u64()].says().above(me.says()) { t.told.old_yes = 1 } }
             if after.who[x.owner.to_u64()].held != me.held { t.told.forgot = 1 }
         }
-        .Hear { who, .. } => if after.who[who.to_u64()].held != t.s.who[who.to_u64()].held { t.told.forgot = 1 }
-        .Take { who, of } => if t.s.who[of.to_u64()].heir != who + 1 { t.told.by_other = 1 }
+        .Hear { who, .. } => {
+            if after.who[who.to_u64()].held != t.s.who[who.to_u64()].held { t.told.forgot = 1 }
+            if t.settles(who, after) { t.told.guest_tick = 1 }
+        }
+        .Take { who, of } => {
+            if t.s.who[of.to_u64()].heir != who + 1 { t.told.by_other = 1 }
+            if t.settles(who, after) { t.told.guest_tick = 1 }
+        }
         _ => {}
     }
+}
+/// Whether a tick is settled only because `who`, a guest of that room, speaks for others as well.
+fn Story.settles(t: Story, who: u8, after: State) -> bool {
+    let me = after.who[who.to_u64()]
+    let now = after.terms[me.term.to_u64()]
+    if me.held == 0 || now.owner == who { return false }
+    let alone = now
+    for i: u8 in 0..4 { if i != who { alone.has[i.to_u64()] = t.s.terms[me.term.to_u64()].has[i.to_u64()] } }
+    now.in_force() != alone.in_force() || now.settled() != alone.settled()
 }
 
 fn Story.anybody(mut t: Story) -> u8 { t.r.below(t.m.players.to_u64()).to_u8() }
@@ -116,7 +153,7 @@ fn Agree.story(m: Agree, seed: u64) -> Told fails { Wrong } {
 }
 
 /// The stories with the numbers `from` to `from + count - 1`. If any goes wrong, the shortest of them is told.
-pub fn Agree.stories(m: Agree, from: u64, count: u64) -> Told fails { Wrong } {
+fn Agree.stories(m: Agree, from: u64, count: u64) -> Told fails { Wrong } {
     let (told, shortest, best): (Told, str, u64) = (Told {}, "", 0)
     for seed in from..from + count {
         match try m.story(seed) {
