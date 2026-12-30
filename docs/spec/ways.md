@@ -528,7 +528,7 @@ The first line that fits is the door. `open` is true only in the last three.
 
 If Steam's window cannot open, the last three go on with: " Steam's window is off. Invite from the list in the game."
 
-`open` means that a friend who presses the button now gets in. `link` is `steam:LOBBY`, in a server's match `steam:SERVER/WORD`, and "" before there is one.
+`open` means that a friend who presses the button now gets in. `link` is `steam:LOBBY`, in a server's match `steam:SERVER/WORD`, and "" before there is one. It is "" as well while a `dial` is under way: the lobby is that of the other match then, and a room does not go where its own door leads.
 
 ### Waiting for the relay
 
