@@ -1,0 +1,59 @@
+/// What the compiler refuses in the rules and the types of a game. `tools/refused` makes each mistake once, and `messages.txt` holds what
+/// Blood has to say to it, word for word, because an author reads nothing else. For two words that Blood lets through this looks itself.
+namespace accept.refused
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } { as_said()? }
+}
+
+const HOME: str = "out/refused"
+
+fn as_said() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    // A workspace of its own: a package that is refused would stop everything in ours.
+    if std.sys.Fs.exists(HOME)? { std.sys.Fs.remove_tree(HOME)? }
+    for path in tracked(["net", "tools/refused"])? {
+        if path.ends_with("_tests.blood") || path.ends_with(".txt") { continue }
+        let to = "$HOME/${path.replace("tools/refused/", "refused/")}"
+        std.sys.Fs.make_dir_all(std.path.parent(to) ?? HOME)?
+        std.sys.Fs.write(to, std.sys.Fs.read(path)?)?
+    }
+    std.sys.write_text("$HOME/workspace.blood", "Workspace { members: [\"net\", \"refused\"] }\n")?
+    std.sys.write_text("$HOME/refused/package.blood", "Package { name: \"refused\", deps: [Dep { name: \"net\" }] }\n")?
+    let check = std.sys.command("blood")
+    for word in ["check", "."] { std.sys.arg(mut check, word) }
+    std.sys.in_dir(mut check, HOME)
+    std.sys.timeout(mut check, 600_000_000_000)
+    let out = std.sys.Process.run_status(check)?
+    std.sys.write_text("$HOME/messages.txt", "${out.stdout}${out.stderr}")?
+
+    let wrong: Vec<str> = []
+    let (right, said) = (messages(std.sys.Fs.read_text("tools/refused/messages.txt")?), messages("${out.stdout}\n${out.stderr}"))
+    for m in right { if !said.contains(m) { wrong.push("not refused, or in other words: $m") } }
+    for m in said { if !right.contains(m) { wrong.push("refused, but not in messages.txt: $m") } }
+    if !wrong.is_empty() { wrong.push("What Blood says now stands in $HOME/messages.txt.") }
+
+    // Another system and the bits of a not-a-number are another answer on another machine.
+    let rules = [path.clone() for path in tracked(["floe/rules"])? if !path.ends_with("_tests.blood")]
+    for path in rules {
+        let text = std.sys.Fs.read_text(path)?
+        for word in ["target_os", "to_bits"] { if text.contains(word) { wrong.push("$path says $word: no two machines agree on that") } }
+    }
+    let floe = std.sys.Fs.read_text("workspace.blood")?.contains("\"floe\"")
+    if floe && rules.is_empty() { wrong.push("There is a Floe, but nothing in floe/rules.") }
+
+    for w in wrong { std.sys.Stdio.eprintln(w) }
+    let looked = if floe { "neither target_os nor to_bits in the ${rules.len()} files of Floe's rules" } else { "Floe is not here yet" }
+    std.sys.Stdio.write_out(if wrong.is_empty() { "${right.len()} of ${right.len()} mistakes are refused, word for word; $looked\n" } else { "${wrong.len()} things are wrong: ${wrong[0]}\n" })?
+    if wrong.is_empty() { 0 } else { 1 }
+}
+
+/// The lines that say what was refused. The others show the place and give advice.
+fn messages(text: str) -> Vec<str> { [line.trim_end().clone() for line in text.lines() if line.starts_with("[")] }
+
+/// The files that git keeps in these folders.
+fn tracked(folders: [str]) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let list = std.sys.command("git")
+    for word in ["ls-files", "--"] { std.sys.arg(mut list, word) }
+    for folder in folders { std.sys.arg(mut list, folder) }
+    [path.trim().clone() for path in std.sys.Process.run_status(list)?.stdout.lines() if !path.trim().is_empty()]
+}
