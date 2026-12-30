@@ -18,7 +18,7 @@ If something is missing, it stops and says what to type. It may ask for [Git](ht
 
 ## 2. The game
 
-Make the folder `games\mine` and put three files into it. Every folder in `games` that has a `package.blood` belongs to the repository by itself.
+Make the folder `games\mine` and put three files into it. Every folder in `games` that has a `package.blood` belongs to the repository by itself. If you want another name, write it wherever `mine` and `Mine` stand on this page.
 
 **`games\mine\package.blood`** says what the package is called and which others it uses:
 
@@ -238,6 +238,8 @@ pub fn main() needs { std.sys.Env } {
 
 `udp.Live(4433, "127.0.0.1")` is the way for other programs on this PC. `net.game("mine", mine.RULES)` is the name of your game and the number of its rules.
 
+`.\b build` wants the full name of `main`, `mine.pc.main`; `.\b test` wants the folder, `games/mine`.
+
 ## 4. Two players
 
 ```
@@ -320,7 +322,7 @@ That is a button that is held down. For what happens once with each press, such 
 if w.runners[i].points >= 10 { for r in mut w.runners { r.points = 0 } }
 ```
 
-To show first who has won, keep a number of ticks in the world that counts down, and let `tick` do nothing else until it is 0.
+To show first who has won, keep a number of ticks in the world that counts down, and let `tick` do nothing else until it is 0. To begin all of it anew write `w = World { rng: w.rng.clone(), ..World.new() }`: with `World.new()` alone every round would have the same chance.
 
 **Eight players.** Write 8 for 4 at `SEATS`. Everything else goes by it.
 
@@ -405,6 +407,7 @@ enum Kind { Gold, Bomb { size: u32 } }
 match kind { .Gold => 1, .Bomb { size } => size }
 if seats[i] is .Here(pad) { }        // only if it is that, and pad is what is in it
 let .Here(pad) = seats[i] else { continue }
+while a > 0 { a -= 1 }               // also loop { }, break, continue, return
 "$points points, ${points + 1} next" // a text with values in it
 std.num.min(a, b)                    // also max, clamp(n, least, most)
 let _ = dbg(points)                  // prints it, in a test that fails and in a program built with --dev
