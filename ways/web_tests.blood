@@ -1078,18 +1078,42 @@ test "old friends who open their link again meet, whoever comes first" {
     }
 }
 
+test "whoever finds nobody at their link is at home there also when their page falls asleep in that moment" {
+    provide { Offline } {
+        for ms in [2_950u64, 3_000, 3_050] {
+            let c = Cafe.of_two(false)
+            let link = c.link(1)
+            for me: u64 in 1..3 { c.closes(me) }
+            c.wait(5_000)
+            c.opens(2, link)
+            for _ in 0..100 { if c.pals[2].desk.with_mutex({ mut d => !d.visits.any({ v => v.me != 0 }) }) { c.wait(17) } }
+            c.wait(ms)
+            c.nods_off(2, "ended")
+            c.wait(10_000)
+            c.wakes(2)
+            c.wait(12_000)
+            assert c.heard(2, ["refused: NoAnswer"]) && c.sure(c.link(2) == link && c.state_of(2) == "Whoever has the link can join.", "$ms ms: the link of 2 is '${c.link(2)}': ${c.state_of(2)}")
+            (move c).end()
+        }
+    }
+}
+
 test "of three old friends who are on the way at once the first one stays, and the others are let in" {
     provide { Offline } {
-        let c = Cafe.of_two(false)
-        c.joins([3], 1)
-        let link = c.link(1)
-        for me: u64 in 1..4 { c.closes(me) }
-        c.wait(5_000)
-        for me: u64 in [3u64, 1, 2] { c.opens(me, link); c.wait(700) }
-        c.wait(7_000)
-        assert c.sure(c.pals[3].news[0] == "refused: NoAnswer" && c.pals[1].news.len() == 2 && c.pals[2].news.len() == 2, "3 was told ${c.pals[3].news}, 1 ${c.pals[1].news} and 2 ${c.pals[2].news}")
-        assert c.together([1, 2, 3]) && c.sure(c.rounds[c.pals[1].round].host == 3, "3 does not hold the match")
-        (move c).end()
+        for pause in [700u64, 0] {
+            let c = Cafe.of_two(false)
+            c.joins([3], 1)
+            let link = c.link(1)
+            for me: u64 in 1..4 { c.closes(me) }
+            c.wait(5_000)
+            for me: u64 in [3u64, 1, 2] { c.opens(me, link); c.wait(pause) }
+            c.wait(7_000)
+            // Only the first one reads that nobody is there, also when all three have come in the same moment.
+            let first = [me for me: u64 in 1..4 if c.pals[me].news.contains("refused: NoAnswer")]
+            assert c.sure(first.len() == 1 && (pause == 0 || first == [3]), "nobody was there for $first")
+            assert c.together([1, 2, 3]) && c.sure(c.rounds[c.pals[1].round].host == first[0], "${first[0]} does not hold the match")
+            (move c).end()
+        }
         // The first one goes before the three seconds are over. The next one waits no longer for that.
         let c = Cafe.of_two(false)
         c.joins([3], 1)
@@ -1128,6 +1152,62 @@ test "whoever opens a link and finds only a page that stands still does not take
     }
 }
 
+test "whoever is on the way asks on when the one who is at home there goes or falls asleep, or their own page has slept" {
+    provide { Offline } {
+        for what in ["goes", "goes, and another one there sleeps", "goes, and their own page loses its socket", "sleeps", "their own page sleeps"] {
+            let (c, all): (Cafe, Vec<u64>) = (Cafe.of_two(false), [1, 2])
+            if what.contains("another") { c.joins([3], 1); all.push(3) }
+            let link = c.link(1)
+            c.closes(2)
+            c.wait(5_000)
+            c.answers = 1_500
+            c.opens(2, link)
+            for _ in 0..100 { if !c.knows(2).contains(1) { c.wait(100) } }
+            assert c.sure(c.knows(2).len() == all.len() - 1 && c.pals[2].out != 0, "$what: 2 is not on the way")
+            // Before 1 has answered.
+            if what.contains("another") { c.nods_off(3, "held") }
+            if what.starts_with("goes") { c.closes(1) } else { c.pals[if what == "sleeps" { 1 } else { 2 }].awake = false }
+            if what.contains("socket") { c.wait(500); c.nods_off(2, "ended"); c.wait(10_000); c.wakes(2) }
+            c.wait(45_000)
+            if what.starts_with("goes") { c.opens(1, link) } else { c.wakes(if what == "sleeps" { 1 } else { 2 }) }
+            c.wait(12_000)
+            if what.contains("another") { c.wakes(3); c.wait(12_000) }
+            c.counts_anew()
+            c.wait(2_000)
+            assert c.sure(c.pals[2].round == c.pals[1].round, "$what: 2 is not let in") && c.together(all)
+            (move c).end()
+        }
+    }
+}
+
+test "whoever is on the way asks on also when the one who is at home there goes before their first word" {
+    provide { Offline } {
+        // 1 goes when the relayed line has just opened, or a few steps later. 3 is at home there as well, and their page has just fallen asleep.
+        for late: u64 in 0..5 {
+            let c = Cafe.of_two(false)
+            c.joins([3], 1)
+            let link = c.link(1)
+            c.closes(2)
+            c.wait(5_000)
+            c.opens(2, link)
+            c.wait(100)
+            for _ in 0..200 { if c.members(2).is_empty() { c.wait(17) } }
+            c.wait(17 * late)
+            c.nods_off(3, "held")
+            c.closes(1)
+            c.wait(45_000)
+            c.opens(1, link)
+            c.wait(12_000)
+            c.wakes(3)
+            c.wait(12_000)
+            c.counts_anew()
+            c.wait(2_000)
+            assert c.sure(c.pals[2].round == c.pals[1].round, "$late steps: 2 is not let in") && c.together([1, 2, 3])
+            (move c).end()
+        }
+    }
+}
+
 test "two who are at home in one room and do not play together meet there" {
     provide { Offline } {
         // Who plays in the first match, whose pages stood still, and who in the second, which has begun there meanwhile. Who holds the match at the end, 0: they stay apart.
@@ -1149,6 +1229,26 @@ test "two who are at home in one room and do not play together meet there" {
     }
 }
 
+test "whoever gives up the way to somebody in the room of their own match is still at home there" {
+    provide { Offline } {
+        let c = Cafe.of_parts([1], [2, 4], "ended")
+        let link = c.link(2)
+        c.answers = 3_000
+        c.wakes(1)
+        for _ in 0..200 { if c.pals[1].out == 0 { c.wait(100) } }
+        assert c.sure(c.pals[1].out != 0, "1 is not on the way to 2")
+        c.wait(1_500)
+        let _ = c.does(1, .Dial(""))
+        c.pals[1].out = 0
+        c.pals[1].sign = ""
+        for _ in 0..10 { c.wait(100); assert c.sure(c.link(1) == link && c.knows(1) == [2, 4], "1 has the link '${c.link(1)}' and knows ${c.knows(1)}") }
+        // A while later they are sent there once more.
+        c.wait(20_000)
+        assert c.together([1, 2, 4])
+        (move c).end()
+    }
+}
+
 test "nobody leaves somebody they play with for others in their room" {
     provide { Offline } {
         // 1 plays with 3 and 2 with 4, all in one room. Both doors are open, or one of them is shut.
@@ -1166,6 +1266,7 @@ test "nobody leaves somebody they play with for others in their room" {
             c.wait(20_000)
             if shuts != 0 {
                 assert c.sure(c.pals[1].round != c.pals[2].round && c.rounds[c.pals[shuts].round].guests is .Nobody && c.pals[1].out == 0, "$shuts had shut their door")
+                assert c.sure(!c.pals[1].news.contains("no: Closed"), "1 has knocked at a shut door")
                 c.door(shuts, .Invited)
                 c.wait(5_000)
             }
@@ -1186,15 +1287,28 @@ test "only the link that a player has opened can open their door" {
         c.opens(1, PLAY)
         c.wait(30_000)
         assert c.heard(1, []) && c.sure(c.rounds[c.pals[1].round].guests is .Nobody && c.link(1) == "", "the door of 1 is open: ${c.link(1)}")
-        // Somebody has opened it and shut their door again: what they look for goes on, and their door stays shut.
+        // Somebody has opened it, waits there, and shuts their door again.
         c.closes(1)
         c.wait(1_000)
         c.opens(1, link)
         c.wait(5_000)
         assert c.heard(1, ["refused: NoAnswer"]) && c.sure(c.link(1) == link, "1 is not at home there: '${c.link(1)}'")
         c.door(1, .Nobody)
-        c.wait(60_000)
+        c.wait(10_000)
         assert c.heard(1, []) && c.sure(c.rounds[c.pals[1].round].guests is .Nobody && c.link(1) == "", "the door of 1 is open again: ${c.link(1)}")
+        (move c).end()
+        // The way of 2 asks on, because a page there stands still. Meanwhile they have let others in and shut their door again. Then that page goes.
+        let c = Cafe.of_two(false)
+        let link = c.link(1)
+        c.closes(2)
+        c.nods_off(1, "held")
+        c.wait(1_000)
+        c.opens(2, link)
+        c.wait(20_000)
+        for door in [net.Guests.Invited, .Nobody] { c.door(2, door); c.wait(2_000) }
+        c.dies(1)
+        c.wait(20_000)
+        assert c.heard(2, ["refused: NoAnswer"]) && c.sure(c.rounds[c.pals[2].round].guests is .Nobody && c.link(2) == "", "the door of 2 is open again: ${c.link(2)}")
         (move c).end()
     }
 }
@@ -1221,6 +1335,34 @@ test "whoever lets others in keeps their room when they open another link and no
         c.opens(2, link)
         c.wait(5_000)
         assert c.together([2, 3]) && c.sure(c.link(3) == link && c.rounds[c.pals[3].round].host == 3, "they are not at $link")
+        (move c).end()
+    }
+}
+
+test "nobody goes to somebody whom they have banned" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.joins([3], 1)
+        c.wait(1_000)
+        c.bans(1, 2)
+        c.wait(6_000)
+        let link = c.link(1)
+        // The page of 1 stands still until the server has let go of it. 3 comes back by the new link, gives it to 2, who has a new page as well, and leaves them alone there.
+        c.closes(3)
+        c.closes(2)
+        c.nods_off(1, "dead")
+        c.wait(60_000)
+        c.opens(3, link)
+        c.wait(6_000)
+        c.opens(2, link)
+        c.wait(5_000)
+        assert c.together([2, 3])
+        c.closes(3)
+        c.wait(2_000)
+        assert c.sure(c.link(2) == link, "2 is not at home there: '${c.link(2)}'")
+        c.wakes(1)
+        c.wait(60_000)
+        assert c.sure(c.pals[1].out == 0 && c.pals[1].round != c.pals[2].round && c.link(1) == link, "1 is with 2, whom they have banned, or not at $link: '${c.link(1)}'")
         (move c).end()
     }
 }
