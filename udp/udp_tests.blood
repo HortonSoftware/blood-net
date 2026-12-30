@@ -55,6 +55,19 @@ test "words: each thing of a packet is at its place" {
     assert Note.write(.Close(.Banned)) == [17, 6]
 }
 
+test "words: a packet of another size or version is none" {
+    // Of each kind the sizes that there are.
+    for (kind, sizes) in [(128u8, [1_200u64, 1_200]), (129, [170, 170]), (130, [204, 204]), (131, [41, 42]), (132, [34, 1_134])] {
+        for n in 0..1_300 {
+            let bytes: Vec<u8> = Vec.filled(n, 1)
+            if n > 0 { bytes[0] = kind }
+            let fits = if kind == 132 { n >= sizes[0] && n <= sizes[1] } else { n == sizes[0] || n == sizes[1] }
+            assert (Word.read(bytes) is .Some(_)) == fits
+            if fits && kind < 131 { bytes[1] = 2; assert Word.read(bytes) is .None }
+        }
+    }
+    for kind in 0..256 { let bytes: Vec<u8> = Vec.filled(42, kind.to_u8()); assert (Word.read(bytes) is .Some(_)) == (kind == 131 || kind == 132) }
+}
 test "words: what was written is read back the same, and nothing that comes from outside ends the program" (seed: u64, mut t: std.Tape) {
     let word = a_word(mut t).write()
     let back = Word.read(word).get()?
@@ -826,6 +839,26 @@ test "a call that nobody answers ends after five seconds, and a new one or a goo
         (move w).end()
     }
 }
+test "two programs at one address are two places" {
+    provide { Pretend } {
+        let (ann, ben, dan) = (begin(1, "10.0.0.1:4433"), begin(2, "10.0.0.2:5002"), begin(4, "10.0.0.1:4434"))
+        for place in ["10.0.0.1:4433", "10.0.0.1:4434"] {
+            if place.ends_with("3") { ann.desk.open(net.Sign { guests: .Everybody, seats: 3 }) } else { dan.desk.open(net.Sign { guests: .Everybody, seats: 3 }) }
+            ben.dial(place)
+            for _ in 0..20 {
+                std.sim.Env.advance_ns(10_000_000)
+                let now = std.sim.Env.now_ns()
+                ann.step(now)
+                ben.step(now)
+                dan.step(now)
+            }
+        }
+        assert ann.opened == 1 && dan.opened == 1 && ben.whom().len() == 2
+        (move ann).end()
+        (move ben).end()
+        (move dan).end()
+    }
+}
 test "a line that is closed says why, and nothing more comes of it" {
     provide { Pretend } {
         // For a reason that lies in the person: nobody calls anybody again.
@@ -856,6 +889,9 @@ test "nothing is told of a line after it was closed, also if it had ended a mome
         let w = seated_world()
         let (first, into): (u64, Vec<u8>) = (w.ann.talks[0].id, [])
         for i in 1..3 { w.ann.desk.stand(0, far(), i, i) } // the second line, the end of the first one, and the third line are still to be told
+        for _ in 0..2 { w.road.run(std.sim.Env.now_ns()) }
+        w.ben.step(std.sim.Env.now_ns())
+        assert w.ben.shut == [.Silent] // the other side hears that the first one had to go
         w.ann.desk.close(first, .Goodbye)
         for id in first + 1..first + 3 { assert w.ann.desk.next(mut into, 0) == .Some(.Open(net.Line { way: 3, id })) }
         assert w.ann.desk.next(mut into, 0) is .None
@@ -1123,7 +1159,7 @@ test "without an address of its own to show, the door shows that of this machine
 }
 test "the port on the command line" {
     assert port_of([]) == 0 && port_of(["--port"]) == 0 && port_of(["--port", "4433"]) == 4_433 && port_of(["--window", "--port", "65535"]) == 65_535
-    for text in ["65536", "-1", "abc", "", "99999999999999999999999", "4433x"] { assert port_of(["--port", text.clone()]) == 0 }
+    for text in ["65536", "70000", "-1", "abc", "", "99999999999999999999999", "4433x"] { assert port_of(["--port", text.clone()]) == 0 }
     assert port_of(["4433"]) == 0
 }
 /// What `asked_port` finds behind the name of the program.
