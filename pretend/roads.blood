@@ -32,7 +32,8 @@ struct Rider {
     up: bool = false, away: bool = false, sign: net.Sign = net.Sign {}
     /// `sets_out`: its player's own `dial` is under way, says the test. `odd`: a sign went up meanwhile. `owes`: it went somewhere by itself, and has put up no sign since.
     sets_out: bool = false, odd: bool = false, owes: bool = false
-    trips: Vec<Trip> = []
+    /// `called`: addresses that it got to. Whoever is there is called again whenever there is no line, until `leave` or a goodbye.
+    trips: Vec<Trip> = [], called: Vec<str> = []
     /// When it looked in last, when it will have made a place of its own, and whether this way or the one below comes first the next time.
     awake: u64 = 0, makes: u64 = 0, turn: bool = false
     slips: Vec<Slip> = []
@@ -127,7 +128,7 @@ fn Roads.address(me: u64) -> str { "10.0.0.$me" }
 fn Roads.wants(r: Roads, a: u64, b: u64) -> bool {
     if !r.riders[a].up || r.bans(a, b) { return false }
     let there = Roads.address(b)
-    if r.riders[a].trips.any({ t => t.place == there }) || r.inns.any({ i => i.inside.contains(a) && i.inside.contains(b) }) { return true }
+    if r.riders[a].trips.any({ t => t.place == there }) || r.riders[a].called.contains(there) || r.inns.any({ i => i.inside.contains(a) && i.inside.contains(b) }) { return true }
     r.kind != "web:" && r.riders[a].sign.seated.contains(r.people[b].id)
 }
 /// Everything that happens without anybody's doing, once for each moment.
@@ -179,7 +180,7 @@ fn Roads.travels(mut r: Roads, me: u64) {
         let limit: u64 = if r.kind == "steam:" { 35 } else if r.kind == "web:" { 15 } else { 5 }
         if no is .None && r.now - since >= limit * Roads.SECOND { no = .Some(r.riders[me].trips[i].no ?? .NoAnswer) }
         let arrived = (r.kind == "10.0.0." || r.riders[me].trips[i].inside) && there.any({ x => r.tracks.any({ t => t.joins(me, x) && t.ends.all({ e => e.open && e.run == r.riders[e.who].run && (e.told || e.who != me) }) }) })
-        if arrived { let _ = r.riders[me].trips.try_remove(i) }
+        if arrived { if r.kind == "10.0.0." { r.riders[me].called.push(place) }; let _ = r.riders[me].trips.try_remove(i) }
         else if no is .Some(why) {
             r.goes_out(me, place)
             r.riders[me].slips.push(Slip { due: r.now, what: .Refused(r.way, why) })
@@ -188,6 +189,7 @@ fn Roads.travels(mut r: Roads, me: u64) {
 }
 fn Roads.goes_out(mut r: Roads, me: u64, place: str) {
     r.riders[me].trips.retain({ t => t.place != place })
+    r.riders[me].called.retain({ x => x != place })
     for n in mut r.inns { if n.name == place { n.inside.retain({ x => x != me }) } }
 }
 /// A line breaks after 10 s of silence, or 10 s after one of the two has left the place that it goes through.
@@ -225,7 +227,11 @@ fn Roads.meets(mut r: Roads, a: u64, b: u64) {
     if !r.reaches(a, b) || !r.reaches(b, a) { return () }
     for (from, to) in [(a, b), (b, a)] {
         let no: Option<net.Why> = if r.bans(to, from) { .Some(.Banned) } else if r.wants(to, from) { .None } else if r.kind == "10.0.0." { r.door(to, from) } else { .Some(.NotInvited) }
-        if no is .Some(why) { for t in mut r.riders[from].trips { t.no = .Some(why) }; return () }
+        if no is .Some(why) {
+            let there = [t.place.clone() for t in r.riders[from].trips if r.others_at(t.place, from).contains(to)]
+            for t in mut r.riders[from].trips { if there.contains(t.place) { t.no = .Some(why) } }
+            return ()
+        }
     }
     let through = ""
     if r.kind == "web:" { for i in r.inns { if i.inside.contains(a) && i.inside.contains(b) { through = i.name.clone() } } }
@@ -259,9 +265,11 @@ fn Roads.opens(mut r: Roads, me: u64, sign: net.Sign) {
     if all.len() > 1 { r.want(false, "$me has its sign up in ${all[0]} and beside it in ${all.len() - 1} more") }
 }
 fn Roads.goes(mut r: Roads, me: u64, place: str) -> u8 {
-    r.riders[me].up = true; r.riders[me].away = true; r.riders[me].owes = !r.riders[me].sets_out
+    // Back after a crash it goes by itself as well, and the sign of its lonely room, whose door is shut, has to wait.
+    let lonely = r.riders[me].sign.host is .None && r.riders[me].sign.taken <= 1 && r.riders[me].sign.guests is .Nobody
+    r.riders[me].up = true; r.riders[me].away = true; r.riders[me].owes = !r.riders[me].sets_out && !lonely
     r.riders[me].slips.retain({ s => !(s.what is .Refused(_, _)) }) // that was about the last one
-    if r.riders[me].trips.any({ t => t.place == place }) || r.inns.any({ i => i.name == place && i.inside.contains(me) }) { return r.way }
+    if r.riders[me].trips.any({ t => t.place == place }) || r.riders[me].called.contains(place) || r.inns.any({ i => i.name == place && i.inside.contains(me) }) { return r.way }
     if r.kind == "steam:" { for i in mut r.inns { i.inside.retain({ x => x != me }) }; r.riders[me].trips = [] }
     r.riders[me].trips.push(Trip { place: place.clone(), since: r.now })
     r.way
@@ -276,7 +284,13 @@ fn Roads.shuts(mut r: Roads, me: u64, why: net.Why) {
 fn Roads.closes(mut r: Roads, me: u64, i: u64, side: u64, why: net.Why) {
     let (other, delay) = (r.tracks[i].ends[1 - side].who, r.delay)
     r.tracks[i].ends[side].open = false
+    r.parts(me, other, why)
     if r.reaches(me, other) { r.hangs_up(i, 1 - side, why, delay) }
+}
+/// After a goodbye, whoever says it, `me` does not call the other one's address any more.
+fn Roads.parts(mut r: Roads, me: u64, other: u64, why: net.Why) {
+    let there = Roads.address(other)
+    if !(why is .Silent | .WayDown | .Busy) { r.riders[me].called.retain({ x => x != there }) }
 }
 fn Roads.sends(mut r: Roads, me: u64, id: u64, bytes: [u8]) -> bool {
     let .Some((i, side)) = r.edge(me, id, "sent on") else { return false }
@@ -325,7 +339,7 @@ fn Roads.tells(mut r: Roads, me: u64, mut into: Vec<u8>) -> Option<net.Tiding> {
             r.tracks[k].ends[id % 2].heard = r.now
             r.tracks[k].ends[id % 2].renewed = 0
             if what is .Open(_) { r.tracks[k].ends[id % 2].told = true }
-            if what is .Shut(_, _) { r.tracks[k].ends[id % 2].open = false; if new { continue } }
+            if what is .Shut(_, why) { r.tracks[k].ends[id % 2].open = false; r.parts(me, r.tracks[k].ends[1 - id % 2].who, why); if new { continue } }
             if what is .Packet(_) { if bytes[0] == 0 { r.tracks[k].ends[id % 2].carried = r.now }; into = bytes }
         }
         return .Some(what)
