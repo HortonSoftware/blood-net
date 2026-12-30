@@ -88,7 +88,7 @@ fn told(words: Vec<steam.Word>) -> str {
             .Checked { who, answer, owner } => (.None, "checked $who: $answer of $owner")
             .Woke => (.None, "woke")
             .Gone => (.None, "gone")
-            .Other { number } => (.None, "other $number")
+            .Other { .. } => continue // only the first look at Steam counts these
         }
         let way = if call is .Some(c) { if c == 0 { " (news)" } else { " (call)" } } else { "" }
         let other = if way == " (news)" { "$text (call)" } else { "$text (news)" }
@@ -966,7 +966,7 @@ impl Scene for Closes {
         s.ready(); s.lobby(); s.line(0)
         s.tell(1, .Show("connect", "+join steam:7")); s.tell(1, .Ticket(person(2))); s.town.wait(3_000); s.forget()
         s.is(s.ask(1, .Running), "true")
-        s.valve.with_mutex { mut v => v.habits.search = 11_000 }; s.tell(1, .Search("floe 3", 1)); s.turn()
+        s.valve.with_mutex { mut v => v.habits.ticket = 11_000 }; s.tell(1, .Ticket(person(2))); s.turn()
         s.valve.with_mutex { mut v => v.closed.push(1) }; s.town.wait(100)
         s.is(s.heard(1), "gone")
         s.is(s.ask(1, .Running), "false")
@@ -988,6 +988,12 @@ impl Scene for Closes {
         s.line(2)
         s.is(s.ask(1, .Send(LINE + 2, packet(1), false)), "1")
         s.tell(1, .Close(LINE + 2, 1_000, false)); s.tell(2, .Close(LINE + 3, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false)); s.tell(2, .Leave(LOBBY))
+        // It is closed once more, while a lobby is being made. That one never comes to be.
+        s.tell(1, .Create(1, 4)); s.turn(); s.forget()
+        s.valve.with_mutex { mut v => v.closed.push(1) }; s.town.wait(300)
+        s.is(s.heard(1), "gone")
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY + 1) }, Lobby {})
+        s.tell(1, .Stop)
     }
 }
 
@@ -1413,5 +1419,60 @@ impl Scene for Roles {
         s.is(s.answers(1), ["[]", "0", "", "0"])
         s.tell(2, .SignIn); s.town.wait(1_000)
         s.is(s.ask(2, .Me), "P2")
+    }
+}
+
+// ---- the first look at the real Steam, over the pretend one ----
+
+/// Time goes on only while somebody sleeps. After `closes` ms Steam is closed.
+layer Naps(move time: Shared<Mutex<u64>>, move valve: Shared<Mutex<Valve>>, closes: u64): std.sys.Clock {
+    fn now() -> u64 { time.with_mutex { mut t => t } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(d: std.time.Duration) { if time.with_mutex({ mut t => t += d.ns.to_u64(); t }) > closes * MS { valve.with_mutex { mut v => if v.closed.is_empty() { v.closed.push(1) } } } }
+}
+/// What it wrote, and what it ended with. Behind that `broken` without the times, and the lobbies that are still there.
+fn looked(move v: Valve, closes: u64) -> (str, str) needs { std.sys.Clock, Turns, steam.Client, std.sys.Stdio, std.sys.Stdio.CaptureControl } {
+    let (time, valve) = (Shared.new_mutex(0u64), Shared.new_mutex(move v))
+    std.sys.Stdio.Capture.clear_stderr()
+    let end = provide { Naps(time.share(), valve.share(), closes), Turns.Uncounted } {
+        provide { Steam(valve.share(), 1) } { match (try steam.look(480)) { .Ok(_) => "passed", .Err(s) => s.what.clone() } }
+    }
+    for b in valve.with_mutex({ mut v => v.broken.clone() }) { end.push("\n${b.split(" ms: ")[1]}") }
+    for i in 0..30u64 { if valve.with_mutex({ mut v => v.lobby(LOBBY + i).members.len() }) > 0 { end.push("\nL$i is still there") } }
+    Shared.release_mutex(move time); Shared.release_mutex(move valve)
+    (std.sys.Stdio.Capture.stderr_text() ?? "?", end)
+}
+bundle Seen = { Bare, std.sys.Stdio.Capture }
+
+test "standin: the first look at Steam passes here, and leaves nothing behind" {
+    provide { Seen, Steam(nobody(), 0) } {
+        let (said, end) = looked(two(), NEVER)
+        let lines: Vec<str> = [
+            "A session         open after 0 ms, for Ann", "The relay         ready after 1000 ms", "20 lobbies        the slowest after 220 ms, all of them left again"
+            "                  \"you are in\" came before \"it is there\" 20 times", "                  its data could be read at once 20 times"
+            "What Steam said   63 messages, numbers that nobody here knows: [304, 1222]", ""
+        ]
+        assert said == std.text.join(lines, "\n") && end == "passed"
+        let v = two()
+        v.habits.entered_first = false
+        assert looked(move v, NEVER).0.contains("came before \"it is there\" 0 times")
+    }
+}
+test "standin: the first look at Steam says what is not as it should be" {
+    provide { Seen, Steam(nobody(), 0) } {
+        let (refused, deaf, poor, slow, other) = (two(), two(), two(), two(), two())
+        refused.says_no = [(1, .Refused)]
+        assert looked(move refused, NEVER) == ("", "Steam does not open this game for this account.")
+        deaf.habits.relay = NEVER
+        assert looked(move deaf, NEVER).1 == "the relay was not ready after 30 seconds."
+        poor.no_lobby = [(1, steam.valve.k_EResultAccessDenied)]
+        assert looked(move poor, NEVER).1 == "Steam makes no lobby 1, its answer is 15."
+        slow.habits.create = 5_100
+        assert looked(move slow, NEVER).1 == "lobby 1 took more than 5 seconds."
+        // One of the records that we read, in a size that we do not know.
+        other.others.push(steam.valve.LobbyKicked.NUMBER)
+        assert looked(move other, NEVER).1 == "these messages have another size than in steam/valve/structs.blood: [512]."
+        assert looked(two(), 3_000).1 == "Steam was closed meanwhile."
     }
 }
