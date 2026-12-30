@@ -21,6 +21,14 @@ test "a refusal that was read before the last `dial` does not answer it" {
     }
 }
 
+test "a no that a way was given for ten seconds goes to the room, but not while this player is on the way elsewhere" {
+    provide { OneTable, AnyPlace } {
+        let (t, into): (Table, Vec<u8>) = (Table { game: "floe", rules: 3 }, [])
+        assert t.take(.Barred(.Banned), mut into, 5_000_000) == .Some(.Left(Peer { id: 0 }, .Banned))
+        assert t.dial("web:1", 5_000_000) && t.take(.Barred(.Banned), mut into, 6_000_000) is .None && t.asked == 1 && t.news.is_empty()
+    }
+}
+
 test "what is no place ends the `dial` before it" {
     provide { OneTable, AnyPlace } {
         let t = Table { game: "floe", rules: 3 }
@@ -116,8 +124,31 @@ test "somebody is where this player wants to go when they name that place, or wh
         t.sign.host = .Some(Peer { id: 9 })
         greets(mut t, 1, ["web:1"])
         assert there(mut t).is_empty() && t.dial("web:1", 3) && t.asked == 0 && there(mut t) == [1]
+        // Somebody in room 9 has a newer game, and is the answer for whoever asked for room 1. In room 8 they are not.
+        t.open(Sign {})
+        for (n, room) in [(4u64, "web:8"), (5, "web:9")] {
+            assert t.dial("web:$n", 4) && t.take(.Open(Line { way: 1, id: n }), mut into, 4) is .None
+            t.places = []
+            let newer = Hello { mine: 1, start: 100 + n, game: "floe", rules: 4, places: [room.clone()] }.write()
+            let _ = t.take(.Packet(Line { way: 1, id: n }), mut newer, 4)
+            assert t.reason is .Some(.OlderGame) == (room == "web:9")
+            t.open(Sign {})
+        }
         t.open(Sign {})
         assert there(mut t).is_empty()
+    }
+}
+
+test "of two lines that their way ends before a greeting, only the one to the address that was asked for is an answer" {
+    provide { OneTable, AnyPlace } {
+        let (t, into): (Table, Vec<u8>) = (Table { game: "floe", rules: 3, up: true }, [])
+        provide { AtAddress } { for n: u64 in 2..4 { let _ = t.take(.Open(Line { way: 1, id: n }), mut into, 0) } }
+        assert t.dial("10.0.0.3:1", 1)
+        // From here on no way knows anything of these lines.
+        let _ = t.take(.Shut(Line { way: 1, id: 2 }, .Closed), mut into, 2)
+        assert t.reason is .None
+        let _ = t.take(.Shut(Line { way: 1, id: 3 }, .Full), mut into, 2)
+        assert t.reason is .Some(.Full)
     }
 }
 

@@ -27,13 +27,28 @@ const BESIDE_THE_PROGRAM: u32 = 0x200
 pub layer Valve: Client needs { C, Opener } {
     let session: Mutex<Vec<Session>> = Mutex.new([]) // one, or none
     let is_read: Mutex<bool> = Mutex.new(false) // the ordinary command line. It counts once, also if Steam was closed and opened again
-    fn start(role: Role, app: u32) -> Option<NoSteam> { begin(session, role, app) }
+    let reason: Mutex<str> = Mutex.new("") // see `why`
+    let told: Mutex<Vec<(str, str)>> = Mutex.new([]) // see `tell`
+    fn start(role: Role, app: u32) -> Option<NoSteam> {
+        let (no, why) = begin(session, role, app)
+        if no is .Some(n) { tell(told, ("session", "${n.told()} $why".trim_end().clone())) } else if role is .Player { tell(told, ("session", "open")) }
+        reason.with { mut r => r = why }
+        no
+    }
+    fn why() -> str { reason.with { mut r => r.clone() } }
     fn stop() { end(session) }
     fn is_running() -> bool { file() is .None && Kernel.is_steam_running() }
-    fn word() -> Option<Word> { session.with { mut s => s[0].word() } }
+    fn word() -> Option<Word> {
+        let (letter, role) = session.with { mut s => (s[0].letter(), s[0].role) }
+        let (l, p) = (letter?, steam.valve.Pack.here())
+        let word = said(l, p)
+        if role is .Player { tell(told, aloud(word, words_in(l, p))) } // a server has a thousand guests, and nobody before its terminal
+        .Some(word)
+    }
     fn launch_text() -> str { session.with { mut s => s[0].launch_text(!is_read.with({ mut r => std.mem.replace(mut r, true) })) } }
     fn sign_in(title: str) { session.with { mut s => s[0].sign_in(title) } }
 
+    fn relay() -> (i32, str) { session.with { mut s => s[0].asks_relay() } }
     fn me() -> u64 { session.with { mut s => s[0].me() } }
     fn is_online() -> bool { session.with { mut s => s[0].is_online() } }
     fn owner() -> u64 { session.with { mut s => steam.valve.Apps.get_app_owner(s[0].apps) } }
@@ -51,8 +66,12 @@ pub layer Valve: Client needs { C, Opener } {
 
     fn create_lobby(kind: i32, places: u32) -> u64 { session.with { mut s => steam.valve.Matchmaking.create_lobby(s[0].lobbies, kind, places.to_i32()) } }
     fn join_lobby(lobby: u64) -> u64 { session.with { mut s => steam.valve.Matchmaking.join_lobby(s[0].lobbies, lobby) } }
-    fn leave_lobby(lobby: u64) { session.with { mut s => steam.valve.Matchmaking.leave_lobby(s[0].lobbies, lobby) } }
-    fn members(lobby: u64) -> Vec<u64> { session.with { mut s => [steam.valve.Matchmaking.get_lobby_member_by_index(s[0].lobbies, lobby, i) for i in 0..steam.valve.Matchmaking.get_num_lobby_members(s[0].lobbies, lobby)] } }
+    fn leave_lobby(lobby: u64) { session.with { mut s => steam.valve.Matchmaking.leave_lobby(s[0].lobbies, lobby) }; tell(told, ("lobby ${end_of(lobby)}", "left")) }
+    fn members(lobby: u64) -> Vec<u64> {
+        let all: Vec<u64> = session.with { mut s => [steam.valve.Matchmaking.get_lobby_member_by_index(s[0].lobbies, lobby, i) for i in 0..steam.valve.Matchmaking.get_num_lobby_members(s[0].lobbies, lobby)] }
+        tell(told, ("people in lobby ${end_of(lobby)}", "${all.len()}"))
+        all
+    }
     fn lobby_owner(lobby: u64) -> u64 { session.with { mut s => steam.valve.Matchmaking.get_lobby_owner(s[0].lobbies, lobby) } }
     fn set_kind(lobby: u64, kind: i32) -> bool { session.with { mut s => steam.valve.Matchmaking.set_lobby_type(s[0].lobbies, lobby, kind) } }
     fn set_places(lobby: u64, places: u32) -> bool { session.with { mut s => steam.valve.Matchmaking.set_lobby_member_limit(s[0].lobbies, lobby, places.to_i32()) } }
@@ -62,9 +81,20 @@ pub layer Valve: Client needs { C, Opener } {
     fn search(tag: str, reach: i32, most: u32) -> u64 { session.with { mut s => s[0].search(tag, reach, most) } }
     fn found(i: u32) -> u64 { session.with { mut s => steam.valve.Matchmaking.get_lobby_by_index(s[0].lobbies, i.to_i32()) } }
 
-    fn connect(who: u64) -> u32 { session.with { mut s => s[0].connect(who) } }
-    fn accept(line: u32) -> i32 { session.with { mut s => s[0].accept(line) } }
-    fn close(line: u32, reason: i32, linger: bool) { session.with { mut s => let _ = steam.valve.NetworkingSockets.close_connection(s[0].sockets, line, reason, c"", linger) } }
+    fn connect(who: u64) -> u32 {
+        let (line, role) = session.with { mut s => (s[0].connect(who), s[0].role) }
+        if role is .Player && line == 0 { tell(told, ("call to ${end_of(who)}", "Steam makes no line")) }
+        line
+    }
+    fn accept(line: u32) -> i32 {
+        let (result, role) = session.with { mut s => (s[0].accept(line), s[0].role) }
+        if role is .Player && result != steam.valve.k_EResultOK { tell(told, ("line ${end_of(line.to_u64())}", "could not be taken, ${in_words(result)}")) }
+        result
+    }
+    fn close(line: u32, reason: i32, linger: bool) {
+        let role = session.with { mut s => let _ = steam.valve.NetworkingSockets.close_connection(s[0].sockets, line, reason, c"", linger); s[0].role }
+        if role is .Player && reason != 0 { tell(told, ("line ${end_of(line.to_u64())}", "ended here, ${reason_in_words(reason)}")) }
+    }
     fn send(line: u32, bytes: [u8], surely: bool) -> i32 { session.with { mut s => s[0].send(line, bytes, surely) } }
     fn waiting(line: u32) -> u64 { session.with { mut s => s[0].waiting(line) } }
     fn receive(mut into: Vec<u8>) -> Option<u32> { session.with { mut s => s[0].receive(mut into) } }
@@ -100,21 +130,26 @@ fn file() -> Option<NoSteam> needs { Kernel } {
         .None
     }
 }
-fn begin(session: view Mutex<Vec<Session>>, role: Role, app: u32) -> Option<NoSteam> needs { C, Opener } {
-    if file() is .Some(no) { return .Some(no) }
-    if role is .Player && !Kernel.is_steam_running() { return .Some(.NotRunning) }
-    match Opener.open(role) {
+/// The door has one sentence for a no, and several things can stand behind it. So the text behind the no is what `Client.why` gives.
+fn begin(session: view Mutex<Vec<Session>>, role: Role, app: u32) -> (Option<NoSteam>, str) needs { C, Opener } {
+    if file() is .Some(no) { return (.Some(no), "") }
+    if !Opener.may() { return (.Some(.ByHand), "") } // before anybody is told to start Steam: that would not help them
+    if role is .Player && !Kernel.is_steam_running() { return (.Some(.NotRunning), "") }
+    let (answer, because) = Opener.open(role)
+    let why = "Valve's answer is $answer${quoted(because)}"
+    match answer {
         steam.valve.k_ESteamAPIInitResult_OK => {}
-        steam.valve.k_ESteamAPIInitResult_NoSteamClient => return .Some(.NotRunning)
-        steam.valve.k_ESteamAPIInitResult_VersionMismatch => return .Some(.TooOld)
-        -1 => return .Some(.ByHand)
-        _ => return .Some(.Refused)
+        steam.valve.k_ESteamAPIInitResult_NoSteamClient => return (.Some(.NotRunning), why)
+        steam.valve.k_ESteamAPIInitResult_VersionMismatch => return (.Some(.TooOld), why)
+        _ => return (.Some(.Refused), why)
     }
-    let .Some(s) = interfaces(role, app) else { Opener.close(role); return .Some(.WrongFile) }
-    if steam.valve.Utils.get_app_id(s.utils) != app { Opener.close(role); return .Some(.OtherGame) }
-    if !s.listen() { s.close(); return .Some(.Refused) }
+    // The file has all that it needs, or `file` had said no. But it only hands on what Steam itself has, and Valve's `InitFlat` does not look whether that is enough.
+    let .Some(s) = interfaces(role, app) else { Opener.close(role); return (.Some(.TooOld), "It opened, but it lacks an interface.") }
+    let number = steam.valve.Utils.get_app_id(s.utils)
+    if number != app { Opener.close(role); return (.Some(.OtherGame), "It takes it for number $number, not $app.") }
+    if !s.listen() { s.close(); return (.Some(.Refused), "It opened, but gives no way for calls.") }
     session.with { mut all => all.push(move s) }
-    .None
+    (.None, "")
 }
 /// Fetches Valve's news by hand from now on, and asks for each interface that this role has. `.None`: one of them is not there.
 fn interfaces(role: Role, app: u32) -> Option<Session> needs { C } {
@@ -168,11 +203,11 @@ fn Session.sign_in(s: Session, title: str) needs { C } {
     steam.valve.GameServer.log_on_anonymous(s.server)
 }
 
-fn Session.word(mut s: Session) -> Option<Word> needs { C } {
+fn Session.letter(mut s: Session) -> Option<steam.valve.Letter> needs { C } {
     if !s.asking { steam.valve.Dispatch.run_frame(s.pipe); s.asking = true }
-    if steam.valve.next_letter(s.pipe) is .Some(letter) { return .Some(said(letter, steam.valve.Pack.here())) }
-    s.asking = false
-    .None
+    let letter = steam.valve.next_letter(s.pipe)
+    s.asking = letter is .Some(_)
+    letter
 }
 /// The records that are read here and in `letters.blood`. If one of them comes as `Other`, it has another size than the binding was made for.
 pub fn knows(number: i32) -> bool { KNOWN.any({ n => n == number }) }
@@ -221,6 +256,11 @@ fn Session.launch_text(s: Session, first: bool) -> str needs { C } {
     let _ = steam.valve.Apps.get_launch_command_line(s.apps, mut line, 1024)
     let own = std.text.from_utf8_lossy(line[0..line.find_index({ b => b == 0 }) ?? line.len()])
     if first { "$own ${windows_text(Kernel.command_line())}" } else { own }
+}
+fn Session.asks_relay(s: Session) -> (i32, str) needs { C } {
+    let more: Vec<u8> = Vec.filled(4096, 0) // more than the record needs, as for a ticket
+    let state = steam.valve.NetworkingUtils.get_relay_network_status(s.relay, mut more)
+    (state, steam.valve.SteamRelayNetworkStatus.read(more, 0, steam.valve.Pack.here()).debug_msg)
 }
 fn Session.me(s: Session) -> u64 needs { C } { if s.role is .Server { steam.valve.GameServer.get_steam_id(s.server) } else { steam.valve.User.get_steam_id(s.user) } }
 fn Session.is_online(s: Session) -> bool needs { C } { if s.role is .Server { steam.valve.GameServer.b_logged_on(s.server) } else { steam.valve.User.b_logged_on(s.user) } }
