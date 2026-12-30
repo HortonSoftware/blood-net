@@ -27,6 +27,8 @@ shareable extern service Probe {
     fn told(of: u64, what: i32, @ptr mut into: [u16], bytes: u32, need: u64) -> i32 = "GetUserObjectInformationW"
     fn new_desktop(@ptr name: [u16], device: u64, mode: u64, flags: u32, access: u32, security: u64) -> u64 = "CreateDesktopW"
     fn sit_down(desktop: u64) -> i32 = "SetThreadDesktop"
+    fn lock(security: u64, owned: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
+    fn wait_for(handle: u64, millis: u32) -> u32 = "WaitForSingleObject"
 }
 const TITLE: str = "blood-net test"
 
@@ -132,6 +134,11 @@ test "a picture that cannot be shown is all margin" {
         end_window(move thread)
     }
 }
+/// Somebody lets go of the window after five seconds. That is a thread of its own, because a game that waits for the window could not do it.
+fn let_go(held: u64) -> u32 needs { Probe, std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(5_200))
+    Probe.go_on(held)
+}
 test "a window that stands still for five seconds does not hold up the game" {
     provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own, Probe } {
         let thread = start_window(TITLE)
@@ -142,8 +149,7 @@ test "a window that stands still for five seconds does not hold up the game" {
         let held = Probe.thread(0x0002, 0, Probe.thread_of(d.window, 0)) // THREAD_SUSPEND_RESUME
         assert held != 0
         assert Probe.stop(held) == 0
-        // Somebody else lets it go on: a game that waits for it could not.
-        let other = std.sys.Thread.spawn(held, std.sys.Thread.Options { name: .Some("other") }, { move t => std.sys.Clock.sleep(std.time.millis(5_200)); Probe.go_on(t) })
+        let other = std.sys.Thread.spawn(held, std.sys.Thread.Options { name: .Some("other") }, { move t => let_go(t) })
         let (began, shown, worst) = (std.sys.Clock.now(), 0u64, 0u64)
         while std.sys.Clock.now() < began + 5_000_000_000 {
             let from = std.sys.Clock.now()
@@ -223,9 +229,10 @@ test "the records have the sizes of Windows" {
 }
 test "a notch of the wheel is one row" {
     provide { User32 } {
-        let d = Desk {}
+        let d = Desk { by: .Gamepad }
         d.roll(120)
-        assert d.hands().up
+        let h = d.hands()
+        assert h.up && h.by is .Keys // who turns the wheel has the keyboard before them, not the gamepad
         assert !d.hands().up
         // In parts, as fine wheels report it.
         d.roll(-40)
@@ -666,6 +673,8 @@ fn hold_clipboard(game: u32, desktop: u64) -> u32 needs { User32, Probe, std.sys
 test "a link goes to the clipboard whole, and comes back with Ctrl and V" {
     provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own, Probe } {
         let desktop = unseen()
+        // All programs in there have one clipboard, and somebody may be testing another copy of this repository. So one at a time, until its program ends.
+        assert Probe.wait_for(Probe.lock(0, 0, wide_text("blood-net clipboard test")), 20_000) & 0x7F == 0
         let thread = start_there(desktop)
         let d = on(desktop, thread)
         let link = "https://example.org/floe/#ABCDE-23456 ü€😀"
