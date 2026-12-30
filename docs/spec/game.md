@@ -616,7 +616,7 @@ Messages of Windows that the procedure answers itself: WM_DESTROY 0x0002, WM_MOV
 | on a key press, a lifted finger or mouse button, a paste | `frame` at once, too: browsers let only a player's own press open a keyboard, a window for sending, or the sound *(read: MDN, user activation)* |
 | while nobody sees the page: it is hidden, or for 200 ms no picture was due | `frame` on each beat of a worker, every 16 ms, and when something has come in. Behind another tab a page gets no pictures, a worker keeps its beat of 60 a second *(measured)*. On a PC whose processor is full Windows lets the hidden page wait all the same, as long as it likes (10). In a frame of another page that was scrolled out of sight it gets none either, and does not count as hidden *(measured)*. `seen` says `false`, so nobody paints |
 | on `pagehide` | `leave(game)`: goodbye at once. Chrome and Edge still send what a page hands over in that moment *(measured)* |
-| on `elsewhere`, which `web.js` sends when a newer tab on this phone is the player now (`ways.md`) | `leave(game)`, and "This game goes on in another tab. Tap to play it here." in place of the picture. A tap loads the page anew: it goes back to its match, and the newer tab is the older one now |
+| on `elsewhere`, which `web.js` sends when a newer tab on this phone is the player now (`ways.md`) | `leave(game)`, and "Another tab has the game now. Tap to go on here." in place of the picture. A tap loads the page anew: it goes back to its match, and the newer tab is the older one now |
 | on `pageshow` from the browser's store | it loads the page anew, because its match is gone |
 | when the page is covered or loses the keyboard | keys, buttons and fingers count as let go |
 
@@ -714,7 +714,7 @@ A sheet lies to the left of the floe, 6 px from the edge, 140 px wide; upright a
 | Go, or Enter in the field | `join(what stands there)` | |
 | Anybody | `seek()` | A match that somebody else opened to everybody, or this one, opened to everybody. Only Steam has a list of them (`ways.md`), so without a way over Steam the row is not there. As soon as somebody has come, the door goes back to `admit(.Friends)`: else the next stranger would be there a moment after one was sent out |
 | End match | holds `stop`: everybody is back in the lobby | |
-| Leave | `leave()`, and once this player is out, `stop` (6.1): alone in the lobby. The others play on, and nobody comes along, also while the line is down | |
+| Leave | `leave()`, and once this player is out, `stop` (6.1): alone in the lobby. The others play on, and nobody comes along, also while the line is down | Whoever is alone in a match of their own only holds `stop`, and their door stays open: they have invited somebody, have played a round against bots meanwhile, and the friend taps the link when they are back in the lobby |
 | Stop | `leave()`: no longer looking, or on the way. This player stays where they are, and their own match goes on | |
 | Wait | closes the menu | |
 | Play on without them | `play_on()`: the same world goes on, bots play for the missing. Whoever stood still as well and hears of it comes along (`room.md`) | If the line is back a moment before the press, nothing happens |
@@ -735,7 +735,7 @@ Every text of the game stands in this part, in 3.11, or comes from the room and 
 | the page Steam friends | "No friend is online." |
 | the foot | "Kim starts the match." for everybody but the first at the table; "Waiting for the others."; "Again?" with the sign of the button |
 | the page, until its first picture | after 15 s "The game is still on its way. If nothing comes, load the page again." |
-| the page, in place of the picture | "Something went wrong. Please load the page again.", "The game could not be loaded. Please load the page again.", "This browser is too old for this game.", "This game goes on in another tab. Tap to play it here." |
+| the page, in place of the picture | "Something went wrong. Please load the page again.", "The game could not be loaded. Please load the page again.", "This browser is too old for this game.", "Another tab has the game now. Tap to go on here." |
 | a window that cannot be made | "This PC cannot show the picture. A newer graphics driver may help." |
 
 ### 6.5 In a match with friends, in the fewest steps
@@ -767,7 +767,7 @@ One line at the foot of the floe, and never more than one: what goes wrong, else
 | Somebody leaves | their name is gone, a bot has their animal. No message: everybody can see it | |
 | The host leaves | nothing. The match goes on. After a crash of the machine that held the room it may stand still for a moment: how long says `room.md`, part 6.7 | |
 | Their own game crashed, and they start it again | the game goes back to the match by itself, a few seconds after the start (`ways.md`, "Back after a crash"). If the match is over by then, nothing is said | nothing to do |
-| They open the link in a new tab of their phone | in the old one "This game goes on in another tab. Tap to play it here." | play on in the new one, with the same seat, or tap the old one and play on there |
+| They open the link in a new tab of their phone | in the old one "Another tab has the game now. Tap to go on here." | play on in the new one, with the same seat, or tap the old one and play on there |
 | Steam, the meeting server or a port does not work | on the page Invite only: the row is missing, or the sentence of that door stands where the code would be. Steam's stands on the page Steam friends, and at the foot of a search | The game plays on without that way |
 | Two games do not compute the same | "The two games do not compute the same. Are both up to date?" | |
 
@@ -919,7 +919,7 @@ In a window that nobody sees the strokes count pictures and not the clock, and s
 | `whole --prove webtransport` | A page without WebRTC. Once it is in, the meeting server ends: 60 s over WebTransport alone, in Chrome and in Edge | **a minute over WebTransport alone in Chrome and a minute in Edge, 0 worlds differ:** Chrome: T ticks, W worlds compared; Edge: ... |
 | `whole --prove play` | Window and page, each with keys and gamepad, the page also with fingers; a whole match against bots with keys, once in the window and once in Chrome, to a winner and into the next one; a window and a page in one match | **played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ:** 400 pictures in a window with keys, N px and a dash; ... |
 | `whole --prove steamless` | One match three times, each time as a program of its own (`whole --alone`): with Steam, with Steam missing, with nothing of Steam in what it is put together from | **one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ:** W worlds of each compared, and in all three seat S won after N s |
-| `b run accept.thousand.main` | Eight rooms of `floe-server` and a thousand players; a thousand whole matches in one process | **the memory did not grow over 1,000 matches:** eight rooms of floe-server with 1,000 players, 500 of them over the meeting server, A KB after 200, B KB after 1,000; 1,000 whole matches in one process ... |
+| `b run accept.thousand.main` | Eight rooms of `floe-server` and a thousand players; a thousand whole matches in one process | **the memory did not grow over 1,000 matches:** eight rooms of floe-server with 1,000 players, 500 of them over the meeting server, A KB at the least from 200 on, B KB after 1,000; 1,000 whole matches in one process ... |
 | `b run accept.stranger.main` | The game of somebody who had nothing but the README and the guide (8.6) | **made with this README and this guide; the game builds; two players meet in it:** 1 passed |
 | `floe-tools rounds 10000` | Bots against bots (7.2) | **10000 rounds each of easy, normal and hard bots are fair to every seat and corner, none is too short or too long, and the stronger ones win:** of 100 between two and two hard bots win A against easy and B against normal ones, normal ones C against easy |
 
