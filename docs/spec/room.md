@@ -892,6 +892,8 @@ The room never waits for a player. In a step in which a tick is due it closes on
 
 That row is the truth from now on, also for the player whose press came too late. A machine keeps the last 512 rows with their sums.
 
+**A new room repeats no press of whoever had the chair before** (new). For everybody it counts the 60 ticks of point 2 from its own first tick, because it does not know when the press in the last row came. But if a chair has changed hands after that row, the press in it is from another program. So for this seat point 4 holds: one tick `Empty` for somebody else, `Away` for whoever is back. A machine knows that by its list: it remembers up to which tick the rows here were closed with the list that it had before, and that was all of them. *(Measured: random matches, seeds 43327, 96498: a player crashed, had their chair back a second later, and then the holder crashed. The next one had the new list, but no tick since, and went on for up to 60 ticks with what they had held down when their game died.)*
+
 **The room has no world of its own** (new). The proven code has two: the room's and that of its own player, who guesses like a guest. Here the world of the core is the room's: the holder's own player runs exactly at the room's tick, their press goes straight into the row, and nothing is guessed or run twice on that machine. That halves the holder's work. The rule for everybody else does not change: what the holder's player gives is one more press that is in time. And for a tick without one (7.2, 4.8) points 2 and 3 hold for their seat as for any other.
 
 **The sum** of a tick is taken the first time a word ends there, and kept with the row. A new holder therefore needs no sums for the ticks before it.
@@ -1858,6 +1860,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | busy: what was pressed ahead of a world that has set it back is not pressed again; busy: whoever comes into a match has pressed nothing there yet | 7.2: a press belongs to its match and its tick |
 | away: whoever starts again has pressed nothing yet, also in the first second of a match | 4.3 |
 | away: whoever has no line when the room changes keeps their last press for 60 ticks | 4.3: a new room counts from its first tick |
+| away: a new room repeats no press of whoever had the chair before | 4.3. Somebody is back, or somebody else sits there; and with a tick from after that the press is theirs |
 | pace: after a stall of its program the room catches up with those who ran on | 4.8. Two and three players, a third of a second to three seconds |
 | pace: a press from before a stall does not live longer because of it | 4.8, 7.2 |
 | pace: a room waits for the silent only in its first steps | 4.7, `low` |
@@ -2046,7 +2049,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | A machine opens a new match by itself, and a tick of the old one is settled afterwards | a match was opened although the old one went on |
 | A press that was in time is not in its row, of a guest or of the room's own player | a press was lost |
 | A seat is `Away` in a tick although a press for it, or for one of the 60 ticks before, was in time, and less than 128 ticks ahead of what the machine had when it began to read (3.5) | a seat was away too early |
-| A seat is `Here` in a tick although no press for it, and none for the 60 ticks before, can have been there | a press went on for too long |
+| A seat is `Here` in a tick although no press for it, and none for the 60 ticks before, can have been there. In the first 60 ticks of a new room there can have been one, but not if the chair changed hands with its first tick or later (4.3) | a press went on for too long |
 | A machine whose game is busy closes no tick for 8 steps although it may, or says nothing for 40 | a busy game held up the others |
 | A cue of the player's own presses in a settled tick was heard twice, or never although it was known in time | a cue was heard N times |
 | `trouble()` says something, and no world was spoiled in this match | trouble without a cause |
@@ -2182,6 +2185,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever is not `there` waits 300 steps from their first knock on | 5.1 | seed 23 of "two who knock at each other" | door: knocks that are lost do not begin the wait of two who knock at each other anew |
 | A new pack takes the place of one that somebody is taking | 5.2 | nobody else ever gets a world | joiner: whoever asks for another world in every step keeps nobody out |
 | Whoever comes back keeps the old life | 5.3 | - | door: whoever comes back gets their chair |
+| A new room goes on with the press of whoever had the chair before; for somebody else the seat is not even empty for a tick; or it takes a press of the new one for an old one (four rows) | 4.3 | random matches, seeds 43327, 96498 | away: a new room repeats no press of whoever had the chair before |
 | Whoever has a chair again while others still hear its last words asks those for the world as well; or it closes its lines to them | 6.6, point 2 | random matches, seeds 45234, 83321, 90231 | goodbye: whoever is given a chair while others still hear its last words keeps the lines to them |
 | The heir answers each packet with last words | 6.6, point 2 | S25 in storm-found.md | goodbye: the heir answers once in a step, however many last words are there |
 | A guess of the match before swallows a sound of the new one | 8.4, point 5 | S27 in storm-found.md | cue: a guess of the match before is not taken for a sound of the new one |
