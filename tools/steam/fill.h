@@ -21,3 +21,13 @@ template <class T> void put(T &field, unsigned long long v) {
     else if constexpr (std::is_same_v<T, bool>) field = v != 0;
     else field = (T)v;
 }
+// Letters up to the last place that a text has.
+template <int N> void letters(char (&field)[N], int k) {
+    for (int i = 0; i < N - 1; i++) field[i] = 'a' + (k + i) % 26;
+    field[N - 1] = 0;
+}
+// Who somebody is, as Valve's own functions write it: a Steam account, and one that is none.
+inline void accounts() {
+    { Filled<SteamNetworkingIdentity> x; x->SetSteamID64(76561197960265729ull); }
+    { Filled<SteamNetworkingIdentity> x; x->SetIPv4Addr(0x7F000001, 7777); }
+}

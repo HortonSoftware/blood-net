@@ -16,8 +16,8 @@ const INTERFACES = ['ISteamNetworkingSockets', 'ISteamNetworkingUtils', 'ISteamN
 // Structs whose helper functions are taken along, and callbacks of the chosen interfaces.
 const HELPERS = ['SteamNetworkingIPAddr', 'SteamNetworkingIdentity', 'SteamNetworkingMessage_t', 'SteamNetworkingConfigValue_t']
 const CALLBACK_RANGES = [[100, 199], [200, 299], [300, 399], [500, 599], [700, 799], [1000, 1199], [1200, 1299], [5300, 5399]]
-// One value or many? The JSON does not say it for these two.
-const ARRAYS = new Set(['SendMessages.pOutMessageNumberOrResult', 'GetPOPList.list'])
+// One value or many? The JSON does not say it for these, and no compiler can tell: read Valve's comment on every pointer that a count follows.
+const ARRAYS = new Set(['SendMessages.pOutMessageNumberOrResult', 'GetPOPList.list', 'GetInstalledDepots.pvecDepots', 'GetDownloadedLeaderboardEntry.pDetails'])
 // Not in the JSON at all: written down here from steam_api.h and steam_api_internal.h.
 const DISPATCH = [
   ['SteamAPI_GetHSteamPipe', 'int', []], ['SteamGameServer_GetHSteamPipe', 'int', []],
@@ -185,7 +185,8 @@ const fill: string[] = [], expect: string[] = []
 /// C++ that fills one field, and the Blood test that it came through.
 function sample(type: string, cpp: string, b: string): [string, string] {
   const array = type.match(/^([\w ]+?) \[(\d+)\]$/), k = ++stamp % 100 + 1, el = array?.[1] === 'CSteamID' ? 'u64' : array && scalar(array[1])
-  if (array?.[1] === 'char') return [`strcpy(${cpp}, "text ${k}");`, `${b} == "text ${k}"`]
+  // A text fills its place to the last letter, so that one read too short shows.
+  if (array?.[1] === 'char') return [`letters(${cpp}, ${k});`, `${b} == letters(${k}, ${Number(array[2]) - 1})`]
   if (array) return [`for (int i = 0; i < ${array[2]}; i++) put(${cpp}[i], ${k}ull + i);`, `${b} == [${el === 'u64' ? `${k} + i` : `(${k} + i).to_${el}()`} for i in 0u64..${array[2]}]`]
   if (structs.has(type)) {
     const fields = structs.get(type).fields.filter(readable), ns = names(fields.map((f: any) => f.fieldname))
@@ -197,7 +198,7 @@ function sample(type: string, cpp: string, b: string): [string, string] {
   if (v === 'bool') return [`put(${cpp}, round);`, `${b} == round`]
   if (v[0] === 'f') return [`${cpp} = ${k}.5f;`, `${b} == ${k}.5`]
   // Values that show a wrong sign or a wrong width.
-  const n = v[0] === 'i' ? -BigInt(k) : (1n << BigInt(Number(v.slice(1)))) - BigInt(k)
+  const n = v[0] === 'i' ? -BigInt(k) - (v === 'i64' ? 1n << 40n : 0n) : (1n << BigInt(Number(v.slice(1)))) - BigInt(k)
   return [`put(${cpp}, ${v[0] === 'i' ? `(unsigned long long)${n}ll` : `${n}ull`});`, `${b} == ${n}`]
 }
 let at = 0, moved = 0
@@ -295,7 +296,7 @@ const files: Record<string, string> = {
   'consts.blood': `/// Written by tools/steam/gen.ts from Valve's SDK 1.61. Do not edit: a change here is a change in the generator.\nnamespace steam.valve\n\n${constText.join('\n')}`,
 }
 for (const [f, t] of Object.entries(files)) writeFileSync(join(out, f), t)
-writeFileSync(join(here, 'fill.cpp'), `// Written by gen.ts: a value into every field that Blood reads, by Valve's own names. expect.blood is its other half.\n#include "fill.h"\nint main(int, char **argv) {\n  out = fopen(argv[1], "wb");\n  for (int round = 0; round < 2; round++) {\n${fill.join('\n')}\n  }\n  return fclose(out);\n}\n`)
+writeFileSync(join(here, 'fill.cpp'), `// Written by gen.ts: a value into every field that Blood reads, by Valve's own names. expect.blood is its other half.\n#include "fill.h"\nint main(int, char **argv) {\n  out = fopen(argv[1], "wb");\n  for (int round = 0; round < 2; round++) {\n${fill.join('\n')}\n  }\n  accounts();\n  return fclose(out);\n}\n`)
 writeFileSync(join(here, 'expect.blood'), `/// Written by gen.ts: what fill.cpp put into every field.
 namespace records
 
