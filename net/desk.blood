@@ -80,7 +80,7 @@ fn Core.knocked<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from
     if c.peers.find_index({ x => x.peer == from }) is .Some(n) { c.sit(i, c.peers[n].who.clone(), k.visit, from) }
 }
 /// The same in every build whose worlds and presses have the same fields.
-fn Core.shape<W: World, P: Pad, C>(_c: Core<W, P, C>) -> u64 { mixed(World.shape<W>(), Pad.shape<P>()) & low(32) }
+fn Core.shape<W: World, P: Pad, C>(c: Core<W, P, C>) -> u64 { mixed(mixed(World.shape<W>(), Pad.shape<P>()), c.setup.seats) & low(32) }
 /// Gives somebody a chair, with a life that nobody counts any more at that place.
 fn Core.sit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, visit: u64, to: Peer) {
     let lives: Vec<u64> = [c.term.rule.members, c.term.before.members]
@@ -205,7 +205,7 @@ fn Core.adopt<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C:
     let term = if got.term.num >= c.term.num { got.term } else { c.term }
     if got.term.line != term.line || term.start > got.tick { return () }
     let (at, was) = (got.tick, c.tick)
-    if c.compare(at, got.world) { c.leave(); c.turn_away(.Differs); return () }
+    if c.compare(at, got.world) { c.quit(); c.turn_away(.Differs); return () }
     c.term = term
     for t in was..std.num.min(at, was + RING) { c.heard[t % RING].clear() }
     c.put_row(at + KEPT - 1, got.last)
@@ -362,11 +362,18 @@ fn Core.begin_anew<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, game: u6
 
 // The way out.
 
-/// This player leaves the match and plays on alone, with the world as it is.
+/// During a search, or on the way to another match, it ends only that. Else this player leaves the match.
 fn Core.leave<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
+    let there = !c.seek && !c.travels() && c.doorway.place is .None
     c.seek = false
     c.visit.on = false
+    c.doorway.place = .None
     c.out = .None
+    if there { c.quit() }
+    c.status = c.standing()
+}
+/// Out of the match and alone, with the world as it is.
+fn Core.quit<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     if c.list.chairs.count({ x => x.taken }) > 1 {
         c.part_with()
         c.opened += 1
@@ -378,15 +385,15 @@ fn Core.leave<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
         c.begin_anew(match_number(c.mine.start, c.opened), list, me, number_above(0, c.place(), 1), c.tick)
         c.put_row(c.tick + KEPT - 1, last)
         World.become(mut c.sure, c.world)
-    } else if c.list.guests > 0 {
+    } else {
         c.set_door(.Nobody)
     }
-    c.status = c.standing()
 }
 /// The same for a program that ends or a page that closes: there may be no other step, so it says it three times at once.
 fn Core.go<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
-    if c.list.chairs.count({ x => x.taken }) == 1 { c.visit.on = false; return () }
-    c.leave()
+    c.visit.on = false
+    if c.list.chairs.count({ x => x.taken }) == 1 { return () }
+    c.quit()
     for _ in 0..3 { for k in 0..c.parting.len() { c.errands.push(.Send { to: c.parting[k].0, bytes: c.parting[k].1.clone() }) } }
 }
 /// The last words of this machine to its match (part 6.6). They give its word to another one: a guest's to the machine that it said yes
@@ -464,8 +471,8 @@ fn Core.admit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, guests: Guests) { c
 fn Core.set_door<W, P: Copy + Default, C>(mut c: Core<W, P, C>, guests: Guests) {
     // TO COME: a host who does not hold the room asks for it in `Said.order`.
     if !c.room { return () }
-    c.list.guests = match guests { .Nobody => 0, .Invited => 1, .Friends => 2, .Everybody => 3 }
-    c.changed()
+    let door = match guests { .Nobody => 0, .Invited => 1, .Friends => 2, .Everybody => 3 }
+    if c.list.guests != door { c.list.guests = door; c.changed() }
     c.show()
     c.status = c.standing()
 }
