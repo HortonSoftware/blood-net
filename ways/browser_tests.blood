@@ -30,7 +30,7 @@ priv const ALONE: str = r#"<!doctype html>
 
 /// A host for WebTransport on a real UDP socket, and the page above, which only a server on this machine may hand out. One thread does all of it in turn: so
 /// a test lets it work for a moment and asks the page again.
-priv linear struct Desk { host: webtransport.Host, socket: std.os.Fd, door: std.os.Fd, callers: Vec<std.os.Fd>, link: str, story: Vec<str> = [] }
+priv linear struct Desk { host: webtransport.Host, socket: std.os.Fd, door: std.os.Fd, callers: Vec<std.os.Fd>, link: str, story: Vec<str> = [], has_script: bool = false }
 
 priv fn new_desk() -> Desk needs { std.sys.Clock, std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno, webtransport.BadHost } {
     let socket = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
@@ -69,6 +69,7 @@ priv fn Desk.serve(mut d: Desk) needs { std.sys.Fs, std.sys.Net } {
             let text = if script { std.sys.Fs.read_text("web/page/web.js") ?? "" } else { ALONE.clone() }
             let head = "HTTP/1.1 200 OK\r\nContent-Type: ${if script { "text/javascript" } else { "text/html" }}\r\nContent-Length: ${text.len()}\r\nConnection: close\r\n\r\n"
             let _ = try std.sys.Net.send(caller, std.bytes.of_str("$head$text"))
+            d.has_script = script
             std.sys.Net.close_quiet(move caller)
         }
     }
@@ -98,8 +99,8 @@ priv fn Desk.page(mut d: Desk) -> browser.Page needs { browser.Browser, std.sys.
     // While a page is on its way the browser answers nothing, and it is this thread that hands the page out. So first that, then ask.
     let home = "http://127.0.0.1:${std.sys.Net.local_port(d.door) ?? 0}/"
     page.run("setTimeout(() => { location.href = '$home' }, 0), 0")?
-    let late = std.sys.Clock.now() + 1_000 * MS
-    while std.sys.Clock.now() < late { d.serve(); std.time.sleep(std.time.millis(5)) }
+    let late = std.sys.Clock.now() + 20_000 * MS
+    while !d.has_script && std.sys.Clock.now() < late { d.serve(); std.time.sleep(std.time.millis(5)) }
     page.until("typeof look === 'function'", 10_000)?
     page
 }
@@ -340,7 +341,7 @@ priv fn a_minute(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, 
         let to = m.minute(page, from)?
         to.went_well(from, 250)?
         let sent = trial.browsers.sent_by(page)?
-        let _ = dbg("$name: the page sent ${sent.socket} packets over its socket, ${sent.rtc} over WebRTC, ${sent.direct} over WebTransport. The program: ${m.told_ways()}")
+        let _ = dbg("$name: the page sent ${sent.socket} packets over its socket, ${sent.rtc} over WebRTC, ${sent.direct} over WebTransport. The program: ${m.told_ways()}. In all ${to.told()}")
         trial.browsers.must(sent.socket >= 3_600 && sent.rtc >= 3_600, "one of the two lines carried too little")?
         at_peace()?
     }
@@ -380,7 +381,7 @@ priv fn relayed(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, s
 }
 priv fn only_relayed(m: trial.browsers.Match, page: browser.Page, to: trial.browsers.Both) needs { browser.Browser, std.sys.Fs } fails { browser.Trouble } {
     let sent = trial.browsers.sent_by(page)?
-    let _ = dbg("over the socket alone: the page sent ${sent.socket} of the ${to.page.said} packets that it said. The program: ${m.told_ways()}")
+    let _ = dbg("over the socket alone: the page sent ${sent.socket} of the ${to.page.said} packets that it said. The program: ${m.told_ways()}. In all ${to.told()}")
     trial.browsers.must(sent.rtc + sent.direct == 0 && sent.socket >= to.page.said, "the page has sent over something else than its socket")?
     trial.browsers.must(to.page.twice + to.game.twice == 0, "a packet came twice, and there is only one line")?
     trial.browsers.must(to.game.ways.count({ w => w.1 > 0 }) == 1, "the program heard the page over another line")?
@@ -412,9 +413,9 @@ priv fn in_edge(link: str) -> trial.browsers.Stand needs { browser.Browser, std.
     page.until("+document.querySelector('pre').textContent.match(/ twice (\\d+)/)?.[1] > 3600", 150_000)?
     let last = trial.browsers.stand_of(page)?
     at_peace()?
-    // Its player closes it, and it says goodbye.
+    // Its player closes it, and it says goodbye. This browser is ended right afterwards, so its last words get a second to go out.
     let _ = page.run("setTimeout(() => { location.href = 'about:blank' }, 0), 0")?
-    std.time.sleep(std.time.millis(1_000))
+    page.until("location.href === 'about:blank' && performance.now() > 1000", 10_000)?
     last
 }
 @timeout(ms: 300_000) @tag("browser") test "two pages hear each other for a minute, one in Chrome and one in Edge" {
@@ -463,7 +464,7 @@ priv fn behind_another_tab(m: trial.browsers.Match, page: browser.Page) needs { 
     page.until("document.hidden", 10_000)?
     let to = m.until(page, "twenty seconds of packets from a hidden page", { b => b.page.got > from.page.got + 1_200 && b.game.got > from.game.got + 1_200 })?
     trial.browsers.must(page.run("document.hidden")? == "true" && to.page.news.contains("hidden"), "the page was not behind another tab: ${to.page.news}")?
-    let _ = dbg("behind another tab: the page got ${to.page.got} of ${to.page.of}, gap ${to.page.gap} ms, pause ${to.page.pause} ms; the program ${to.game.got} of ${to.game.of}, gap ${to.game.gap} ms, pause ${to.game.pause} ms")
+    let _ = dbg("behind another tab: ${to.told()}")
     // What a hidden page stands still is what is looked at here, so no pause of its own is allowed on top.
     trial.browsers.must(to.game.gap <= 1_000 + to.game.pause && to.page.gap <= 1_000 + to.game.pause, "a silence of ${std.num.max(to.game.gap, to.page.gap)} ms")?
     to.went_well(from, 1_000)?
