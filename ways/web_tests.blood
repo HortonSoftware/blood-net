@@ -7,7 +7,7 @@ namespace ways
 struct Cafe { town: pretend.Town, internet: Shared<Mutex<pretend.Web>>, pals: Vec<Pal>, rounds: Vec<Round> = [Round {}], turns: u64 = 0, step: u64 = 17, answers: u64 = 100, story: Vec<str> = [] }
 struct Pal {
     address: str, table: Shared<Mutex<net.Table>>, desk: Shared<Mutex<web.Desk>>, shelf: Shared<Mutex<Map<str, Vec<u8>>>>
-    runs: bool = false, awake: bool = true, chance: u64
+    runs: bool = false, awake: bool = true, rules: u32 = 3, chance: u64
     /// The numbers of all its starts, and what the last one proves of itself.
     starts: Vec<u64> = [], ids: Vec<str> = []
     /// Which match it is in and since when, what its sign says of it now, and the last sign that came from whoever holds it.
@@ -163,7 +163,7 @@ priv fn why_of(why: net.Why) -> str { "$why".replace("Why.", "") }
 
 /// The page of `me` is loaded, or their game starts, also once more after its end. They are alone, behind a shut door.
 fn Cafe.starts(mut c: Cafe, me: u64) needs { Offline } {
-    Shared.release_mutex(std.mem.replace(mut c.pals[me].table, net.game("floe", 3)))
+    Shared.release_mutex(std.mem.replace(mut c.pals[me].table, net.game("floe", c.pals[me].rules)))
     Shared.release_mutex(std.mem.replace(mut c.pals[me].desk, web.at(c.pals[me].address)))
     c.internet.with_mutex { mut w => w.loads(me) }
     c.pals[me].forgets()
@@ -1472,6 +1472,21 @@ test "nobody goes to somebody whom they have banned" {
     }
 }
 
+test "whoever has another version of the game, or is banned, reads that and does not wait at the link" {
+    provide { Offline } {
+        for (rules, why) in [(2u32, "OlderGame"), (4, "NewerGame"), (3, "Banned")] {
+            let c = Cafe.of_two(false)
+            c.pals[3].rules = rules
+            c.starts(3)
+            if rules == 3 { for id in c.pals[3].ids { c.rounds[c.pals[1].round].banned.push(id.clone()) } }
+            c.dials(3, c.link(1))
+            c.wait(8_000)
+            assert c.heard(3, ["refused: $why"]) && c.sure(c.link(3) == "", "3 is at home in ${c.link(3)}")
+            (move c).end()
+        }
+    }
+}
+
 test "whoever was banned meets nobody of that match at the old link" {
     provide { Offline } {
         let c = Cafe.of_two(false)
@@ -2203,7 +2218,8 @@ fn Cafe.fault(mut c: Cafe) -> str needs { Offline } {
     let all = [i for i in 1..c.pals.len() if c.pals[i].runs]
     for a in all {
         let others = [x for x in all if x != a && c.pals[x].round == c.pals[a].round]
-        if c.knows(a) != others { return "$a knows ${c.knows(a)} and not $others" }
+        let knows = [x for x in c.knows(a) if others.contains(x) || !c.stays_apart(a, x)]
+        if knows != others { return "$a knows ${c.knows(a)} and not $others" }
         let aims = c.pals[a].desk.with_mutex { mut d => [v.aim for v in d.visits] }
         let quests = aims.count({ x => x == .Quest })
         let most: u64 = if others.is_empty() { 1 } else { 0 }
@@ -2218,6 +2234,12 @@ fn Cafe.fault(mut c: Cafe) -> str needs { Offline } {
         }
     }
     ""
+}
+/// Whether both are at home in one room there and rightly not in one match: a door is shut, one has banned the other, or both have company.
+fn Cafe.stays_apart(c: Cafe, a: u64, b: u64) -> bool {
+    let (x, y) = (c.rounds[c.pals[a].round].clone(), c.rounds[c.pals[b].round].clone())
+    let bans = c.pals[b].ids.any({ id => x.banned.contains(id) }) || c.pals[a].ids.any({ id => y.banned.contains(id) })
+    c.code(a) != "" && c.code(a) == c.code(b) && (x.guests is .Nobody || y.guests is .Nobody || bans || x.seated.len() > 1 && y.seated.len() > 1)
 }
 /// The code of the room of its match.
 fn Cafe.code(c: Cafe, me: u64) -> str { c.pals[me].desk.with_mutex { mut d => for v in d.visits { if v.aim == .Match { return v.code.clone() } }; "" } }
