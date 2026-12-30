@@ -1,0 +1,50 @@
+<!doctype html>
+<title>visit</title>
+<link rel="icon" href="data:,">
+<script>
+// What the tests do in a page: it opens a WebTransport, once, and keeps what comes.
+let isIn = false, isOver = false, most, out, got = []
+const join = async link => {
+  isIn = isOver = false
+  const [address, print] = link.split("#")
+  const line = new WebTransport(address, { serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.fromHex(print) }] })
+  const end = () => { isIn = false; isOver = true }
+  line.closed.then(end, end)
+  try {
+    await line.ready
+    line.datagrams.incomingMaxBufferedDatagrams = 1024
+    most = line.datagrams.maxDatagramSize
+    out = line.datagrams.createWritable().getWriter()
+    isIn = true
+    for await (const data of line.datagrams.readable) got.push(data)
+  } catch (error) {
+    if (!(error instanceof WebTransportError)) throw error
+  }
+}
+
+// The packets of the tests without a browser: 20 to 1,100 bytes, which follow from who sends them and from their number.
+const letter = (from, n) => {
+  const data = new Uint8Array(20 + (n * 7919 + from * 31) % 1081).map((_, i) => from * 101 + n * 13 + i * 7)
+  data[0] = n
+  data[1] = n >> 8
+  return data
+}
+const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
+
+// Sends sixty of them in a second, as a game does, until it was so many. The server sends them back, for which there is a second at the end.
+let playing = false
+const play = (from, count) => {
+  const began = performance.now()
+  let sent = 0
+  playing = true
+  const timer = setInterval(() => {
+    const now = performance.now() - began
+    while (sent < count && sent * 1000 / 60 <= now) out.write(letter(from, sent++))
+    if (now < count * 1000 / 60 + 1000) return
+    clearInterval(timer)
+    playing = false
+  }, 4)
+}
+// How many of them came back whole, each counted once.
+const back = from => new Set(got.map(data => data[0] + 256 * data[1]).filter((n, i) => same(got[i], letter(from, n)))).size
+</script>
