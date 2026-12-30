@@ -121,8 +121,8 @@ test "words: a cookie is another one as soon as anything in it is" (seed: u64, m
     assert good != cookie(secret, moved, session, start)
 }
 
-/// How a machine stands to IPv6, and whether another program has the port there. `Unplugged`: it has no network at all.
-@derive(Copy, Eq) enum Six { Works, Missing, Alone, Taken, Nowhere, Unplugged }
+/// How a machine stands to IPv6, and whether the port is free there: another program has it, or the system keeps it for itself. `Unplugged`: it has no network at all.
+@derive(Copy, Eq) enum Six { Works, Missing, Alone, Taken, Kept, Nowhere, Unplugged }
 /// A made-up machine, for what is not to be tried here: a socket on all addresses would make Windows ask the person in front of this PC. `held` counts the sockets
 /// that are open. Every socket gives `errors` errors, and then packets from ::ffff:203.0.113.7.
 layer Machine(six: Six, errors: u64, move held: Shared<Mutex<u64>>): std.sys.Net {
@@ -134,8 +134,8 @@ layer Machine(six: Six, errors: u64, move held: Shared<Mutex<u64>>): std.sys.Net
     }
     fn set_v6_only(_fd: std.os.Fd, on: bool) fails { std.sys.IoError } { if on || six == .Alone { fail std.sys.io_of(std.os.ENOPROTOOPT, "") } }
     fn bind(fd: std.os.Fd, _addr: std.sys.SocketAddr) fails { std.sys.IoError } {
-        if fd.borrow().raw_fd() == 6 && six == .Taken { fail std.sys.io_of(std.os.EADDRINUSE, "") }
-        if fd.borrow().raw_fd() == 6 && six == .Nowhere { fail std.sys.io_of(std.os.EADDRNOTAVAIL, "") }
+        let no: i32 = match six { .Taken => std.os.EADDRINUSE, .Kept => std.os.EACCES, .Nowhere => std.os.EADDRNOTAVAIL, _ => 0 }
+        if fd.borrow().raw_fd() == 6 && no != 0 { fail std.sys.io_of(no, "") }
     }
     fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd); held.with_mutex { mut h => h -= 1 } }
     fn recv_from(_fd: std.os.Fd, mut into: std.bytes.Bytes, _max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } {
@@ -187,7 +187,7 @@ fn far() -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 
 test "socket: IPv6 and IPv4 at once, IPv4 alone where there is no IPv6, and none if the port is taken for one of the two" {
     assert opened(.Works) == (6, 0)
     for without in [Six.Missing, .Alone, .Nowhere] { assert opened(without) == (4, 0) }
-    assert opened(.Taken) == (0, 0) && opened(.Unplugged) == (0, 0)
+    for no in [Six.Taken, .Kept, .Unplugged] { assert opened(no) == (0, 0) }
 }
 test "socket: a good packet behind many errors is found, and errors without end hold nobody up" {
     assert behind(0) == .Some(far()) && behind(63) == .Some(far()) && behind(std.u64.MAX) is .None
@@ -1512,7 +1512,7 @@ test "the door says how it stands, and gives a link only when somebody can come 
         ann.desk.open(none)
         assert ann.desk.door() == closed("Nobody can join just now.")
         ann.desk.taken = true
-        assert ann.desk.door() == closed("The port 4433 is taken by another program.")
+        assert ann.desk.door() == closed("The port 4433 is not free. Try another one.")
         ann.desk.port = 0
         assert ann.desk.door() == closed("Nobody can come in by address: the game was started without --port.")
         (move ann).end()
@@ -2005,7 +2005,7 @@ test "a port that is taken is told at the door on 127.0.0.1" {
         let port = other.port()
         provide { net.Shelf.Forget, net.Ways.None, Live(port, "127.0.0.1") } {
             net.Ways.open("floe 1", net.Sign { guests: .Everybody, seats: 2 })
-            assert net.Ways.doors() == [net.Door { way: "Address", open: false, state: "The port $port is taken by another program." }]
+            assert net.Ways.doors() == [net.Door { way: "Address", open: false, state: "The port $port is not free. Try another one." }]
             // This program goes to others all the same: whoever has the port hears it knock, from another one.
             assert net.Ways.dial("127.0.0.1:$port/ABCDEFGHJK") == 3
             let into: Vec<u8> = []
