@@ -1,0 +1,98 @@
+/// Sealed packets in the hands of somebody who repeats them, holds them back or changes them.
+namespace net
+
+/// Chance that is the same in every run.
+layer Keys.Dice(seed: u64): std.sys.Random {
+    let rng: Mutex<std.rand.Rng> = dice_of(seed)
+    fn bytes(n: u64) -> Vec<u8> { rng.with { mut r => [r.below(256).to_u8() for _ in 0..n] } }
+}
+priv fn dice_of(seed: u64) -> Mutex<std.rand.Rng> { Mutex.new(std.rand.seeded(seed)) }
+priv fn keys_of(seed: u64) -> Keys { provide { Shelf.Forget, Keys.Dice(seed) } { new_keys() } }
+
+test "a sealed packet opens at the other end, and only once" {
+    let (ann, ben, eve) = (keys_of(1), keys_of(2), keys_of(3))
+    let (anns, bens, eves) = (ann.seal(ben.badge).get()?, ben.seal(ann.badge).get()?, eve.seal(ben.badge).get()?)
+    let into: Vec<u8> = []
+    for text in ["one", "", "three"] {
+        let packet = ann.wrap(anns, std.bytes.of_str(text))
+        assert packet.len() == text.len() + SEAL
+        assert !eves.unwrap(packet, mut into) && !anns.unwrap(packet, mut into)
+        assert bens.unwrap(packet, mut into) && into == std.bytes.of_str(text)
+        into = [7]
+        assert !bens.unwrap(packet, mut into) && into == [7]
+    }
+    assert anns.unwrap(ben.wrap(bens, [1, 2]), mut into) && into == [1, 2]
+}
+
+test "a packet 1,023 behind still opens, one 1,024 behind does not" {
+    let (ann, ben) = (keys_of(1), keys_of(2))
+    let (anns, bens) = (ann.seal(ben.badge).get()?, ben.seal(ann.badge).get()?)
+    let packets: Vec<Vec<u8>> = [ann.wrap(anns, [1]) for _ in 0..1_500] // number i has the count i + 1
+    let into: Vec<u8> = []
+    assert bens.unwrap(packets[1_499], mut into)
+    assert !bens.unwrap(packets[1_499 - 1_024], mut into)
+    assert bens.unwrap(packets[1_499 - 1_023], mut into)
+    assert !bens.unwrap(packets[1_499 - 1_023], mut into)
+}
+
+test "what still opens is what a list of all counts would let in" (seed: u64) {
+    let (ann, ben, r) = (keys_of(1), keys_of(2), std.rand.seeded(seed))
+    let (anns, bens) = (ann.seal(ben.badge).get()?, ben.seal(ann.badge).get()?)
+    let (opened, newest, into): (Vec<u64>, u64, Vec<u8>) = ([], 0, [])
+    for i in 0..1_600 {
+        // The first ones come in order, so that every place of the window has been used before it gets interesting.
+        let count = if i < 1_100 { i + 1 } else {
+            match r.below(6) { 0 => newest + 1 + r.below(4), 1 => newest + r.below(2_500), 2 | 3 => newest - r.below(6), 4 => newest - 1_020 - r.below(8), _ => opened[r.below(opened.len())] }
+        }
+        ann.count = count - 1
+        let expected = !opened.contains(count) && (count > newest || newest - count < LATE)
+        assert (count, bens.unwrap(ann.wrap(anns, [1]), mut into)) == (count, expected)
+        if expected { opened.push(count); newest = std.num.max(newest, count) }
+    }
+}
+
+test "the largest count there is ends nothing" {
+    let (ann, ben) = (keys_of(1), keys_of(2))
+    let (anns, bens) = (ann.seal(ben.badge).get()?, ben.seal(ann.badge).get()?)
+    let into: Vec<u8> = []
+    let early = ann.wrap(anns, [1])
+    let forged: Vec<u8> = [255 for _ in 0..40]
+    assert !bens.unwrap(forged, mut into)
+    ann.count = std.u64.MAX - 1_026
+    let last: Vec<Vec<u8>> = [ann.wrap(anns, [1]) for _ in 0..1_026] // the last one has the largest count
+    assert bens.unwrap(last[1_025], mut into)
+    assert !bens.unwrap(forged, mut into) && !bens.unwrap(early, mut into) && !bens.unwrap(last[1], mut into)
+    assert bens.unwrap(last[2], mut into)
+}
+
+test "a changed byte anywhere does not open" (seed: u64, mut t: std.Tape) {
+    let (ann, ben) = (keys_of(1), keys_of(2))
+    let (anns, bens) = (ann.seal(ben.badge).get()?, ben.seal(ann.badge).get()?)
+    let plain = t.bytes(LINE)
+    let packet = ann.wrap(anns, plain)
+    let into: Vec<u8> = [7]
+    let changed = packet.clone()
+    changed[t.pick(packet.len())] ^= (1 + t.pick(255)).to_u8()
+    let longer = packet.clone()
+    longer.push(t.pick(256).to_u8())
+    assert !bens.unwrap(changed, mut into) && !bens.unwrap(longer, mut into) && !bens.unwrap(packet[..t.pick(packet.len())], mut into)
+    assert into == [7]
+    assert bens.unwrap(packet, mut into) && into == plain
+}
+
+test "a badge that its key has not signed is none" (seed: u64, mut t: std.Tape) {
+    let (ann, ben) = (keys_of(1), keys_of(2))
+    let badge = ann.badge.write()
+    let read = Badge.read(badge).get()?
+    assert read.write() == badge && read.id() == ann.badge.id() && read.id().starts_with("key:") && read.id().len() == 68
+    let changed = badge.clone()
+    changed[t.pick(BADGE)] ^= (1 + t.pick(255)).to_u8()
+    assert Badge.read(changed) is .None
+    assert Badge.read(Badge { start: ben.badge.start, ..ann.badge }.write()) is .None
+    assert Badge.read(badge[..BADGE - 1]) is .None && Badge.read([]) is .None
+}
+
+test "a start that is no key gives no secret" {
+    let nobody = Badge { start: [0; 32], ..keys_of(2).badge }
+    assert keys_of(1).seal(nobody) is .None
+}
