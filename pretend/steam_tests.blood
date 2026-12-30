@@ -235,3 +235,290 @@ impl Scene for Twice {
         s.is(answer_first > 0 && news_first > 0, true)
     }
 }
+
+test "standin: an answer comes although nobody wants it any more" { provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<Unwanted>(two()) == "" } }
+struct Unwanted {}
+impl Scene for Unwanted {
+    fn plays(s: Stage) {
+        s.ready()
+        s.tell(1, .Create(1, 4)); s.town.wait(300)
+        s.tell(2, .Join(LOBBY)); s.turn()
+        s.tell(2, .Leave(LOBBY)); s.turn(); s.forget()
+        s.town.wait(200)
+        s.is(s.heard(2), "in 1 L0")
+        s.is(s.valve.with_mutex { mut v => v.lobbies(2) }, [LOBBY])
+        s.tell(2, .Leave(LOBBY)); s.tell(1, .Leave(LOBBY)); s.turn()
+        s.is(s.valve.with_mutex { mut v => v.lobbies(2) }, [])
+    }
+}
+
+test "standin: whoever comes in as the last one leaves is alone" { provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<Alone>(two()) == "" } }
+struct Alone {}
+impl Scene for Alone {
+    fn plays(s: Stage) {
+        s.ready()
+        s.tell(1, .Create(1, 4)); s.town.wait(300)
+        s.tell(2, .Join(LOBBY)); s.turn()
+        s.tell(1, .Leave(LOBBY)); s.forget()
+        s.town.wait(200)
+        s.is(s.heard(2), "in 1 L0")
+        s.is(s.ask(2, .Members(LOBBY)), "[P2]")
+        s.is(s.ask(2, .OwnerOf(LOBBY)), "P2")
+        s.tell(2, .Leave(LOBBY)); s.turn(); s.forget()
+        // It is gone now, also for whoever was in it.
+        s.tell(1, .Join(LOBBY)); s.town.wait(200)
+        s.is(s.heard(1), "in 2 L0")
+    }
+}
+
+test "standin: the others hear late who came and who went" { provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<Late>(two()) == "" } }
+struct Late {}
+impl Scene for Late {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby()
+        s.is(s.ask(2, .Members(LOBBY)), "[P1, P2]")
+        s.town.wait(2_000)
+        s.is(s.heard(1), "")
+        s.is(s.ask(1, .Members(LOBBY)), "[P1]")
+        s.town.wait(500)
+        s.is(s.heard(1), "members L0")
+        s.is(s.ask(1, .Members(LOBBY)), "[P1, P2]")
+        s.tell(2, .Leave(LOBBY)); s.town.wait(2_400)
+        s.is(s.ask(1, .Members(LOBBY)), "[P1, P2]")
+        s.town.wait(150)
+        s.is(s.heard(1), "members L0")
+        s.is(s.ask(1, .Members(LOBBY)), "[P1]")
+        s.is(s.heard(2), "")
+        s.tell(1, .Leave(LOBBY))
+    }
+}
+
+test "standin: the data of a lobby is empty at first, and each change of it comes late" { provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<Empty>(two()) == "" } }
+struct Empty {}
+impl Scene for Empty {
+    fn plays(s: Stage) {
+        s.ready()
+        s.tell(1, .Create(1, 4)); s.town.wait(300)
+        s.is(s.ask(1, .Write(LOBBY, "tag", "floe 3")), "true")
+        s.is(s.ask(1, .Read(LOBBY, "tag")), "floe 3")
+        s.tell(2, .Join(LOBBY)); s.town.wait(200); s.forget()
+        s.is(s.ask(2, .Read(LOBBY, "tag")), "")
+        s.town.wait(250)
+        s.is(s.ask(2, .Read(LOBBY, "tag")), "floe 3")
+        s.tell(1, .Write(LOBBY, "tag", "floe 4")); s.town.wait(200)
+        s.is(s.ask(2, .Read(LOBBY, "tag")), "floe 3")
+        s.town.wait(100)
+        s.is(s.ask(2, .Read(LOBBY, "tag")), "floe 4")
+        // Nobody is told of it, and an empty text takes the key away.
+        s.is(s.heard(2), "")
+        s.is(s.ask(1, .Write(LOBBY, "tag", "")), "true")
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).data.len() }, 0)
+        s.is(s.ask(1, .Write(LOBBY, "", "x")), "false")
+        s.is(s.ask(2, .Read(LOBBY + 7, "tag")), "")
+        s.tell(2, .Leave(LOBBY)); s.tell(1, .Leave(LOBBY))
+    }
+}
+
+test "standin: when its owner goes somebody else owns the lobby, and no news says so" { provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<NextOwner>(three()) == "" } }
+struct NextOwner {}
+impl Scene for NextOwner {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby()
+        s.tell(3, .Join(LOBBY)); s.town.wait(3_000); s.forget()
+        s.is(s.ask(1, .Members(LOBBY)), "[P1, P2, P3]")
+        s.tell(1, .Leave(LOBBY)); s.town.wait(1_000)
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).owner }, 3)
+        s.is(s.ask(2, .OwnerOf(LOBBY)), "P1")
+        s.is(s.ask(3, .OwnerOf(LOBBY)), "P1")
+        s.is(s.heard(3), "")
+        s.town.wait(1_500)
+        s.is(s.heard(2), "members L0")
+        s.is(s.heard(3), "members L0")
+        s.is(s.ask(2, .OwnerOf(LOBBY)), "P3")
+        s.is(s.ask(3, .Write(LOBBY, "taken", "2")), "true")
+        s.is(s.ask(3, .Places(LOBBY, 3)), "true")
+        s.is(s.ask(3, .Kind(LOBBY, 2)), "true")
+        s.is(s.ask(3, .Doors(LOBBY, false)), "true")
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY) }, Lobby { kind: 2, places: 3, joinable: false, owner: 3, members: [2, 3], data: [("taken", "2")] })
+        s.tell(2, .Leave(LOBBY)); s.tell(3, .Leave(LOBBY))
+    }
+}
+
+/// Asks for matches of our game, and gives the lobbies that Steam found.
+fn Stage.finds(s: Stage, who: u64, most: u32) -> str {
+    s.tell(who, .Search("floe 3", most)); s.town.wait(500)
+    std.text.join([s.ask(who, .Found(i)) for i in 0..most], " ")
+}
+test "standin: the search shows the lobbies of three seconds ago" { provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<Stale>(two()) == "" } }
+struct Stale {}
+impl Scene for Stale {
+    fn plays(s: Stage) {
+        s.ready()
+        s.tell(1, .Create(2, 4)); s.town.wait(300)
+        s.tell(1, .Write(LOBBY, "tag", "floe 3")); s.turn(); s.forget()
+        s.is(s.finds(2, 1), "L1") // a stranger's
+        s.is(s.heard(2), "listed 1")
+        s.town.wait(2_000)
+        s.is(s.finds(2, 1), "L1")
+        s.town.wait(500)
+        s.is(s.finds(2, 1), "L0")
+        s.is(s.ask(2, .Read(LOBBY, "tag")), "floe 3")
+        s.tell(1, .Leave(LOBBY)); s.town.wait(2_000)
+        s.is(s.finds(2, 1), "L0")
+        s.forget()
+        s.tell(2, .Join(LOBBY)); s.town.wait(200)
+        s.is(s.heard(2), "in 2 L0")
+        s.town.wait(500)
+        s.is(s.finds(2, 1), "L1")
+        // A new search ends the one before it, and only the last one is answered.
+        s.forget()
+        s.tell(2, .Search("floe 3", 1)); s.town.wait(200); s.tell(2, .Search("floe 3", 2)); s.town.wait(600)
+        s.is(s.heard(2), "listed 2")
+    }
+}
+
+test "standin: the search shows no lobby that is full, closed, private or only for friends" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<Unseen>(Valve.new(["", "Ann", "Ben", "Cleo", "Dan", "Eve", "Fay", "Gus", "Hal"])) == "" }
+}
+struct Unseen {}
+impl Scene for Unseen {
+    fn plays(s: Stage) {
+        s.ready()
+        let kinds: Vec<i32> = [2, 2, 2, 0, 1, 3, 2]
+        for i in 0..7u64 { s.tell(i + 1, .Create(kinds[i], if i == 1 { 1 } else { 4 })) }
+        s.town.wait(300)
+        for i in 0..7u64 { s.tell(i + 1, .Write(LOBBY + i, "tag", if i == 6 { "floe 4" } else { "floe 3" })) }
+        s.tell(3, .Doors(LOBBY + 2, false))
+        s.town.wait(3_500)
+        s.is(s.finds(8, 10), "L0 L5 L7 L8 L9 L10 L11 L12 L13 L14") // the last eight are strangers
+        for i in 0..7u64 { s.tell(i + 1, .Leave(LOBBY + i)) }
+    }
+}
+
+test "standin: strangers in the same game write what they like, let everybody in and answer no call" { provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<Strange>(two()) == "" } }
+struct Strange {}
+impl Scene for Strange {
+    fn plays(s: Stage) {
+        s.ready()
+        s.is(s.finds(1, 9), "L0 L1 L2 L3 L4 L5 L6 L7 0")
+        s.is(s.ask(1, .Read(LOBBY, "tag")), "")
+        s.is(s.ask(1, .Read(LOBBY + 1, "tag")), "floe 3 ")
+        s.is(s.ask(1, .Read(LOBBY + 5, "taken")), "+1")
+        s.is(s.ask(1, .Read(LOBBY + 6, "seats")), "99999999999999999999")
+        s.is(s.raw(1, .Read(LOBBY + 7, "name")).len(), 8_000)
+        s.forget()
+        s.tell(1, .Join(LOBBY + 2)); s.town.wait(200)
+        s.is(s.heard(1), "in 1 L2")
+        s.is(s.raw(1, .OwnerOf(LOBBY + 2)), "${person(1_002)}")
+        s.tell(1, .Call(person(1_002))); s.town.wait(9_800); s.forget()
+        s.town.wait(300)
+        s.is(s.heard(1), "#0 to ${person(1_002)}: 5 (5003)")
+        s.tell(1, .Close(LINE, 0, false)); s.tell(1, .Leave(LOBBY + 2))
+    }
+}
+
+test "standin: after twenty lobbies in a minute Steam wants a break" { provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<Break>(two()) == "" } }
+struct Break {}
+impl Scene for Break {
+    fn plays(s: Stage) {
+        s.ready()
+        for n in 0..20u64 { s.tell(1, .Create(0, 2)); s.town.wait(270); s.tell(1, .Leave(LOBBY + n)) }
+        s.turn(); s.forget()
+        s.tell(1, .Create(0, 2)); s.town.wait(270)
+        s.is(s.heard(1), "made 25")
+        // Somebody else has their own twenty.
+        s.tell(2, .Create(0, 2)); s.town.wait(270)
+        s.is(s.heard(2), "in 1 L20 (news); made 1 L20")
+        s.tell(2, .Leave(LOBBY + 20))
+        s.town.wait(60_000); s.forget()
+        s.tell(1, .Create(0, 2)); s.town.wait(270)
+        s.is(s.heard(1), "in 1 L21 (news); made 1 L21")
+        s.tell(1, .Leave(LOBBY + 21))
+    }
+}
+
+/// Tries to get into a lobby, and leaves it again.
+fn Stage.joins(s: Stage, who: u64, lobby: u64) -> str { s.forget(); s.tell(who, .Join(lobby)); s.town.wait(200); let heard = s.heard(who); s.tell(who, .Leave(lobby)); s.turn(); heard }
+test "standin: a lobby that lets somebody not in says why" { provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<Why>(two()) == "" } }
+struct Why {}
+impl Scene for Why {
+    fn plays(s: Stage) {
+        s.ready()
+        s.tell(1, .Create(2, 4)); s.town.wait(300)
+        s.is(s.joins(2, LOBBY + 9), "in 2 L9")
+        s.tell(1, .Doors(LOBBY, false)); s.turn()
+        s.is(s.joins(2, LOBBY), "in 3 L0")
+        s.tell(1, .Doors(LOBBY, true)); s.tell(1, .Places(LOBBY, 1)); s.turn()
+        s.is(s.joins(2, LOBBY), "in 4 L0")
+        s.tell(1, .Places(LOBBY, 2)); s.turn()
+        s.valve.with_mutex { mut v => v.limited = [2] }
+        s.is(s.joins(2, LOBBY), "in 7 L0")
+        s.valve.with_mutex { mut v => v.limited = []; v.blocked = [(1, 2)] }
+        s.is(s.joins(2, LOBBY), "in 10 L0")
+        s.valve.with_mutex { mut v => v.blocked = [(2, 1)] }
+        s.is(s.joins(2, LOBBY), "in 11 L0")
+        s.valve.with_mutex { mut v => v.blocked = [] }
+        // What no lobby shows from outside: trouble at Steam, bans, a clan's lobby, too many tries.
+        for no in [5u32, 6, 8, 9, 12, 15] { s.valve.with_mutex { mut v => v.turned_away = [(2, no)] }; s.is(s.joins(2, LOBBY), "in $no L0") }
+        s.valve.with_mutex { mut v => v.turned_away = [] }
+        s.is(s.joins(2, LOBBY), "in 1 L0")
+        s.tell(1, .Leave(LOBBY)); s.turn()
+        // The same for making one.
+        for no in [2i32, 3, 16, 84] { s.valve.with_mutex { mut v => v.no_lobby = [(1, no)] }; s.forget(); s.tell(1, .Create(2, 4)); s.town.wait(250); s.is(s.heard(1), "made $no") }
+        s.valve.with_mutex { mut v => v.no_lobby = []; v.limited = [1] }
+        s.forget(); s.tell(1, .Create(2, 4)); s.town.wait(250); s.is(s.heard(1), "made 15")
+        s.valve.with_mutex { mut v => v.limited = [] }
+        s.forget(); s.tell(1, .Create(2, 251)); s.town.wait(250); s.is(s.heard(1), "made 8")
+    }
+}
+
+test "standin: a lobby for friends takes only friends and whoever was invited, but with an old game number everybody" {
+    let v = three()
+    v.friends = [(1, 2)]
+    provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<Doors>(move v) == "" }
+}
+struct Doors {}
+impl Scene for Doors {
+    fn plays(s: Stage) {
+        s.ready()
+        s.tell(1, .Create(1, 4)); s.town.wait(300)
+        s.is(s.joins(3, LOBBY), "in 1 L0")
+        s.valve.with_mutex { mut v => v.habits.locked = true }
+        s.is(s.joins(2, LOBBY), "in 1 L0")
+        s.is(s.joins(3, LOBBY), "in 3 L0")
+        s.tell(1, .Kind(LOBBY, 0)); s.turn()
+        s.is(s.joins(2, LOBBY), "in 3 L0")
+        s.is(s.ask(1, .Invite(person(3), LOBBY, "")), "true")
+        s.is(s.joins(3, LOBBY), "in 1 L0")
+        s.tell(1, .Kind(LOBBY, 2)); s.turn()
+        s.is(s.joins(2, LOBBY), "in 1 L0")
+        s.tell(1, .Leave(LOBBY))
+    }
+}
+
+test "standin: whoever is out of reach for half a minute is out of their lobby" { provide { std.tasks.PoolTasks, std.sys.Clock.Fixed, Steam(nobody(), 0) } { assert play<OutOfReach>(two()) == "" } }
+struct OutOfReach {}
+impl Scene for OutOfReach {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby(); s.town.wait(2_500); s.forget()
+        s.valve.with_mutex { mut v => v.cut.push(2) }
+        s.town.wait(29_500)
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [1, 2])
+        s.town.wait(1_000)
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [1])
+        s.is(s.heard(1), "")
+        s.is(s.heard(2), "")
+        s.is(s.ask(2, .Members(LOBBY)), "[]")
+        s.town.wait(2_500)
+        s.is(s.heard(1), "members L0")
+        s.valve.with_mutex { mut v => v.cut = [] }; s.town.wait(100)
+        s.is(s.heard(2), "kicked L0")
+        // Somebody whose Steam knows that it is offline is not even told.
+        s.is(s.joins(2, LOBBY), "in 1 L0")
+        s.forget(); s.tell(2, .Join(LOBBY)); s.town.wait(200); s.forget()
+        s.valve.with_mutex { mut v => v.offline.push(2) }; s.town.wait(31_000); s.valve.with_mutex { mut v => v.offline = [] }; s.town.wait(200)
+        s.is(s.heard(2), "offline 3; online")
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [1])
+        s.tell(1, .Leave(LOBBY))
+    }
+}
