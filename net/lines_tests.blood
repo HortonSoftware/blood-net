@@ -74,6 +74,82 @@ test "after greeting 255 comes number 1, on both sides" {
     }
 }
 
+/// A machine that has got into room 1, and everybody has proven the number of their line.
+layer InRoomOne: Ways needs { Ways } {
+    fn places() -> Vec<str> { ["web:1"] }
+    fn proof(on: Option<Line>) -> Vec<Proof> { if on is .Some(line) { [Proof { id: "key:${line.id}" }] } else { [] } }
+    ..
+}
+/// This player has asked for room 1. Number 1 is there on this way and names these places, and number 2 names those. Then number 1 lets this player in, and number 2 has a seat there or not.
+fn let_in(way: u8, theirs: str, others: str, seated: bool) -> Table needs { Ways, Shelf, std.sys.Random } {
+    let (t, into): (Table, Vec<u8>) = (Table { game: "floe", rules: 3, up: true, asked: 1, tried: [Stay { place: "web:1", way: 1 }] }, [])
+    for (line, names) in [(Line { way, id: 1 }, theirs.clone()), (Line { way: 1, id: 2 }, others.clone())] {
+        let _ = t.take(.Open(line), mut into, 0)
+        into = Hello { yours: 1, start: line.id, game: "floe", rules: 3, places: [p.clone() for p in names.split(" ") if !p.is_empty()] }.write()
+        let _ = t.take(.Packet(line), mut into, 0)
+    }
+    t.open(Sign { host: .Some(Peer { id: 1 }), taken: 2, seated: if seated { ["key:1", "key:2"] } else { ["key:1"] } })
+    t
+}
+
+test "the place that this player asked for is the match's only if somebody of the match is there" {
+    provide { OneTable, AnyPlace, InRoomOne } {
+        // For how many tenths of a second this machine stays in the room, if nothing more is heard of whoever holds the match. 50: as long as the test goes on.
+        let cases: Vec<(u8, str, str, bool, u64)> = [
+            (1, "", "", false, 50) // whoever holds the match was met there, and will name it in a moment
+            (1, "", "web:1", false, 30) // it is another match's
+            (3, "", "", false, 0) // somebody whom this player knew before, say
+            (3, "", "web:1", false, 0)
+            (3, "", "web:1", true, 50)
+            (3, "steam:1", "web:1", true, 50) // they are in no room themselves
+            (3, "steam:1", "web:1 steam:1", false, 50) // whoever is with them is not known here by the id that has the seat
+            (3, "steam:1", "web:1 steam:2", false, 0)
+            (3, "web:1", "", false, 50)
+            (3, "web:2", "web:1", true, 0) // whoever holds the match knows best
+        ]
+        for (way, theirs, others, seated, stays) in cases {
+            let (t, stayed): (Table, u64) = (let_in(way, theirs, others, seated), 0)
+            for tenth: u64 in 0..50 {
+                if !t.places.any({ s => s.place == "web:1" }) { break }
+                stayed += 1
+                let _ = t.look_after((tenth + 1) * SECOND / 10)
+            }
+            if stayed != stays { let _ = dbg("$way '$theirs' '$others' $seated: it stayed for $stayed and not for $stays") }
+            assert stayed == stays
+        }
+    }
+}
+
+test "a place that whoever holds the match has once named stays the match's" {
+    provide { OneTable, AnyPlace, InRoomOne } {
+        // Number 2 has no seat here and says all the time that it is in room 1. What number 1 names, each from so many tenths of a second on, and since when this machine is in the room:
+        // whoever sets out for somewhere else names nothing any more.
+        let cases: Vec<(u8, str, Vec<(u64, str)>, u64)> = [
+            (1, "web:1", [(0, "")], 0) // it lets this player in and sets out at once
+            (1, "", [(5, "web:1"), (9, "")], 0)
+            (3, "", [(15, "web:1"), (45, "")], 44) // this machine has followed it there
+        ]
+        for (way, theirs, says, since) in cases {
+            let (t, mine, places, into): (Table, u8, Vec<str>, Vec<u8>) = (let_in(way, theirs, "web:1", false), 1, [], [])
+            for tenth: u64 in 0..100 {
+                for (at, place) in says { if at == tenth { mine += 1; places = if place == "" { [] } else { [place.clone()] } } }
+                into = Hello { mine, yours: 1, start: 1, game: "floe", rules: 3, places: places.clone() }.write()
+                if mine > 1 { let _ = t.take(.Packet(Line { way, id: 1 }), mut into, 0) }
+                let _ = t.look_after((tenth + 1) * SECOND / 10)
+                assert t.here("web:1") == (tenth >= since)
+            }
+        }
+        // This machine held the match itself and was there. Now number 1 holds it, and has never named a place.
+        let t = let_in(3, "", "web:1", false)
+        t.open(Sign {})
+        for tenth: u64 in 0..100 {
+            if tenth == 5 { t.open(Sign { host: .Some(Peer { id: 1 }), taken: 2, seated: ["key:1"] }) }
+            let _ = t.look_after((tenth + 1) * SECOND / 10)
+            assert t.here("web:1")
+        }
+    }
+}
+
 test "where the host is when it lets this player in, this one goes at once, and later after 3 s" {
     provide { OneTable, AnyPlace } {
         // What the host names, and where this machine is, each from so many tenths of a second on. At 10 it lets this player in.

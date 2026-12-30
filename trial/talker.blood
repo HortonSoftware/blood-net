@@ -1,8 +1,9 @@
 namespace trial
 
-/// In each turn it says one numbered packet to everybody it knows, and it counts what comes. It has no room. So it takes the first who comes after a `dial` for the
-/// host, and puts up a sign that says so.
-pub struct Talker { turns: u64 = 0, pub others: Vec<Other> = [], pub news: Vec<str> = [], sign: net.Sign = net.Sign { guests: .Invited, seats: 8 }, on_the_way: bool = false }
+/// Sixty times a second it says one numbered packet to everybody it knows, and it counts what comes. It has no room. So it takes the first who comes after a `dial` for
+/// the host, and puts up a sign that says so.
+/// `pause`: the longest time between two turns, in milliseconds. A PC with other work lets a program stand still, and that is no fault of the ways.
+pub struct Talker { turns: u64 = 0, pub others: Vec<Other> = [], pub news: Vec<str> = [], pub pause: u64 = 0, last: u64 = 0, next: u64 = 0, sign: net.Sign = net.Sign { guests: .Invited, seats: 8 }, on_the_way: bool = false }
 /// Somebody else. `gap`: the longest time in which nothing came, in milliseconds. `twice`: packets that came again, over another line.
 /// `newest`: the highest number so far. `seen`: which of the 64 numbers up to it have come, itself in the lowest bit. `last`: when the last one came.
 pub struct Other { peer: net.Peer, pub name: str = "", pub ids: Vec<str> = [], pub said: u64 = 0, pub got: u64 = 0, pub twice: u64 = 0, pub gap: u64 = 0, newest: u64 = 0, seen: u64 = 0, last: u64 = 0, gone: bool = false }
@@ -12,7 +13,7 @@ pub const SIZE: u64 = 300
 
 /// Goes to this place. Until somebody there has come it puts up no sign: the next one would end the `dial`.
 pub fn Talker.go(mut t: Talker, place: str) needs { net.Net } { t.on_the_way = net.Net.dial(place) }
-/// One turn. A wish is followed at once.
+/// One turn, as often as there is time. A wish is followed at once.
 pub fn Talker.turn(mut t: Talker) needs { net.Net } {
     if net.Net.wish() is .Some(place) { t.go(place) }
     if !t.on_the_way { net.Net.open(t.sign) }
@@ -20,8 +21,11 @@ pub fn Talker.turn(mut t: Talker) needs { net.Net } {
     let into: Vec<u8> = []
     while net.Net.next(mut into) is .Some(news) { t.hear(news, into) }
     let now = net.Net.now()
+    if t.last != 0 { t.pause = std.num.max(t.pause, (now - t.last) / 1_000_000) }
+    t.last = now
     // Everybody who is here has a seat: the ways drop whoever has none.
     let seated: Vec<str> = []
+    let speaks = t.speaks(now)
     t.sign.taken = 1
     for o in mut t.others {
         if o.gone { continue }
@@ -29,17 +33,28 @@ pub fn Talker.turn(mut t: Talker) needs { net.Net } {
         seated.append_cloned(o.ids)
         t.sign.taken += 1
         o.gap = std.num.max(o.gap, (now - o.last) / 1_000_000)
-        if net.Net.send(o.peer, packet(o.said + 1)) { o.said += 1 }
+        if speaks && net.Net.send(o.peer, packet(o.said + 1)) { o.said += 1 }
     }
     t.sign.seated = seated
+}
+/// Whether the next packet is due. A hidden page gets a turn for everything that comes in. Two of them would answer each other faster and faster without this.
+fn Talker.speaks(mut t: Talker, now: u64) -> bool {
+    if now < t.next { return false }
+    t.next = std.num.max(t.next + 1_000_000_000 / 60, now)
+    true
 }
 /// `news`: "Ben came", "Ben lost", "Ben left: Goodbye", "refused: Full", "hidden", "shown", one after the other.
 fn Talker.hear(mut t: Talker, news: net.News, bytes: [u8]) needs { net.Net } {
     match news {
         .Packet(p) => for o in mut t.others { if o.peer == p && !o.take(bytes, net.Net.now()) { t.news.push("${o.name} sent a damaged packet") } }
         .Came(p) => {
-            if t.on_the_way { t.on_the_way = false; t.sign.host = .Some(p) }
-            if !t.others.any({ o => o.peer == p }) { t.others.push(Other { peer: p, name: net.Net.who(.Some(p)).name.clone(), last: net.Net.now() }) }
+            if t.on_the_way {
+                t.on_the_way = false
+                t.sign.host = .Some(p)
+                // The match that it leaves goes on without it.
+                for o in mut t.others { if !o.gone && o.peer != p { net.Net.part(o.peer, .Goodbye); o.gone = true } }
+            }
+            if !t.others.any({ o => o.peer == p }) { let who = net.Net.who(.Some(p)); t.others.push(Other { peer: p, name: who.name.clone(), ids: who.ids.clone(), last: net.Net.now() }) }
             t.news.push("${t.name_of(p)} came")
         }
         .Lost(p) => t.news.push("${t.name_of(p)} lost")
@@ -54,7 +69,7 @@ fn Talker.hear(mut t: Talker, news: net.News, bytes: [u8]) needs { net.Net } {
 }
 fn word(why: net.Why) -> str { std.text.replace("$why", "Why.", "") }
 fn Talker.name_of(t: Talker, p: net.Peer) -> str {
-    for o in t.others { if o.peer == p { return o.name.clone() } }
+    for o in t.others { if o.peer == p { return o.called() } }
     "somebody"
 }
 /// `false`: a byte has changed on the way. Whatever is more than 64 packets late counts as a double, because nobody can tell.
@@ -83,14 +98,27 @@ fn number_in(bytes: [u8]) -> Option<u64> {
     for i in 8..SIZE { if bytes[i] != bytes[i - 8] { return .None } }
     .Some(std.bytes.load_u64_le(bytes, 0))
 }
-/// One line for each that was there: "Ben key:31af.. said 36000 got 35991 twice 35100 gap 49".
-pub fn Talker.report(t: Talker) -> str {
-    let lines = ["${o.name} ${short(o.ids)} said ${o.said} got ${o.got} twice ${o.twice} gap ${o.gap}" for o in t.others]
+/// How things stand, for a test or for a person who tries the ways by hand. One thing on each line:
+///
+///     Me key:31af..                            whole, as everybody else sees it
+///     Link http://127.0.0.1:50112/#ABCDEFGHJK Whoever has the link can join.      "Link: .." while there is no link
+///     News Ben came, Ben lost, Ben left: Goodbye
+///     Heard Ben said 36000 got 35991 of 36000 twice 35100 gap 49      "Gone" instead of "Heard" once they have left
+///     Pause 17
+///
+/// `of`: the highest number that has come. So it tells by itself how much of what they said has got lost.
+pub fn Talker.report(t: Talker) -> str needs { net.Net } {
+    let me = net.Net.who(.None).ids.clone()
+    let lines: Vec<str> = ["Me ${if me.is_empty() { "nobody" } else { me[0].clone() }}"]
+    for d in net.Net.doors() { lines.push(if d.link == "" { "${d.way}: ${d.state}" } else { "${d.way} ${d.link} ${d.state}" }) }
+    lines.push("News ${std.text.join(t.news, ", ")}")
+    for o in t.others { lines.push("${if o.gone { "Gone" } else { "Heard" }} ${o.called()} said ${o.said} got ${o.got} of ${o.newest} twice ${o.twice} gap ${o.gap}") }
+    lines.push("Pause ${t.pause}")
     std.text.join(lines, "\n")
 }
-/// The strongest proof of who it is, cut short: "key:31af..". Numbers of Steam begin alike, so it takes the end of those: "steam:..5123".
-fn short(ids: Vec<str>) -> str {
-    if ids.is_empty() { return "nobody" }
-    let id = ids[0].clone()
+/// By their name, or by the strongest proof of who they are, cut short: "key:31af..". Numbers of Steam begin alike, so it takes the end of those: "steam:..5123".
+fn Other.called(o: Other) -> str {
+    if o.name != "" || o.ids.is_empty() { return o.name.clone() }
+    let id = o.ids[0].clone()
     if id.len() < 12 { id } else if id.starts_with("key:") { "${id[..8]}.." } else { "steam:..${id[id.len() - 4..]}" }
 }

@@ -1,0 +1,103 @@
+/// What only tests ask of a player at the table, and a whole table of friends.
+namespace floe.whole
+
+/// Somebody who has played before, with this in their shelf, such as "goal 2 bots 3".
+fn Place.with(taste: str) -> Place { let p = Place.new(); p.kept.with_mutex { mut k => k.insert("taste", std.bytes.of_str(taste).clone()) }; p }
+fn Place.taste(p: Place) -> str { let bytes: Vec<u8> = p.kept.with_mutex { mut k => k.get_cloned("taste") ?? [] }; std.text.from_utf8_lossy(bytes).clone() }
+fn Place.medals(p: Place) -> u64 { p.won.with_mutex { mut n => n + 0 } }
+/// This player closes the game.
+fn Place.leaves(p: Place) { p.stage.with_mutex { mut s => s.open = false } }
+/// Whether the last picture shows `text` in one line: what the player reads, whoever wrote it and in whatever colour. There is a picture every second: a test waits
+/// for it first.
+fn Place.reads(p: Place, text: str) -> bool {
+    let line = screen.Picture.new()
+    line.begin(screen.View { wide: line.width(text).to_u64(), high: 9 }, 0)
+    line.write(text, 0, 0, 1)
+    let first = line.dots.find_index({ dot => dot == 1 }) ?? 0
+    p.stage.with_mutex { mut s =>
+        let found = false
+        if s.high >= line.high && s.wide >= line.wide { for y in 0..=s.high - line.high { for x in 0..=s.wide - line.wide { if !found {
+            // All dots of the letters have one colour, and nothing around them has it.
+            let ink = s.dots[(y + first / line.wide) * s.wide + x + first % line.wide]
+            let same = true
+            for i in 0..line.dots.len() { if (s.dots[(y + i / line.wide) * s.wide + x + i % line.wide] == ink) != (line.dots[i] == 1) { same = false; break } }
+            found = same
+        } } } }
+        found
+    }
+}
+/// What the player has copied last, "" before that.
+fn Place.link(p: Place) -> str { p.stage.with_mutex { mut s => if s.copied.len() == 0 { "" } else { s.copied[s.copied.len() - 1].clone() } } }
+fn Place.people(p: Place) -> u64 { p.seen.with_mutex { mut s => s.people() } }
+/// Everything that is known about this player now.
+fn Place.now(p: Place) -> Seen { p.seen.with_mutex { mut s => s.clone() } }
+/// Kim and Robin stand in Kim's lobby. Kim begins, both play with blind hands until one has won, the same one for both, and both go on to the next match.
+fn play_it_out(town: pretend.Town, kim: Place, robin: Place) {
+    kim.keys("-y")
+    assert until(town, 10_000) { => kim.phase() is .Play && robin.phase() is .Play }
+    let second = 0u64
+    while !(kim.phase() is .Won) && second < 700 {
+        for n: u64 in 0..60 { kim.does(blind(second * 60 + n, 1)); robin.does(blind(second * 60 + n, 2)) }
+        town.wait(1_000)
+        kim.does(screen.Hands {}); robin.does(screen.Hands {})
+        second += 1
+    }
+    town.wait(3_000)
+    let (one, two) = (kim.now(), robin.now())
+    let (both, differ) = one.witness.compare(two.witness)
+    assert one.phase is .Won && two.phase is .Won && one.winner == two.winner && one.begun == 1 && two.begun == 1 && both > 20 && differ is .None
+    kim.keys("o-"); robin.keys("o-")
+    assert until(town, 5_000) { => kim.phase() is .Ready && robin.phase() is .Ready }
+}
+
+/// Floe on a PC with Steam. Without it, too: if `valve` says that somebody's Steam is not there, that is what the game finds.
+fn with_steam(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, who: u64, at: Place) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } {
+    provide {
+        pretend.Clock(town.clock()), pretend.Dice(who), pretend.Drawer(at.kept.share()), net.Ways.None, pretend.Steam(valve.share(), who), steam.Live(480)
+        net.Lines(net.game("floe", floe.RULES)), screen.Acted(at.stage.share()), Medals(at.won.share())
+    } { sit(town, who, who, at.seen) }
+}
+/// Floe as a server for people with Steam runs it: nobody plays in this program.
+fn without_a_player(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, who: u64, at: Place) needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random } {
+    provide { pretend.Clock(town.clock()), pretend.Dice(who), net.Shelf.Forget, net.Ways.None, pretend.Steam(valve.share(), who), steam.Serve(480, "Floe"), net.Lines(net.game("floe", floe.RULES)) } { serve(town, who, who, at.seen) }
+}
+/// Friends at their PCs with Steam, all in one town. Kim is number 1, there as well as for Steam, and holds the match. Then come Robin, Sam, Alex and Lou.
+struct Table { town: pretend.Town, valve: Shared<Mutex<pretend.Valve>>, at: Vec<Place>, full: Shared<std.sync.Channel<u64>> }
+fn Table.new(move at: Vec<Place>) -> Table {
+    let names = ["", "Kim", "Robin", "Sam", "Alex", "Lou"]
+    Table { town: pretend.Town.new(at.len()), valve: Shared.new_mutex(pretend.Valve.new([names[i].clone() for i in 0..=at.len()])), at, full: Shared.new(std.sync.Channel.new<u64>(1)) }
+}
+fn Table.end(move t: Table) {
+    let Table { town, valve, at, full } = move t
+    (move town).end(); Shared.release_mutex(move valve); for p in move at { (move p).end() }
+    Shared.release_with(move full) { move c => let _ = std.sync.Channel.into_vec(move c) }
+}
+/// The games of all from `who` on, side by side, each started once the one before stands before its first picture. A test forks it with 1, and says when they sit down
+/// and when they get up. It would be shorter if they ran for as long as a block of the test does; in there Blood refuses `assert`.
+fn Table.games(t: Table, who: u64) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    if who > t.at.len() { let _ = t.full.with { c => c.send(who) }; return }
+    scope {
+        let one = fork { with_steam(t.town, t.valve, who, t.at[who - 1]) }
+        t.town.enter(who)
+        t.games(who + 1)
+        (move one).join_ok()
+    }
+}
+fn Table.sit_down(t: Table) { let _ = t.full.with { c => (try c.recv()).ok() } }
+fn Table.get_up(t: Table) { for who: u64 in 1..=t.at.len() { t.town.close(who) } }
+/// Lets it go on for so long.
+fn Table.wait(t: Table, ms: u64) { t.town.wait(ms) }
+/// Goes on until `holds`, for so long at most. Whether it came to that.
+fn Table.until(t: Table, ms: u64, holds: () -> bool from { holds }) -> bool { until(t.town, ms, holds) }
+/// Kim opens the door in the menu, and `count` of them, Kim too, are in the match soon after. They come one after the other, so everybody has the seat of their place.
+fn Table.meet(t: Table, count: u64) -> bool {
+    t.at[0].keys(OPEN_THE_DOOR)
+    t.wait(3_000)
+    for who: u64 in 2..=count {
+        t.accept(who, 1)
+        let there = t.until(10_000) { => for i in 0..who { if t.at[i].people() != who { return false } }; true }
+        if !there { return false }
+    }
+    true
+}
+fn Table.accept(t: Table, who: u64, host: u64) { t.valve.with_mutex { mut v => v.accept(who, host) } }

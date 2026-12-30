@@ -1,0 +1,128 @@
+/// The page without Floe: its scripts as they lie in the sources, handed out by a thread of the test itself, and in place of the module a made-up game that writes
+/// down what it hears. So everything that page.js does can be seen by itself, and nothing has to be built before.
+namespace floe.whole
+
+/// Runs behind it. `seen` has what the game heard. What the test puts into it the game does: `picture`, three numbers, the size of the picture and of one of its dots;
+/// `link`, copied with the next Enter or tap; `types`, which begins with a tap; `typing`; `trouble`, an error; `deaf`: it is not told that it has lost the focus.
+/// Nothing of the PC is touched: clipboard, window for sending, light and gamepads are made up.
+const MADE_UP: str = r#"
+  const seen = globalThis.seen = {
+    frames: 0, glass: [0, 0], flags: 0, now: {}, struck: [], mice: [], taps: [], text: '', hungry: 0, sent: null,
+    picture: [320, 180, 1], link: '', types: false, typing: null, trouble: '', starts: 1n, holds: false, causes: {}, deaf: false,
+  }
+  addEventListener('blur', ev => { if (seen.deaf) ev.stopImmediatePropagation() })
+  seen.dot = (x, y) => (0xFF000000 | ((x * 31 + y * 57 + 5) % 251) << 16 | ((x * 83 + y * 11 + 90) % 241) << 8 | (x * 7 + y * 101 + 20) % 239) >>> 0
+  {
+    const memory = new WebAssembly.Memory({ initial: 100 })
+    const [GLASS, NUMBERS, TEXT, NEWS, SOUND, DOTS] = [16, 1024, 4096, 8192, 32768, 131072]
+    let env, painted = ''
+    const hands = () => {
+      const n = [...new Int32Array(memory.buffer, NUMBERS, env.page_hands(NUMBERS, 80))], rest = n.slice(10)
+      const now = { held: n[0], stick: [n[2], n[3]], by: n[4], fingers: Array.from({ length: n[8] }, (_, i) => rest.slice(3 * i, 3 * i + 3)) }
+      const taps = Array.from({ length: n[9] }, (_, i) => rest.slice(3 * n[8] + 2 * i, 3 * n[8] + 2 * i + 2))
+      if (n[1]) seen.struck.push(n[1])
+      if (n[5]) seen.mice.push([n[6], n[7]])
+      seen.taps.push(...taps)
+      seen.now = now
+      return (n[1] & 32) !== 0 || taps.length > 0
+    }
+    const show = () => {
+      const [wide, high, times] = seen.picture, dots = new Uint32Array(memory.buffer, DOTS, wide * high)
+      if (painted !== wide + ' ' + high) { painted = wide + ' ' + high; for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) dots[y * wide + x] = seen.dot(x, y) }
+      env.page_show(wide, high, times, DOTS, wide * high)
+    }
+    const frame = () => {
+      if (seen.trouble) throw Error(seen.trouble)
+      seen.frames++
+      const cause = window.event?.type ?? 'picture'
+      seen.causes[cause] = (seen.causes[cause] ?? 0) + 1
+      seen.flags = env.page_glass(GLASS, GLASS + 4)
+      seen.glass = [...new Uint32Array(memory.buffer, GLASS, 2)]
+      const yes = hands(), text = new Uint8Array(memory.buffer, TEXT, env.page_text(TEXT, 1000))
+      seen.text += new TextDecoder().decode(text.slice())
+      if (cause === 'picture') seen.holds = seen.holds || (seen.now.held & 16) !== 0
+      if (yes && seen.types) seen.typing = 1
+      if (yes && seen.link) seen.sent = env.page_copy(TEXT, new TextEncoder().encodeInto(seen.link, new Uint8Array(memory.buffer, TEXT, 1000)).written)
+      if (seen.typing !== null) env.page_typing(seen.typing)
+      const pairs = seen.hungry = env.page_hungry(), sound = new Int16Array(memory.buffer, SOUND, 2 * pairs)
+      for (let i = 0; i < pairs; i++) { sound[2 * i] = 8192; sound[2 * i + 1] = -16384 }
+      env.page_sound(SOUND, 2 * pairs)
+      while (env.web_next(NEWS, 16000)) {}
+      if (!(seen.flags & 2)) show()
+    }
+    const count = name => sessionStorage.setItem(name, Number(sessionStorage.getItem(name) ?? 0) + 1)
+    const exports = { memory, start: () => { count('starts'); return seen.starts }, frame, leave: () => count('goodbyes'), tell: (_, what) => BigInt(what), known: () => 7n }
+    WebAssembly.instantiateStreaming = async (answer, imports) => { await answer; env = imports.env; return { instance: { exports } } }
+
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => { seen.written = text; return Promise.reject(Error('no')) } } })
+    seen.copies = true
+    document.execCommand = what => { const box = document.activeElement; seen.marked = box.value?.slice(box.selectionStart, box.selectionEnd); return what === 'copy' && seen.copies }
+    navigator.share = what => { seen.shared = what; return Promise.reject(Error('the player thinks better of it')) }
+    seen.pads = []
+    navigator.getGamepads = () => seen.pads
+    document.hasFocus = () => true
+    seen.light = { asked: 0, held: null, says: true }
+    Object.defineProperty(navigator, 'wakeLock', { value: { request: async what => {
+      seen.light.asked++
+      if (!seen.light.says) throw Error('no')
+      const lock = seen.light.held = { what, release: async () => { seen.light.held = null; lock.onrelease?.() } }
+      return lock
+    } } })
+  }
+"#
+
+/// The smallest module there is. The made-up game never looks at it.
+const EMPTY: [u8; 8] = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]
+/// One that wants a function `page_new` of its page.
+const TOO_NEW: [u8; 32] = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 2, 16, 1, 3, 0x65, 0x6E, 0x76, 8, 0x70, 0x61, 0x67, 0x65, 0x5F, 0x6E, 0x65, 0x77, 0, 0]
+
+/// What the test and the thread that hands the page out tell each other. `port`: 0 until it listens. `module`: none lies there if this is empty. `without`: a file that is not there.
+struct Desk { port: u16 = 0, over: bool = false, module: Vec<u8>, without: str = "" }
+
+/// What lies under `path`: its kind and its bytes.
+priv fn lies(desk: view Shared<Mutex<Desk>>, path: str) -> Option<(str, Vec<u8>)> needs { std.sys.Fs } {
+    let (kind, file) = match path { "/" => ("text/html", "floe/page/index.html"), "/page.js" => ("text/javascript", "page/page.js"), "/web.js" => ("text/javascript", "web/page/web.js"), _ => ("application/wasm", "") }
+    let all: Vec<u8> = if file != "" { std.sys.Fs.read(file) ?? [] } else if path == "/floe.wasm" { desk.with_mutex { mut d => d.module.clone() } } else { [] }
+    if all.len() == 0 || desk.with_mutex({ mut d => d.without == path }) { .None } else { .Some((kind.clone(), all)) }
+}
+/// Hands out until somebody says that it is over. A browser also opens lines on which it asks for nothing.
+fn hand_out(desk: view Shared<Mutex<Desk>>) needs { std.sys.Clock, std.sys.Fs, std.sys.Net } {
+    let .Ok(door) = move (try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})) else { return () }
+    defer std.sys.Net.close_quiet(move door)
+    if (try std.sys.Net.set_nonblocking(door, true)) is .Err(_) { return () }
+    let port = std.sys.Net.local_port(door) ?? 0
+    desk.with_mutex { mut d => d.port = port }
+    let callers: Vec<std.os.Fd> = Vec.new_linear()
+    while !desk.with_mutex({ mut d => d.over }) {
+        loop {
+            let caller: Option<std.os.Fd> = try std.sys.Net.accept_nonblocking(door)
+            if move caller is .Some(c) { callers.push_linear(move c) } else { break }
+        }
+        let waiting: Vec<std.os.Fd> = Vec.new_linear()
+        std.mem.swap(mut waiting, mut callers)
+        Vec.drain_with(move waiting) { move caller =>
+            if (std.sys.Net.readable(caller) ?? 0) == 0 { callers.push_linear(move caller) } else { let _ = try answer(desk, caller); std.sys.Net.close_quiet(move caller) }
+        }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+    Vec.drain_with(move callers) { move caller => std.sys.Net.close_quiet(move caller) }
+}
+/// It fails if the page has gone away, and then nobody waits for the answer.
+priv fn answer(desk: view Shared<Mutex<Desk>>, caller: std.os.Fd) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
+    let asked = std.bytes.Bytes.with_capacity(4_096)
+    let _ = std.sys.Net.recv_upto(caller, mut asked, 4_096)?
+    let words = std.text.from_utf8_lossy(asked.view_of()).split(" ")
+    let path = if words.len() > 1 { words[1].split("?")[0].clone() } else { "" }
+    let (state, kind, body): (str, str, Vec<u8>) = if lies(desk, path) is .Some(found) { ("200 OK", found.0.clone(), found.1.clone()) } else { ("404 Not Found", "text/plain", []) }
+    let _ = std.sys.Net.send(caller, std.bytes.of_str("HTTP/1.1 $state\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"))?
+    let _ = std.sys.Net.send(caller, body)?
+}
+/// Where the page is, as soon as somebody hands it out.
+fn address_of(desk: view Shared<Mutex<Desk>>) -> str needs { std.sys.Clock } fails { browser.Trouble } {
+    for _ in 0..500 {
+        let port = desk.with_mutex { mut d => d.port }
+        if port != 0 { return "http://127.0.0.1:$port/" }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    fail browser.Trouble { what: "nobody hands out the page" }
+}

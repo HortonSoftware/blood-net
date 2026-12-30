@@ -1,0 +1,112 @@
+/// Makes a match that goes wrong as small as it gets, and tells it step by step: `rooms tale SEED`.
+namespace net.lab
+
+/// What became of a packet that did not simply arrive: the `count`th one that machine `line / 64` sent in this step, to `line % 64`.
+@derive(Copy) struct Fate { step: u64, line: u64, count: u64, lost: bool, late: u64, twice: u64 }
+
+/// How a match of this plan ends. `shown`: from which step to which one it tells where everybody stood; `(0, 0)` in the last ones.
+fn Plan.goes(p: Plan) -> Told { p.told(false, (0, 0)) }
+fn Plan.told(p: Plan, told: bool, shown: (u64, u64)) -> Told {
+    let s = Storm.new(p.clone())
+    s.told = told
+    if shown.1 > 0 { s.shown = shown }
+    let end = try s.play()
+    Told { wrong: if end is .Err(w) { .Some(w.clone()) } else { .None }, begun: s.begun, story: s.story, fates: s.fates, stood: s.stood }
+}
+/// `begun`: the step in which the trouble began.
+struct Told { wrong: Option<Wrong>, begun: u64, story: Vec<str>, fates: Vec<Fate>, stood: Vec<str> }
+
+/// Plays all of these on all processors, and returns the first one that goes wrong with this sentence.
+fn first_wrong(plans: Vec<Plan>, what: str) -> Option<Plan> needs { std.tasks.Tasks } {
+    let right = std.tasks.for_n_bounded(plans.len(), 16, { k => if plans[k].goes().wrong is .Some(w) { cause(w.what) == what } else { false } })
+    if right.find_index({ x => x }) is .Some(k) { .Some(plans[k].clone()) } else { .None }
+}
+/// All that can be left out of a plan, the largest pieces first.
+fn Plan.smaller(p: Plan) -> Vec<Plan> {
+    let out: Vec<Plan> = []
+    let all = p.events.len()
+    let size = all
+    while size > 0 {
+        for k in 0..(all + size - 1) / size {
+            let q = p.clone()
+            q.events = [p.events[j] for j: u64 in 0..all if j / size != k]
+            out.push(q)
+        }
+        size /= 2
+    }
+    if p.fates is .Some(fates) {
+        let size = fates.len()
+        while size > 0 {
+            // Of the smallest pieces only so many in a round as are played in a moment.
+            if fates.len() / size > 400 { break }
+            for k in 0..(fates.len() + size - 1) / size {
+                let q = p.clone()
+                q.fates = .Some([fates[j] for j: u64 in 0..fates.len() if j / size != k])
+                out.push(q)
+            }
+            size /= 2
+        }
+        for k in 0..std.num.min(fates.len(), 40) {
+            if fates[k].late > 1 || fates[k].twice > 1 { let q = p.clone(); let f = fates[k]; f.late = f.late / 2; f.twice = f.twice / 2; let g = fates.clone(); g[k] = f; q.fates = .Some(g); out.push(q) }
+        }
+    }
+    if p.players > 2 {
+        // Without the last one of those who are there from the beginning. The lines of the others stay as they are.
+        let (q, n) = (p.clone(), p.machines())
+        q.players -= 1
+        q.ways = []
+        for a in 0..n { for b in 0..n { if a != q.players && b != q.players { q.ways.push(p.ways[a * n + b]) } } }
+        out.push(q)
+    }
+    if p.seats > p.players - if p.house { 1u64 } else { 0 } { let q = p.clone(); q.seats -= 1; out.push(q) }
+    if p.presses { let q = p.clone(); q.presses = false; out.push(q) }
+    if p.high { let q = p.clone(); q.high = false; out.push(q) }
+    if p.knocks { let q = p.clone(); q.knocks = false; out.push(q) }
+    if p.patience > 0 { let q = p.clone(); q.patience = 0; out.push(q) }
+    if p.ways.any({ w => w.more > 0 }) { let q = p.clone(); for w in mut q.ways { w.more = 0 }; out.push(q) }
+    if p.ways.any({ w => w.way > 1 }) { let q = p.clone(); for w in mut q.ways { w.way = 1 }; out.push(q) }
+    if p.lost + p.late + p.twice > 0 { let q = p.clone(); q.lost = 0; q.late = 0; q.twice = 0; out.push(q) }
+    for k in 0..all {
+        let e = p.events[k]
+        for x in [Event { b: 0, ..e }, Event { b: e.b % 300 / 2, ..e }, Event { b: e.b % 300 - std.num.min(e.b % 300, 1), ..e }, Event { a: 0, ..e }, Event { a: e.a % 840, ..e }, Event { c: 0, ..e }, Event { c: e.c % 1_024, ..e }] {
+            if x.a + x.b + x.c < e.a + e.b + e.c { let q = p.clone(); q.events[k] = x; out.push(q) }
+        }
+        // It, and all that comes after it, sooner.
+        let gap = e.at - if k > 0 { p.events[k - 1].at } else { 0 }
+        for less in [gap, gap / 2, 1] { if less > 0 && less <= gap { let q = p.clone(); for j in k..all { q.events[j].at -= less }; out.push(q) } }
+    }
+    if p.halves is .Some(h) {
+        for x in [Halves { long: h.long / 2, ..h }, Halves { long: h.long - 1, ..h }, Halves { holder: 3, ..h }, Halves { direction: 0, ..h }, Halves { after: h.after / 2, ..h }] {
+            if x.long + x.after + x.direction < h.long + h.after + h.direction || x.holder != h.holder { let q = p.clone(); q.halves = .Some(x); q.steps = x.long; out.push(q) }
+        }
+    }
+    out
+}
+/// The smallest match that goes wrong in the same way.
+fn Plan.shrunk(move plan: Plan, what: str) -> Plan needs { std.tasks.Tasks } {
+    let p = plan
+    for _ in 0..2_000 {
+        if first_wrong(p.smaller(), what) is .Some(q) { p = q; continue }
+        if p.fates is .Some(_) { return p }
+        // Now without the noise that matters to nobody: from here on each packet that was lost or late is one of a list.
+        let q = p.clone()
+        q.fates = .Some(p.goes().fates)
+        if q.goes().wrong is .Some(w) && cause(w.what) == what { p = q } else { return p }
+    }
+    p
+}
+
+/// The match in words: who plays, what the lines are like, and what becomes of single packets.
+fn Plan.tells(p: Plan, begun: u64) -> Vec<str> {
+    let (n, out): (u64, Vec<str>) = (p.machines(), [])
+    let who = "${p.players} machines from A on, ${p.seats} seats${if p.house { ", A is a program without a player" } else { "" }}${if p.high { ", numbers near their end" } else { "" }}${if p.presses { "" } else { ", nobody presses anything" }}"
+    out.push("$who. Whoever comes later is ${letter(p.players)} or ${letter(p.players + 1)}. The trouble begins at step $begun and lasts for ${p.steps}.")
+    let all = ""
+    for a in 0..n { for b in 0..n { if a != b { let w = p.ways[a * n + b]; all.push(" ${letter(a)}${letter(b)} ${w.way}${if w.more > 0 { "+${w.more}" } else { "" }}") } } }
+    out.push("Steps from one to the other:$all")
+    if p.fates is .Some(fates) {
+        for f in fates { out.push("step ${f.step}: packet ${f.count} of ${letter(f.line / 64)} to ${letter(f.line % 64)} ${if f.lost { "is lost" } else { "is ${f.late} steps late${if f.twice > 0 { " and comes again ${f.twice - 1} steps later" } else { "" }}" }}") }
+    } else if p.lost + p.late + p.twice > 0 { out.push("Of a hundred packets ${p.lost} are lost, ${p.late} late, ${p.twice} come twice.") }
+    if p.patience > 0 { out.push("Whoever has been stuck for ${p.patience} steps presses \"Play on without them\".") }
+    out
+}
