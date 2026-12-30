@@ -10,6 +10,8 @@ fn does(stage: view Shared<Mutex<screen.Stage>>, move h: screen.Hands) { stage.w
 fn link(stage: view Shared<Mutex<screen.Stage>>) -> str { stage.with_mutex { mut s => if s.copied.len() > 0 { s.copied[0].clone() } else { "" } } }
 /// The picture of this player, without the line at its foot, which says something else to each of them.
 fn field(stage: view Shared<Mutex<screen.Stage>>) -> Vec<u32> { stage.with_mutex { mut s => if s.dots.len() < 160 * 320 { [] } else { s.dots[0..160 * 320].to_vec() } } }
+/// The same as one number.
+fn sum(stage: view Shared<Mutex<screen.Stage>>) -> u64 { let all: u64 = 7; for dot in field(stage) { all = (all * 31 + dot.to_u64()) % 4_294_967_291 }; all }
 /// How much there is of the second player's disc.
 fn blue(stage: view Shared<Mutex<screen.Stage>>) -> u64 { [d for d in field(stage) if d == screen.ink(0x2B7FD4)].len() }
 /// Asks for ten seconds, again and again, whether it has come to that.
@@ -39,15 +41,19 @@ test "two players meet, and both see the same" {
             let invited = soon { => link(one) != "" }
             does(two, screen.Hands { text: link(one) }) // Ctrl+V: join
             let met = soon { => blue(one) > 50 && blue(two) > 50 }
+            let before = sum(one)
             does(two, screen.Hands { x: 127 }) // the arrow to the right, for half a second
             std.sys.Clock.sleep(std.time.millis(500))
             does(two, screen.Hands {})
-            let same = met && soon { => field(one) == field(two) }
+            // Where something always moves, two programs never show the same at one moment. So it counts what each of them has shown.
+            let (ones, twos): (Vec<u64>, Vec<u64>) = ([], [])
+            let same = met && soon { => ones.push(sum(one)); twos.push(sum(two)); twos.contains(ones[ones.len() - 1]) || ones.contains(twos[twos.len() - 1]) }
+            let moved = sum(one) != before
             one.with_mutex { mut s => s.open = false }
             two.with_mutex { mut s => s.open = false }
             (move first).join_ok()
             (move second).join_ok()
-            assert invited && met && same
+            assert invited && met && same && moved
         }
     }
 }
@@ -66,12 +72,20 @@ fn table(one: Pad, two: Pad) -> Vec<net.Seat<Pad>> {
     for _ in 0..600 { w.tick(table(Pad { x: 100, y: 100 }, Pad { x: 0, y: -100 }), mut []) }
     assert w.runners[0].y > 160 && w.runners[1].y < 20
 }
-// A sum that does not fit into its type would end the game of everybody who gets such a world.
+// A world can come from somebody else's machine, with any number in it, and a sum that does not fit into its type would end this program. So this
+// writes wild numbers over the bytes of a match that runs, again and again. It knows no field: it fits every game as it is.
 test "rules: no world and no press ends a tick" (seed: u64, mut t: std.Tape) {
-    for _ in 0..50 {
-        let w = World { runners: [Runner { x: any(mut t), y: any(mut t), points: any(mut t).to_u32() } for _ in 0..t.pick(9)], star: any(mut t).to_u32(), rng: std.rand.seeded(seed) }
-        for _ in 0..20 { w.tick(table(Pad { x: any(mut t).to_i8(), y: any(mut t).to_i8() }, Pad.default()), mut []) }
+    let w = World.new()
+    for _ in 0..200 {
+        let (bytes, at): (Vec<u8>, u64) = ([], 0)
+        net.World.write(w, mut bytes)
+        let (inner, last): (u8, u8) = match t.pick(4) { 0 => (0, 128), 1 => (255, 127), 2 => (0, 0), _ => (255, 255) } // the smallest and the largest number of a type, 0 and -1
+        let (from, many): (u64, u64) = (t.pick(bytes.len()), 1 << t.pick(4))
+        for i in from..std.num.min(from + many, bytes.len()) { bytes[i] = if i + 1 == from + many { last } else { inner } }
+        w = net.World.read<World>(bytes, mut at) ?? net.World.fresh(w) // what is no world never comes this far
+        let seats = table(press(mut t), press(mut t))
+        for _ in 0..10 { w.tick(seats, mut []) }
     }
 }
-/// Any whole number, the largest and the smallest often.
-fn any(mut t: std.Tape) -> i32 { match t.pick(4) { 0 => std.i32.MAX, 1 => std.i32.MIN, _ => t.pick(1 << 32).to_u32().to_i32() } }
+/// Anything that a pad can hold.
+fn press(mut t: std.Tape) -> Pad { let at: u64 = 0; net.Pad.read(Pad.default(), [t.pick(256).to_u8() for _ in 0..20], mut at) ?? Pad.default() }
