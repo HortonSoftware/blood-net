@@ -583,6 +583,66 @@ test "again: no new match is opened as long as enough are left for the old one" 
     }
     assert s.core().stuck_too(2)
 }
+/// Two of A, B and C have crashed, and their players have started the game again: they knock at the third one, which is the real machine. `k` is the step.
+fn Scene.two_knock(mut s: Scene, k: u64) {
+    if k % 20 > 0 { return () }
+    for i in 0..3 {
+        let peer = net.Peer { id: 1_005 + i }
+        if i == s.me { continue }
+        if k == 0 { s.lab.machines[s.me].news.push(.Came { peer, who: who(i, 77 + i) }) }
+        s.knocks(peer, false)
+    }
+}
+// D is here and as stuck as C, so nobody seems to be missing. But D stands in a newer number than C, and the rule there may have somebody whom C does not
+// know, and who plays on. The same if D has said goodbye out of a newer number, or if A, before it crashed, spoke as the room under one, and C could not
+// take that word.
+test "again: whoever stood in a newer number may know of somebody who plays on" {
+    for how in 0..3 {
+        for newer in [false, true] {
+            let s = scene(4, 2)
+            let (m, t, game) = (s.num(), s.first(), s.core().game)
+            let num = if newer { s.names(m, if how == 2 { 0 } else { 3 }) } else { m }
+            if how == 2 { s.rules(0, s.word(num, t, 0)) }
+            for k in 0..400 {
+                s.two_knock(k)
+                if how == 0 { s.says(3, lost(num, num, t)) }
+                if how == 1 && k < 3 { s.says(3, farewell(num, num, t)) }
+                if how == 2 { s.says(3, lost(m, m, t)) }
+                s.steps(1)
+            }
+            assert (s.core().game != game) != newer
+        }
+    }
+}
+// D had just come when C was cut off, and has no say as far as C knows. By now it may hold the room. But if D had been away for long, it is not waited for.
+test "again: somebody who was playing here may hold the room by now" {
+    for away in [false, true] {
+        let s = scene(4, 2)
+        let (game, rule) = (s.core().game, s.rule([0, 1, 2], 0))
+        s.lab.machines[2].core.term.rule = rule
+        s.lab.machines[2].core.term.before = rule
+        if away { s.lab.machines[2].core.rows[(s.first() + net.KEPT - 1) % net.KEPT * 8 + 3] = .Away }
+        for k in 0..400 { s.two_knock(k); s.steps(1) }
+        assert (s.core().game != game) == away
+    }
+}
+// D came while B was cut off, and holds the room now. B hears it and asks it for the list, but no answer comes through. Then the match goes on there.
+test "again: no new match is opened while a room of the old one is heard" {
+    for heard in [false, true] {
+        let s = scene(4, 1)
+        let l = s.missed_d()
+        let (t, game, rule) = (s.first(), s.core().game, s.rule([0, 1, 2], 0))
+        s.lab.machines[1].core.term.rule = rule
+        s.lab.machines[1].core.term.before = rule
+        let num = net.number_above(s.core().top, 3, l.chairs[3].life.to_u64())
+        for k in 0..400 {
+            s.two_knock(k)
+            if heard { s.rules(3, s.word(num, t, 0)) }
+            s.steps(1)
+        }
+        assert (s.core().game != game) != heard
+    }
+}
 // A holds the room. B, C and D have crashed, and E has no line. B, C and D come back and sit down at A's, where nothing goes on: E may be in a match with
 // somebody. Then E's line is back. Nobody knocks any more, but now it is certain, and nobody has to press anything.
 test "again: the last one who was missing was only cut off" {
