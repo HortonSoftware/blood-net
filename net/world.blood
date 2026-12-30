@@ -46,9 +46,10 @@ fn differ<T: std.Show>(here: T, there: T, same: bool, mut words: str) -> bool {
     if !same { words.push(" is ${std.text.show(here)} here and ${std.text.show(there)} in the room") }
     !same
 }
-fn moved(x: f64, here: f64, there: f64, part: f64, limit: f64) -> f64 {
+/// `part` of the way from `there` to `here`, and nothing if that way is too long.
+fn moved(here: f64, there: f64, part: f64, limit: f64) -> f64 {
     let way = here - there
-    if way <= limit && way >= -limit { x + way * part } else { x }
+    if way <= limit && way >= -limit { way * part } else { 0.0 }
 }
 
 impl World for bool {
@@ -118,7 +119,8 @@ impl World for i32 {
     fn read(bytes: [u8], mut at: u64) -> i32 fails { std.Malformed } { take_le(bytes, mut at, 4)?.to_u32().to_i32() }
     fn differs(here: i32, there: i32, mut words: str) -> bool { differ(here, there, here == there, mut words) }
     fn nudge(mut x: i32, here: i32, there: i32, part: f64, limit: f64) {
-        if limit > 0.0 && here != there { x = moved(x.to_f64(), here.to_f64(), there.to_f64(), part, limit).round().to_i32() }
+        // Cut off, not rounded: a mistake of 1 would be 1 again in every later picture.
+        if limit > 0.0 && here != there { x = (x.to_f64() + std.f64.trunc(moved(here.to_f64(), there.to_f64(), part, limit))).to_i32() }
     }
     fn shape() -> u64 { 8 }
 }
@@ -140,7 +142,7 @@ impl World for f32 {
         differ(here, there, here.to_bits() == there.to_bits() || (here != here && there != there), mut words)
     }
     fn nudge(mut x: f32, here: f32, there: f32, part: f64, limit: f64) {
-        if limit > 0.0 && here != there { x = moved(x.to_f64(), here.to_f64(), there.to_f64(), part, limit).to_f32() }
+        if limit > 0.0 && here != there { x = (x.to_f64() + moved(here.to_f64(), there.to_f64(), part, limit)).to_f32() }
     }
     fn shape() -> u64 { 10 }
 }
@@ -153,7 +155,7 @@ impl World for f64 {
         differ(here, there, here.to_bits() == there.to_bits() || (here != here && there != there), mut words)
     }
     fn nudge(mut x: f64, here: f64, there: f64, part: f64, limit: f64) {
-        if limit > 0.0 && here != there { x = moved(x, here, there, part, limit) }
+        if limit > 0.0 && here != there { x += moved(here, there, part, limit) }
     }
     fn shape() -> u64 { 11 }
 }
@@ -283,6 +285,7 @@ const ORDER: str = "two equal maps can have different orders, and then two machi
 const ITSELF: str = "a thing cannot hold things of its own kind: keep them in one list, and let them name each other by a number"
 const PLAIN: str = "only an `f32`, an `f64` or an `i32` can be smooth, or a struct of such numbers"
 const NOTHING: str = "there is nothing in it: a world has at least one byte for everything"
+const SHUT: str = "Blood cannot look at a thing with a mark that is itself in an `Option` or in a form of an enum: keep it in a list, which may be empty, or write `@net.World(value: true)` above it and only ever replace it as a whole"
 
 pub fn derive_world(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     std.meta.check_target_non_linear(s)?
@@ -292,23 +295,27 @@ pub fn derive_world(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.
     match about.shape {
         .Struct { fields, .. } => {
             let seen: Vec<u64> = []
-            if !std.meta.attr_bool(std.meta.def_attrs(s, s.target), "value")? && !marked(s, s.target, mut seen) { fail std.meta.Refused { field: about.name, reason: LOST } }
-            for f in fields { fits(s, f)? }
+            if !std.meta.attr_bool(std.meta.def_attrs(s, s.target), "value")? && !marked(s, s.target, true, mut seen) { fail std.meta.Refused { field: about.name, reason: LOST } }
+            for f in fields { fits(s, f, false)? }
             if !fields.any({ f => !is_mark(s, f.ty) }) { fail std.meta.Refused { field: about.name, reason: NOTHING } }
             derive_struct(s, fields)?
         }
         .Enum { variants, .. } => {
-            for v in variants { for f in v.fields { fits(s, f)? } }
+            for v in variants { for f in v.fields { fits(s, f, true)? } }
             derive_enum(s, variants)?
         }
         _ => fail std.meta.Refused { field: about.name, reason: "a world is made of structs and enums" }
     }
 }
 
-/// Refuses in plain words what the type checker would only call a missing impl.
-fn fits(s: std.meta.Schema, f: std.meta.Field) fails { std.meta.Refused } {
-    let value = std.meta.attr_bool(f.attrs, "value")?
+/// Refuses in plain words what the type checker would only call a missing impl, or a copy that cannot be made.
+fn fits(s: std.meta.Schema, f: std.meta.Field, in_enum: bool) fails { std.meta.Refused } {
+    let (value, seen, deeper): (bool, Vec<u64>, Vec<u64>) = (std.meta.attr_bool(f.attrs, "value")?, [], [])
     if holds_map(s, f.ty) { fail std.meta.Refused { field: f.name.clone(), reason: ORDER } }
+    if lies_in(s, f.ty, "std.Vec", { a => is_mark(s, a) }) { fail std.meta.Refused { field: f.name.clone(), reason: NOTHING } }
+    if (in_enum && holds_mark(s, f.ty, false, mut seen)) || lies_in(s, f.ty, "std.Option", { a => holds_mark(s, a, false, mut deeper) }) {
+        fail std.meta.Refused { field: f.name.clone(), reason: SHUT }
+    }
     if !value && bare_list(s, f.ty) { fail std.meta.Refused { field: f.name.clone(), reason: LOST_LIST } }
     if std.meta.attr_int(f.attrs, "smooth", 0)? != 0 {
         let plain = match std.meta.ty_node(s, f.ty) {
@@ -333,26 +340,36 @@ fn holds_map(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
     false
 }
 fn is_mark(s: std.meta.Schema, ty: std.meta.Ty) -> bool { if std.meta.ty_node(s, ty) is .Named { def, .. } { path_of(s, def) == "net.Mark" } else { false } }
+/// A list from which something can be copied, and the copy changed, without a word from Blood. Also one in an `Option`.
 fn bare_list(s: std.meta.Schema, ty: std.meta.Ty) -> bool {
     let .Named { def, args } = std.meta.ty_node(s, ty) else { return false }
-    let seen: Vec<u64> = []
-    path_of(s, def) == "std.Vec" && !args_of(s, def, args).any({ a => holds_mark(s, a, mut seen) })
+    let (path, inside, seen): (str, Vec<std.meta.Ty>, Vec<u64>) = (path_of(s, def), args_of(s, def, args), [])
+    if path == "std.Option" { return inside.any({ a => bare_list(s, a) }) }
+    path == "std.Vec" && !inside.any({ a => holds_mark(s, a, true, mut seen) })
 }
-fn marked(s: std.meta.Schema, def: std.meta.Def, mut seen: Vec<u64>) -> bool {
+/// Whether a `box` somewhere in `ty` has something in it that is meant.
+fn lies_in(s: std.meta.Schema, ty: std.meta.Ty, box: str, meant: |std.meta.Ty| -> bool) -> bool {
+    let .Named { def, args } = std.meta.ty_node(s, ty) else { return false }
+    let here = path_of(s, def) == box
+    args_of(s, def, args).any({ a => (here && meant(a)) || lies_in(s, a, box, meant) })
+}
+/// Whether there is a mark in it: in the thing itself, and with `lists` also in what its lists hold.
+fn marked(s: std.meta.Schema, def: std.meta.Def, lists: bool, mut seen: Vec<u64>) -> bool {
     if path_of(s, def) == "net.Mark" { return true }
     if seen.contains(def.id) { return false }
     seen.push(def.id)
     match std.meta.def_info(s, def).shape {
-        .Struct { fields, .. } => for f in fields { if holds_mark(s, f.ty, mut seen) { return true } }
-        .Enum { variants, .. } => for v in variants { for f in v.fields { if holds_mark(s, f.ty, mut seen) { return true } } }
+        .Struct { fields, .. } => for f in fields { if holds_mark(s, f.ty, lists, mut seen) { return true } }
+        .Enum { variants, .. } => for v in variants { for f in v.fields { if holds_mark(s, f.ty, lists, mut seen) { return true } } }
         _ => ()
     }
     false
 }
-fn holds_mark(s: std.meta.Schema, ty: std.meta.Ty, mut seen: Vec<u64>) -> bool {
+fn holds_mark(s: std.meta.Schema, ty: std.meta.Ty, lists: bool, mut seen: Vec<u64>) -> bool {
     let .Named { def, args } = std.meta.ty_node(s, ty) else { return false }
-    if marked(s, def, mut seen) { return true }
-    for a in args_of(s, def, args) { if holds_mark(s, a, mut seen) { return true } }
+    if !lists && path_of(s, def) == "std.Vec" { return false }
+    if marked(s, def, lists, mut seen) { return true }
+    for a in args_of(s, def, args) { if holds_mark(s, a, lists, mut seen) { return true } }
     false
 }
 /// Whether something in `def` is of the target's own kind again.
@@ -440,7 +457,8 @@ fn derive_enum(s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.
             puts.push(quote { $me.write($bound, mut $p1) })
             steps.push(.Let { name: local.clone(), ty: f.ty, value: quote { $me.read($p0, mut $p1)? } })
             made.push(std.meta.FieldInit { name: f.name.clone(), value: std.meta.local(mut b, local) })
-            shape = quote { $mixed_fn($shape, $me.shape::<$(f.ty)>()) }
+            let field_hash = named(f.name)
+            shape = quote { $mixed_fn($mixed_fn($shape, $field_hash), $me.shape::<$(f.ty)>()) }
         }
         let (pat_a, pat_b) = (std.meta.variant_bind_pat(mut b, target, vname, "v_", v.fields), std.meta.variant_bind_pat(mut b, target, vname, "v_", v.fields))
         let same = if v.positional { std.meta.positional_variant(mut b, target, vname, again) } else { quote { $target.$vname { ..$again } } }
