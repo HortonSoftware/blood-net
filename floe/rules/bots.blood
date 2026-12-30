@@ -1,69 +1,104 @@
 /// The bots. They are part of the tick, see only the world and roll only the world's dice.
 namespace floe.rules
 
+/// How good a bot is.
+@derive(Copy)
+struct Skill {
+    every: u32 // it thinks in each so many ticks
+    off: u64 // it aims up to so many of the 32 directions beside the other one
+    lead: i32 // at where the other one will be in so many ticks
+    greed: i32 // goes for whoever has the most fish within so many pixels, else for the nearest
+    holds: bool // knows how long the way needs the button; else it holds it by chance
+    dashes: u64 // begins to puff up at one thought in so many, once a push would go outwards
+    asks: u64 // whether a dash that misses would end on ice: 0 never, 1 every other time, 2 always
+    throws: u64 // throws at one thought in so many, once it is lined up
+}
+const EASY: Skill = Skill { every: 24, off: 3, lead: 0, greed: 0, holds: false, dashes: 6, asks: 0, throws: 6 }
+const NORMAL: Skill = Skill { every: 12, off: 1, lead: 0, greed: 0, holds: true, dashes: 4, asks: 1, throws: 6 }
+const HARD: Skill = Skill { every: 6, off: 0, lead: 7, greed: 25, holds: true, dashes: 6, asks: 2, throws: 3 }
+/// As in `Pad.bots`. One person alone who wants none gets easy ones.
+fn World.skill(w: World) -> Skill { match w.bots { 0 => NORMAL, 2 => HARD, _ => EASY } }
+
 /// What the bot of seat `i` holds down in this tick. It makes a plan every few ticks and sticks to it in between.
 fn World.bot(mut w: World, i: u64) -> Pad {
-    let every: u32 = match w.bots { 2 => 6, 0 => 12, _ => 24 }
-    if w.tick.wrapping_add(i.to_u32() * 7) % every == 0 { if w.animals[i].state is .Swims { w.plan_in_water(i) } else { w.plan_on_ice(i) } }
+    // Each seat thinks 7 ticks after the one before.
+    let at = w.tick.wrapping_add(i.to_u32() * 17)
+    let now = at % w.skill().every == 0
+    if w.animals[i].state is .Swims {
+        if now { w.plan_in_water(i) }
+    } else if !w.dazed(i) {
+        // Whether it slides off it looks at least every 12 ticks, however slowly it thinks. Else it would walk into the water.
+        if (now || at % 12 == 0) && w.slips(i) { w.save(i) } else if now { w.plan_on_ice(i) }
+    }
     let pad = Pad { stick: w.animals[i].plan, button: w.animals[i].press > 0, ..Pad.default() }
     w.animals[i].press = less(w.animals[i].press)
     pad
 }
+/// As long as its eyes are squeezed after a hard hit, a bot thinks nothing. People need as long to see what happened to them.
+fn World.dazed(w: World, i: u64) -> bool { w.animals[i].hit > 30 && w.tick.wrapping_sub(w.animals[i].bumped) < 14 }
 
-fn World.plan_on_ice(mut w: World, i: u64) {
-    let hard = w.bots == 2
-    let easy = w.bots == 1 || w.bots == 3
+// ---- on the ice, the first that fits
+
+/// 1. Whether the ice will be gone in a second where it stands, or where it slides to by itself in 18 ticks: a speed carries 12
+/// and a half ticks far in that time.
+fn World.slips(w: World, i: u64) -> bool {
     let (x, y, vx, vy) = (w.animals[i].x, w.animals[i].y, w.animals[i].vx, w.animals[i].vy)
-    let home = way_of(-x, -y) + 1
-    // 1. Will the ice still carry it where it stands in a second, and where it slides to by itself in 18 ticks? A speed
-    // carries 12 and a half ticks far in that time. If not: back to the middle, and if it hangs over the water, with a dash.
-    if !carries(w.ground, w.age + 40, x + vx * 25 / 2, y + vy * 25 / 2) || !carries(w.ground, w.age + 60, x, y) {
-        w.animals[i].plan = home
-        w.animals[i].press = if w.animals[i].over > 0 { 2 } else { 0 }
-        return
-    }
-    // 2. Whom to push: the nearest. A hard bot takes whoever has most fish among those within 60 pixels.
-    let .Some(foe) = w.nearest(i, hard) else { w.animals[i].plan = if far(x, y) > 12 * PIXEL { home } else { 0 }; return }
-    let lead = if hard { 14 } else { 0 }
-    let (fx, fy) = (w.animals[foe].x + w.animals[foe].vx * lead, w.animals[foe].y + w.animals[foe].vy * lead)
+    !carries(w.ground, w.age + 40, x + vx * 25 / 2, y + vy * 25 / 2) || !carries(w.ground, w.age + 60, x, y)
+}
+/// Then back to the middle. If it is puffed up, it lets go and dashes there. If it hangs over the water already, it presses for
+/// one tick, to dash in the next.
+fn World.save(mut w: World, i: u64) {
+    w.animals[i].plan = way_of(-w.animals[i].x, -w.animals[i].y) + 1
+    w.animals[i].press = if w.animals[i].over > 0 && w.animals[i].puff == 0 { 1 } else { 0 }
+}
+fn World.plan_on_ice(mut w: World, i: u64) {
+    let skill = w.skill()
+    let (x, y) = (w.animals[i].x, w.animals[i].y)
+    // 2. Whom to push. If nobody else stands: to the middle.
+    let .Some(foe) = w.nearest(i, skill.greed) else { w.animals[i].plan = if far(x, y) > 12 * PIXEL { way_of(-x, -y) + 1 } else { 0 }; return }
+    let (fx, fy) = (w.animals[foe].x + w.animals[foe].vx * skill.lead, w.animals[foe].y + w.animals[foe].vy * skill.lead)
     let (gap, out) = (far(fx - x, fy - y), std.num.max(far(fx, fy), 1))
-    // 3. A push from here would send it outwards: run at it and puff up on the way. Else first go behind it, to the spot 26
-    // pixels nearer to the middle.
-    let outwards = far(x, y) < out + 4 * PIXEL && (fx - x).to_i64() * fx.to_i64() + (fy - y).to_i64() * fy.to_i64() > 0
-    if !outwards {
-        let back = std.num.max(out - 26 * PIXEL, 0).to_i64()
-        w.animals[i].plan = way_of((fx.to_i64() * back / out.to_i64()).to_i32() - x, (fy.to_i64() * back / out.to_i64()).to_i32() - y) + 1
+    // 3. Would a push from here send it away from the middle, give or take 26 degrees? If not, first go behind it: 20 pixels
+    // from it on the line through the middle, also beyond the middle.
+    let outwards = (fx - x).to_i64() * fx.to_i64() + (fy - y).to_i64() * fy.to_i64()
+    if outwards * 256 < 230 * gap.to_i64() * out.to_i64() {
+        let behind = (out - 20 * PIXEL).to_i64()
+        w.animals[i].plan = way_of((fx.to_i64() * behind / out.to_i64()).to_i32() - x, (fy.to_i64() * behind / out.to_i64()).to_i32() - y) + 1
         return
     }
-    let off = if hard { 0 } else if easy { w.roll(7).to_i32() - 3 } else { w.roll(3).to_i32() - 1 }
+    // 4. Run at it, and at some of these thoughts puff up on the way.
+    let off = w.roll(2 * skill.off + 1).to_i32() - skill.off.to_i32()
     let way = ((way_of(fx - x, fy - y).to_i32() + off + 32) % 32).to_u8()
     w.animals[i].plan = way + 1
-    if w.animals[i].press > 0 || w.animals[i].rest > 0 || gap > 70 * PIXEL { return }
-    let hold = if easy { 10 + w.roll(36).to_i32() } else { std.num.clamp((gap / PIXEL - 20) * 3 / 4, 6, 45) }
-    // 4. Would a dash that misses still end on ice? A hard bot always asks itself, a normal one every other time.
+    if w.animals[i].press > 0 || w.animals[i].rest > 0 || gap > 70 * PIXEL || w.roll(skill.dashes) != 0 { return }
+    let hold = if skill.holds { std.num.clamp((gap / PIXEL - 20) * 3 / 4, 6, 45) } else { 10 + w.roll(36).to_i32() }
+    // Would a dash that misses still end on ice?
     let slide = (450 + 700 * hold / 45) * 15 / PIXEL
     let safe = gap < 26 * PIXEL || carries(w.ground, w.age + 90, x + way_x(way) * slide, y + way_y(way) * slide)
-    if safe || easy || (!hard && w.roll(2) == 0) { w.animals[i].press = hold.to_u8() }
+    if safe || w.roll(2) >= skill.asks { w.animals[i].press = hold.to_u8() }
 }
+
+// ---- in the water
+
 /// Swimmers go to where their ball will cross the nearest animal, and throw when it does.
 fn World.plan_in_water(mut w: World, i: u64) {
-    let .Some(foe) = w.nearest(i, false) else { w.animals[i].plan = 0; return }
+    let .Some(foe) = w.nearest(i, 0) else { w.animals[i].plan = 0; return }
     let (x, y, fx, fy) = (w.animals[i].x, w.animals[i].y, w.animals[foe].x, w.animals[foe].y)
     // How far from it a ball from here would pass.
     let beside = ((x.to_i64() * fy.to_i64() - y.to_i64() * fx.to_i64()) / std.num.max(far(x, y), 1).to_i64()).abs()
     if beside >= 10 * PIXEL.to_i64() { w.animals[i].plan = way_of(fx, fy) + 1; return }
     w.animals[i].plan = 0
-    let patience: u64 = if w.bots == 2 { 3 } else { 6 }
-    if w.animals[i].wait == 0 && w.roll(patience) == 0 { w.animals[i].press = 1 }
+    if w.animals[i].wait == 0 && w.roll(w.skill().throws) == 0 { w.animals[i].press = 1 }
 }
-/// The nearest animal that stands, apart from `i`. `greedy`: the one with most fish among those within 60 pixels.
-fn World.nearest(w: World, i: u64, greedy: bool) -> Option<u64> {
+
+/// The nearest animal that stands, apart from `i`. Or the one with the most fish among those within `greed` pixels.
+fn World.nearest(w: World, i: u64, greed: i32) -> Option<u64> {
     let (best, least): (Option<u64>, i32) = (.None, std.i32.MAX)
     for step in 1..SEATS {
         let j = (i + step) % SEATS
         if !(w.animals[j].state is .Stands) { continue }
         let gap = far(w.animals[j].x - w.animals[i].x, w.animals[j].y - w.animals[i].y)
-        let cost = if greedy && gap < 60 * PIXEL { gap / 4 - w.animals[j].fish.to_i32() * 60 * PIXEL } else { gap }
+        let cost = if gap < greed * PIXEL { gap / 4 - w.animals[j].fish.to_i32() * 60 * PIXEL } else { gap }
         if cost < least { best = .Some(j); least = cost }
     }
     best

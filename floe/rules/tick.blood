@@ -26,7 +26,7 @@ impl net.Rules<Pad, Cue> for World { fn tick(mut w: World, seats: [net.Seat<Pad>
 fn World.turn(mut w: World, seats: [net.Seat<Pad>], mut cues: Vec<Cue>) {
     w.tidy()
     w.sit_down(seats)
-    let head = first_person(seats)
+    let head = w.head(seats)
     if w.phase is .Lobby { w.goal = std.num.min(head.goal, 2); w.bots = if head.bots > 3 { 0 } else { head.bots } }
     if head.stop && !(w.phase is .Lobby) { w.enter(.Lobby); w.new_ground(); for a in mut w.animals { a.fish = 0 } }
     w.paused = head.pause && people(seats) == 1 && w.phase is .Play
@@ -48,7 +48,7 @@ fn World.turn(mut w: World, seats: [net.Seat<Pad>], mut cues: Vec<Cue>) {
     }
     // What each animal does: asked once, and of all before the first one moves.
     let pads: Vec<Pad> = []
-    for i in 0..SEATS { pads.push(w.pad_of(seats[i], i)) }
+    for i in 0..SEATS { pads.push(w.pad_of(seats, i)) }
     for i in 0..SEATS {
         match w.phase {
             .Ready => w.animals[i].held = pads[i].button
@@ -65,53 +65,66 @@ fn World.turn(mut w: World, seats: [net.Seat<Pad>], mut cues: Vec<Cue>) {
 
 pub fn goal_of(goal: u8) -> u8 { match goal { 1 => 5, 2 => 7, _ => 3 } }
 
-/// Step 1. Whatever a world holds, from here on every number is within its bounds and there are four animals.
+/// Step 1. Whatever a world holds, from here on every number is within its bounds and there are four animals. The picture and
+/// the sounds rely on it as well.
 fn World.tidy(mut w: World) {
     if w.animals.len() != SEATS { w = World.new(w.dice); return }
     if w.winner != NOBODY && w.winner.to_u64() >= SEATS { w.winner = NOBODY }
-    let edge = 200 * PIXEL
+    w.goal = std.num.min(w.goal, 2)
+    w.bots = std.num.min(w.bots, 3)
+    w.tick %= 1_000_000_000 // 193 days. The picture multiplies it.
+    w.clock = std.num.min(w.clock, 1_000_000)
     w.age = std.num.min(w.age, 1_000_000)
+    let edge = 200 * PIXEL
     for a in mut w.animals {
         a.x = std.num.clamp(a.x, -edge, edge); a.y = std.num.clamp(a.y, -edge, edge)
         a.vx = std.num.clamp(a.vx, -FASTEST, FASTEST); a.vy = std.num.clamp(a.vy, -FASTEST, FASTEST)
         a.ball_x = std.num.clamp(a.ball_x, -edge, edge); a.ball_y = std.num.clamp(a.ball_y, -edge, edge)
         a.ball_vx = std.num.clamp(a.ball_vx, -FASTEST, FASTEST); a.ball_vy = std.num.clamp(a.ball_vy, -FASTEST, FASTEST)
         a.face %= 32
+        a.hit_from %= 32
         a.puff = std.num.min(a.puff, FULL)
+        a.rest = std.num.min(a.rest, REST)
         a.fish = std.num.min(a.fish, 99)
         a.over = std.num.min(a.over, LEGS + 1)
         a.ball = std.num.min(a.ball, BALL_FLIES)
+        a.wait = std.num.min(a.wait, BALL_WAIT)
+        a.plan = if a.plan > 64 { 0 } else { a.plan }
         a.press = std.num.min(a.press, FULL)
     }
 }
 
-/// Step 2. Who plays which animal.
+/// Step 2. Who plays which animal. One that appears in a running round begins in the water, before its own corner.
 fn World.sit_down(mut w: World, seats: [net.Seat<Pad>]) {
-    let people = people(seats)
-    // Without bots nobody can win against nobody: then easy ones play until a second person is there.
-    let bots = w.bots != 3 || people < 2
+    let bots = w.has_bots(seats)
     let round = !(w.phase is .Lobby) && !(w.phase is .Won)
     for i in 0..SEATS {
-        let was = w.animals[i].by
         let now: By = match seats[i] { .Here(_) => .Person, .Away => .Away, .Empty => if bots { .Bot } else { .Nobody } }
-        w.animals[i].by = now
-        if now is .Nobody { w.animals[i].state = .Gone } else if w.animals[i].state is .Gone {
-            w.animals[i].stand_at(i, 40)
-            if round { w.animals[i].state = .Swims; w.animals[i].fell = w.tick }
+        if now is .Nobody { w.animals[i].state = .Gone; w.animals[i].fish = 0 } else if w.animals[i].state is .Gone {
+            w.animals[i].stand_at(i, if round { RING / PIXEL } else { 40 })
+            if round { w.animals[i].falls(w.tick) }
         }
-        // Somebody new starts with a button that they have not pressed yet, and has not asked for anything.
-        if now is .Person && !(was is .Person) { w.animals[i].held = true; w.animals[i].again = false; w.animals[i].plan = 0; w.animals[i].press = 0 }
-        if now is .Nobody { w.animals[i].fish = 0 }
+        if now != w.animals[i].by { w.animals[i].taken_by(now) }
     }
 }
-fn first_person(seats: [net.Seat<Pad>]) -> Pad {
-    for s in seats { if s is .Here(pad) { return pad } }
-    Pad.default()
+/// Whoever takes an animal over has pressed nothing yet: a button that is down counts as an old press, nobody has asked for
+/// another match, and what the one before had puffed up is gone, or the animal would dash the moment it changes hands.
+fn Animal.taken_by(mut a: Animal, now: By) {
+    a.by = now
+    a.held = true; a.again = false; a.puff = 0
+    a.plan = 0; a.press = 0
 }
-fn World.pad_of(mut w: World, seat: net.Seat<Pad>, i: u64) -> Pad {
-    match seat {
+/// Whether bots take the empty seats. Without them one person alone could not lose: then easy ones play until a second is there.
+fn World.has_bots(w: World, seats: [net.Seat<Pad>]) -> bool { w.bots != 3 || people(seats) < 2 }
+/// What the first person at the table holds down. If nobody is here now, the settings stay as they are.
+fn World.head(w: World, seats: [net.Seat<Pad>]) -> Pad {
+    for s in seats { if s is .Here(pad) { return pad } }
+    Pad { goal: w.goal, bots: w.bots, ..Pad.default() }
+}
+fn World.pad_of(mut w: World, seats: [net.Seat<Pad>], i: u64) -> Pad {
+    match seats[i] {
         .Here(pad) => pad
-        _ => if w.animals[i].by is .Nobody || (w.animals[i].by is .Away && w.bots == 3) { Pad.default() } else { w.bot(i) }
+        .Away | .Empty => if w.has_bots(seats) { w.bot(i) } else { Pad.default() }
     }
 }
 
@@ -136,7 +149,11 @@ fn World.new_round(mut w: World, mut cues: Vec<Cue>) {
 }
 fn World.melt(mut w: World, mut cues: Vec<Cue>) {
     w.age = w.age.saturating_add(1)
+    let (near, beyond) = ring_at(w.age)
     for piece in 0..PIECES {
+        let (x, y) = piece_at(w.ground, piece)
+        let far_2 = x.to_i64() * x.to_i64() + y.to_i64() * y.to_i64()
+        if far_2 < near * near || far_2 > beyond * beyond { continue }
         let end = breaks_at(w.ground, piece)
         if end == NEVER_THERE { continue }
         if end == w.age { cues.push(.Crack { piece: piece.to_u8() }) }
@@ -229,9 +246,9 @@ fn World.bump(mut w: World, mut cues: Vec<Cue>) {
             change[j][0] += nx * part_j / 256; change[j][1] += ny * part_j / 256
             let closing = ((w.animals[i].vx - w.animals[j].vx) * nx + (w.animals[i].vy - w.animals[j].vy) * ny) / 256
             if closing <= 0 { continue }
-            let (by_i, by_j) = (w.just_dashed(i), w.just_dashed(j)) // whoever is hit by a dash flies a quarter farther
-            let hit_i = closing * 486 / 256 * mj / (mi + mj) * if by_j { 5 } else { 4 } / 4
-            let hit_j = closing * 486 / 256 * mi / (mi + mj) * if by_i { 5 } else { 4 } / 4
+            // Whoever is hit by a dash flies a quarter faster.
+            let hit_i = closing * 486 / 256 * mj / (mi + mj) * w.quarters(j) / 4
+            let hit_j = closing * 486 / 256 * mi / (mi + mj) * w.quarters(i) / 4
             change[i][2] -= nx * hit_i / 256; change[i][3] -= ny * hit_i / 256
             change[j][2] += nx * hit_j / 256; change[j][3] += ny * hit_j / 256
             if closing < 100 { continue }
@@ -246,8 +263,13 @@ fn World.bump(mut w: World, mut cues: Vec<Cue>) {
         w.animals[i].vy = std.num.clamp(w.animals[i].vy + change[i][3], -FASTEST, FASTEST)
     }
 }
-fn World.just_dashed(w: World, i: u64) -> bool { w.animals[i].dashed != 0 && w.tick.wrapping_sub(w.animals[i].dashed) <= 20 }
-fn Animal.struck(mut a: Animal, now: u32, hard: u8, from: u8) { a.bumped = now; a.hit = hard; a.hit_from = from }
+/// How hard `i` hits, in quarters: 5 within 20 ticks after its dash, else 4.
+fn World.quarters(w: World, i: u64) -> i32 { if w.animals[i].dashed != 0 && w.tick.wrapping_sub(w.animals[i].dashed) <= 20 { 5 } else { 4 } }
+/// Of two hits in one tick the harder one counts, whatever the seats.
+fn Animal.struck(mut a: Animal, now: u32, hard: u8, from: u8) {
+    if a.bumped == now && a.hit > hard { return }
+    a.bumped = now; a.hit = hard; a.hit_from = from
+}
 
 // ---- step 6: ice or water
 
@@ -257,13 +279,12 @@ fn World.fall(mut w: World, mut cues: Vec<Cue>) {
         if carries(w.ground, w.age, w.animals[i].x, w.animals[i].y) { w.animals[i].over = 0; continue }
         w.animals[i].over += 1
         if w.animals[i].over <= LEGS { continue }
-        w.animals[i].state = .Swims
-        w.animals[i].fell = w.tick
-        w.animals[i].puff = 0
-        w.animals[i].wait = 0
+        w.animals[i].falls(w.tick)
         cues.push(.Splash { who: i.to_u8() })
     }
 }
+/// From now on it swims, and nothing is left of what it was about.
+fn Animal.falls(mut a: Animal, now: u32) { a.state = .Swims; a.fell = now; a.puff = 0; a.wait = 0 }
 
 // ---- step 7: swimmers go round the floe and throw snowballs at whoever still stands
 
@@ -273,14 +294,14 @@ fn World.swim(mut w: World, pads: [Pad], mut cues: Vec<Cue>) {
         if !(w.animals[i].state is .Swims) { continue }
         let since = w.tick.wrapping_sub(w.animals[i].fell)
         if free && since >= BACK_ON { w.animals[i].stand_at(i, 40); continue }
+        let (pad, pressed) = (pads[i], pads[i].button && !w.animals[i].held)
+        w.animals[i].held = pad.button
         let (x, y) = (w.animals[i].x, w.animals[i].y)
         let out = std.num.max(far(x, y), 1)
         if since < TO_RING {
-            let next = out + (RING - out) / (TO_RING - since).to_i32()
-            w.animals[i].put_at(if x == 0 && y == 0 { 1 } else { x }, y, next)
+            w.animals[i].put_at(x, y, out + (RING - out) / (TO_RING - since).to_i32())
             continue
         }
-        let pad = pads[i]
         if pad.way() is .Some(way) {
             // Towards the place on the ring that the stick points to, the shorter way round.
             let across = (x.to_i64() * way_y(way).to_i64() - y.to_i64() * way_x(way).to_i64()) / 256
@@ -290,15 +311,14 @@ fn World.swim(mut w: World, pads: [Pad], mut cues: Vec<Cue>) {
             w.animals[i].put_at(x - y * step / out, y + x * step / out, RING)
         }
         w.animals[i].wait = less(w.animals[i].wait)
-        if w.phase is .Play && pad.button && !w.animals[i].held && w.animals[i].wait == 0 && w.animals[i].ball == 0 { w.animals[i].throw(w.tick); cues.push(.Throw { who: i.to_u8() }) }
-        w.animals[i].held = pad.button
+        if w.phase is .Play && pressed && w.animals[i].wait == 0 { w.animals[i].throw(w.tick); cues.push(.Throw { who: i.to_u8() }) }
     }
 }
-/// In the direction of `x`, `y`, `out` units from the middle.
+/// In the direction of `x`, `y`, `out` units from the middle. From the very middle it goes to the right.
 fn Animal.put_at(mut a: Animal, x: i32, y: i32, out: i32) {
-    let now = std.num.max(far(x, y), 1).to_i64()
-    a.x = (x.to_i64() * out.to_i64() / now).to_i32()
-    a.y = (y.to_i64() * out.to_i64() / now).to_i32()
+    let now = far(x, y).to_i64()
+    a.x = if now == 0 { out } else { (x.to_i64() * out.to_i64() / now).to_i32() }
+    a.y = if now == 0 { 0 } else { (y.to_i64() * out.to_i64() / now).to_i32() }
     a.vx = 0
     a.vy = 0
 }
