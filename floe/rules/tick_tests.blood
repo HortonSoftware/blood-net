@@ -57,6 +57,8 @@ fn round_of_four() -> World {
     w.ground = ground
     w
 }
+/// The same spot or speed after so many quarter turns: what was to the right is below then.
+fn spun(turns: u8, x: i32, y: i32) -> (i32, i32) { match turns { 0 => (x, y), 1 => (-y, x), 2 => (-x, -y), _ => (y, -x) } }
 fn sum(w: World) -> u64 {
     let (bytes, sum): (Vec<u8>, u64) = ([], 0)
     net.World.write(w, mut bytes)
@@ -423,6 +425,64 @@ test "a snowball hits whoever stands in its way and nobody who swims" {
     w.animals[0].ball_x = 0
     w.animals[0].ball_y = 0
     assert count(w.four([IDLE; 4]), .Snow { who: 2 }) == 1 && w.animals[2].vx == 2_048
+}
+
+// ---- the four sides
+
+/// Two push each other about in the middle; of two swimmers one throws, and the ball of the other one is in the air. The dice say where they are and
+/// what they press, and all of it is turned by so many quarters. What becomes of it, tick by tick, and turned back again.
+priv fn seen_from(turns: u8, seed: u64, phase: Phase) -> Vec<i32> {
+    let (w, dice, told): (World, World, Vec<i32>) = (World.new(1), World.new(seed), [])
+    w.four([IDLE; 4])
+    w.enter(phase)
+    w.tick = 1_000
+    let (pads, turn) = ([IDLE; 4], 8 * turns)
+    for i in 0..SEATS {
+        let (at, to, stick) = ((dice.roll(32).to_u8() + turn) % 32, (dice.roll(32).to_u8() + turn) % 32, dice.roll(64).to_u8())
+        pads[i] = Pad { stick: stick / 32 * 32 + (stick + turn) % 32 + 1, button: i == 2 || dice.roll(2) == 0, ..IDLE }
+        if i < 2 {
+            // Never both as far out: in the very same spot the lower seat goes left.
+            let (out, speed) = ((dice.roll(7) * 2 + i).to_i32(), dice.roll(12).to_i32())
+            w.put(i, 0, 0)
+            w.animals[i].x = way_x(at) * out
+            w.animals[i].y = way_y(at) * out
+            w.animals[i].vx = way_x(to) * speed / 4
+            w.animals[i].vy = way_y(to) * speed / 4
+            w.animals[i].puff = dice.roll(46).to_u8()
+        } else {
+            w.sink(i, at)
+            w.animals[i].fell = w.tick - TO_RING
+            w.animals[i].held = false
+        }
+        w.animals[i].face = to
+    }
+    w.animals[3].throw(w.tick)
+    w.animals[3].ball_x = w.animals[3].x / 3
+    w.animals[3].ball_y = w.animals[3].y / 3
+    // Until somebody comes near the rim, which is another one on every side, or the swimmers climb back.
+    for _ in 0..29 {
+        w.four(pads)
+        for i in 0..SEATS {
+            let a: view Animal = w.animals[i]
+            if a.state is .Stands && far(a.x, a.y) > 48 * PIXEL { return told }
+            for (x, y) in [(a.x, a.y), (a.vx, a.vy), (a.ball_x, a.ball_y), (a.ball_vx, a.ball_vy)] {
+                let back = spun((4 - turns) % 4, x, y)
+                told.push(back.0)
+                told.push(back.1)
+            }
+            let from = if a.bumped == 0 { 0 } else { (a.hit_from + 32 - turn) % 32 }
+            for n in [(a.face + 32 - turn) % 32, from, a.hit, a.puff, a.rest, a.over, a.ball, a.wait] { told.push(n.to_i32()) }
+        }
+    }
+    told
+}
+test "what holds to the right holds to every side" (seed: u64) {
+    for n: u64 in 0..20 {
+        for phase in [Phase.Lobby, .Play, .Over, .Won] {
+            let right = seen_from(0, seed * 1_000 + n, phase)
+            for turns: u8 in 1..4 { assert seen_from(turns, seed * 1_000 + n, phase) == right }
+        }
+    }
 }
 
 // ---- rounds and matches

@@ -820,6 +820,7 @@ The names below are the names in the code, word for word. No name stands twice i
 | whoever fell is at the ring after 30 ticks, and climbs back after 60 only when nothing is at stake | as its name says |
 | whoever swims goes the shorter way round and throws once in a second and a half | On the ring at direction 0 with the stick to 24 it goes over 28, not over 8, and is there within 90 ticks. The button goes down and up in turn: two throws are exactly 90 ticks apart |
 | a snowball hits whoever stands in its way and nobody who swims | One `Snow`, speed changed by 320 units along its way, the ball is gone. A second swimmer on the same line gets nothing |
+| what holds to the right holds to every side | 20 scenes for each of 8 seeds and in four phases, two who push each other about and two who swim and throw: the same scene turned by one, two and three quarters comes to the same, turned back, to the last unit. Most other tests look only to the right. **Bug:** to the left and up the ice slows less |
 | the countdown says 3, 2, 1, and nobody moves before it is over | as its name says |
 | the moment of the start decides about the ice | 1.7 |
 | a start that is held down begins one match | `start` held for 300 ticks: `round` is 1 and there was one `Count` with 3 |
@@ -862,6 +863,7 @@ The names below are the names in the code, word for word. No name stands twice i
 | how long and how often a bot holds the button | as its name says |
 | a hard bot dashes only where a miss ends on ice, a normal one asks every other time, an easy one never | as its name says |
 | a bot that slides off or whose ice goes turns back, and a good one dashes when it hangs over the water | **Bugs:** it looks only every twelfth tick; it dashes while it still has ice under it |
+| what a bot thinks on one side it thinks on every side | 100 scenes for each of 8 seeds and three strengths, four who stand or swim anywhere, turned by one, two and three quarters: the bot goes the same way, turned back. **Bug:** it goes behind the other one only across |
 | a bot thinks nothing for 14 ticks after a hard hit | as its name says |
 | a bot with nobody to push goes to the middle and stays there | as its name says |
 | a bot in the water lines its ball up and throws at one thought in six, a hard one in three | as its name says |
