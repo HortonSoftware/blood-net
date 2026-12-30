@@ -60,6 +60,11 @@ struct Porter {
     quiet: u64
     /// The first tick that was closed after the last change of the list: whoever has it knows of that change.
     changed: u64
+    /// Until this step the world counts as too large to be sent.
+    heavy: u64 = 0
+    /// In this step the rows for somebody did not fit into one packet. And how many steps with that there were more than steps without.
+    cut: bool = false
+    cuts: u64 = 0
 }
 fn Porter.new(chairs: u64) -> Porter { Porter { answers: [], chairs: Vec.filled(chairs, (0, 0)), wants: [], open: false, gaps: Vec.filled(PLACES, 0), quiet: 0, changed: 0 } }
 
@@ -159,6 +164,8 @@ fn Core.knocked<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     if c.list.bars(who) { c.answer(from, .Some(.Banned)); return () }
     // A new room leaves its list alone until the others have come over.
     if !c.followed() { return () }
+    // They would need the world.
+    if c.clock < c.porter.heavy && !c.list.seats(who.start) { c.answer(from, .Some(.Closed)); return () }
     if c.list.chair_of(who, k.house) is .Some(i) { c.comes_back(i, who, k.visit, from); return () }
     // The last chair is no seat. It belongs to the program without a player that opened the match, and nobody can check whether somebody is one.
     // Nor does anybody new come in when no number is left: they could never get a say.
@@ -360,6 +367,10 @@ fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
 }
 /// Since when each chair stands as it does. `last` is what each seat did in the newest tick that is closed.
 fn Core.watch<W, P, C>(mut c: Core<W, P, C>, last: [Seat<P>]) {
+    c.porter.cuts = if c.porter.cut { c.porter.cuts + 1 } else { c.porter.cuts.saturating_sub(1) }
+    c.porter.cut = false
+    // Not after a burst: whoever has just come in or was away for a moment catches up.
+    if c.porter.cuts == STEADY { c.trouble = "what the players hold down changes too fast for one packet: the match falls behind" }
     for p in 0..PLACES { if c.others[p].heard + LATELY < c.clock { c.porter.gaps[p] = c.clock } }
     for i in 0..c.list.chairs.len() {
         let taken = c.list.chairs[i].taken
@@ -425,10 +436,17 @@ fn Core.pack_for<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Cor
         if if exact { t == have.at } else { t >= has && t >= c.term.start && (t == have.tick || best is .None) } { best = .Some(k) }
     }
     if best is .Some(_) { return best }
+    if c.clock < c.porter.heavy { return .None }
     let t = if exact { have.at } else { c.confirmed }
     let bytes = Parcel { tick: t, term: c.term, settled: std.num.min(c.settled, t), last: c.row(t + KEPT - 1), world: c.before(t) }.pack()
-    // TO COME: whoever knocks is refused when the world is too large, and `trouble` says so to its author.
-    if bytes.len() > LARGEST + 256 { return .None }
+    if bytes.len() > LARGEST + 256 {
+        // It is written once a second at most, to see whether it fits again. The match itself goes on.
+        c.porter.heavy = c.clock + SILENT
+        let world: Vec<u8> = []
+        World.write(c.before(t), mut world)
+        c.trouble = "the world has ${world.len()} bytes, and at most $LARGEST can be sent: nobody can join"
+        return .None
+    }
     if c.packs.len() == 2 { let _ = try c.packs.remove(0) }
     c.packs.push(Pack { tick: t, bytes })
     .Some(c.packs.len() - 1)
@@ -917,12 +935,15 @@ fn Core.obey<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
 }
 /// Frees somebody's chair and tells them. `for_good`: they and whoever lent them the game do not come back.
 fn Core.send_out<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, for_good: bool) {
-    let line = c.line(i)
     if for_good {
         for id in c.list.chairs[i].ids.clone() { c.list.ban(id) }
-        if line is .Some(to) && c.peers.find_index({ x => x.peer == to }) is .Some(n) { c.list.ban(c.peers[n].who.owner.clone()) }
+        if c.line(i) is .Some(to) && c.peers.find_index({ x => x.peer == to }) is .Some(n) { c.list.ban(c.peers[n].who.owner.clone()) }
     }
+    c.empties(i, if for_good { .Banned } else { .Removed })
+}
+fn Core.empties<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, why: Why) {
+    let line = c.line(i)
     c.list.chairs[i].taken = false
     c.changed()
-    if line is .Some(to) { c.answer(to, .Some(if for_good { .Banned } else { .Removed })) }
+    if line is .Some(to) { c.answer(to, .Some(why)) }
 }
