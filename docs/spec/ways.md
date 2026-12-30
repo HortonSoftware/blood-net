@@ -865,7 +865,13 @@ NOT PASSED: the relay was not ready after 30 seconds. It stands at 3, "...". Ste
 NOT PASSED: lobby 1 took more than 5 seconds. These messages have another size than in steam/valve/structs.blood, so nobody reads them: [513].
 ```
 
-What it prints replaces the assumed values in `pretend.Habits`. **What the real Steam does differently goes into the stand-in first, then into the code.** Then come two people in two homes. **`tools\steam\first.cmd floe.exe`** starts the game after the same `yes`: it runs `steam-first.exe --steam --start floe.exe`, which starts the game with the names around it that Steam gives a game (`SteamAppId`, `SteamGameId`, `SteamClientLaunch`), because the game itself has no terminal to ask at. What Steam says to the game stands in that terminal until the game ends. Ten minutes over Steam, twice; then an accepted invitation, "Join Game", the host leaving, Steam closed in mid-match. Last, a server: `out\floe-server.exe --rooms 1 --steam --folder out\server` in a terminal, then `yes`. The folder keeps the yes, so it should be one that nobody else starts a server in, and none that goes to others. It prints `room 1  Steam: steam:NUMBER/CODE`, and with this link one of the two gets in.
+What it prints replaces the assumed values in `pretend.Habits`. **What the real Steam does differently goes into the stand-in first, then into the code.** Then come two people in two homes:
+
+1. **`tools\steam\first.cmd floe.exe`** starts the game after the same `yes`; if it is not in `out` yet, that says how to build it. It runs `steam-first.exe --steam --start floe.exe`, which starts the game with the names around it that Steam gives a game (`SteamAppId`, `SteamGameId`, `SteamClientLaunch`), because the game itself has no terminal to ask at. What Steam says to the game stands in that terminal until the game ends.
+2. The second PC needs three files in one folder and nothing else: `steam-first.exe`, `floe.exe` and `steam_api64.dll`. There it is `.\steam-first.exe --steam --start floe.exe` *(measured: mend-steam; both programs name no other file than Windows' own, and `steam-first.exe` runs in such a folder. With Valve's file nobody has tried it)*.
+3. Ten minutes over Steam, twice; then an accepted invitation, "Join Game", the host leaving, Steam closed in mid-match. The network of one of the two away for half a minute: the match has to go on by itself.
+4. A server: `out\floe-server.exe --rooms 1 --steam --folder out\server` in a terminal, then `yes`. The folder keeps the yes, so it should be one that nobody else starts a server in, and none that goes to others. It prints `room 1  Steam: steam:NUMBER/CODE`, and with this link one of the two gets in.
+5. The network of the server away for half a minute. Does it print another number then, and is the player back?
 
 ### No test and no agent opens Steam
 
