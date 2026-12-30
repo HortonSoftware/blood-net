@@ -18,6 +18,22 @@ test "stuck: a room that is given up is no sign of life" {
     for _ in 0..10 { s.steps(1); assert s.core().status is .Retrying }
 }
 
+// The same, but B and C are back, C names itself and is gone again. A has given the room up for it and has heard nothing new by that. So it says yes to B as soon as B names itself.
+test "stuck: whoever has given the room up for somebody who is gone says yes to the next one at once" {
+    let s = scene(3, 0)
+    let (m, t) = (s.num(), s.core().settled)
+    s.steps(LONG + 40)
+    assert s.core().room && s.core().confirmed > s.core().settled && s.core().adrift
+    s.says(2, lost(s.names(m, 2), m, t))
+    s.steps(1)
+    assert !s.core().room && s.core().agreed == s.names(m, 2)
+    let next = s.names(s.core().agreed, 1)
+    for _ in 0..5 { s.says(1, lost(s.core().agreed, m, t)); s.steps(1); assert s.said(1)?.adrift }
+    s.says(1, lost(next, m, t))
+    s.steps(1)
+    assert s.core().agreed == next
+}
+
 // A has crashed, and B has heard nothing new for more than a second. Then C is back, says yes to B and has one tick more: in the number that B knows,
 // or in a newer one of A. It hands that tick on, and B begins.
 test "stuck: whoever is stuck takes the ticks that somebody else hands on" {
@@ -430,13 +446,14 @@ test "stranger: whoever has left a match and is in it again answers like anybody
 
 // D was banned or only sent out, or its player sits at another PC by now, and D does not know. Whoever holds the room may be somebody whom D has never heard of, but it
 // believes B. B says it only with the present list, and only to somebody who hears no room. When nobody holds the room any more it says it to whoever speaks
-// with the life that they had until this list came: their word may be needed. With any other life they may have come after it.
+// with the life that they had until this list came: their word may be needed. With any other life they may have come after it. The same when the other PC has left again (9), for nobody
+// can give the chair back. A room could (10). Whose own chair is free because they were away for too long plays nowhere else (11).
 test "stranger: a guest tells somebody who is out why, like the room" {
-    for how in 0..9 {
+    for how in 0..12 {
         let s = scene(4, 1)
-        let (m, l, silent) = (s.num(), net.World.fresh(s.core().list), how == 3 || how >= 7)
+        let (m, l, silent) = (s.num(), net.World.fresh(s.core().list), how == 3 || (how >= 7 && how != 10))
         let life = s.life(3)
-        if how == 5 || silent && how != 3 { l.chairs[3].start += 1 << 32; l.chairs[3].life += 1 } else if how == 6 { l.chairs[3].taken = false; l.sent_out = [l.chairs[3].start] } else { l.chairs[3].taken = false; for id in l.chairs[3].ids.clone() { l.ban(id) } }
+        if how == 11 { l.chairs[3].taken = false } else if how == 5 || how >= 7 { l.chairs[3].start += 1 << 32; l.chairs[3].life += 1; l.chairs[3].taken = how < 9 } else if how == 6 { l.chairs[3].taken = false; l.sent_out = [l.chairs[3].start] } else { l.chairs[3].taken = false; for id in l.chairs[3].ids.clone() { l.ban(id) } }
         l.changes += 1
         for k in 0..130 {
             let t = s.first()
@@ -447,9 +464,9 @@ test "stranger: a guest tells somebody who is out why, like the room" {
             s.steps(1)
         }
         assert s.core().adrift == silent && s.core().outdated() == (how == 2)
-        assert s.sent(net.NO) == (if how == 0 || how == 3 || how >= 5 && how < 8 { 3 } else { 0 })
+        assert s.sent(net.NO) == (if how == 0 || how == 3 || how >= 5 && how < 8 || how == 9 { 3 } else { 0 })
         if how == 0 || how == 3 { assert s.core().porter.answers[0].why is .Some(.Banned) }
-        if how == 5 || how == 7 { assert s.core().porter.answers[0].why is .Some(.Elsewhere) }
+        if how == 5 || how == 7 || how == 9 { assert s.core().porter.answers[0].why is .Some(.Elsewhere) }
         if how == 6 { assert s.core().porter.answers[0].why is .Some(.Removed) }
     }
 }
@@ -728,7 +745,7 @@ test "list: under the same number whoever is stuck takes the one that has change
 // there is: C gets that as well when it does not hear B, or cannot be named and may know nobody of this number. But not when B itself knows nobody of it.
 test "list: whoever does not hear this machine gets it, once nothing has come forward for a second" {
     for (hears, fit, outdated, strange, gets) in [(511u64, 3u64, false, false, false), (509, 3, false, false, true), (511, 0, false, false, false), (511, 3, true, false, false), (509, 3, true, false, true), (511, 0, true, false, true), (509, 0, true, true, false)] {
-        let s = scene(3, 1)
+        let s = scene(4, 1)
         let (m, t) = (s.num(), s.first())
         if outdated { s.lab.machines[1].core.spoken += 1 << 16 }
         s.lab.machines[1].core.strange = strange
@@ -738,6 +755,25 @@ test "list: whoever does not hear this machine gets it, once nothing has come fo
             assert k + 4 > net.TOLD || s.sent(net.PIECE) == 0
         }
         assert s.sent(net.PIECE) == if gets { 6 } else { 0 }
+    }
+}
+// A has crashed. B has named itself, but D has crashed as well before it said yes. C hears somebody at B's place and is adrift, and still it does not say yes to that number. So it is not B
+// whom it hears there: by its list the chair is still that of somebody else, who is here as well. B sends it the list, else both would wait for good. Whoever says yes knows B, also when it
+// takes 20 steps because they are far away (D is there again for a moment and names itself), and whoever hears a room says yes to nobody.
+test "list: whoever is adrift and does not say yes to the same number gets it, although they hear somebody at this place" {
+    for (knows, adrift) in [(false, true), (true, true), (false, false)] {
+        let s = scene(4, 1)
+        let (m, t) = (s.num(), s.first())
+        let said: Vec<u64> = [m]
+        for k in 0..net.TOLD + 101 {
+            if k <= LONG { s.says(3, lost(m, m, t)) }
+            if knows && k == net.TOLD + 10 { s.says(3, lost(s.names(s.core().agreed, 3), m, t)) }
+            s.says(2, net.Said { adrift: adrift || k <= LONG, ..lost(if knows { said[k.saturating_sub(20)] } else { m }, m, t) })
+            s.steps(1)
+            said.push(s.core().agreed)
+            assert k + 4 > net.TOLD || s.sent(net.PIECE) == 0
+        }
+        assert net.owner(said[LONG + 5]) == 1 && s.core().agreed >= said[LONG + 5] && s.sent(net.PIECE) == if knows || !adrift { 0 } else { 6 }
     }
 }
 // The same, but by D's list this player's chair is another one, or theirs with another life.

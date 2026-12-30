@@ -91,6 +91,8 @@ struct Referee {
     lost: Vec<(u64, u64)>
     orders: Vec<Sent>
     wishes: Vec<Wish>
+    /// How far each machine was when it came into its match, and in how many quiet steps since then the room that goes on without it had a seat for it.
+    came: Vec<(u64, u64)>
     /// Of each machine that is a room: its match, and when its last step was over, on which seats somebody could sit down, and what its clock said. What it hears
     /// in the next step it answers at that time.
     open: Vec<(u64, u64, u64)>
@@ -125,7 +127,7 @@ fn Referee.new(n: u64, seats: u64) -> Referee {
     Referee {
         step: 0, seats, histories: [], matches: [], seen: Vec.filled(n, Seen { start: 0, game: 0, word: 0, at: 0, line: 0, num: 0, floor: 0, confirmed: 0, settled: 0, odd: 0, rule: net.Rule { members: 0, chief: 0 } }),
         in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], mail: [], pressed: [Vec.filled(128, nothing) for _ in 0..n], ran: Vec.filled(n, (0, 0, false)), ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
-        height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], open: Vec.filled(n, (0, 0, 0)), ways: Vec.filled(n * n, 0), lags: Vec.filled(n, Lag { game: 0, room: 0, ticks: 0, step: 0, owed: 0 }), quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
+        height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], came: Vec.filled(n, (0, 0)), open: Vec.filled(n, (0, 0, 0)), ways: Vec.filled(n * n, 0), lags: Vec.filled(n, Lag { game: 0, room: 0, ticks: 0, step: 0, owed: 0 }), quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
     }
 }
 fn Referee.wrong(r: Referee, machine: u64, what: str) -> Wrong { Wrong { step: r.step, machine, what: what.clone() } }
@@ -315,6 +317,7 @@ fn Referee.moved(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     // A program without a player begins again in the very step in which it has sent out the last one.
     if !l.machines[i].core.setup.player && r.open[i].0 == old.game && old.start == l.machines[i].start { for x in mut r.orders { if x.game == old.game && x.host == old.start { x.free = true } } }
     r.wants[i] = false
+    r.came[i] = (l.machines[i].core.confirmed, 0)
     for x in mut r.in_time[i] { x.tick = 0 }
     // A match that goes on with the ticks of the one before knows what was pressed in them. Any other one, and another program, does not.
     let first = l.machines[i].core.floor
@@ -786,13 +789,31 @@ fn Referee.in_time_again(mut r: Referee, l: Lab<Toy, Press, Heard>) fails { Wron
     for i in 0..l.n { r.in_time(l, i)? }
 }
 fn Referee.in_time(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong } {
-    if l.machines[i].on && l.machines[i].core.status is .Retrying && !r.is_out(l, i) && r.can_go_on(l, l.machines[i].core.game, true) { fail r.wrong(i, "goes on too late: ${r.why(l, i)}") }
+    if l.machines[i].on && l.machines[i].core.status is .Retrying && !r.is_out(l, i) && !r.has_no_seat(l, i) && r.can_go_on(l, l.machines[i].core.game, true) { fail r.wrong(i, "goes on too late: ${r.why(l, i)}") }
 }
 /// Whether machine `i` was sent out for good, and nobody is there who knows it and would say so (part 3.3).
 fn Referee.is_out(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> bool {
     let (game, start) = (l.machines[i].core.game, l.machines[i].start)
     for k in 0..l.n { if k != i && l.machines[k].on && l.machines[k].core.game == game && !l.machines[k].core.list.chairs.any({ s => s.taken && s.start == start }) { return false } }
     r.orders.any({ x => x.game == game && x.start == start && x.good && x.free })
+}
+/// The room that goes on in the match of machine `i`, if neither this machine nor its player has a chair there.
+fn Referee.goes_without(l: Lab<Toy, Press, Heard>, i: u64) -> Option<u64> {
+    let (game, start, person) = (l.machines[i].core.game, l.machines[i].start, "key:${l.machines[i].person}")
+    for k in 0..l.n {
+        if !l.machines[k].on || !l.machines[k].core.room || l.machines[k].core.game != game || l.machines[k].core.status is .Retrying { continue }
+        return if l.machines[k].core.list.chairs.any({ x => x.taken && (x.start == start || x.ids.contains(person)) }) { .None } else { .Some(k) }
+    }
+    .None
+}
+/// Once in every quiet step, for whoever has no chair in the room that goes on: whether there was a seat for them.
+fn Referee.counts_seats(mut r: Referee, l: Lab<Toy, Press, Heard>) {
+    for i in 0..l.n { if r.quiet && l.machines[i].on && Referee.goes_without(l, i) is .Some(k) && r.open[k].1 != 0 { r.came[i].1 += 1 } }
+}
+/// Whether machine `i` has lost its chair with the room that gave it, and nobody can let it in (part 5.8). Nothing was settled any more after it had come. And a
+/// seat was free, with the door open, for less than the time from one of its knocks to the next: 120 steps, and what it takes to ask and to be refused (part 3.3).
+fn Referee.has_no_seat(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> bool {
+    l.machines[i].core.settled <= r.came[i].0 && r.came[i].1 < 240 && Referee.goes_without(l, i) is .Some(_)
 }
 /// What machine `i` waits for.
 fn Referee.why(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> str {

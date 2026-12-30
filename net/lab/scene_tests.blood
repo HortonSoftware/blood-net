@@ -93,6 +93,25 @@ test "yes: whoever names itself afterwards is still bound" {
     assert s.said(0)?.first == t
 }
 
+// A has crashed and B holds the room, but nobody has heard a word of it: C and D have said yes to B once more, under a higher number. From then on they take no word under the first one, so
+// nothing would ever settle there. B says yes to the higher number at once and goes on under it. But not when it names C, and not once a tick is settled: then B asks everybody again by
+// itself, when its patience is over (part 6.4).
+test "yes: a room takes a higher number that names it as long as nothing is settled under its own" {
+    for (settled, named) in [(false, 1u64), (true, 1), (false, 2)] {
+        let s = scene(4, 1)
+        let (m, t) = (s.num(), s.first())
+        for _ in 0..LONG + 1 { for p in 2..4 { s.says(p, lost(s.core().agreed, m, t)) }; s.steps(1) }
+        let mine = s.num()
+        assert s.core().room && mine > m
+        for _ in 0..net.CATCH_UP { if settled && s.core().settled <= s.core().term.start { for p in 2..4 { s.says(p, voice(mine, mine, s.core().confirmed)) }; s.steps(1) } }
+        assert (s.core().settled > s.core().term.start) == settled && !s.core().adrift && s.num() == mine
+        let higher = s.names(mine, named)
+        for p in 2..4 { s.says(p, lost(higher, m, t)) }
+        s.steps(1)
+        assert s.num() == (if settled || named == 2 { mine } else { higher }) && s.core().agreed == s.num() && s.core().room
+    }
+}
+
 test "yes: not while the room is heard" {
     let s = scene(3, 1)
     let (m, t) = (s.num(), s.first())
@@ -260,6 +279,52 @@ test "begin: whoever may not take what it lacks names the one who has it" {
         assert s.said(1)?.num == s.names(mine, 1)
     }
 }
+// A has crashed. D held the room for a moment, out of a history that the others never had, and has crashed as well. B, C and E got one word of it and miss its world, but nobody has that
+// any more. What they have themselves is the best that is left, so one of them can hold the room.
+test "begin: whoever misses the world of a room that is gone can hold the room" {
+    let s = scene(5, 1)
+    let (m, t) = (s.num(), s.first())
+    let theirs = s.names(s.names(m, 2), 3)
+    let term = net.Term { num: theirs, line: theirs, from: s.names(m, 2), cut: t, start: t, rule: s.rule([1, 2, 3, 4], 3), before: s.core().term.rule }
+    s.rules(3, net.Word { term: .Some(term), ..s.word(theirs, t, 1) })
+    s.steps(1)
+    // As long as D may still send its world, nobody should wait for B.
+    assert s.said(0)?.want is .Some(_) && s.said(0)?.fit == 0
+    for _ in 0..LONG + 1 { for p in [2u64, 4] { s.says(p, net.Said { fit: 0, ..lost(theirs, m, t) }) }; s.steps(1) }
+    let mine = s.names(theirs, 1)
+    assert s.said(2)?.num == mine && s.said(2)?.fit == 3 && s.said(2)?.want is .None
+    for _ in 0..3 { for p in [2u64, 4] { s.says(p, lost(mine, m, t)) }; s.steps(1) }
+    assert s.core().room && s.num() == mine
+}
+
+// The same, but C has that world. It is a page that may be stopped at any moment, and still it is the one to be named: B could never bring what C has. But when C cannot hold the room,
+// because it has no list for what it has, nobody waits for it.
+test "begin: whoever misses a world lets somebody hold the room who has it" {
+    for fit in [1u64, 0] {
+        let s = scene(5, 1)
+        let (m, t) = (s.num(), s.first())
+        let theirs = s.names(s.names(m, 2), 3)
+        let term = net.Term { num: theirs, line: theirs, from: s.names(m, 2), cut: t, start: t, rule: s.rule([1, 2, 3, 4], 3), before: s.core().term.rule }
+        s.rules(3, net.Word { term: .Some(term), ..s.word(theirs, t, 1) })
+        for _ in 0..LONG + 1 { s.says(2, net.Said { fit, ..lost(theirs, theirs, t + 1) }); s.says(4, net.Said { fit: 0, ..lost(theirs, m, t) }); s.steps(1) }
+        assert s.said(2)?.num == s.names(theirs, if fit == 0 { 1 } else { 2 })
+    }
+}
+
+// B waits for the world of a room, and then another one is named that needs none of it.
+test "agree: the wish for a world ends with the room that has it" {
+    let s = scene(5, 1)
+    let (m, t) = (s.num(), s.first())
+    let theirs = s.names(s.names(m, 2), 3)
+    let term = net.Term { num: theirs, line: theirs, from: s.names(m, 2), cut: t, start: t, rule: s.rule([1, 2, 3, 4], 3), before: s.core().term.rule }
+    s.rules(3, net.Word { term: .Some(term), ..s.word(theirs, t, 1) })
+    s.steps(1)
+    assert s.said(3)?.want is .Some(_)
+    let next = s.names(theirs, 4)
+    for _ in 0..LONG { s.says(4, lost(next, m, t)); s.steps(1) }
+    assert s.said(4)?.num == next && s.said(4)?.want is .None && s.said(4)?.fit == 3
+}
+
 // A has left and B has its word, but only lent: A knew three ticks more. C has crashed. D has those ticks, but no say: they came in with a world, so they can
 // give B nothing of what lies before it. B alone can never begin, and D can.
 test "begin: somebody without a say is named when only they know enough for a word that is lent" {
