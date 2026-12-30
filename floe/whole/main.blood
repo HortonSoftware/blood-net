@@ -1,11 +1,15 @@
 /// Floe without a screen, for tests between several programs, and the proofs of the acceptance run. Everything stays on this PC.
 ///
 /// A player whose hands are a script. Whoever may, begins the match. Each link goes to standard error as soon as there is one: "Address 127.0.0.1:4433/ABCDE23456",
-/// "Link http://127.0.0.1:50112/#ABCDE23456". At the end there is one line for each person in it, "Kim here 4 phase Play tick 36012 trouble - seen 64:1234 65:5678",
-/// and "Robin" for the friend, and one about the ways: "Ways Link 1 came 35990 went 36000, Link 2 came ..".
+/// "Link http://127.0.0.1:50112/#ABCDE23456". At the end there are three lines for each person in it, and the same for "Robin", the friend:
 ///
-///     whole [--seconds 60] [--port 4433] [--meeting http://127.0.0.1:50112] [--join PLACE] [--friend | --window]
+///     Ways Kim Link 1 came 35990 went 36000, Link 2 came ..              what came and went over each line: trial/counted.blood
+///     Course of Kim: ms 600012 from 600 till 36611 stood 40 ..           how the match went: course.blood
+///     Kim here 4 phase Phase.Play tick 36012 trouble - seen 64:1234 ..   who was there, and what their witness saw: report.blood
 ///
+///     whole [--seconds 60] [--with 4] [--port 4433] [--meeting http://127.0.0.1:50112] [--join PLACE] [--friend | --window]
+///
+/// `--with`: the seconds count only from the moment when so many people are in the match, and afterwards this player stays until somebody ends the program.
 /// `--port`: people can come in by address. `--meeting`: over the meeting server at that address. `--join`: goes there. `--friend`: a second person sits in this
 /// program and comes in over Steam's stand-in. `--window`: with a real window that nobody sees, and with keys that are posted to it.
 ///
@@ -20,7 +24,7 @@
 namespace floe.whole
 
 struct Plan {
-    seconds: u64 = 60, port: u16 = 0, meeting: str = "", join: str = "", friend: bool = false, window: bool = false
+    seconds: u64 = 60, people: u64 = 0, port: u16 = 0, meeting: str = "", join: str = "", friend: bool = false, window: bool = false
     browser: str = "", hides: bool = false, socket_only: bool = false
     does: str = "", round: u64 = 0 // "known", "tour", "customers", "thousand"; "": a player
     proves: str = ""
@@ -40,6 +44,7 @@ fn plan(args: [str]) -> Option<Plan> {
             "--prove" => p.proves = next
             "--in" => p.browser = next
             "--seconds" => p.seconds = (try std.num.parse_u64(next)).ok()?
+            "--with" => p.people = (try std.num.parse_u64(next)).ok()?
             "--port" => p.port = (try std.num.parse_u64(next)).ok()?.to_u16()
             "--meeting" => p.meeting = next
             "--join" => p.join = next
@@ -126,22 +131,21 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if shown != "" { std.sys.Stdio.eprintln("$shown: ${std.text.join(said, "; ")}"); return 0 }
 
     // Nothing of all that: a player.
-    let kim = Place.new()
+    let (kim, counts): (Place, Shared<Mutex<Vec<trial.Count>>>) = (Place.new(), Shared.new_mutex([]))
     if p.window {
         provide { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, web.wires.Live(0, "127.0.0.1"), web.Live(web.at(p.meeting)), net.Lines(net.game("floe", floe.RULES)), floe.Prize.None, window.Windows } {
-            provide { window.Hidden("Floe", many_keys(p.seconds), []) } { play_a_while(kim, p, "Kim", 0) }
+            provide { window.Hidden("Floe", many_keys(p.seconds), []) } { play_a_while(kim, p, "Kim", 0, counts) }
         }
         (move kim).end()
+        Shared.release_mutex(move counts)
         return 0
     }
     let (robin, valve) = (Place.new(), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Robin"])))
-    let counts: Shared<Mutex<Vec<trial.Count>>> = Shared.new_mutex([])
     provide {
         std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, udp.Live(p.port, "127.0.0.1")
         web.wires.Live(0, "127.0.0.1"), web.Live(web.at(p.meeting)), pretend.Turns.Uncounted, pretend.Steam(valve.share(), 1), steam.Live(480)
         trial.Counted(counts.share()), net.Lines(net.game("floe", floe.RULES)), screen.Acted(kim.stage.share()), floe.Prize.None
-    } { both(kim, robin, valve, p) }
-    std.sys.Stdio.eprintln("Ways ${counts.with_mutex { mut all => trial.counted(all) }}")
+    } { both(kim, robin, valve, counts, p) }
     (move kim).end()
     (move robin).end()
     Shared.release_mutex(move valve)
