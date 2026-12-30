@@ -910,6 +910,8 @@ The proven code runs or leaves out whole ticks; a picture then jumps by one tick
 
 `margin` speaks of a press that was made one round trip ago. Over more than 16 steps there and back a guest looked at the same missing ticks two or three times and ran them each time: it was up to 13 ticks too far ahead for the next three seconds, and each change of the others showed as a larger correction *(measured: random matches, seeds 3213, 6000, 6300, 6824, 8081, 10611, 14674, cut 2026)*. The room had every tick before the last one in its word, so the guest knows for which tick that press was, and adds what it has run at once since then.
 
+A new room says nothing about somebody's presses until they have said yes to its number (new). Guests speak to each other only every 30 steps, so what it knows of them is old: they have sent their presses to the room before. Else each change of the room told everybody that they were late, and they ran up to 18 ticks too many *(measured: random matches, seed 7243)*.
+
 At 120 ms round trip a guest is 7 ticks for the way and 2 to 5 for the margin ahead, and 13.5 old ticks are run again in every step (measured, `sceptic.md`; 6.4 at 40 ms, 9.7 at 80).
 
 **After it became the holder** a machine is still ahead of the room's tick. Its own ticks then come 1/16 later each until the two are the same (new). Its presses for those ticks are already known, so nothing it pressed is lost.
@@ -1808,6 +1810,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | goodbye: no press is lost | 4.7: the 40 ticks after a goodbye hold what everybody pressed for them |
 | goodbye: two players, in the middle of a silence | 6.6: 200 of 200 stood still in the trial |
 | away: the last press is repeated for 60 ticks and no longer | 4.3 |
+| pace: a new room says how early somebody's presses come once they have said yes to it | 4.4. The room goes to a machine that has heard a guest every 30 steps only |
 | pace: whoever is far away runs the ticks that they miss once and not three times | 4.4. The way gets 17 steps long in each direction. And 10, with a line that falls silent after the first six ticks |
 | pace: presses come 2 to 5 ticks early, also when the way gets longer | 4.4 |
 | pace: after a second without any line nobody is ahead for long | 4.7. Three players at 120 ms: 60 steps after the lines are back the presses come at most 10 ticks early. Without the rule it takes about 400 steps (reckoned) |
@@ -2046,7 +2049,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | At the end somebody who runs is in no match that goes on | stands still for good |
 | In the quiet end the holder begins a fourth number with the same rule and the same chief | asks without end |
 | 600 quiet steps are over, and somebody is still `Retrying` although their match can go on: `Term.over` is false for the lives of those who run and are in it, with the words they were given, and with the word of everybody who said goodbye, if it can be used (see below) | goes on too late |
-| At the end of the quiet steps a guest's presses come more than 10 ticks early, in a match that can keep the pace (see below) | still ahead of the room |
+| At the end of the quiet steps a guest's presses come more than 10 ticks early, and earlier than their match has fallen behind the clock (see below) | still ahead of the room |
 | At the end the members of one match do not agree about the holder, the list or the last settled world | did not come together |
 | At the end two taken chairs belong to one start, or somebody who runs has no chair | the list is wrong |
 | At the end somebody whom the host sent out sits there with the same life, or the door stands otherwise than the host wanted it last (new) | an order of the host is still owed |
@@ -2055,7 +2058,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 
 **What it does not ask for** (new). It asks for what the text promises, no more and no less. It leaves out these six things, computes each from the truth and not from what the machines believe, and for each except the one about presses a test shows that the sentence comes when the case is one step on the other side.
 
-- **The pace**, when enough of those with a say, the holder among them, are not within 30 steps there and back of the holder (4.5). It takes the middle of what a packet needs on each way. When such a match gets a nearer holder, a guest may be 60 ticks ahead, less one for every 17 steps since then, but never less than 10.
+- **What a match has fallen behind the clock.** Each step in which its room closes no tick lets everybody else run one tick further ahead, 60 at most (4.5): nobody holds it, the lease stops it, those with a say are too far away, or ticks are lost when the room changes. A new room catches up only as far as everybody's presses are there (4.7). When the room moves to a machine that is nearer to a guest, their presses come earlier by as much. They give one tick back in 17 steps (4.4). The referee counts all of that for each machine, from the ticks that the rooms have closed.
 - **A word that nobody who is there can use** by 6.6. Nobody there knows as much as the one who left. Or its heir is not there: they crashed, came back as another life, or left without it, and the lowest place with a say that has not left without it as well is not there either. Whoever leaves gives on the words that they have, but only if somebody who is there hears their goodbye. Then somebody has to know as much as they did, or as their `need` if they had the word only lent (6.6, point 6).
 - **A goodbye of which fewer than two packets came** to anybody who is there, from the leaver or handed on by somebody else. But if a whole line led to them for 12 steps and lost none of its packets, the leaver said too little, and it counts. Whoever left the match and is back is somebody new: they have forgotten what they heard (5.8).
 - **Which tick a press was for**, in three cases: in the step after a machine stood still for 250 ms or more, for the ticks that it had run when a world set it back, and while its own world is wrong. Then a missing press is no fault, and one that is there is none either.
@@ -2131,6 +2134,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | The shift of the patience has no end | 4.6 | - | patience: a hundred attempts in vain end nothing |
 | Whoever is named again gets another number | 4.6 | 2 | patience: nobody asks the same one again under a new number, unless somebody spoke of a higher one |
 | More than one tick in a step only after a change of the room | 4.7 | - | pace: after a second without any line nobody is ahead for long |
+| A new room calls the presses late that went to the one before | 4.4 | 7243 | pace: a new room says how early somebody's presses come once they have said yes to it |
 | Whoever is far away runs the ticks that they miss at every look, until the room speaks of a press after that; or until a silent line is back; or counts them for good | 4.4 | 3213 and seven more | pace: whoever is far away runs the ticks that they miss once and not three times |
 | The heir counts a word that is only lent for itself | 6.3, rule 5 | the model after 6 steps | lent: the heir does not begin with it |
 | Whoever is named counts a word that is only lent and does not know as much | 6.3, rule 5 | the model | lent: whoever is named counts it if they know as much as its owner did |
