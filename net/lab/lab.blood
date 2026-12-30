@@ -11,9 +11,11 @@ struct Line { way: u64 = 2, more: u64 = 0, lost: u64 = 0, twice: u64 = 0, late: 
 struct Flight { from: u64, to: u64, start: u64, due: u64, bytes: Vec<u8>, by: u64 = 0, over: Option<net.Why> = .None }
 struct Machine<W, P, C> {
     core: net.Core<W, P, C>
-    /// Whose machine it is, and this start of its program.
+    /// Whose machine it is, and this start of its program. What the ways know of them, and whether others can come in over one of them.
     person: u64
     start: u64
+    who: net.Who
+    open: bool
     /// What stands at its door, and how many times something was put up there.
     sign: net.Sign
     signs: u64
@@ -42,7 +44,7 @@ fn Lab.new<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mo
 fn Lab.program<W: net.World + std.Storable, P: net.Pad + Copy + Default, C: Copy>(mut l: Lab<W, P, C>, person: u64) -> Machine<W, P, C> {
     l.starts += 1_000
     let core: net.Core<W, P, C> = net.Core.new(net.World.fresh(l.first), l.setup, who(person, l.starts), l.step * net.TICK)
-    Machine { core, person, start: l.starts, sign: net.Sign {}, signs: 0, on: true, asleep: 0, busy: 0, news: [], reach: 0, known: Vec.filled(l.n, (0, 0)), said: [[] for _ in 0..l.n], ruled: [[] for _ in 0..l.n], sent: Vec.filled(6, 0) }
+    Machine { core, person, start: l.starts, who: who(person, l.starts), open: true, sign: net.Sign {}, signs: 0, on: true, asleep: 0, busy: 0, news: [], reach: 0, known: Vec.filled(l.n, (0, 0)), said: [[] for _ in 0..l.n], ruled: [[] for _ in 0..l.n], sent: Vec.filled(6, 0) }
 }
 fn who(person: u64, start: u64) -> net.Who { net.Who { start, ids: ["key:$person"], name: "Player $person", owner: "copy:$person" } }
 fn Lab.crash<W, P, C>(mut l: Lab<W, P, C>, i: u64) { l.machines[i].on = false }
@@ -73,7 +75,7 @@ fn Lab.meet<W, P, C>(mut l: Lab<W, P, C>, a: u64, b: u64) {
         let id = if before == start { 1_000_000 + l.met } else { start }
         l.machines[x].reach |= 1 << y
         l.machines[x].known[y] = (start, id)
-        l.machines[x].news.push(.Came { peer: net.Peer { id }, who: who(l.machines[y].person, start) })
+        l.machines[x].news.push(.Came { peer: net.Peer { id }, who: l.machines[y].who.clone() })
     }
 }
 /// Whose program machine `i` knows under this number, if it still runs.
@@ -95,6 +97,10 @@ fn Lab.turn<W: net.World + net.Rules<P, C> + std.Storable, P: net.Pad + Copy + D
 /// One step of one machine: its mail in, what it wants to send out.
 fn Lab.wake<W: net.World + net.Rules<P, C> + std.Storable, P: net.Pad + Copy + Default + std.Storable, C: Copy + std.Storable>(mut l: Lab<W, P, C>, i: u64, pad: P) {
     let mail: Vec<net.Mail> = std.mem.take(mut l.machines[i].news)
+    if l.machines[i].core.unsure(l.step * net.TICK) is .Some(peers) {
+        mail.push(.Here { who: l.machines[i].who.clone(), open: l.machines[i].open && !(l.machines[i].sign.guests is .Nobody) })
+        for peer in peers { if l.whom(i, peer) is .Some(k) { mail.push(.Came { peer, who: l.machines[k].who.clone() }) } }
+    }
     let later: Vec<Flight> = []
     for f in move std.mem.take(mut l.flying) {
         if f.to != i || f.due > l.step { later.push(move f); continue }

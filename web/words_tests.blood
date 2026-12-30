@@ -11,7 +11,7 @@ priv fn an_ask(mut r: std.rand.Rng) -> Vec<u8> {
     Ask.write(match r.below(4) {
         0 => .Enter { badge: some(net.BADGE, mut r), code: if (r.below(2) == 1) { a_code(mut r) } else { "" }, ticket: if (r.below(2) == 1) { some(TICKET, mut r) } else { [] } }
         1 => { let n = 1 + r.below(MESSAGE - 3); .Pass { to: r.below(65_536).to_u16(), bytes: some(n, mut r) } }
-        2 => .Door { open: (r.below(2) == 1) }
+        2 => { let n = r.below(600); .Door { open: (r.below(2) == 1), seated: [r.below(65_536).to_u16() for _ in 0..n] } }
         _ => .Out { who: r.below(65_536).to_u16() }
     })
 }
@@ -65,7 +65,8 @@ test "what the meeting server hears and says stands byte for byte as it is writt
     let anew: Ask = .Enter { badge: badge.clone(), code: "", ticket: [] }
     assert Ask.write(anew) == fresh && Ask.read(fresh) == .Some(anew)
     assert Ask.write(.Pass { to: 0x1234, bytes: [5, 6] }) == [2, 0x34, 0x12, 5, 6]
-    assert Ask.write(.Door { open: true }) == [3, 1] && Ask.write(.Door { open: false }) == [3, 0]
+    assert Ask.write(.Door { open: true, seated: [] }) == [3, 1] && Ask.write(.Door { open: false, seated: [0x1234, 7] }) == [3, 0, 0x34, 0x12, 7, 0]
+    assert Ask.read([3, 0, 0x34, 0x12, 7, 0]) == .Some(.Door { open: false, seated: [0x1234, 7] })
     assert Ask.write(.Out { who: 0x1234 }) == [4, 0x34, 0x12]
 
     let room: Vec<u8> = [1, 1, 0x34, 0x12]
@@ -88,6 +89,10 @@ test "what the meeting server hears and says stands byte for byte as it is writt
     // A code has ten letters of ours, or none.
     enter[1] = 1
     for (at, letter) in [(130u64, 79u8), (130, 97), (139, 0), (134, 32), (134, 200)] { let other = enter.clone(); other[at] = letter; assert Ask.read(other) is .None }
+    // Half a number is none, and more of them than fit into a message are too many.
+    let halves: Vec<Vec<u8>> = [[3], [3, 2], [3, 1, 7], [3, 1, 7, 0, 8]]
+    for bad in halves { assert Ask.read(bad) is .None }
+    for (n, fits) in [(0u64, true), (599, true), (600, false), (1_000, false)] { assert Ask.read(Ask.write(.Door { open: true, seated: Vec.filled(n, 9) })).is_some() == fits }
     // Nothing is passed on that would not fit into the message that goes out, and nothing that is empty.
     for (n, fits) in [(0u64, false), (1, true), (1_197, true), (1_198, false)] { assert Ask.read(Ask.write(.Pass { to: 1, bytes: Vec.filled(n, 0) })).is_some() == fits }
 }
