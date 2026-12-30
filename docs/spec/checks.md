@@ -2,7 +2,7 @@
 
 How to run, test and accept this library. What each test of a package shows stands in that package's text: [room.md](room.md#11-tests), [ways.md](ways.md#9-tests), [game.md](game.md#7-tests). What Blood itself refuses: [blood.md](../blood.md). What was decided, and why: [DECISIONS.md](../DECISIONS.md).
 
-*(measured)*: on a PC with 16 threads and Windows 11.
+*(measured)*: on a PC with 28 threads and Windows 11.
 
 ## 1 Every day
 
@@ -172,7 +172,7 @@ A test that never fails proves nothing. So `tools/accept/*.blood` holds bugs: a 
 | `browser` | drives a real Chrome or Edge from a test, below |
 | `rooms` | `rooms.exe`, the room without a game: `match FROM COUNT`, `cut FROM COUNT`, `still COUNT`, `known`, `time`, and `tale SEED`, `tale cut SEED`, `tale whole SEED`, which tell one match step by step; two more numbers choose the steps. What it runs lies in `net/lab` |
 | `refused` | the mistakes that `accept.refused.main` has refused, and the messages |
-| `steam` | `records.main`: fetches Valve's headers into `valve-1.61` beside the tools, compares them with `headers.txt`, and lets a C++ compiler say for five systems where each field lies. Then it builds a small library of our own with Valve's declarations and looks whether each call arrives there as it should. It opens nothing. `first.cmd` starts the first real session, and only a person starts it. `gen.ts` (`bun tools/steam/gen.ts SDK_FOLDER`) writes `steam/valve/` anew, for a new SDK or a new function |
+| `steam` | `records.main`: fetches Valve's headers into `valve-1.61` beside the tools, compares them with `headers.txt`, and lets a C++ compiler say for five systems where each field lies. Then it builds a small library of our own with Valve's declarations and looks whether each call arrives there as it should. It opens nothing. `first.cmd` starts the first real session, and only a person starts it. `steam.gen` (`.\b run steam.gen.main -- SDK_FOLDER`) writes `steam/valve/` anew, for a new SDK or a new function, and `records.main` says so when a file is not as `steam.gen` writes it |
 
 Programs of the game itself are tools too: `whole.exe` (each proof of part 4; `--seconds N` makes one shorter to try it out, and then its last line says so) and `floe-tools.exe` (pictures, a match, rounds between bots, the page). Their commands stand at the top of `floe/whole/main.blood` and `floe/tools/main.blood`.
 

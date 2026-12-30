@@ -758,7 +758,7 @@ Somebody can be back with another number of Steam's: a player whose Steam was si
 
 So the match goes on for them once Steam is back and the lobby has let them in again. Where another way carries it too, it never stops. Both numbers stand in their ids from then on, and a ban holds for both. All this ends with the program: whoever starts it again under yet another account is somebody new to us, unless the key of another way says who they are.
 
-**One case is left open.** The room gives a chair to whoever proves any id of it (`room.md`, 5.3). So whoever comes into the same match with the account that somebody had before gets the chair of that person, who is put out *(tried on the stand-in: mend-steam)*. For a chair only the present number would have to count, for a ban both.
+For a chair only the present number counts (`room.md`, 5.3). So whoever comes into the same match with the account that somebody had before is somebody else, gets a seat of their own, and puts nobody out.
 
 ### Kick and ban
 
@@ -902,7 +902,7 @@ What it prints replaces the assumed values in `pretend.Habits`. **What the real 
 
 ### Building without Valve's files
 
-The programs link against `steam/session/vendor/steam_api64.lib`. It is no file of Valve's: `tools/setup.ps1` makes it from `tools/steam/steam_api64.def`, a list of the names that we declare, with `zig dlltool -m i386:x86-64 -d steam_api64.def -l steam_api64.lib`. `tools/steam/gen.ts` writes the list: `LIBRARY "steam_api64.dll"`, `EXPORTS`, then one name in a line. The .lib is made anew when the list says something else. With `/DELAYLOAD:steam_api64.dll` the program starts without Valve's file *(measured: all 480 names link; without the file `LoadLibraryExA` says so, and with a file of our own beside the program both calls arrived)*. That switch exists for Windows only; elsewhere a build with Steam has to bring Valve's file along *(read)*.
+The programs link against `steam/session/vendor/steam_api64.lib`. It is no file of Valve's: `tools/setup.ps1` makes it from `tools/steam/steam_api64.def`, a list of the names that we declare, with `zig dlltool -m i386:x86-64 -d steam_api64.def -l steam_api64.lib`. `tools/steam/gen` writes the list: `LIBRARY "steam_api64.dll"`, `EXPORTS`, then one name in a line. The .lib is made anew when the list says something else. With `/DELAYLOAD:steam_api64.dll` the program starts without Valve's file *(measured: all 480 names link; without the file `LoadLibraryExA` says so, and with a file of our own beside the program both calls arrived)*. That switch exists for Windows only; elsewhere a build with Steam has to bring Valve's file along *(read)*.
 
 ## 3 The stand-in for Steam
 
