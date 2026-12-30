@@ -8,13 +8,15 @@ pub shareable service Shelf {
     /// `false`: it could not be kept. The game goes on without.
     fn put(name: str, bytes: [u8]) -> bool;
 }
+/// The most bytes of one entry.
+const ENTRY: u64 = 65_536
 /// Files in `folder`. In `main`: `net.Shelf.Folder(net.folder("floe"))`. The first program that opens a folder has it until it ends. A second one that runs
 /// beside it finds nothing and keeps nothing, so that two games on one PC are two players.
 pub layer Shelf.Folder(folder: str): Shelf needs { std.sys.Fs } {
     let ours: Mutex<Vec<std.sys.Fs.Lock>> = take_folder(folder) // one, or none
     defer give_back(move ours)
     fn get(name: str) -> Vec<u8> { if ours.with({ mut l => l.is_empty() }) { [] } else { read_small(folder, name) } }
-    fn put(name: str, bytes: [u8]) -> bool { !ours.with({ mut l => l.is_empty() }) && (try std.sys.Fs.write_atomic("$folder/$name", bytes)).is_ok() }
+    fn put(name: str, bytes: [u8]) -> bool { !ours.with({ mut l => l.is_empty() }) && bytes.len() <= ENTRY && (try std.sys.Fs.write_atomic("$folder/$name", bytes)).is_ok() }
 }
 priv fn take_folder(folder: str) -> Mutex<Vec<std.sys.Fs.Lock>> needs { std.sys.Fs } {
     let all: Vec<std.sys.Fs.Lock> = []
@@ -25,7 +27,7 @@ priv fn take_folder(folder: str) -> Mutex<Vec<std.sys.Fs.Lock>> needs { std.sys.
 }
 priv fn give_back(move ours: Mutex<Vec<std.sys.Fs.Lock>>) needs { std.sys.Fs } { for lock in move (move ours).into_inner() { (move lock).release() } }
 priv fn read_small(folder: str, name: str) -> Vec<u8> needs { std.sys.Fs } {
-    let bytes: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded("$folder/$name", 65_536)
+    let bytes: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded("$folder/$name", ENTRY)
     if move bytes is .Some(b) { (move b).into_vec() } else { [] }
 }
 /// This player's own folder for a game. On Windows %LOCALAPPDATA%/GAME, on macOS ~/Library/Application Support/GAME, elsewhere
@@ -42,7 +44,7 @@ pub fn folder(game: str) -> str needs { std.sys.Env } {
 pub layer Shelf.Forget: Shelf {
     let kept: Mutex<Map<str, Vec<u8>>> = Mutex.new(Map.new())
     fn get(name: str) -> Vec<u8> { kept.with { mut k => k.get_cloned(name) ?? [] } }
-    fn put(name: str, bytes: [u8]) -> bool { kept.with { mut k => k.insert(name.clone(), bytes.to_vec()) }; true }
+    fn put(name: str, bytes: [u8]) -> bool { if bytes.len() > ENTRY { return false }; kept.with { mut k => k.insert(name.clone(), bytes.to_vec()) }; true }
 }
 
 /// Random bytes. A machine without them ends the program: no key and no line would be safe there.
