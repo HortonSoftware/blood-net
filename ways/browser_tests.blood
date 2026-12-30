@@ -625,6 +625,55 @@ priv fn host_hides(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs
     provide { Real, browser.Browser.Live(.Chrome) } { assert why(try host_hides("a page that holds the room")) == "" }
 }
 
+/// Its player loads the page again in the middle of a match. The goodbye still goes out, so nobody has to wait for the old one, and the same player is back over all lines.
+priv fn loaded_again(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let m = trial.browsers.begin(name)?
+    let went = try {
+        let page = m.join(trial.browsers.COUNTS)?
+        let was = m.until(page, "second line", { b => b.page.twice > 100 && b.game.twice > 0 })?
+        page.run("setTimeout(() => location.reload()), 0")?
+        let to = m.until(page, "second line after the page was loaded again", { b => b.page.twice > 0 && b.page.twice < 100 && b.game.news.ends_with("Goodbye, ${was.game.news}") })?
+        trial.browsers.must(to.game.news == "${was.game.news}, ${was.game.news.split(" ")[0]} left: Goodbye, ${was.game.news}", "the program saw another story: ${to.game.news}")?
+        trial.browsers.must(to.page.me == was.page.me && to.page.link == was.page.link, "another player came, or into another room")?
+    }
+    (move m).end()
+    went?
+}
+@timeout(ms: 300_000) @tag("browser") test "a page that is loaded again is back in its match at once in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } { assert why(try { loaded_again("loaded again in Chrome")?; at_peace()? }) == "" }
+}
+@timeout(ms: 300_000) @tag("browser") test "a page that is loaded again is back in its match at once in Edge" {
+    provide { Real, browser.Browser.Live(.Edge) } { assert why(try { loaded_again("loaded again in Edge")?; at_peace()? }) == "" }
+}
+
+/// Its player opens the link of another match in the tab in which they are playing. Only what stands behind the # is new, so the browser loads nothing.
+priv fn goes_over(m: view trial.browsers.Match, other: view trial.browsers.Child) needs { browser.Browser, std.sys.Clock, std.sys.Fs } fails { browser.Trouble } {
+    let link = other.until("link", { s => s.link != "" })?.link
+    let page = m.join(trial.browsers.COUNTS)?
+    let was = m.until(page, "second line", { b => b.page.twice > 0 && b.game.twice > 0 })?
+    trial.browsers.must(was.page.link == m.link()? && was.page.link != link, "the page is not in the first match, but in ${was.page.link}")?
+    page.run("location.href = ${browser.quoted(link)}, 0")?
+    let _ = m.until(page, "way into the other match", { b => b.page.link == link && b.page.twice > 0 && b.game.news == "${was.game.news}, ${was.game.news.split(" ")[0]} left: Goodbye" })?
+    let _ = other.until("packets from the page", { s => s.news == was.game.news && s.got > 0 && s.twice > 0 })?
+    trial.browsers.must(page.run("location.href")? == link, "the address still leads into the first match")?
+    at_peace()?
+}
+@timeout(ms: 300_000) @tag("browser") test "another link leads a page out of its match into the other one in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        assert why(try {
+            let m = trial.browsers.begin("another link")?
+            let went = try {
+                let other = trial.browsers.start("out/trial.exe", ["--meeting", m.address.clone(), "--seconds", "900"], "out/tests/another link/other.txt")?
+                let led = try goes_over(m, other)
+                (move other).end()
+                led?
+            }
+            (move m).end()
+            went?
+        }) == ""
+    }
+}
+
 /// Over WebTransport alone, in a browser without WebRTC.
 priv fn over_webtransport(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
     let _ = dbg(trial.browsers.directly(name, "delete globalThis.RTCPeerConnection\n")?)
