@@ -2,7 +2,7 @@
 
 For whoever builds `net`. Whoever writes a game reads only part 1.
 
-The package holds the room, the core that plays ahead and goes back, and the change of the room from one machine to another. How packets get from one machine to the other is `ways.md`. The game is `game.md`. Who builds what is `parts.md`.
+The package holds the room, the core that plays ahead and goes back, and the change of the room from one machine to another. How packets get from one machine to the other is `ways.md`. The game is `game.md`. How one works here, and what proves what, is `checks.md`.
 
 The package stands in the repository as `net/`, with a made-up network in `net/lab`. Where this text and the code differ in a name, a signature or the form of a packet, the code in `main` is right. Where they differ in a rule, this text is.
 
@@ -1968,7 +1968,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 
 ## 11.4 Bugs to plant
 
-`accept.bugs.main` plants each alone in a copy of the repository, and the test named beside it has to pass before and fail after. How it works: `parts.md` 7. They stand in `room_bugs()` in `tools/accept/room.blood`, one line each: the file, the words that are right, the wrong ones, and the test. Those of the ground (packets, lists, rules, worlds, pictures, the stand-in) and of the numbers in `net/numbers.blood` are there and not repeated here. Whoever writes a rule plants its bug, in the same form. The core has these:
+`accept.bugs.main` plants each alone in a copy of the repository, and the test named beside it has to pass before and fail after. How it works: `checks.md`, part 6. They stand in `room_bugs()` in `tools/accept/room.blood`, one line each: the file, the words that are right, the wrong ones, and the test. Those of the ground (packets, lists, rules, worlds, pictures, the stand-in) and of the numbers in `net/numbers.blood` are there and not repeated here. Whoever writes a rule plants its bug, in the same form. The core has these:
 
 *Trial*: who found the same bug when it was planted in the code or the model of the trials (measured, breaker, moves and the model). A seed is that of a random match; "nobody" means 4,000 random matches in vain.
 
@@ -2164,7 +2164,7 @@ program(3, ["There are never two matches"], .Think, "matches cut in two", "rooms
 
 # 12. Where everything comes from
 
-What is there already, who builds what is left, and in what order: `parts.md`. M is `F/room-moves/rollback`; a number after a file is a line in it.
+M is `F/room-moves/rollback`; a number after a file is a line in it.
 
 ## 12.1 The files of `net`
 
