@@ -117,8 +117,10 @@ test "pace: presses come 2 to 5 ticks early, also when the way gets longer" {
 test "door: a knock said twice is one chair" {
     let l = apart(2, Line { twice: 100, more: 20 }, 1)
     l.join(1, 0)
+    while l.taken(0) == 1 { l.play(1) }
+    let life = l.machines[0].core.list.chairs[1].life
     l.play(400)
-    assert l.whole() && l.taken(0) == 2
+    assert l.whole() && l.taken(0) == 2 && l.machines[0].core.list.chairs[1].life == life
 }
 
 // A bit of the list falls over on its way to B, each time another one. With another start for A in it B would have no line to the room,
@@ -163,10 +165,10 @@ test "door: a game with another number of seats gets no chair, and takes none" {
     l.again(1)
     l.join(1, 0)
     l.play(100)
-    assert l.taken(0) == 1 && l.taken(1) == 1
+    assert l.taken(0) == 1 && l.taken(1) == 1 && l.machines[1].core.status is .Out(.Differs)
     // Now A cannot see it, as if A had lied: it gives B a chair in a list with too many of them.
+    l.join(1, 0)
     l.machines[1].core.setup.seats = 8
-    l.machines[1].core.visit.knocked = 0
     l.machines[1].core.travel()
     l.machines[1].core.setup.seats = 4
     l.play(100)
@@ -204,8 +206,8 @@ test "leave: during a search and on the way it ends only that" {
     assert l.taken(3) == 1 && l.taken(2) == 1
 }
 
-test "door: a knock that comes late gives no chair" {
-    let l = apart(3, Line { late: 60 }, 1)
+test "door: a knock that comes late gives no chair" (seed: u64) {
+    let l = apart(3, Line { late: 60 }, seed)
     for _ in 0..4 { l.join(2, 0); l.play(60); l.machines[2].core.leave(); l.play(20) }
     // Its chair is free after 1,200 steps at the latest, and no old knock takes it again.
     let free = false
@@ -835,9 +837,12 @@ fn spoil(real: Vec<u8>, mut rng: std.rand.Rng) -> Vec<u8> {
     }
     out
 }
+/// What a packet says it is, 8 if it is none.
+fn kind(bytes: Vec<u8>) -> u64 { let at: u64 = 0; if (try net.Head.read(bytes, mut at)) is .Ok(.Some(head)) { head.kind } else { 8 } }
 // The packets of everybody come a second time, most of them spoiled, as from whoever sent them or as from D. D has a line to everybody and
 // never asked for a chair, but the knock that B once said comes from there as well. E comes in meanwhile. Nobody else can say E's knock,
-// and one that is spoiled asks for another chair, so that one is left alone. In every second match the world is too large for one piece.
+// and one that is spoiled asks for another chair, so that one is left alone. Nor is a `NO` made up for somebody who may say one: that
+// would be the truth. In every second match the world is too large for one piece.
 @timeout(ms: 120_000)
 test "hostile: no packet ends a machine, and the match is whole afterwards" (seed: u64) {
     let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(if seed % 2 == 0 { 8 } else { 400 }), 5, net.Setup { seats: 8 }, Line { way: 2, more: 1 }, seed)
@@ -856,10 +861,10 @@ test "hostile: no packet ends a machine, and the match is whole afterwards" (see
         for _ in 0..4 + rng.below(8) {
             let k = rng.below(l.flying.len() + 1)
             let (from, to, real) = if k < l.flying.len() { (l.flying[k].from, l.flying[k].to, l.flying[k].bytes.clone()) } else { (3u64, rng.below(3), knock.clone()) }
-            let at: u64 = 0
-            if from == 4 && (try net.Head.read(real, mut at)) is .Ok(.Some(head)) && head.kind == net.KNOCK { continue }
+            if from == 4 && kind(real) == net.KNOCK { continue }
             let bytes = if rng.below(4) == 0 { real } else { spoil(real, mut rng) }
-            l.flying.push(Flight { from: if to != 3 && rng.below(2) == 0 { 3 } else { from }, to, start: l.machines[to].start, due: l.step + 1, bytes })
+            let by = if to != 3 && rng.below(2) == 0 { 3u64 } else { from }
+            if by == 3 || kind(bytes) != net.NO { l.flying.push(Flight { from: by, to, start: l.machines[to].start, due: l.step + 1, bytes }) }
         }
     }
     l.play(300)
