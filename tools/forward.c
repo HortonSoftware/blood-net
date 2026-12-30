@@ -1,6 +1,7 @@
 /* Stands in for clang.exe, lld-link.exe and wasm-ld.exe. Zig carries all three inside; Blood looks for files with
    these names. One program under three names: it asks the zig.exe beside its folder for the tool it is named after. */
 #include <windows.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
 
@@ -31,7 +32,11 @@ int main(void) {
     STARTUPINFOW start = { .cb = sizeof start, .dwFlags = STARTF_USESTDHANDLES, .hStdInput = GetStdHandle(STD_INPUT_HANDLE),
         .hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE), .hStdError = GetStdHandle(STD_ERROR_HANDLE) };
     PROCESS_INFORMATION child = {0};
-    if (!CreateProcessW(zig, line, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &start, &child)) return 127;
+    if (!CreateProcessW(zig, line, NULL, NULL, TRUE, CREATE_SUSPENDED, NULL, NULL, &start, &child)) {
+        DWORD why = GetLastError();
+        fwprintf(stderr, L"%ls did not start: Windows error %lu. Was it deleted, or held back by a virus scanner?\n", zig, why);
+        return 127;
+    }
     AssignProcessToJobObject(job, child.hProcess);
     ResumeThread(child.hThread);
     WaitForSingleObject(child.hProcess, INFINITE);

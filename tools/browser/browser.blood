@@ -4,8 +4,8 @@ namespace browser
 @derive(Copy, Eq, Show)
 pub enum Which { Chrome, Edge }
 
-/// What went wrong, in words.
-pub struct Trouble { pub what: str }
+/// What went wrong, in words, and whether the page is lost with it: then waiting longer helps nobody.
+pub struct Trouble { pub what: str, pub lost: bool = false }
 
 impl std.Show for Trouble {
     fn show(t: Self, mut out: str) { out.push(t.what) }
@@ -13,8 +13,8 @@ impl std.Show for Trouble {
 
 /// The running browser.
 pub service Browser {
-    /// One command of the DevTools protocol, and its answer. `page` is empty for the browser itself.
-    fn ask(page: str, method: str, params: str) -> std.json.Value fails { Trouble };
+    /// One command of the DevTools protocol, and its answer, which has to come within `ms`. `page` is empty for the browser itself.
+    fn ask(page: str, method: str, params: str, ms: u64) -> std.json.Value fails { Trouble };
     /// What went wrong in the pages since the last call: errors that nobody caught, what they wrote to `console.error`, and what
     /// the browser itself refused.
     fn complaints() -> Vec<str>;
@@ -26,22 +26,29 @@ pub layer Browser.Live(which: Which): Browser needs {
 } fails { Trouble } {
     let home: str = new_home()?
     defer sweep(home)
-    let program: std.sys.IoChild = start(which, home)?
-    defer std.sys.IoChild.abort(move program)
-    let line: std.sync.Mutex<Line> = dial(home)?
-    defer hang_up(move line)
+    let running: Running = launch(which, home)?
+    defer end(move running)
 
-    fn ask(page: str, method: str, params: str) -> std.json.Value fails { Trouble } { line.with { mut l => try talk(mut l, page, method, params) }? }
-    fn complaints() -> Vec<str> { line.with { mut l => std.mem.take(mut l.wrong) } }
+    fn ask(page: str, method: str, params: str, ms: u64) -> std.json.Value fails { Trouble } { running.line.with { mut l => try talk(mut l, page, method, params, ms) }? }
+    fn complaints() -> Vec<str> {
+        running.line.with { mut l =>
+            // What the pages tell is read while an answer is waited for. So ask something.
+            if (try talk(mut l, "", "Browser.getVersion", "{}", PATIENCE)) is .Err(t) { l.wrong.push(t.what.clone()) }
+            std.mem.take(mut l.wrong)
+        }
+    }
 }
+
+/// How many milliseconds the browser has for an answer, unless somebody says otherwise.
+const PATIENCE: u64 = 15_000
 
 /// One open page.
 pub struct Page { priv line: str, priv target: str }
 
 /// Opens `address`. `first` is a script that runs before any of the page's own.
 pub fn open(address: str, first: str) -> Page needs { Browser } fails { Trouble } {
-    let target = Browser.ask("", "Target.createTarget", "{\"url\":\"about:blank\",\"newWindow\":true}")?.word("targetId")?
-    let line = Browser.ask("", "Target.attachToTarget", "{\"flatten\":true,\"targetId\":${quoted(target)}}")?.word("sessionId")?
+    let target = Browser.ask("", "Target.createTarget", "{\"url\":\"about:blank\",\"newWindow\":true}", PATIENCE)?.word("targetId")?
+    let line = Browser.ask("", "Target.attachToTarget", "{\"flatten\":true,\"targetId\":${quoted(target)}}", PATIENCE)?.word("sessionId")?
     let page = Page { line, target }
     for method in ["Runtime.enable", "Page.enable", "Inspector.enable", "Log.enable"] { let _ = page.ask(method, "{}")? }
     if !first.is_empty() { let _ = page.ask("Page.addScriptToEvaluateOnNewDocument", "{\"source\":${quoted(first)}}")? }
@@ -52,25 +59,37 @@ pub fn open(address: str, first: str) -> Page needs { Browser } fails { Trouble 
 
 /// One command of the DevTools protocol to this page.
 pub fn Page.ask(p: Page, method: str, params: str) -> std.json.Value needs { Browser } fails { Trouble } {
-    Browser.ask(p.line, method, params)?
+    Browser.ask(p.line, method, params, PATIENCE)?
 }
 
-/// What `script` comes to in the page. A promise is waited for; anything but text comes back as JSON.
-pub fn Page.run(p: Page, script: str) -> str needs { Browser } fails { Trouble } {
-    let got = p.ask("Runtime.evaluate", "{\"awaitPromise\":true,\"returnByValue\":true,\"userGesture\":true,\"expression\":${quoted(script)}}")?
+/// What `script` comes to in the page. A promise is waited for; anything but text comes back as JSON, and what JSON has no words
+/// for as JavaScript writes it: `10n` for a whole number of 64 bits, `NaN`, `-0`. It never counts as something the player did.
+pub fn Page.run(p: Page, script: str) -> str needs { Browser } fails { Trouble } { p.value(script, PATIENCE)? }
+
+priv fn Page.value(p: Page, script: str, ms: u64) -> str needs { Browser } fails { Trouble } {
+    let got = Browser.ask(p.line, "Runtime.evaluate", "{\"awaitPromise\":true,\"returnByValue\":true,\"expression\":${quoted(script)}}", ms)?
     if got.get_view("exceptionDetails") is .Some(why) { fail Trouble { what: "in the page: ${told(why)}" } }
     let .Some(result) = got.get_view("result") else { return "" }
-    let .Some(value) = result.get_view("value") else { return "" }
+    let .Some(value) = result.get_view("value") else { return word(result.clone(), "unserializableValue") }
     value.as_str() ?? value.encode()
 }
 
-/// Waits until `script`, or the promise it gives, is true in the page.
+/// Waits until `script`, or the promise it gives, is true in the page. A script that fails only says that it is not true yet.
 pub fn Page.until(p: Page, script: str, ms: u64) needs { Browser, std.sys.Clock } fails { Trouble } {
     let late = std.sys.Clock.now() + ms * 1_000_000
-    while p.run("(async () => !!(await ($script)))()")? != "true" {
-        if std.sys.Clock.now() > late { fail Trouble { what: "not within $ms ms: $script" } }
+    let last = ""
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= late { break }
+        match try p.value("(async () => !!(await ($script)))()", (late - now) / 1_000_000 + 1) {
+            .Ok(said) => { if said == "true" { return }; last = "" }
+            .Err(t) => { if t.lost { fail Trouble { what: "${t.what}, while this was waited for: $script", lost: true } }; last = "\n    ${t.what}" }
+        }
         nap(20)
     }
+    // Why not? The page may have told long ago.
+    for told in Browser.complaints() { last.push("\n    the page: $told") }
+    fail Trouble { what: "not within $ms ms: $script$last" }
 }
 
 /// Makes the page as large as a screen of `wide` by `high`, and a touch screen if `touch`.
@@ -99,14 +118,14 @@ priv fn Touch.name(t: Touch) -> str {
 }
 
 /// Puts another tab in front of the page, as when its player looks something up. The browser then stops its frames and lets
-/// its timers run about once a second.
+/// its timers run about once a second. Only a player opens a tab, so this counts as a click in the page.
 pub fn Page.hide(p: Page) needs { Browser } fails { Trouble } {
-    let _ = p.run("window.open('about:blank', '_blank', 'noopener')")?
+    let _ = p.ask("Runtime.evaluate", "{\"userGesture\":true,\"expression\":\"window.open('about:blank', '_blank', 'noopener')\"}")?
 }
 
 /// Brings the page to the front again.
 pub fn Page.show(p: Page) needs { Browser } fails { Trouble } {
-    let _ = Browser.ask("", "Target.activateTarget", "{\"targetId\":${quoted(p.target)}}")?
+    let _ = Browser.ask("", "Target.activateTarget", "{\"targetId\":${quoted(p.target)}}", PATIENCE)?
 }
 
 /// The page as a PNG picture.
@@ -116,7 +135,7 @@ pub fn Page.picture(p: Page) -> Vec<u8> needs { Browser } fails { Trouble } {
 }
 
 pub fn Page.close(move p: Page) needs { Browser } fails { Trouble } {
-    let _ = Browser.ask("", "Target.closeTarget", "{\"targetId\":${quoted(p.target)}}")?
+    let _ = Browser.ask("", "Target.closeTarget", "{\"targetId\":${quoted(p.target)}}", PATIENCE)?
 }
 
 /// `s` as JSON writes it, quotes included.

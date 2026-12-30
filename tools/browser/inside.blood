@@ -11,13 +11,21 @@ priv fn find(which: Which) -> str needs { std.sys.Env, std.sys.Fs } fails { Trou
     fail Trouble { what: "$which is not installed here" }
 }
 
-priv fn new_home() -> str needs { std.sys.Env, std.sys.Fs } fails { Trouble } {
-    let made = try std.r#test.TempDir.with_prefix("blood-net-browser")
-    match move made {
-        .Ok(folder) => std.r#test.TempDir.keep(move folder)
-        .Err(e) => fail Trouble { what: "no folder for the browser: $e" }
-    }
+/// A new folder for the profile, under `out`. Profiles of tests that failed or were stopped go first: Windows does not let anybody
+/// rename a folder in which a browser has files open.
+priv fn new_home() -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { Trouble } {
+    try {
+        std.sys.Fs.make_dir_all(PROFILES)?
+        let all = std.sys.Fs.resolve(PROFILES)?
+        for old in std.sys.Fs.list(all)? {
+            let gone = if old.name.starts_with("old-") { old.name.clone() } else { "old-${old.name}" }
+            if gone != old.name && (try std.sys.Fs.rename("$all/${old.name}", "$all/$gone")).is_err() { continue }
+            if (try std.sys.Fs.remove_tree("$all/$gone")).is_err() { continue } // the next start tries again
+        }
+        "$all/${std.sys.Process.pid()}-${std.sys.Clock.now()}"
+    } catch { std.sys.IoError { path, kind } => fail Trouble { what: "no folder for the browser: ${kind.message()} ($path)" } }
 }
+const PROFILES: str = "out/browser"
 
 /// Removes the profile. A browser that has just ended still holds some of its files for a moment.
 priv fn sweep(home: str) needs { std.sys.Clock, std.sys.Fs } {
@@ -40,69 +48,106 @@ priv fn start(which: Which, home: str) -> std.sys.IoChild needs { std.sys.Env, s
     try { std.sys.spawn_io(run, quiet)? } catch { std.sys.IoError { path, kind } => fail Trouble { what: "$which did not start: ${kind.message()} ($path)" } }
 }
 
+/// The browser's program and the line to it.
+priv struct Running { program: std.sys.IoChild, line: std.sync.Mutex<Line> }
+
+priv fn launch(which: Which, home: str) -> Running needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.TlsRoots, http.HostLookup
+} fails { Trouble } {
+    let program = start(which, home)?
+    match try dial(home, mut program) {
+        .Ok(line) => Running { program: move program, line: move line }
+        .Err(t) => { std.sys.IoChild.abort(move program); fail Trouble { what: t.what.clone() } }
+    }
+}
+
+priv fn end(move r: Running) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process } {
+    let Running { program, line } = move r
+    hang_up(move line)
+    std.sys.IoChild.abort(move program)
+}
+
 /// The browser writes into its profile where it listens.
-priv fn dial(home: str) -> std.sync.Mutex<Line> needs {
+priv fn dial(home: str, mut program: std.sys.IoChild) -> std.sync.Mutex<Line> needs {
     std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup
 } fails { Trouble } {
     let bounds = http.WsClientConfig { max_frame_bytes: 100_000_000, max_message_bytes: 100_000_000 }
     let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true, client: bounds }
-    for _ in 0..600 {
-        let lines = (std.sys.Fs.read_text("$home\\DevToolsActivePort") ?? "").lines()
+    for _ in 0..200 {
+        let lines = (std.sys.Fs.read_text("$home/DevToolsActivePort") ?? "").lines()
         if lines.len() >= 2 {
             let wire = try { http.WsConn.connect("ws://127.0.0.1:${lines[0]}${lines[1]}", [], .None, config)? } catch { e => fail Trouble { what: "no line to the browser: $e" } }
-            return std.sync.Mutex.new(Line { wire: move wire, asked: 0, wrong: [] })
+            return std.sync.Mutex.new(Line { wire: move wire, asked: 0, wrong: [], crashed: [] })
         }
+        if (std.sys.IoChild.try_wait(mut program) ?? .None) is .Some(how) { fail Trouble { what: "the browser ended right after its start, with $how" } }
         nap(50)
     }
-    fail Trouble { what: "the browser did not start within 30 seconds" }
+    fail Trouble { what: "the browser did not start within 10 seconds" }
 }
 
-/// The line to the browser: how many commands went out, and what the pages told that nobody has fetched yet.
-priv struct Line { wire: http.WsConn, asked: u64, wrong: Vec<str> }
+/// The line to the browser: how many commands went out, what the pages told that nobody has fetched yet, and which pages are no more.
+priv struct Line { wire: http.WsConn, asked: u64, wrong: Vec<str>, crashed: Vec<str> }
 
 priv fn hang_up(move line: std.sync.Mutex<Line>) needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
     let Line { wire, .. } = std.sync.Mutex.into_inner(move line)
     wire.abort()
 }
 
-/// Sends one command and reads until its answer comes.
-priv fn talk(mut l: Line, page: str, method: str, params: str) -> std.json.Value needs {
+/// Sends one command and reads until its answer comes, but no longer than `ms`.
+priv fn talk(mut l: Line, page: str, method: str, params: str, ms: u64) -> std.json.Value needs {
     std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random
 } fails { Trouble } {
+    if l.crashed.contains(page) { fail Trouble { what: "the page has crashed", lost: true } }
     l.asked += 1
     let to = if page.is_empty() { "" } else { ",\"sessionId\":${quoted(page)}" }
-    let late = std.sys.Clock.now() + 60_000_000_000
+    let late = std.sys.Clock.now() + ms * 1_000_000
     try {
         l.wire.send_text("{\"id\":${l.asked},\"method\":\"$method\",\"params\":$params$to}", late)?
         while l.wire.next_event(late)? is .Some(event) {
             let .Message(.Text(text)) = event else { continue }
             let said = std.json.Value.parse(text)?
             let mine = if said.get_view("id") is .Some(id) { id.as_u64() == Option.Some(l.asked) } else { false }
-            if !mine { hear(said, mut l.wrong); continue }
+            if !mine {
+                if hear(said, page, mut l) is .Some(why) { fail Trouble { what: why, lost: true } }
+                continue
+            }
             if said.get_view("error") is .Some(why) { fail Trouble { what: "$method: ${why.encode()}" } }
             return said.get("result") ?? std.json.Value.Null
         }
         fail Trouble { what: "the browser went away during $method" }
     } catch {
-        Trouble { what } => fail Trouble { what }
+        Trouble { what, lost } => fail Trouble { what, lost }
         std.json.Bad { .. } => fail Trouble { what: "the browser's answer to $method is not JSON" }
         http.WsConnError.Protocol(e) => fail Trouble { what: "$method: $e" }
-        http.WsConnError.Transport(e) => fail Trouble { what: "$method: $e" }
+        http.WsConnError.Transport(e) => fail Trouble { what: if std.sys.Clock.now() >= late { "no answer within $ms ms to $method" } else { "$method: $e" } }
     }
 }
 
-priv fn hear(said: std.json.Value, mut wrong: Vec<str>) {
-    let .Some(method) = said.get_view("method") else { return }
-    let .Some(params) = said.get_view("params") else { return }
+/// Keeps what the browser tells unasked. If it means that `page` will not answer any more, that comes back.
+priv fn hear(said: std.json.Value, page: str, mut l: Line) -> Option<str> {
+    let .Some(method) = said.get_view("method") else { return .None }
+    let .Some(params) = said.get_view("params") else { return .None }
+    let mine = !page.is_empty() && word(said, "sessionId") == page
     match method.as_str() ?? "" {
-        "Runtime.exceptionThrown" => if params.get_view("exceptionDetails") is .Some(why) { wrong.push(told(why)) }
-        "Runtime.consoleAPICalled" => if (params.get("type") ?? std.json.Value.Null).as_str() == Option.Some("error") { wrong.push("console: ${params.encode()}") }
+        "Runtime.exceptionThrown" => if params.get_view("exceptionDetails") is .Some(why) { l.wrong.push(told(why)) }
+        "Runtime.consoleAPICalled" => if word(params, "type") == "error" { l.wrong.push("console: ${params.encode()}") }
         "Log.entryAdded" => if params.get_view("entry") is .Some(entry) {
-            if (entry.get("level") ?? std.json.Value.Null).as_str() == Option.Some("error") { wrong.push("the browser says: ${word(entry, "text")} ${word(entry, "url")}") }
+            if word(entry, "level") == "error" { l.wrong.push("the browser says: ${word(entry, "text")} ${word(entry, "url")}") }
         }
-        "Inspector.targetCrashed" => wrong.push("the page crashed")
+        "Inspector.targetCrashed" => {
+            l.crashed.push(word(said, "sessionId"))
+            if mine { return .Some("the page crashed") }
+            l.wrong.push("the page crashed")
+        }
+        // Until somebody answers it, the page stands still.
+        "Page.javascriptDialogOpening" => {
+            let shows = "the page shows a dialog: ${word(params, "message")}"
+            if mine { return .Some(shows) }
+            l.wrong.push(shows)
+        }
         _ => {}
     }
+    .None
 }
 
 priv fn word(v: std.json.Value, name: str) -> str { (v.get(name) ?? std.json.Value.Null).as_str() ?? "" }

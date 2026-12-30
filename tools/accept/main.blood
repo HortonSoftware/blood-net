@@ -8,9 +8,17 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host } {
         let plan = plan_lines(std.sys.Fs.read_text("PLAN.md")?)
         let only = [std.num.parse_u64(a) ?? 0 for a in std.os.args()]
-        say("blood-net, commit ${git(["rev-parse", "HEAD"])}, ${git(["log", "-1", "--format=%cd: %s"])}")
-        let changed = git(["status", "--porcelain"])
-        say(if changed.is_empty() { "Nothing in this clone differs from that commit." } else { "NOT that commit alone, changed here:\n$changed" })
+        // Programs of an earlier run could stand in for one that was not built this time.
+        if only.is_empty() && std.sys.Fs.exists("out")? { say("There is an `out` from before. Start in a fresh clone, or delete it."); return 1 }
+        if git(["cat-file", "-t", FIRST]) != "commit" { say("This clone lacks the first commit, ${FIRST}: make one with the whole history."); return 1 }
+        let promised = promises()
+        for i in 0..plan.len() {
+            let lost = if i < promised.len() { left_out(plan[i], promised[i]) } else { plan[i].clone() }
+            if !lost.is_empty() { say("promises.blood leaves out of line ${i + 1}: $lost"); return 1 }
+        }
+        let begun = here()
+        say("blood-net, commit ${begun.commit}, ${git(["log", "-1", "--format=%cd: %s"])}")
+        say(if begun.changed.is_empty() { "Nothing in this clone differs from that commit." } else { "NOT that commit alone, changed here:\n${begun.changed}" })
         say(told("blood", ["--version"]))
         let same = plan == plan_lines(git(["show", "${FIRST}:PLAN.md"]))
         say(if same { "The ${plan.len()} lines read word for word as in the first commit, ${FIRST}." } else { "The lines are NOT those of the first commit, ${FIRST}." })
@@ -24,13 +32,21 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
             take_turn(checks, mine, turn, mut verdicts)
             if turn is .Build && !mine.all({ i => verdicts[i].good }) { break }
         }
-        let (text, all) = report(plan, promises(), checks, verdicts)
+        let (text, all) = report(plan, promised, checks, verdicts, only)
         say("\n$text")
         if !only.is_empty() { say("Only some lines were asked for, so this is not the acceptance run."); return 1 }
-        say(if all && same && changed.is_empty() { "ALL ${plan.len()} LINES PASS" } else { "NOT ACCEPTED" })
-        if all && same && changed.is_empty() { 0 } else { 1 }
+        let now = here()
+        if now != begun { say("NOT the clone it was at the start: commit ${now.commit}, changed here:\n${now.changed}") }
+        let accepted = all && same && begun.changed.is_empty() && now == begun
+        say(if accepted { "ALL ${plan.len()} LINES PASS" } else { "NOT ACCEPTED" })
+        if accepted { 0 } else { 1 }
     }
 }
+
+/// Which commit this clone is at, and what differs from it.
+@derive(Eq)
+priv struct Clone { commit: str, changed: str }
+priv fn here() -> Clone needs { std.sys.Process } { Clone { commit: git(["rev-parse", "HEAD"]), changed: git(["status", "--porcelain", "--untracked-files=all"]) } }
 
 /// Runs the checks numbered in `mine`, some at a time, and tells about each as it ends.
 priv fn take_turn(checks: Vec<Check>, mine: Vec<u64>, turn: Turn, mut verdicts: Vec<Verdict>) needs { std.sys.Process, std.sys.Stdio } {
@@ -38,13 +54,14 @@ priv fn take_turn(checks: Vec<Check>, mine: Vec<u64>, turn: Turn, mut verdicts: 
     let outs: Vec<std.sys.Output> = []
     let progress = std.sys.batch_progress()
     let side_by_side: u64 = match turn { .Build => 3, .Think => 3, .Play => 16 }
-    let _ = std.sys.run_batch_each(runs, side_by_side, mut outs, mut progress) { p, out =>
+    let lost = std.sys.run_batch_each(runs, side_by_side, mut outs, mut progress) { p, out =>
         let c = checks[mine[p.last_index]]
         let v = judge(c.holds, out)
         say("  ${p.completed} of ${p.total}  ${if v.good { "ok " } else { "NOT" }} ${c.name}: ${v.says} (${out.elapsed_ms / 1000} s)")
         if !v.good { say(tail(out)) }
         true
     }
+    if lost is .Some(e) { say("  a program did not start: $e") }
     for k in 0..outs.len() { verdicts[mine[k]] = judge(checks[mine[k]].holds, outs[k]) }
 }
 

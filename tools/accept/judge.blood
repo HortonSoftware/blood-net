@@ -1,7 +1,7 @@
 /// Which lines of the plan hold. Everything here is plain computing, so that the judge itself is tested.
 namespace accept
 
-/// One thing that has to hold, the line of the plan that it serves, and which words of that line it proves.
+/// One thing that has to hold, the line of the plan that it serves, and which pieces of that line it proves.
 pub struct Check { pub line: u64, pub proves: Vec<str>, pub turn: Turn, pub name: str, pub run: std.sys.Command, pub holds: Holds }
 
 /// What is built first, then what needs the whole processor, then matches that last as long as they last.
@@ -13,7 +13,7 @@ pub fn Turn.name(t: Turn) -> str { match t { .Build => "Building", .Think => "Co
 /// When a check holds.
 @derive(Copy)
 pub enum Holds {
-    /// The program ends with 0. The last line it writes is its proof.
+    /// The program ends with 0 and has said something. The last line it writes is its proof.
     Ends
     /// `blood test` ran `least` tests or more, and every one of them passed.
     Passes { least: u64 }
@@ -25,13 +25,15 @@ pub enum Holds {
 
 pub struct Verdict { pub good: bool, pub says: str }
 
+const SILENT: str = "it wrote nothing"
+
 pub fn judge(holds: Holds, out: std.sys.Output) -> Verdict {
     if out.timed_out { return Verdict { good: false, says: "stopped after ${out.elapsed_ms / 1000} s: it did not end" } }
     let ended = out.status is .Code(0)
-    let last = last_line(out.stdout) ?? last_line(out.stderr) ?? "it wrote nothing"
+    let last = last_line(out.stdout) ?? last_line(out.stderr) ?? SILENT
     let text = "${out.stdout}\n${out.stderr}"
     match holds {
-        .Ends => Verdict { good: ended, says: last }
+        .Ends => Verdict { good: ended && last != SILENT, says: last }
         .Passes { least } => {
             let .Some(n) = Tally.read(text) else { return Verdict { good: false, says: "no test ran: $last" } }
             let good = ended && n.passed >= least && n.failed == 0 && n.skipped == 0 && n.refused == 0
@@ -44,7 +46,8 @@ pub fn judge(holds: Holds, out: std.sys.Output) -> Verdict {
         }
         .Lints => {
             let ours: Vec<str> = [line.clone() for line in text.lines() if line.contains(": warning ") && !line.starts_with("vendor/")]
-            let ran = (out.status is .Code(0) || out.status is .Code(1)) && !text.contains("error:")
+            // It ends with 1 if it warns of anything, and also if it did not get that far.
+            let ran = (ended || out.status is .Code(1) && text.contains(": warning lint[")) && !text.contains("error:")
             Verdict { good: ran && ours.is_empty(), says: if !ran { last } else if ours.is_empty() { "no warnings" } else { "${ours.len()} warnings, the first: ${ours[0]}" } }
         }
     }
@@ -94,11 +97,12 @@ pub fn plan_lines(plan: str) -> Vec<str> {
 }
 
 /// The result as it is printed, and whether everything holds. A line holds if all its checks do, and if they prove all that it
-/// promises.
-pub fn report(plan: Vec<str>, promises: Vec<Vec<str>>, checks: Vec<Check>, verdicts: Vec<Verdict>) -> (str, bool) {
+/// promises. `only` are the numbers of the lines that were asked for, all of them if there are none.
+pub fn report(plan: Vec<str>, promises: Vec<Vec<str>>, checks: Vec<Check>, verdicts: Vec<Verdict>, only: Vec<u64>) -> (str, bool) {
     let text = ""
     let all = plan.len() > 0 && plan.len() == promises.len()
     for i in 0..plan.len() {
+        if !only.is_empty() && !only.contains(i + 1) { continue }
         let good = i < promises.len() && !promises[i].is_empty()
         let proof = ""
         for k in 0..checks.len() {
