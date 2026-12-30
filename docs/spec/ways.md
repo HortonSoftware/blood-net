@@ -213,7 +213,8 @@ pub shareable service Net default Net.Alone {
     /// `Refused`. The lines of the present match stand until the room calls `part`. `false`: this is no place at all.
     fn dial(place: str) -> bool;
     /// Where this player wants to go: an accepted invitation, "Join Game", or what the program was started with. Once each.
-    /// "": nowhere. Their own door was open when their page was loaded anew, and has to open again.
+    /// "": nowhere. Their own door has to open: it was open when their page was loaded anew, or nobody is at home where their link
+    /// leads, and now they are.
     fn wish() -> Option<str>;
     /// Says goodbye to everybody and closes every door and line. Harmless twice.
     fn shut(why: Why);
