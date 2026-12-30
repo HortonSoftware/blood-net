@@ -21,6 +21,7 @@
 ///     whole --customers     eight rooms of floe-server and a thousand players who come one after the other: customers.blood
 ///     whole --thousand      a thousand whole matches in this one process, on made-up time: thousand.blood
 ///     whole --known         writes "known N", what the known match comes to in this build
+///     whole --alone with | missing | without     one match against bots on made-up time, with Steam's stand-in, without Valve's file, and with nothing of Steam: alone.blood
 ///     whole --tour [ROUND]  all that Steam does for a match, on the stand-in: tour.blood
 ///     whole --prove known | minutes | everybody | server | webtransport | play | steamless     the first five and `--seconds`: long.blood, programs.blood
 ///
@@ -30,7 +31,7 @@ namespace floe.whole
 struct Plan {
     name: str = "Kim", seconds: u64 = 0, people: u64 = 0, port: u16 = 0, meeting: str = "", join: str = "", friend: bool = false, window: bool = false
     browser: str = "", hides: bool = false, without: str = "", loses: bool = false
-    does: str = "", round: u64 = 0 // "known", "tour", "customers", "thousand"; "": a player
+    does: str = "", round: u64 = 0, steam: str = "" // "known", "tour", "alone", "customers", "thousand"; "": a player
     proves: str = ""
 }
 /// `.None`: something that this program does not know.
@@ -45,6 +46,7 @@ fn plan(args: [str]) -> Option<Plan> {
             "--lose-the-server" => { p.loses = true; i += 1; continue }
             "--customers" | "--thousand" | "--known" => { p.does = args[i][2..].clone(); i += 1; continue }
             "--tour" => { p.does = "tour"; p.round = (try std.num.parse_u64(next)).ok() ?? 0 }
+            "--alone" => { p.does = "alone"; p.steam = next }
             "--prove" => p.proves = next
             "--in" => p.browser = next
             "--without" => p.without = next
@@ -89,6 +91,22 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 std.sys.Stdio.eprintln(counted)
                 return if held { 0 } else { 1 }
             }
+            "alone" => {
+                let (town, all): (pretend.Town, Vec<Place>) = (pretend.Town.new(1), [Place.new()])
+                if p.steam == "without" {
+                    let internet = Shared.new_mutex(pretend.Web.new([7; 32]))
+                    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Browser(internet.share(), 0) } { alone_on_a_page(town, internet, all) }
+                    Shared.release_mutex(move internet)
+                } else {
+                    let valve = Shared.new_mutex(pretend.Valve.new(["", "Kim"]))
+                    if p.steam == "missing" { valve.with_mutex { mut v => v.no_file.push(1) } }
+                    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(valve.share(), 0) } { alone_with_steam(town, valve, all) }
+                    Shared.release_mutex(move valve)
+                }
+                (move town).end()
+                for one in move all { (move one).end() }
+                return 0
+            }
             _ => {}
         }
         match p.proves {
@@ -112,22 +130,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 provide { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Lines(net.game("floe", floe.RULES)), floe.Prize.None, window.Windows } {
                     provide { window.Hidden("Floe", three_keys(), []) } { said.push(alone_in_window("keys")) }
                     provide { window.Hidden("Floe", [], a_gamepad()) } { said.push(alone_in_window("a gamepad")) }
+                    provide { window.Hidden("Floe", keys_for_a_match(), []) } { said.push(a_match_in_a_window()) }
                 }
-                let (town, internet, kim) = (pretend.Town.new(1), Shared.new_mutex(pretend.Web.new([7; 32])), Place.new())
-                provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Browser(internet.share(), 0) } { said.push(alone_to_the_end(town, internet, kim)) }
-                (move town).end()
-                Shared.release_mutex(move internet)
-                (move kim).end()
-                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { said.push("in Chrome ${with_keys()?}, ${with_fingers()?}, ${with_gamepad()?}"); said.push(window_and_page()?) }
+                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } {
+                    said.push("in Chrome ${with_keys()?}, ${with_fingers()?}, ${with_gamepad()?}")
+                    said.push(a_match_in_a_page()?)
+                    said.push(window_and_page()?)
+                }
                 shown = "played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ"
             }
             "steamless" => {
-                let (town, valve, internet, all): (pretend.Town, Shared<Mutex<pretend.Valve>>, Shared<Mutex<pretend.Web>>, Vec<Place>) = (pretend.Town.new(3), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Kim", "Kim"])), Shared.new_mutex(pretend.Web.new([7; 32])), [Place.new() for _ in 0..3])
-                provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(valve.share(), 0), pretend.Browser(internet.share(), 0) } { said.push(with_and_without_steam(town, valve, internet, all)) }
-                (move town).end()
-                Shared.release_mutex(move valve)
-                Shared.release_mutex(move internet)
-                for one in move all { (move one).end() }
+                provide { std.sys.Host } { said.push(one_match_in_three_programs()?) }
                 shown = "one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ"
             }
             "" => {}
