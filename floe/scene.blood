@@ -8,16 +8,22 @@ fn Painter.new() -> Painter { Painter { kinds: kinds(), faces: faces(), floor: F
 /// bot. `named`: whether the names stand over the heads now.
 struct Sight { me: u64, names: Vec<str>, named: bool }
 
-/// The middle of the floe in the picture. Upright it is halfway between the panel, which ends at 34, and the thumbs, which begin
-/// 62 above the foot. The width is all taken: whoever swims needs 178 of the 180 pixels.
+/// The middle of the floe in the picture. Whoever swims at the top needs 94 pixels, because of the hat, and 86 are enough at the foot, so in a picture 180 high
+/// it is a little lower than halfway. Upright it is halfway between the panel, which ends at 34, and the thumbs, which begin 62 above the foot. The width is
+/// all taken: whoever swims needs 178 of the 180 pixels.
 fn middle(p: screen.Picture) -> (i32, i32) {
     let (wide, high) = (p.wide.to_i32(), p.high.to_i32())
-    (wide / 2, if wide >= high { high / 2 } else { high / 2 - 14 })
+    (wide / 2, if wide >= high { std.num.max(high / 2, 94) } else { high / 2 - 14 })
 }
 /// -256 to 256 and back, once in 16 ticks.
 fn wave(t: u32) -> i32 { let k = (t % 16).to_i32(); if k < 4 { k * 64 } else if k < 12 { (8 - k) * 64 } else { (k - 16) * 64 } }
 /// Ticks since something happened, 9,999 if it never has.
 fn since(now: u32, then: u32) -> i32 { if then == 0 { 9_999 } else { std.num.min(now.wrapping_sub(then), 9_999).to_i32() } }
+/// The same for a dash and a hit. The countdown puts everybody into another place, so there nothing counts that was before it.
+fn lately(w: rules.World, then: u32) -> i32 {
+    let t = since(w.tick, then)
+    if w.phase is .Ready && t >= w.clock.to_i32() { 9_999 } else { t }
+}
 
 /// `hint`: what shows them how to play.
 fn Painter.scene(mut d: Painter, mut p: screen.Picture, w: rules.World, sight: Sight, hint: Option<Hint>) {
@@ -27,7 +33,8 @@ fn Painter.scene(mut d: Painter, mut p: screen.Picture, w: rules.World, sight: S
     let (x, y) = (mx + sx, my + sy)
     paint_sea(mut p, x, y, w.tick)
     d.floor.paint(mut p, x, y, w.age, w.tick)
-    d.floor.foam(mut p, x, y, w.age)
+    // After a round the ice grows no older, but the foam goes.
+    d.floor.foam(mut p, x, y, w.age, if w.phase is .Over { w.clock } else { 0 })
     // Rings and shadows lie on the ice; whoever stands farther down in the picture is painted later.
     let order = [0u64, 1, 2, 3]
     for i in 1..rules.SEATS { for k in 0..rules.SEATS - i { if w.animals[order[k]].y > w.animals[order[k + 1]].y { let one = order[k]; order[k] = order[k + 1]; order[k + 1] = one } } }
@@ -48,9 +55,9 @@ fn Painter.scene(mut d: Painter, mut p: screen.Picture, w: rules.World, sight: S
         let (nx, ny) = name_place(p, name, place(w, i, x, y), w.animals[i].state is .Swims, low)
         halo(mut p, name, nx, ny)
     } }
-    for i in order { dash_snow(mut p, w.animals[i], w.tick, place(w, i, x, y), true) }
+    for i in order { dash_snow(mut p, w, i, place(w, i, x, y), true) }
     for i in order { d.animal(mut p, w, i, x, y) }
-    for i in order { dash_snow(mut p, w.animals[i], w.tick, place(w, i, x, y), false); spray(mut p, w, i, place(w, i, x, y)) }
+    for i in order { dash_snow(mut p, w, i, place(w, i, x, y), false); spray(mut p, w, i, place(w, i, x, y)) }
     for i in order { ball(mut p, w.animals[i], x, y) }
 }
 /// Half as high as it is wide.
@@ -67,7 +74,7 @@ fn drop_in(w: rules.World, i: u64) -> i32 {
 /// The picture jumps by 2 pixels at most and for 10 ticks when this player's own animal is hit hard.
 fn shake(w: rules.World, me: u64) -> (i32, i32) {
     if me >= rules.SEATS { return (0, 0) }
-    let t = since(w.tick, w.animals[me].bumped)
+    let t = lately(w, w.animals[me].bumped)
     if t >= 10 || w.animals[me].hit < 40 { return (0, 0) }
     let far = if t < 4 { 2 } else { 1 }
     ((if t % 2 == 0 { -1 } else { 1 }) * rules.way_x(w.animals[me].hit_from) * far / 256, (if t % 2 == 0 { -1 } else { 1 }) * rules.way_y(w.animals[me].hit_from) * far / 256)
@@ -100,14 +107,19 @@ fn Painter.animal(d: Painter, mut p: screen.Picture, w: rules.World, i: u64, mx:
     pose.radius = 9 + 2 * a.puff.to_i32() / rules.FULL.to_i32()
     if a.puff == rules.FULL && t / 2 % 2 == 0 { pose.x += 1 }
     let sideways = a.vx.abs() >= a.vy.abs()
-    let (dashed, bumped) = (since(t, a.dashed), since(t, a.bumped))
+    let (dashed, bumped) = (lately(w, a.dashed), lately(w, a.bumped))
     if dashed < 8 { pose = stretched(pose, (8 - dashed) * 5, sideways) }
     if bumped < 8 { pose = stretched(pose, (bumped - 8) * std.num.min(a.hit.to_i32() / 12 + 2, 7), rules.way_x(a.hit_from).abs() >= 181) }
     if bumped < 14 && a.hit > 30 { pose.eyes = .Squeezed }
     let landed = w.clock.to_i32() - 14 - 6 * i.to_i32()
     if w.phase is .Ready && landed >= 0 && landed < 8 { pose = stretched(pose, (landed - 8) * 5, false) }
     if a.over > 0 { pose.eyes = .Wide; pose.up = 2; pose.step = wave(t * 4) }
-    if (w.phase is .Over || w.phase is .Won) && w.winner.to_u64() == i { pose.eyes = .Happy; pose.up = wave(t).abs() * 6 / 256 }
+    if (w.phase is .Over || w.phase is .Won) && w.winner.to_u64() == i {
+        pose.eyes = .Happy
+        pose.up = wave(t).abs() * 6 / 256
+        // Seen from behind nobody laughs, so whoever stands turns round.
+        if speed < 64 { pose.face = 8 }
+    }
     paint_animal(mut p, d.kinds[i], d.faces, pose)
 }
 /// Longer by `much` / 256 one way and shorter the other; below 0 the other way round.
@@ -138,10 +150,10 @@ const NAME: i32 = 54
 /// Where the middle and the top of a name are: over the animal at `at`, or under it if it is `low`. Where the picture ends there, on the other side, and
 /// it never goes beyond the left or the right.
 fn name_place(p: screen.Picture, name: str, at: (i32, i32), swims: bool, low: bool) -> (i32, i32) {
-    let (over, under): (i32, i32) = if swims { (25, 9) } else { (34, 17) }
+    // Pixels over and under the place of the animal, and how much closer to the head it may come before it touches it.
+    let (over, under, room): (i32, i32, i32) = if swims { (25, 9, 7) } else { (34, 17, 8) }
     let half = p.width(name) / 2 + 2
-    // It may come 8 pixels closer to the head before it touches it.
-    let below = at.1 - over < -6 || (low && at.1 + under + 10 <= p.high.to_i32())
+    let below = at.1 - over < 2 - room || (low && at.1 + under + 10 <= p.high.to_i32())
     (std.num.clamp(at.0, half, std.num.max(p.wide.to_i32() - half, half)), if below { at.1 + under } else { std.num.max(at.1 - over, 2) })
 }
 /// Dark letters with a light edge, readable on ice and on water. `x` is the middle.

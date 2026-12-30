@@ -1,65 +1,128 @@
 /// Random stories through the same rules, for matches with too many states to walk through all of them.
 namespace agree
 
-/// How many stories were told. In `moved` the match went on in another room, in `by_heir` such a room began only because somebody
-/// who left had given their word away: a story in which nothing happens would be right as well.
+/// How many stories were told, and in how many of them something happened that a proof has to have seen: a story in which nothing
+/// happens would be right as well.
 @derive(Copy)
-pub struct Told { pub stories: u64 = 0, pub moved: u64 = 0, pub by_heir: u64 = 0 }
+pub struct Told {
+    pub stories: u64 = 0,
+    /// The match went on in another room. A room began that would not have without the word of somebody who had left.
+    pub moved: u64 = 0, pub by_heir: u64 = 0,
+    /// Somebody took a word whose heir had left without it.
+    pub by_other: u64 = 0,
+    /// A machine forgot a word that counts no more.
+    pub forgot: u64 = 0,
+    /// A room began with the yes of somebody who knew more by then than whoever began it.
+    pub old_yes: u64 = 0,
+}
+pub fn Told.add(mut t: Told, o: Told) {
+    t.stories += o.stories; t.moved += o.moved; t.by_heir += o.by_heir; t.by_other += o.by_other; t.forgot += o.forgot; t.old_yes += o.old_yes
+}
 
-priv fn any_act(m: Agree, s: State, mut r: std.rand.Rng) -> Act {
-    let n = m.players.to_u64()
-    let (who, other, term) = (r.below(n).to_u8(), r.below(n).to_u8(), r.below(m.numbers.to_u64() + 1).to_u8())
-    let dice = r.below(40)
-    if dice < 3 { return .Name { who, owner: if r.below(2) == 0 { who } else { other }, term } }
-    if dice < 9 { return .Yes { who, term, heard: r.below(4) > 0 } }
-    if dice < 13 { return .Say { who } }
-    if dice < 19 {
-        let t = s.terms[term.to_u64()]
-        let knows = s.who[t.owner.to_u64()].knows
-        return .Begin { term, rule: if !knows { 0 } else if r.below(2) == 0 { t.yes | t.via } else { r.below(1 << n).to_u8() | (1 << t.owner) } }
+struct Story { m: Agree, s: State, acts: Vec<Act>, told: Told, r: std.rand.Rng }
+
+/// `a` happens, if the rules allow it.
+fn Story.does(mut t: Story, a: Act) fails { Wrong } {
+    let .Some(after) = t.m.next(t.s, a) else { return () }
+    t.notes(a, after)
+    t.s = after
+    t.acts.push(a)
+    if after.broken() is .Some(why) { fail wrong(why, t.acts) }
+}
+fn Story.notes(mut t: Story, a: Act, after: State) {
+    match a {
+        .Begin { term, .. } => {
+            let x = after.terms[term.to_u64()]
+            let (me, old) = (t.s.who[x.owner.to_u64()], t.s.terms[x.base.to_u64()])
+            if !enough(old.rule, old.chief, x.yes) { t.told.by_heir = 1 }
+            for i: u8 in 0..t.m.players { if x.yes & bit(i) != 0 && t.s.who[i.to_u64()].says().above(me.says()) { t.told.old_yes = 1 } }
+            if after.who[x.owner.to_u64()].held != me.held { t.told.forgot = 1 }
+        }
+        .Hear { who, .. } => if after.who[who.to_u64()].held != t.s.who[who.to_u64()].held { t.told.forgot = 1 }
+        .Take { who, of } => if t.s.who[of.to_u64()].heir != who + 1 { t.told.by_other = 1 }
+        _ => {}
     }
-    if dice < 23 { return .Close { term } }
-    if dice < 33 { return .Hear { who, term } }
-    if dice < 36 { return .Learn { who } }
-    if dice < 37 { return .Give { who, to: other } }
-    .Take { who, of: other }
 }
 
-/// Whether the room `term` can only begin because its owner knows of a yes from an heir.
-priv fn State.needs_heir(s: State, term: u8) -> bool {
-    let t = s.terms[term.to_u64()]
-    let old = s.terms[s.who[t.owner.to_u64()].term.to_u64()]
-    !enough(old.rule, old.chief, t.yes)
+fn Story.anybody(mut t: Story) -> u8 { t.r.below(t.m.players.to_u64()).to_u8() }
+
+/// Room `term` begins, if it can: for those who said yes, for just anybody, or for the same as the room before.
+fn Story.begins(mut t: Story, term: u8) fails { Wrong } {
+    let x = t.s.terms[term.to_u64()]
+    let some = if t.r.below(2) == 0 { x.yes } else { t.r.below(1 << t.m.players.to_u64()).to_u8() }
+    if t.r.below(8) > 0 { t.does(.Begin { term, rule: some | bit(x.owner) })? }
+    t.does(.Begin { term, rule: 0 })?
 }
 
-/// One story of at most 400 steps.
-priv fn Agree.story(m: Agree, seed: u64, mut told: Told) fails { Wrong } {
+/// Anything at all.
+fn Story.dice(mut t: Story) fails { Wrong } {
+    let (who, other, term, dice) = (t.anybody(), t.anybody(), t.r.below(t.m.numbers.to_u64() + 1).to_u8(), t.r.below(37))
+    let owner = if t.r.below(2) == 0 { who } else { other }
+    if dice < 6 { return t.begins(term)? }
+    let a: Act = if dice < 9 { .Name { who, owner, term } }
+        else if dice < 15 { .Yes { who, term } }
+        else if dice < 19 { .Say { who } }
+        else if dice < 23 { .Close { term } }
+        else if dice < 33 { .Hear { who, term } }
+        else if dice < 34 { .Give { who, to: other } }
+        else { .Take { who, of: other } }
+    t.does(a)?
+}
+
+/// `who` asks for the room under the next number, begins it with those who answer, and closes a tick or two. Whoever is in `deaf` hears
+/// nothing of it.
+fn Story.asks(mut t: Story, who: u8, deaf: u8) fails { Wrong } {
+    let term = t.s.who[who.to_u64()].agreed + 1
+    while term <= t.m.numbers && t.s.terms[term.to_u64()].phase != 0 { term += 1 }
+    if term > t.m.numbers { return () }
+    t.does(.Name { who, owner: who, term })?
+    for p: u8 in 0..t.m.players { if deaf & bit(p) == 0 && t.r.below(4) > 0 { t.does(.Yes { who: p, term })? } }
+    t.begins(term)?
+    for _ in 0..t.r.below(3) {
+        t.does(.Close { term })?
+        for p: u8 in 0..t.m.players { if deaf & bit(p) == 0 && t.r.below(4) > 0 { t.does(.Hear { who: p, term })?; t.does(.Hear { who: p, term })? } }
+    }
+}
+
+/// A match as it may go: it runs, and again and again somebody asks for the room, or leaves, and some are cut off for a while. Dice alone
+/// seldom come as far as that.
+fn Story.runs(mut t: Story) fails { Wrong } {
+    let n = t.m.players.to_u64()
+    if t.r.below(4) > 0 {
+        t.does(.Close { term: 0 })?
+        for who: u8 in 1..t.m.players { t.does(.Hear { who, term: 0 })? }
+    }
+    let noise = [1u64, 5, 17, 65][t.r.below(4)]
+    for _ in 0..12 {
+        let (who, next, to) = (t.anybody(), t.r.below(4), t.anybody())
+        // Some hear nothing of it.
+        let deaf = (t.r.below(1 << n) & t.r.below(1 << n)).to_u8()
+        if next == 0 { t.does(.Give { who, to })? } else if next < 3 { t.asks(who, deaf)? }
+        for _ in 0..t.r.below(noise) { t.dice()? }
+        // As a rule everybody takes at once each word that is for them.
+        for p: u8 in 0..t.m.players { for q: u8 in 0..t.m.players { if t.r.below(8) > 0 { t.does(.Take { who: p, of: q })? } } }
+    }
+}
+
+fn Agree.story(m: Agree, seed: u64) -> Told fails { Wrong } {
     let r = std.rand.seeded(seed)
     let starts = m.starts()
     // Mostly everybody has a say from the start.
     let s = if r.below(4) > 0 { starts[starts.len() - 1] } else { starts[r.below(starts.len())] }
-    let acts: Vec<Act> = []
-    let by_heir = false
-    for _ in 0..400 {
-        let a = any_act(m, s, mut r)
-        let .Some(after) = m.next(s, a) else { continue }
-        if a is .Begin { term, .. } { by_heir = by_heir || s.needs_heir(term) }
-        s = after
-        acts.push(a)
-        if s.broken() is .Some(why) { fail wrong(why, acts) }
-    }
-    told.stories += 1
-    if s.terms[1].in_force() || s.terms[2].in_force() || s.terms[3].in_force() { told.moved += 1 }
-    if by_heir { told.by_heir += 1 }
+    let t = Story { m, s, acts: [], told: Told { stories: 1 }, r }
+    if t.r.below(4) == 0 { for _ in 0..400 { t.dice()? } } else { t.runs()? }
+    for x in t.s.terms[1..6] { if x.in_force() { t.told.moved = 1 } }
+    t.told
 }
 
 /// The stories with the numbers `from` to `from + count - 1`. If any goes wrong, the shortest of them is told.
 pub fn Agree.stories(m: Agree, from: u64, count: u64) -> Told fails { Wrong } {
-    let told = Told {}
-    let shortest = ""
+    let (told, shortest, best): (Told, str, u64) = (Told {}, "", 0)
     for seed in from..from + count {
-        let once = try m.story(seed, mut told)
-        if once is .Err(w) && (shortest == "" || w.what.len() < shortest.len()) { shortest = "story $seed: ${w.what}" }
+        match try m.story(seed) {
+            .Ok(once) => told.add(once)
+            .Err(w) => if shortest == "" || w.what.len() < best { best = w.what.len(); shortest = "story $seed: ${w.what}" }
+        }
     }
     if shortest != "" { fail Wrong { what: shortest } }
     told

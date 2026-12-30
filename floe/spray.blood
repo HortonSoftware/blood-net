@@ -2,17 +2,26 @@
 namespace floe
 
 const BY_SNOW: u8 = 30 // how hard the hit of a snowball counts in the rules
+/// Whether a snowball hit it, and not another animal. At one certain speed two bump just as hard, but then both are hit in the same tick.
+fn by_snow(w: rules.World, i: u64) -> bool {
+    for k in 0..rules.SEATS { if k != i && w.animals[k].bumped == w.animals[i].bumped { return false } }
+    w.animals[i].hit == BY_SNOW
+}
 
 /// Snow that a dash throws up behind the animal: 7 balls that rise, fall and get smaller in 18 ticks. White on ice, so each has a dark side. Behind an animal
 /// that comes towards the viewer or goes to a side the snow is hidden by it, so `far` is asked before the animals are painted and once more after them.
-fn dash_snow(mut p: screen.Picture, a: rules.Animal, now: u32, at: (i32, i32), far: bool) {
-    let dashed = since(now, a.dashed)
-    if dashed >= 18 || !(a.state is .Stands) || (rules.way_y(a.face) >= 0) != far { return }
+fn dash_snow(mut p: screen.Picture, w: rules.World, i: u64, at: (i32, i32), far: bool) {
+    let a: view rules.Animal = w.animals[i]
+    let dashed = lately(w, a.dashed)
+    if dashed >= 18 || !(a.state is .Stands) { return }
+    // Behind it is where it comes from. The stick may have turned its face since, and once it has hit somebody it may fly backwards.
+    let way = if lately(w, a.bumped) < dashed || rules.far(a.vx, a.vy) < 64 { a.face } else { rules.way_of(a.vx, a.vy) }
+    if (rules.way_y(way) >= 0) != far { return }
     for k in 0..7u64 {
         let h = rules.stir(a.dashed.to_u64() * 8 + k)
-        let way = ((a.face.to_u64() + 16 + h % 9 + 28) % 32).to_u8()
+        let back = ((way.to_u64() + 16 + h % 9 + 28) % 32).to_u8()
         let away = 8 + dashed * (2 + (h >> 8) % 4).to_i32() / 3
-        let (px, py) = (at.0 + rules.way_x(way) * away / 256, at.1 - 1 + rules.way_y(way) * away / 256 - dashed * (18 - dashed) * (3 + (h >> 16) % 3).to_i32() / 64)
+        let (px, py) = (at.0 + rules.way_x(back) * away / 256, at.1 - 1 + rules.way_y(back) * away / 256 - dashed * (18 - dashed) * (3 + (h >> 16) % 3).to_i32() / 64)
         let size = if dashed < 7 { 2 } else if dashed < 13 { 1 } else { 0 }
         p.disc(px + 1, py + 1, size, screen.ink(SIDE[0]), 180)
         p.disc(px, py, size, screen.ink(SNOW))
@@ -23,9 +32,9 @@ fn dash_snow(mut p: screen.Picture, a: rules.Animal, now: u32, at: (i32, i32), f
 fn spray(mut p: screen.Picture, w: rules.World, i: u64, at: (i32, i32)) {
     let a: view rules.Animal = w.animals[i]
     let (x, y) = at
-    let (bumped, fell) = (since(w.tick, a.bumped), since(w.tick, a.fell))
+    let (bumped, fell, snow) = (lately(w, a.bumped), since(w.tick, a.fell), by_snow(w, i))
     // A snowball that hits bursts: eight crumbs that fly on, for 14 ticks.
-    if bumped < 14 && a.state is .Stands && a.hit == BY_SNOW {
+    if bumped < 14 && a.state is .Stands && snow {
         for k in 0..8u64 {
             let h = rules.stir(a.bumped.to_u64() * 8 + k)
             let way = ((a.hit_from.to_u64() + h % 21 + 22) % 32).to_u8()
@@ -36,7 +45,7 @@ fn spray(mut p: screen.Picture, w: rules.World, i: u64, at: (i32, i32)) {
         }
     }
     // A star of six short lines where two met, for 6 ticks. The harder, the longer.
-    if bumped < 6 && a.state is .Stands && a.hit >= 8 && a.hit != BY_SNOW {
+    if bumped < 6 && a.state is .Stands && !snow {
         let (cx, cy) = (x + rules.way_x(a.hit_from) * 10 / 256, y - 6 + rules.way_y(a.hit_from) * 10 / 256)
         for k in 0..6u64 {
             let way = ((k * 5 + a.bumped.to_u64()) % 32).to_u8()
@@ -59,11 +68,11 @@ fn spray(mut p: screen.Picture, w: rules.World, i: u64, at: (i32, i32)) {
     }
 }
 
-/// Where a piece has just gone: foam that closes over it, and three crumbs that drift outwards.
-fn Floor.foam(f: Floor, mut p: screen.Picture, x: i32, y: i32, age: u32) {
+/// Where a piece has just gone: foam that closes over it, and three crumbs that drift outwards. `later`: so many ticks after the ice was `age` ticks old.
+fn Floor.foam(f: Floor, mut p: screen.Picture, x: i32, y: i32, age: u32, later: u32) {
     for piece in 0..rules.PIECES {
-        if f.ends[piece] == rules.NEVER_THERE || age < f.ends[piece] || age >= f.ends[piece] + 40 { continue }
-        let t = (age - f.ends[piece]).to_i32()
+        if f.ends[piece] == rules.NEVER_THERE || age < f.ends[piece] || age - f.ends[piece] + later >= 40 { continue }
+        let t = (age - f.ends[piece] + later).to_i32()
         let (cx, cy) = (x + f.middles[piece].0, y + f.middles[piece].1 + 3)
         for dy in -9..=9i32 { for dx in -9..=9i32 {
             let grain = (rules.stir(f.ground ^ (piece << 40) ^ ((dy + 9) * 19 + dx + 9).to_u64()) % 40).to_i32()

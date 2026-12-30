@@ -83,6 +83,59 @@ test "whoever leaves while the line is down is alone in the lobby" {
     }
 }
 
+/// From `dead` on nothing goes out, not even a goodbye. So it looks to the others when a program falls over.
+layer Dying(move dead: Shared<Mutex<bool>>): net.Net needs { net.Net } {
+    fn send(to: net.Peer, bytes: [u8]) -> bool { if (dead.with_mutex { mut d => d }) { false } else { net.Net.send(to, bytes) } }
+    fn part(peer: net.Peer, why: net.Why) { if !(dead.with_mutex { mut d => d }) { net.Net.part(peer, why) } }
+    fn shut(why: net.Why) { if !(dead.with_mutex { mut d => d }) { net.Net.shut(why) } }
+    ..
+}
+/// One start of the game: each has numbers of its own.
+fn starts(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, who: u64, at: Place, dice: u64, dead: view Shared<Mutex<bool>>) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } {
+    provide {
+        pretend.Clock(town.clock()), pretend.Dice(dice), pretend.Drawer(at.kept.share()), net.Ways.None, pretend.Steam(valve.share(), who), steam.Live(480)
+        net.Lines(net.game("floe", floe.RULES)), Dying(dead.share()), screen.Acted(at.stage.share()), Medals(at.won.share())
+    } { sit(town, who, who, at.seen) }
+}
+// Robin only starts the game again, and presses nothing. It has written down where its match was.
+@timeout(ms: 120_000)
+test "a program that fell over finds its match again by itself when it starts" {
+    let (town, valve, kim, robin) = (pretend.Town.new(2), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Robin"])), Place.new(), Place.new())
+    let dead = Shared.new_mutex(false)
+    defer { (move town).end(); Shared.release_mutex(move valve); Shared.release_mutex(move dead); (move kim).end(); (move robin).end() }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(valve.share(), 0) } {
+        scope {
+            let one = fork { with_steam(town, valve, 1, kim) }
+            town.enter(1)
+            let two = fork { starts(town, valve, 2, robin, 2, dead) }
+            town.enter(2)
+            kim.keys(OPEN_THE_DOOR)
+            town.wait(3_000)
+            valve.with_mutex { mut v => v.accept(2, 1) }
+            town.wait(5_000)
+            kim.keys("y")
+            assert until(town, 10_000) { => kim.phase() is .Play && robin.phase() is .Play }
+            let seat = robin.now().me
+            // Steam's half of the game goes with it, and nobody is told.
+            valve.with_mutex { mut v => v.closed.push(2) }
+            dead.with_mutex { mut d => d = true }
+            town.close(2)
+            (move two).join_ok()
+            town.wait(2_000)
+            assert kim.people() == 1
+            valve.with_mutex { mut v => v.closed.clear() }
+            dead.with_mutex { mut d => d = false }
+            let again = fork { starts(town, valve, 2, robin, 3, dead) }
+            town.enter(2)
+            assert until(town, 15_000) { => kim.people() == 2 && robin.people() == 2 && robin.now().me == seat && !(robin.phase() is .Lobby) }
+            town.close(1)
+            town.close(2)
+            (move one).join_ok()
+            (move again).join_ok()
+        }
+    }
+}
+
 @timeout(ms: 120_000)
 test "a link that is pasted brings its player into the match" {
     let (town, internet, kim, robin) = (pretend.Town.new(2), Shared.new_mutex(pretend.Web.new([7; 32])), Place.new(), Place.new())
