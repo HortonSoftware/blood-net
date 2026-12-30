@@ -64,8 +64,9 @@ test "each room has a folder and two ports of its own" {
 }
 
 /// Rooms that are no processes, and a console that keeps what is said. `lives`: how long each start of room 2 lasts, in milliseconds, and it stands for good after the
-/// last. The others stand until Ctrl+C. `pressed`: when Ctrl+C is pressed. `leaves`: how long each room then needs for its goodbyes. `takes`: how long each start takes.
-struct MadeUp { lives: Vec<u64> = [], pressed: u64 = std.u64.MAX, leaves: Vec<u64> = [], takes: u64 = 0, starts: Vec<(u32, u64)> = [], ends: Vec<u64> = [], says: Vec<str> = [] }
+/// last. The others stand until Ctrl+C. `pressed`: when Ctrl+C is pressed. `leaves`: how long each room then needs for its goodbyes. `takes`: how long each start takes. `holds`: how much
+/// memory this process holds.
+struct MadeUp { holds: u64 = 0, lives: Vec<u64> = [], pressed: u64 = std.u64.MAX, leaves: Vec<u64> = [], takes: u64 = 0, starts: Vec<(u32, u64)> = [], ends: Vec<u64> = [], says: Vec<str> = [] }
 layer Rooms.MadeUp(move all: Shared<Mutex<MadeUp>>): Rooms needs { std.sys.Clock } {
     fn start(room: u32) {
         let now = std.sys.Clock.now() / MILLI
@@ -77,6 +78,7 @@ layer Rooms.MadeUp(move all: Shared<Mutex<MadeUp>>): Rooms needs { std.sys.Clock
 layer Console.MadeUp(move all: Shared<Mutex<MadeUp>>): Console needs { std.sys.Clock } {
     fn is_over() -> bool { let now = std.sys.Clock.now() / MILLI; all.with_mutex { mut a => now >= a.pressed } }
     fn say(line: str) { all.with_mutex { mut a => a.says.push(line.clone()) } }
+    fn held() -> u64 { all.with_mutex { mut a => a.holds } }
 }
 const MILLI: u64 = 1_000_000
 fn MadeUp.ask(mut a: MadeUp, room: u32, now: u64) -> Option<str> {
@@ -131,7 +133,7 @@ layer Marked: std.sys.Stdio {
     fn is_tty(_fd: i32) -> bool { true }
 }
 test "nobody waits for a console in which somebody marks text" {
-    provide { std.sys.Clock.Live, std.sys.Signals.Test, Marked, std.sys.Threads.Live } {
+    provide { std.sys.Clock.Live, std.sys.Signals.Test, Marked, std.sys.Threads.Live, Windows } {
         let before = std.sys.Clock.now()
         let took = provide { Console.Live } {
             for i in 0..2 * WAITING { Console.say("line $i") }
@@ -143,7 +145,7 @@ test "nobody waits for a console in which somebody marks text" {
 
 test "a room goes on until Ctrl+C or until its window is closed, twice in each tick" {
     for press in [std.sys.Signal.Int, .Term] {
-        provide { std.sys.Clock.Test, std.sys.Signals.Test, Marked, std.sys.Threads.Live } {
+        provide { std.sys.Clock.Test, std.sys.Signals.Test, Marked, std.sys.Threads.Live, Windows } {
             let turns = provide { Console.Live } {
                 hold(Plan { room: 2 }) { mut life =>
                     let turns: u64 = 0
@@ -168,12 +170,22 @@ test "an empty room that holds too much memory makes place for a fresh one" {
     let all = Shared.new_mutex(MadeUp {})
     provide { std.sys.Clock.Test, Console.MadeUp(all.share()) } {
         hold(Plan { room: 2 }) { mut life =>
-            assert life.goes_on(0) // this program holds less than 512 MB
-            life.most = 1024 * 1024
+            all.with_mutex { mut a => a.holds = MEMORY }
+            assert life.goes_on(0)
+            all.with_mutex { mut a => a.holds += 1 }
             assert life.goes_on(1) && !life.goes_on(0) && !life.goes_on(1)
         }
     }
-    assert after(move all).says == ["room 2 holds more than 1 MB with nobody in it, so a fresh one takes its place"]
+    assert after(move all).says == ["room 2 holds more than 512 MB with nobody in it, so a fresh one takes its place"]
+}
+
+test "memory that nobody touches counts as well" {
+    provide { Windows } {
+        let before = held()
+        let lost: Vec<u8> = Vec.with_capacity(64 * 1024 * 1024)
+        let after = held()
+        assert before > 0 && after >= before + 64 * 1024 * 1024 && lost.is_empty()
+    }
 }
 
 test "a room writes down how others get in, and again only what has changed" {
