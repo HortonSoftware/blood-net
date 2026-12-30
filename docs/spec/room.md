@@ -1905,7 +1905,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | a third one comes while a guest sleeps, and then the holder leaves | the guest has to find back to a holder that is not on its list (3.3) |
 | somebody leaves and is back at once | 1 to 60 steps |
 | a knock comes late or twice | up to 330 steps |
-| the host sends somebody out, or bans them | also the holder, also when the host is a guest |
+| the host sends somebody out, or bans them | also the holder, also when the host is a guest. It counts when they are out, or have read it, and not when the host only wanted it (new) |
 | the door is closed and opened again | |
 | a page is hidden and shown again | |
 | a game is busy | 1 to 300 steps without a pad |
@@ -1937,13 +1937,17 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | At the end of the quiet steps a guest's presses come more than 10 ticks early, in a match that can keep the pace (see below) | still ahead of the room |
 | At the end the members of one match do not agree about the holder, the list or the last settled world | did not come together |
 | At the end two taken chairs belong to one start, or somebody who runs has no chair | the list is wrong |
+| At the end somebody whom the host sent out sits there with the same life, or the door stands otherwise than the host wanted it last (new) | an order of the host is still owed |
+| At the end somebody banned has a seat, at any machine of theirs (new) | somebody banned has a seat |
+| A room answers a knock with `Full` or `Closed`, although its door was open and a seat free before that step and after it (new) | somebody was refused at an open door |
 
-**What it does not ask for** (new). It asks for what the text promises, no more and no less. It leaves out these four things, computes each from the truth and not from what the machines believe, and for each a test shows that the sentence comes when the case is one step on the other side.
+**What it does not ask for** (new). It asks for what the text promises, no more and no less. It leaves out these five things, computes each from the truth and not from what the machines believe, and for each a test shows that the sentence comes when the case is one step on the other side.
 
 - **The pace**, when enough of those with a say, the holder among them, are not within 30 steps there and back of the holder (4.5). It takes the middle of what a packet needs on each way. When such a match gets a nearer holder, a guest may be 60 ticks ahead, less one for every 17 steps since then, but never less than 10.
 - **A word that nobody who is there can use** by 6.6. Nobody there knows as much as the one who left. Or its heir is not there: they crashed, came back as another life, or left without it, and the lowest place with a say that has not left without it as well is not there either. Whoever leaves gives on the words that they have, but only if somebody who is there hears their goodbye.
 - **A goodbye of which fewer than two packets came** to anybody who is there, from the leaver or handed on by somebody else. But if a whole line led to them for 12 steps and lost none of its packets, the leaver said too little, and it counts.
 - **Somebody who was sent out for good** and was not told. A room has done it, and nobody is there whose list lacks them. If somebody is, they have to say so (3.3).
+- **An order of a host** who has left, is not the host any more, or whose machine was the room and is it no more, or hears too few: then it is over (5.7). A ban that everybody in the match had on their list stays.
 
 **The program** is `rooms.main` in `tools/rooms`, built as `out/rooms.exe`; what its words do are functions in `net/lab/main.blood`. It is a package of its own because Blood lets no package that others depend on hold a program that provides the PC, and because an `@export` in `net` would force `allow_ffi` on every game (both seen while building).
 

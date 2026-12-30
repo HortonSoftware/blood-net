@@ -14,7 +14,7 @@ test "storm: a random match goes on when it can, and all worlds are right" (seed
 fn calm(n: u64) -> Storm {
     let ways = Vec.filled((n + 2) * (n + 2), Way { way: 2, more: 0 })
     let s = Storm.new(Plan { seed: 1, players: n, seats: n, house: false, pages: 0, high: false, ways, far: false, lost: 0, twice: 0, late: 0, knocks: false, presses: true, steps: 0, events: [], patience: 0, halves: .None, fates: .None })
-    s.l.machines[0].core.admit(.Everybody)
+    s.admit(0, true)
     for i in 1..n { s.soon(1 + i * 2, "join", i, 0) }
     assert s.until(200) == ""
     s
@@ -235,6 +235,80 @@ test "referee: somebody with two chairs, and somebody without one" {
     assert end(|mut s: Storm| -> () { for i in 0..3 { s.l.machines[i].core.list.chairs[2].start = s.l.machines[1].start } }) == "the list is wrong"
     assert end(|mut s: Storm| -> () { for i in 0..3 { s.l.machines[i].core.list.chairs[0].taken = false } }) == "the list is wrong"
 }
+// What happens at the door. A holds the room and is the host.
+fn Storm.has_struck(s: Storm, name: str) -> bool { KINDS.find_index({ k => k == name }) is .Some(k) && (s.struck >> k) & 1 == 1 }
+fn Storm.ends(mut s: Storm) -> str {
+    s.r.remember(s.l)
+    assert s.until(100) == ""
+    if (try s.r.finish(s.l)) is .Err(w) { sentence(w.what) } else { "" }
+}
+test "referee: an order of the host that nobody carries out, and somebody counts as sent out only when they are" {
+    for kind in ["the host sends somebody out", "the host bans somebody"] {
+        for how in 0..3 {
+            let s = calm(4)
+            s.kick(0, 2, kind)
+            assert !s.has_struck(kind)
+            // It is forgotten. That is wrong as long as the host is there.
+            if how > 0 { s.l.machines[0].core.porter.wants = [] }
+            if how == 2 { s.leave(0) }
+            assert s.until(60) == "" && s.has_struck(kind) == (how == 0)
+            assert s.ends() == (if how == 1 { "an order of the host is still owed" } else { "" })
+        }
+    }
+    // The door is the host's as well.
+    for lost in [false, true] {
+        let s = calm(3)
+        s.admit(0, false)
+        if lost { s.l.machines[0].core.list.guests = 3; s.l.machines[0].core.porter.wants = [] }
+        assert s.ends() == (if lost { "an order of the host is still owed" } else { "" })
+    }
+    // C leaves by itself in the same moment, or B's order counts for nothing.
+    let s = calm(3)
+    s.leave(2)
+    assert s.until(20) == ""
+    s.r.orders = [Sent { game: s.l.machines[0].core.game, start: s.l.machines[2].start, seat: 2, life: 1, kind: "the host bans somebody" }]
+    assert s.until(20) == "" && !s.l.machines[0].core.list.chairs[2].taken && !s.has_struck("the host bans somebody")
+    s.kick(1, 0, "the host sends somebody out")
+    assert s.r.orders.len() == 1 && s.ends() == ""
+    // A slept while the room went to somebody else, and its player pressed before it knew. That is over, whatever the next room has done meanwhile.
+    for long in [28u64, 90] {
+        let s = calm(3)
+        s.sleep(0, long, true)
+        assert s.until(long - 1) == "" && s.l.machines[0].core.room
+        s.kick(0, 2, "the host sends somebody out")
+        assert s.until(300) == "" && !s.l.machines[0].core.room && s.ends() == ""
+    }
+}
+test "referee: somebody banned who has a seat" {
+    for lost in [false, true] {
+        let s = calm(3)
+        s.kick(0, 2, "the host bans somebody")
+        assert s.until(60) == ""
+        if lost { for i in 0..3 { s.l.machines[i].core.list.banned = []; s.l.machines[i].core.porter.wants = [] } }
+        s.join(2, 0)
+        assert s.until(200) == ""
+        assert s.ends() == (if lost { "somebody banned has a seat" } else { "" })
+    }
+}
+test "referee: somebody who is refused at an open door although a seat is free" {
+    for how in 0..5 {
+        let s = calm(3)
+        // The match is full, somebody has gone, or the door is closed. The last one is a program without a player, and never a guest.
+        if how > 0 { s.leave(2) }
+        if how == 2 { s.admit(0, false) }
+        assert s.until(100) == ""
+        s.l.setup.player = how < 4
+        s.begins(3, 3)
+        s.join(3, 0)
+        assert s.until(100) == "" && (s.l.machines[3].core.game == s.l.machines[0].core.game) == (how % 2 == 1)
+        if how != 3 { continue }
+        s.leave(3)
+        assert s.until(100) == ""
+        let (clock, peer) = (s.l.machines[0].core.clock, net.Peer { id: s.l.machines[0].known[1].1 })
+        s.l.machines[0].core.porter.answers = [net.Answer { peer, why: .Some(.Full), since: clock, last: clock }]
+        assert s.until(1) == "somebody was refused at an open door"
+    }
+}
 
 // The referee asks for nothing that the text does not promise. Each of these cases shows both sides of the line.
 
@@ -330,8 +404,8 @@ test "referee: somebody who was sent out for good is only asked, unless somebody
     let (s, g) = alone()
     s.r.gone = [g.clone()]
     // The host wanted it, and a room has done it.
-    for (order, wrong) in [((g.game, s.l.machines[1].start, true), false), ((g.game, s.l.machines[1].start, false), true), ((g.game, g.start, true), true), ((g.game + 1, s.l.machines[1].start, true), true)] {
-        s.r.orders = [order]
+    for (order, wrong) in [((g.game, s.l.machines[1].start, true, true), false), ((g.game, s.l.machines[1].start, true, false), true), ((g.game, s.l.machines[1].start, false, true), true), ((g.game, g.start, true, true), true), ((g.game + 1, s.l.machines[1].start, true, true), true)] {
+        s.r.orders = [Sent { game: order.0, start: order.1, good: order.2, free: order.3 }]
         assert s.late() == (if wrong { "goes on too late" } else { "" })
     }
     // C has heard of it, or has not.
@@ -340,8 +414,8 @@ test "referee: somebody who was sent out for good is only asked, unless somebody
         for k in 0..5 { t.cut(k, 1, 1_000); t.cut(1, k, 1_000) }
         let (word, start) = (word_of(t.l.machines[0].core), t.l.machines[0].start)
         if !knows { for k in 0..5 { t.cut(k, 2, 1_000) } }
-        t.kick(0, 1, true)
-        assert t.until(20) == "" && t.r.orders[0].2
+        t.kick(0, 1, "the host bans somebody")
+        assert t.until(20) == "" && t.r.orders[0].free
         t.crash(0)
         assert t.until(100) == "" && t.l.machines[1].core.status is .Retrying && !t.l.machines[1].core.list.chairs.all({ x => !x.taken })
         t.r.gone = [Gone { word, start, heir: word_of(t.l.machines[1].core), had: (0, 0), game: t.l.machines[1].core.game, reached: Vec.filled(t.l.n, 2), ..g.clone() }]
