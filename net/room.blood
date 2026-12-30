@@ -34,8 +34,9 @@ pub trait Rules<P, C> {
 pub enum Seat<P> { Empty, Away, Here(P) }
 
 /// Somebody who has a seat, for the screen. Rules ask the seats. `id` stays theirs ("steam:7656..."), for saves; empty when
-/// nobody vouches for them. `here`: what they press counts now; not while they come in or their line is down. `host` opened
-/// the match and may send others out.
+/// nobody vouches for them. `name` is often "": only Steam gives one. `here`: what they press counts now; not while they come
+/// in or their line is down. `host` opened the match and may send others out. Whoever has left is not in the list any more:
+/// a game that still wants to show their name keeps it.
 @derive(Eq, Show)
 pub struct Player { pub seat: u64, pub id: str, pub name: str, pub here: bool, pub host: bool }
 
@@ -57,13 +58,12 @@ impl std.Show for Status {
     }
 }
 
-/// What can be set about a room, by name: `net.play(World.new(), seats: 8, asks: true) { mut room => ... }`.
+/// What can be set about a room, by name: `net.play(World.new(), seats: 8) { mut room => ... }`.
 @derive(Copy)
 pub struct Setup {
-    /// 1 to 8. Fewer or more are taken as 1 or 8.
+    /// 1 to 8. Fewer or more are taken as 1 or 8. A tick gets exactly as many, so every program of a game names the same
+    /// number, best as one constant of the game. Programs with different numbers do not meet.
     pub seats: u64 = 4
-    /// An accepted invite waits in `wish` until the game hands it to `join`, for games that save or ask first.
-    pub asks: bool = false
     /// `false` for a program on a server that only holds the room: it has no seat, and its presses count for nothing. When its
     /// last player is gone it begins again with the first world.
     pub player: bool = true
@@ -73,8 +73,6 @@ pub struct Setup {
 pub linear struct Room<W, P, C> {
     priv core: Shared<Mutex<Core<W, P, C>>>
     priv view: View<W, C>
-    priv asks: bool
-    priv wish: str
 }
 
 /// Plays: opens a room for one, hands it to the game and says goodbye when the game returns, however it does. While the game
@@ -104,7 +102,7 @@ pub fn open<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy 
     let c: Core<W, P, C> = Core.new(world, setup, Net.who(.None), Net.now())
     let view = c.look(0.0)
     let core: Shared<Mutex<Core<W, P, C>>> = Shared.new_mutex(c)
-    Room { core, view, asks: setup.asks, wish: "" }
+    Room { core, view }
 }
 /// Says goodbye and gives the room up. A page calls it when it is being closed. `play` does it by itself.
 pub fn Room.close<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: Copy + std.Portable + std.Storable>(move r: Room<W, P, C>) needs { Net } {
@@ -117,9 +115,12 @@ pub fn Room.close<W: World + std.Portable + std.Storable, P: Pad + Copy + Defaul
 /// Once a picture, also in menus and while loading: takes in what came, runs the ticks that are due with what this player
 /// holds down now, and sends. An accepted invite, "Join Game" and an opened link take this player there by themselves, also
 /// when they started the game.
+///
+/// `pad` is what is held down, not what has happened: between two ticks only the last one counts, and one that comes late is
+/// repeated for up to 60 ticks. So hold down what happens once until `sure` shows it, with a number that the rules compare:
+/// `Pad { column: u8, after: u8 }` counts only while `after` is the number of stones on the board.
 pub fn Room.step<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: Cue + Copy + Eq + std.Portable + std.Storable>(mut r: Room<W, P, C>, pad: P) needs { Net } {
-    // Whoever looks for any match at all has asked already: what the ways found is where they go.
-    if Net.wish() is .Some(place) { if r.asks && !(r.view.status is .Seeking) { r.wish = place } else { r.set_out(place) } }
+    if Net.wish() is .Some(place) { r.set_out(place) }
     let now = Net.now()
     let unsure = Shared.with_mutex(r.core) { mut c => c.unsure(now) }
     let mail = fetch(unsure)
@@ -142,7 +143,9 @@ pub fn Room.cues<W, P, C>(r: Room<W, P, C>) -> view Vec<C> from { r } { r.view.c
 /// The newest world that nobody can take back any more, about a tenth of a second old. For achievements, scores and saves.
 pub fn Room.sure<W, P, C>(r: Room<W, P, C>) -> view W from { r } { r.view.sure }
 
-/// This player's seat. It can change when they go to another match. A program without a player has none: then it is `seats`.
+/// This player's seat. A program without a player has none: then it is `seats`. When `status` becomes `Joined` and was not
+/// `Retrying` before, this is another match: the seat, the others and the world are new, so a game lets go of everything that
+/// it held down for the last one.
 pub fn Room.me<W, P, C>(r: Room<W, P, C>) -> u64 { r.view.me }
 /// Everybody who has a seat, in the order of the seats.
 pub fn Room.players<W, P, C>(r: Room<W, P, C>) -> view Vec<Player> from { r } { r.view.players }
@@ -153,31 +156,31 @@ pub fn Room.status<W, P, C>(r: Room<W, P, C>) -> Status { r.view.status }
 pub fn Room.trouble<W, P, C>(r: Room<W, P, C>) -> view str from { r } { r.view.trouble }
 
 /// Who may come in from now on: `Nobody`, `Invited`, `Friends` or `Everybody`. A match begins with `Nobody`. Whoever has a seat
-/// always finds back to it. Only the `host` of the match can do this.
+/// always finds back to it. Only the `host` of the match can do this. Called again with what already holds it changes nothing,
+/// only a search ends by it.
 pub fn Room.admit<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut r: Room<W, P, C>, guests: Guests) needs { Net } { r.order { mut c => c.admit(guests) } }
 /// Invites one of the `friends` by their id. Without one it opens the window in which this player picks, if there is such a
-/// window. A door that let nobody in lets those in who were invited. Guests may invite as well. The links for everybody else
-/// are at the `doors`.
+/// window. While the door lets somebody in, guests may invite as well. A door that lets nobody in is opened only by an
+/// invitation of the `host`, for those who were invited. The links for everybody else are at the `doors`.
 pub fn Room.invite<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut r: Room<W, P, C>, friend: str = "") needs { Net } {
     r.order { mut c => c.invite() }
     Net.invite(friend)
 }
-/// Finds others to play with, whoever they are: goes to an open match with a free seat, or opens this one to everybody until
-/// somebody comes.
+/// Finds others to play with, whoever they are: goes to an open match with a free seat, or opens this one to everybody. It
+/// stays open until the host calls `admit`.
 pub fn Room.seek<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut r: Room<W, P, C>) needs { Net } { r.order { mut c => c.look_for() } }
-/// Leaves this match for the one at `place`: a link or a code that somebody typed, a `wish`, or the `place` of one of the
-/// `friends` or `matches`. This player's own world goes on until the other one is here, and stays if that fails; `status`
+/// Leaves this match for the one at `place`: a link or a code that somebody typed, or the `place` of one of the `friends` or
+/// `matches`. This player's own world goes on until the other one is here, and stays if that fails; `status`
 /// tells. For the match they are already in, nothing happens.
 pub fn Room.join<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut r: Room<W, P, C>, place: str) needs { Net } {
     r.order { mut c => c.seek = false }
     r.set_out(place)
 }
 fn Room.set_out<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut r: Room<W, P, C>, place: str) needs { Net } {
-    if Net.doors().any({ d => d.link == place }) { return () }
+    // The link of an own door leads nowhere, unless somebody with a line is in another match. After "Play on without them" that is the other half.
+    if !Shared.with_mutex(r.core, { mut c => c.hears_others() }) && Net.doors().any({ d => d.link == place }) { return () }
     r.order { mut c => c.doorway.place = .Some(place.clone()) }
 }
-/// With `asks: true`, where this player wants to go: hand it to `join`. Each wish comes once.
-pub fn Room.wish<W, P, C>(mut r: Room<W, P, C>) -> Option<str> { if r.wish == "" { .None } else { .Some(std.mem.take(mut r.wish)) } }
 /// Out of the match and alone, on the same seat, with the world as it stands and all other seats empty. The others go on, and
 /// nobody comes along, also while the line is down. During a search, or on the way to another match, it ends only that, and
 /// this player stays where they are.
@@ -196,7 +199,8 @@ pub fn Room.ban<W: World + std.Portable + std.Storable, P: Pad + Copy + Default 
 pub fn Room.doors<W, P, C>(_r: Room<W, P, C>) -> Vec<Door> needs { Net } { Net.doors() }
 /// Friends who are online, for a game that draws its own list instead of the window of `invite`.
 pub fn Room.friends<W, P, C>(_r: Room<W, P, C>) -> Vec<Friend> needs { Net } { Net.friends() }
-/// Matches that let everybody in, for a list on the screen. Fresh as long as it is asked for.
+/// Matches that let everybody in, for a list on the screen. The first call begins the search and gives nothing: ask in every
+/// picture while the list is on the screen.
 pub fn Room.matches<W, P, C>(_r: Room<W, P, C>) -> Vec<Found> needs { Net } { Net.rooms() }
 
 /// Does something to the core and shows at once how things stand after it.
