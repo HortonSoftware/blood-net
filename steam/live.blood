@@ -91,7 +91,7 @@ struct Desk {
 struct Aim {
     /// `fresh`: `dial` has named it at `since`, and nobody there has a line yet. As long as that is so it can end with `Refused`.
     place: Place, since: u64, fresh: bool = false
-    /// The question for a lobby that Steam has not answered yet, or 0, and when it was asked. When it may be asked again, and after how long the time after that.
+    /// The question for a lobby that Steam has not answered yet, or 0. When it was asked, and from then on when Steam said yes. When it may be asked again, and after how long the time after that.
     call: u64 = 0, asked: u64 = 0, next: u64 = 0, wait: u64 = SECOND
     /// Whether Steam had trouble once already, and the first no of somebody there.
     trouble: bool = false, no: Option<net.Why> = .None
@@ -386,8 +386,8 @@ fn Desk.go(mut d: Desk) needs { Client } {
     if a.place is .Server { .. } && d.is_ready() { d.go_out() }
     let there = d.others_there()
     if there.any({ who => d.wires.any({ w => w.told && w.who == who }) }) { d.aim = .Some(Aim { fresh: false, ..a }); return () }
-    // Steam may let somebody in just as the last one leaves. As long as it does not even name this player it has not told us anything.
-    if there.is_empty() && d.members.contains(d.me) { d.refuse(.NoSuchRoom); return () }
+    // Steam may let somebody in just as the last one leaves. But as long as it does not even name this player it has not told us anything, and it may name the others a moment after its yes.
+    if there.is_empty() && d.members.contains(d.me) { if d.now >= a.asked + SECOND { d.refuse(.NoSuchRoom) } else { d.look_inside() }; return () }
     if !there.is_empty() && there.all({ who => d.tries.any({ t => t.who == who && t.no }) }) { d.refuse(a.no ?? .NoAnswer) }
 }
 /// Everybody else at the place of the aim: those in its lobby, or its server.
@@ -436,7 +436,7 @@ fn Desk.is_let_into(mut d: Desk, lobby: u64) needs { Client } {
     d.lobby = lobby
     d.fine_at = d.now
     if goes {
-        if d.aim is .Some(a) { d.aim = .Some(Aim { call: 0, wait: SECOND, trouble: false, ..a }) }
+        if d.aim is .Some(a) { d.aim = .Some(Aim { call: 0, asked: d.now, wait: SECOND, trouble: false, ..a }) }
         d.look_inside()
         let there = d.others_there()
         d.tries.retain({ t => !there.contains(t.who) })
@@ -794,8 +794,8 @@ fn Desk.take(mut d: Desk, i: u64) needs { Client } {
 }
 /// Somebody who starts again and again gets in each time, although their dead lines are still here. But nobody can heap up more than so many.
 const MOST_LINES: u64 = 8
-/// Calls everybody who is wanted and has no line. Whoever is new has 3 s to call first; where there is no lobby the smaller number does not wait. A call that nobody wants any more
-/// ends without a reason that is about this player: it may stand at the other end already.
+/// Calls everybody who is wanted and has no line. Whoever is new has 3 s to call first, unless this player is the one who has just come in; where there is no lobby the smaller number
+/// does not wait. A call that nobody wants any more ends without a reason that is about this player: it may stand at the other end already.
 fn Desk.call(mut d: Desk) needs { Client } {
     for id in [w.id for w in d.wires if !w.told && w.counts()] {
         let .Some(i) = d.wires.find_index({ w => w.id == id }) else { continue }
@@ -809,7 +809,7 @@ fn Desk.call(mut d: Desk) needs { Client } {
     for who in wanted {
         if d.wires.any({ w => w.who == who && w.counts() }) { continue }
         if !d.tries.any({ t => t.who == who }) {
-            let first = d.lobby == 0 && d.me < who || !is_person(who)
+            let first = d.lobby == 0 && d.me < who || !is_person(who) || d.aim is .Some(a) && a.fresh && a.place == Place.Lobby(d.lobby)
             d.tries.push(Try { who, since: d.now, next: if first { d.now } else { d.now + 3 * SECOND } })
         }
         let due = d.tries.any({ t => t.who == who && d.now >= t.next && (d.has_seat(who) || !t.no && d.now < t.since + LONG) })

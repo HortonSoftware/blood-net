@@ -631,7 +631,7 @@ All of these end in one text that `Net.wish` hands out once. The room then calls
 | 5 trouble, another one, or nothing for 10 s | once more after 2 s, then `NoAnswer` |
 | 15 too often | once more after 5 s, then `Busy` |
 
-3. `GetNumLobbyMembers`, `GetLobbyMemberByIndex`. **Nobody else is in it: leave, `NoSuchRoom`, at once.** Steam sometimes lets somebody in just as the last one leaves *(read)*, and two players who accept each other's invitation in the same moment both leave their own lobby.
+3. `GetNumLobbyMembers`, `GetLobbyMemberByIndex`. **Nobody else is in it a second later: leave, `NoSuchRoom`.** Steam sometimes lets somebody in just as the last one leaves *(read)*, and two players who accept each other's invitation in the same moment both leave their own lobby. The second is there because Steam may name the others a moment after its yes *(open)*; as soon as it does they are called.
 4. Call everybody in it.
 5. The first line that stands is told as `Open`. The greeting decides about game, version and bans, the room about a seat.
 6. All calls were answered with a reason of ours: `Refused` with the first of them. No line after 35 s: leave, `Refused(.NoAnswer)`. The first connection of a pair has taken up to half a minute in real play *(theirs: steam-own)*.
@@ -648,7 +648,7 @@ There is no difference between host and guest, or between two guests. On each ma
 
 > **Wanted** = the members of our lobby, and everybody in `Sign.seated` with a `steam:` id. Without this player, without anybody in `Sign.banned`, and only people (kind 1 of a Steam number, `(id >> 52) & 15`).
 
-- **Calling.** `NetworkingSockets.ConnectP2P(identity of the other, 0, 0, none)`, then `SetConnectionPollGroup`. Whoever comes into a lobby calls everybody in it at once. Everybody else who is wanted and has no line is called after 3 s if they have not called by then.
+- **Calling.** `NetworkingSockets.ConnectP2P(identity of the other, 0, 0, none)`, then `SetConnectionPollGroup`. Whoever comes into a lobby calls everybody in it as soon as Steam names them. Everybody else who is wanted and has no line is called after 3 s if they have not called by then.
 - **Answering.** An incoming call is news 1221 with state 1 for a line that we did not make. Steam has proven who calls: the line is encrypted and the id on it is signed by Steam *(read: steam-map)*. Wanted: `AcceptConnection` (1 is taken, 29 is taken before, all else is closed), then `SetConnectionPollGroup`. In `banned`: closed at once with `Banned`. Neither: they have 5 s, because the news that they are in the lobby may come later than their call (up to 2.5 s); then closed with `NotInvited`. At most 16 wait like this; for one more, the one that has waited the longest goes, with `Busy`. Whoever is wanted never waits.
 - Valve wants an answer "within a second or two" *(read)*. A game that is loading still answers, because the room's second thread asks the ways.
 - **Again.** A line that breaks or never came to stand is called again by both, 1, 2, 4 and then always 5 s after the last try has ended. For people with a seat as long as they have it, for others until 35 s are over. One try ends after 10 s by itself *(read: Steam's `TimeoutInitial`)*; we end it after 11.
@@ -853,6 +853,7 @@ Each manner of Steam, where it is from, and the test that needs it. The tests ar
 | The window cannot open at first, or never (`window`) | read | "an invitation through Steam's window brings a friend in", "without Steam's window the friends list invites" |
 | `start` holds up its caller (`start`) | open | "the other ways go on while Steam starts" |
 | The member list is up to 2.5 s late (`members`), and not equally late for everybody (`slow`) | theirs: steam-own | "somebody in the lobby is let in although Steam tells of them late" |
+| A lobby names the others a moment after its yes (`alone`) | open | "a lobby that names the others a moment after its yes is a match" |
 | Data is empty at first (`data`); only the lobby's owner may write; everybody else's `set_*` answer `false` | read | "the host leaves and the lobby stays the door" |
 | Another owner is picked without a word when the owner leaves | read: steam-facts 9 | the same |
 | A lobby ends with its last member; somebody may come in just then | read | "a lobby that is left by its last member is no match" |
@@ -1675,6 +1676,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | one click is one wish | Steam tells of it in two ways |
 | a lobby that does not let us in says why | all answers from 2 to 15, each with its sentence |
 | a lobby that is left by its last member is no match | also when two accept each other at the same moment |
+| a lobby that names the others a moment after its yes is a match | 0.3 and 0.9 s. Bug: nobody waits for the names |
 | the door says ready only when the relay is | both orders of the two answers. **Bug: the lobby is enough**. A Steam that is offline from the start says so. Bug: the relay is looked at first |
 | every lobby Steam ever let us into is left, also a late one | **Bug: an answer that nobody waits for is dropped** |
 | friends see Join Game while the room is open and nothing after | after `Nobody`, `leave`, `shut`, `dial` and the end. **Bug: only the host clears it** |
@@ -1905,7 +1907,7 @@ The first three need `tools\steam\first.cmd` and one account, the others two acc
 | Which files of Valve's does a server need on a PC without Steam? | `floe-server --steam` there | what the README tells people who run one |
 | May a game server open its door for calls before 101? | the last step of the first session | the order in "A server with tickets" |
 | Can a program start its session a second time after Steam was closed and opened again? | the first session, then end Steam and start it | "a whole new start" at 704 |
-| Are the members of a lobby known at the moment of 504? | `first.cmd` says how often they were | step 3 of "Getting in" |
+| Does a lobby name the others at the moment of 504, or a moment later? | the first match of two people: how long after "in" the game's terminal says that there are 2 | step 3 of "Getting in", `Habits.alone` |
 | Does Valve's relay carry the 512 KB/s that we ask for? | two PCs in two homes, a newcomer gets the world | the rates of step 8, how long a newcomer waits |
 
 ### On this PC, in the first builds
