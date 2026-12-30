@@ -628,10 +628,12 @@ The script around it calls `frame` in three cases: for each picture, for each be
 | `Out(why)` | For 300 steps after a match refused this player or sent them out. Ends earlier when they call `admit`, `invite`, `seek`, `join` or `leave`, or when somebody sits down here. Not for a refusal while a search is on | `why.told()` |
 | `Seeking` | `seek` was called and nobody else has a seat, also while the room is on its way to a match that was found | Looking for other players ... |
 | `Joining` | A `join` is under way: knocking, or taking the list and the world | On the way to the other match ... |
-| `Retrying` | Somebody else has a seat, and nothing has come forward here for 60 steps | The line is down. Trying to get back in ... |
-| `Joined` | Somebody else has a seat | You are in the match. |
-| `Open` | Nobody else has a seat, and the door is not `Nobody` | Others can come in. |
+| `Retrying` | Somebody else has a seat or another machine holds the room, and nothing has come forward here for 60 steps | The line is down. Trying to get back in ... |
+| `Joined` | Somebody else has a seat, or another machine holds the room | You are in the match. |
+| `Open` | This machine holds the room, nobody else has a seat, and the door is not `Nobody` | Others can come in. |
 | `Alone` | Otherwise | You are playing alone. |
+
+"Another machine holds the room" is for a player who is alone on a server without a player: nobody else has a seat there, but they are a guest, and have to read when that server falls silent.
 
 "Come forward" means: for a guest a tick is newly confirmed, for the holder a tick is newly settled. A guest whose line is down does not make the holder `Retrying`: `Player.here` of that seat becomes false. `Retrying` is the moment for a game to offer "Play on without them", which is `leave` (6.8).
 
@@ -1941,7 +1943,7 @@ A changed number means that Blood computes differently or that somebody changed 
 |---|---|---|
 | 1 | "100,000 random matches on a bad made-up network (...) with 0 differing worlds" | `rooms match 0 100000`, 11.3 |
 | 1 | "at least 12 bugs planted on purpose, each found by a test" | is there: `accept.bugs.main`. `room_bugs()` brings the 29 of 11.4 and one for each row of the table after them |
-| 2 | "The known match gives the same result in the release build, the dev build, Chrome and Edge" | `accept.known.main`, new in `tools/accept/known.blood`. It starts `rooms known` and `rooms-dev known`, opens `known.wasm` in both browsers, writes the four numbers, and ends with 0 only if all are 14074086621384593480. Floe's own known match (`floe.KNOWN`, `game.md`) goes through the same program, in the same four |
+| 2 | "The known match gives the same result in the release build, the dev build, Chrome and Edge" | `accept.known.main`, new in `tools/accept/known.blood`. It starts `rooms known` and `rooms-dev known`, opens `known.wasm` in both browsers, writes the four numbers, and ends with 0 only if all are 14074086621384593480. Floe's own known match has a check of its own beside it (`whole --prove known`, `game.md` 7.4) |
 | 3 | "From three players on the match goes on: after a crash with a freeze of at most 0.25 s (...), after a goodbye with none" | `rooms still 1000`, 11.7 |
 | 3 | "There are never two matches" | `rooms cut 0 20000`, 11.3: the code keeps the rule. That the rule itself holds at any timing shows `agree.main`, which is there already (`tools/accept/agree.blood`) |
 | 7 | "Its memory does not grow over 1,000 matches" | the game's, with `floe.house` seen from outside. The test "memory: ..." of 11.2 looks at the room alone |
