@@ -7,8 +7,8 @@ namespace ways
 struct Stage { town: pretend.Town, roads: Vec<Shared<Mutex<pretend.Roads>>>, homes: Vec<Home>, parties: Vec<Party> = [Party {}], turns: u64 = 0, answers: u64 = 100, story: Vec<str> = [] }
 struct Home {
     table: Shared<Mutex<net.Table>>, shelf: Shared<Mutex<Map<str, Vec<u8>>>>
-    /// `run` counts its starts.
-    runs: bool = false, awake: bool = true, chance: u64, run: u64 = 0
+    /// `run` counts its starts. `house`: it has no player, so it takes no seat, goes nowhere, and holds its room as long as it runs.
+    runs: bool = false, awake: bool = true, chance: u64, run: u64 = 0, house: bool = false
     /// Which party it is in, 0: none, and what its sign says of it now. `thrown`: it was sent out while it slept, and has not heard of it yet. `mates`: who had a seat in its last
     /// party, as far as it knew.
     party: u64 = 0, sign: str = "", thrown: bool = false, mates: Vec<u64> = []
@@ -196,7 +196,7 @@ fn Stage.hands_on(mut s: Stage, party: u64, me: u64) {
 /// A party of `me` alone.
 fn Stage.is_alone(mut s: Stage, me: u64, guests: net.Guests) {
     s.homes[me].thrown = false
-    s.parties.push(Party { host: me, seated: [me], guests })
+    s.parties.push(Party { host: me, seated: if s.homes[me].house { [] } else { [me] }, guests })
     s.homes[me].party = s.parties.len() - 1
 }
 /// Starts, and lets others in.
@@ -295,10 +295,10 @@ fn Stage.says_goodbye(mut s: Stage, me: u64) needs { Bare } {
     s.parties[old].seated.retain({ x => x != me })
     s.hands_on(old, me)
 }
-/// Who has a seat with `me`: by its last sign, and whoever it has let in since.
+/// Who belongs together with `me`: whoever has a seat by its last sign or was let in here since, and a house that holds the room.
 fn Stage.seated_with(s: Stage, me: u64) -> Vec<u64> {
     let p = s.homes[me].party
-    [x for x in 1..s.homes.len() if s.homes[me].last.seated.contains("steam:$x") || s.parties[p].host == me && s.parties[p].seated.contains(x)]
+    [x for x in 1..s.homes.len() if s.homes[me].last.seated.contains("steam:$x") || s.parties[p].host == me && s.parties[p].seated.contains(x) || s.parties[p].host == x && s.homes[x].house]
 }
 /// Leaves its party to be alone. The goodbye comes before the new sign or after it.
 fn Stage.leaves(mut s: Stage, me: u64, goodbye_first: bool) needs { Bare } {
@@ -370,8 +370,9 @@ fn Stage.strikes(mut s: Stage, mut st: Storm) needs { Bare } {
     let (what, end) = (st.dice.below(100), now + (500 + st.dice.below(if st.dice.below(3) == 0 { 90_000 } else { 9_000 })) * 1_000_000)
     if !s.homes[me].runs || !s.homes[me].awake { return () }
     let (p, holds) = (s.homes[me].party, s.parties[s.homes[me].party].host == me)
+    if s.homes[me].house && (what < 38 || what >= 48 && what < 55) { what = 60 }
     // Somebody alone soon lets others in: else hardly anybody would meet after a while.
-    if holds && s.parties[p].seated.len() == 1 && s.parties[p].guests is .Nobody && st.dice.below(3) != 0 { s.parties[p].guests = .Invited; s.tells("$me opens its door") }
+    if holds && s.parties[p].seated.len() <= 1 && s.parties[p].guests is .Nobody && st.dice.below(3) != 0 { s.parties[p].guests = .Invited; s.tells("$me opens its door") }
     if what < 30 {
         let place = if !s.homes[other].runs || !s.homes[other].awake { "" } else { s.link(other, way) }
         if st.dice.below(12) == 0 { place = ["steam:1", "web:1", "10.0.0.99", "nonsense", s.link(me, way)][st.dice.below(5)].clone() }
@@ -468,7 +469,8 @@ fn Stage.calms_down(mut s: Stage, mut st: Storm) needs { Bare } {
 fn Stage.frees(mut s: Stage, p: u64) {
     let there = [x for x in s.parties[p].seated if s.homes[x].party == p || s.homes[x].goodbye != 0 && s.homes[x].old == p]
     s.parties[p].seated = there
-    if !s.parties[p].seated.contains(s.parties[p].host) { s.parties[p].host = if s.parties[p].seated.is_empty() { 0 } else { s.parties[p].seated[0] } }
+    let host = s.parties[p].host
+    if !s.parties[p].seated.contains(host) && !(s.homes[host].house && s.homes[host].party == p) { s.parties[p].host = if s.parties[p].seated.is_empty() { 0 } else { s.parties[p].seated[0] } }
 }
 fn Stage.is_down(s: Stage, way: u64, me: u64) -> bool { s.roads[way].with_mutex { mut r => r.down.contains(me) } }
 /// What is not as it has to be, after everything was quiet for long enough. "": all is well.
@@ -482,6 +484,8 @@ fn Stage.fault(s: Stage) -> str {
         for b in 1..s.homes.len() {
             if a == b { continue }
             let (known, could, does): (u64, Vec<u64>, Vec<u64>) = (s.homes[a].met.count({ m => m.program == b }), [w for w in 0..3 if s.roads[w].with_mutex { mut r => r.could(a, b) }], s.ways(a, b))
+            // A house has no seat, so a way may have a line to it that it would not lay today.
+            if s.homes[a].house || s.homes[b].house { for w in does { if !could.contains(w) { could.push(w) } }; could.sort() }
             let want: u64 = if s.homes[b].party == p && !could.is_empty() { 1 } else { 0 }
             if known != want { return "$a knows $b $known times and not $want" }
             if want == 1 && (does != could || !s.homes[a].met.any({ m => m.program == b && m.stands })) { return "$a and $b have ways $does and not $could" }
@@ -1859,6 +1863,7 @@ test "lines: whoever shares a place finds everybody there, whatever happened bef
         for way in 0..3 { for me in 1..n + 1 { if way != common && dice.below(3) == 0 { lacks.push((way, me)) } } }
         let (s, st) = (Stage.new(n), Storm { dice, lacks })
         for (way, me) in st.lacks { s.tells("$me never has way $way"); s.roads[way].with_mutex { mut r => r.down.push(me) } }
+        if seed % 4 == 3 { s.homes[1].house = true; s.tells("1 is a house") }
         for me in 1..n + 1 { if st.dice.below(3) == 0 { s.starts(me) } else { s.hosts(me) } }
         let until = (60_000 + st.dice.below(120_000)) * 1_000_000
         while s.now() < until {
