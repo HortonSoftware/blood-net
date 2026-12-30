@@ -294,17 +294,21 @@ fn Core.tidy<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
 /// All pieces of the list at once: they are at most six.
 fn Core.send_list<W, P, C>(mut c: Core<W, P, C>, p: u64, to: Peer) {
     c.others[p].told = c.clock
+    for bytes in c.list_pieces() { c.errands.push(.Send { to, bytes: bytes.clone() }) }
+}
+fn Core.list_pieces<W, P, C>(c: Core<W, P, C>) -> Vec<Vec<u8>> {
     let bytes: Vec<u8> = []
     World.write(c.list, mut bytes)
     let total = (bytes.len() + PART - 1) / PART
-    for index in 0..total { c.send_piece(to, Piece { what: 1, num: c.term.num, mark: c.listed, index, total }, bytes) }
+    [c.piece(Piece { what: 1, num: c.term.num, mark: c.listed, index, total }, bytes) for index: u64 in 0..total]
 }
-fn Core.send_piece<W, P, C>(mut c: Core<W, P, C>, to: Peer, x: Piece, all: [u8]) {
+fn Core.send_piece<W, P, C>(mut c: Core<W, P, C>, to: Peer, x: Piece, all: [u8]) { let bytes = c.piece(x, all); c.errands.push(.Send { to, bytes }) }
+fn Core.piece<W, P, C>(c: Core<W, P, C>, x: Piece, all: [u8]) -> Vec<u8> {
     let w = c.head(PIECE)
     x.write(mut w)
     let out = w.finish()
     out.append_copy(all[x.index * PART..std.num.min((x.index + 1) * PART, all.len())].to_vec())
-    c.errands.push(.Send { to, bytes: out })
+    out
 }
 /// Up to three pieces of a world, the first that are missing. One that did not arrive goes out again after 20 steps.
 fn Core.send_world<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, to: Peer) -> bool {
@@ -634,7 +638,7 @@ fn Core.go<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P
 /// to last, if it hears that one, the holder's to whoever is to be the next one. After that it closes no tick there and says yes to nothing.
 fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     c.close_lines()
-    let p = owner(c.agreed)
+    let (p, room) = (owner(c.agreed), c.room)
     if c.room || c.named(c.agreed) {
         let voices = c.voices()
         voices[0].fit = 0
@@ -646,7 +650,8 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     } else if !c.meets(p) { p = c.nearest() ?? p }
     let .Some(i) = c.chair(p) else { return () }
     let heir = c.line(i)
-    // The ticks that they lack.
+    // The list, because they may not even have heard yet that somebody has come or gone, and the ticks that they lack.
+    if heir is .Some(to) && room { for bytes in c.list_pieces() { c.parting.push((to, bytes.clone())) } }
     if heir is .Some(to) && !c.far(p) && c.word_for(p, false) is .Some(w) { c.parting.push((to, w.finish())) }
     let w = c.head(PLAYER)
     Said { heir: .Some(p), fit: 0, ..c.words() }.write(mut w)
