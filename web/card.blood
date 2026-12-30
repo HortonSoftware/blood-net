@@ -1,4 +1,4 @@
-/// A browser speaks of its lines in SDP, a text of some thirty lines. Between two players travels a card instead, the one of the package `rtc`:
+/// A browser speaks of its lines in SDP, a text of some twenty lines. Between two players travels a card instead, the one of the package `rtc`:
 ///
 ///     1 UFRAG PASSWORD PRINT        PRINT: the SHA-256 of the certificate, 64 hex letters
 ///     h 192.168.1.7 50112           a place of the machine itself, at most 12 in all
@@ -7,9 +7,82 @@
 ///
 /// Only another browser can use a place over IPv6 or a name in ".local"; `rtc` skips them. Two pages in one home find each other by nothing else, so they
 /// stay in. The translation is here and not in the page's JavaScript, so that tests reach it.
+///
+/// A card comes from a stranger. What of it goes into the text for the browser is checked letter by letter or written anew, so it can never bring a line of its own.
 namespace web
 
+/// What `rtc` takes at most.
+const PLACES: u64 = 12
+const LONGEST: u64 = 1_100
+
 /// `.None`: not an SDP that a data channel can be made from. Places over TCP and of relays are left out, and what goes beyond 12 places or 1,100 bytes.
-pub fn card_of(_sdp: str) -> Option<Vec<u8>> { .None } // STUB
+pub fn card_of(sdp: str) -> Option<Vec<u8>> {
+    let (ufrag, password, print, talks): (str, str, str, bool) = ("", "", "", false)
+    let (own, seen): (Vec<str>, Vec<str>) = ([], [])
+    for line in sdp.lines() {
+        let w = line.split(" ")
+        if w[0] == "m=application" && w[w.len() - 1] == "webrtc-datachannel" { talks = true }
+        else if line.starts_with("a=ice-ufrag:") { ufrag = line["a=ice-ufrag:".len()..].clone() }
+        else if line.starts_with("a=ice-pwd:") { password = line["a=ice-pwd:".len()..].clone() }
+        else if w.len() == 2 && w[0].lower() == "a=fingerprint:sha-256" { print = w[1].replace(":", "").lower() }
+        else if w.len() >= 8 && w[0].starts_with("a=candidate:") && w[1] == "1" && w[2].lower() == "udp" && w[6] == "typ" {
+            let .Some(place) = place_of(w[4], w[5]) else { continue }
+            if w[7] == "host" && !own.contains(place) { own.push(place) } else if w[7] == "srflx" && !seen.contains(place) { seen.push(place) }
+        }
+    }
+    if !talks || !is_head(ufrag, password, print) { return .None }
+    // A PC with many network cards has more addresses than fit. How it looks from outside is the only way in from another home, so four of those always have room.
+    own.truncate(PLACES - std.num.min(seen.len(), 4))
+    let places: Vec<str> = ["h $p" for p in own]
+    places.append_move(["s $p" for p in seen])
+    places.truncate(PLACES)
+    let card = "1 $ufrag $password $print"
+    for p in places { if card.len() + 1 + p.len() <= LONGEST { card.push("\n$p") } }
+    .Some(std.bytes.of_str(card))
+}
 /// The other way round, for `setRemoteDescription`. `offers`: whether the card is that of the side that offers. `.None`: not a card.
-pub fn sdp_of(_card: [u8], _offers: bool) -> Option<str> { .None } // STUB
+pub fn sdp_of(card: [u8], offers: bool) -> Option<str> {
+    if card.len() > LONGEST { return .None }
+    let text: Option<str> = try std.text.from_utf8_slice(card)
+    let lines = (text?).split("\n")
+    let head = lines[0].split(" ")
+    if head.len() != 4 || head[0] != "1" || !is_head(head[1], head[2], head[3]) || lines.len() > 1 + PLACES { return .None }
+    let print = std.text.join([head[3][2 * i..2 * i + 2].upper() for i in 0..32], ":")
+    let sdp: Vec<str> = [
+        "v=0", "o=- 1 1 IN IP4 127.0.0.1", "s=-", "t=0 0", "a=group:BUNDLE 0", "m=application 9 UDP/DTLS/SCTP webrtc-datachannel", "c=IN IP4 0.0.0.0"
+        "a=ice-ufrag:${head[1]}", "a=ice-pwd:${head[2]}", "a=fingerprint:sha-256 $print", "a=setup:${if offers { "actpass" } else { "active" }}"
+        "a=mid:0", "a=sctp-port:5000", "a=max-message-size:262144"
+    ]
+    for i in 1..lines.len() {
+        let w = lines[i].split(" ")
+        if w.len() != 3 { return .None }
+        let place = place_of(w[1], w[2])?
+        // The numbers are how much a browser likes a place: its usual ones for the two kinds, one less for each line.
+        sdp.push(match w[0] {
+            "h" => "a=candidate:$i 1 udp ${2_113_937_152 - i} $place typ host"
+            "s" => "a=candidate:$i 1 udp ${1_677_729_536 - i} $place typ srflx raddr 0.0.0.0 rport 0"
+            _ => return .None
+        })
+    }
+    sdp.push("")
+    .Some(std.text.join(sdp, "\r\n"))
+}
+
+/// The three words that both ends need, with the letters and lengths that ICE prescribes.
+priv fn is_head(ufrag: str, password: str, print: str) -> bool { is_of(ufrag, 4, 256, "+/") && is_of(password, 22, 256, "+/") && print.len() == 64 && std.enc.is_lower_hex(print) }
+/// An address or a made-up name, and a port, written anew. `.None` also for an address that belongs to nobody or to many.
+priv fn place_of(address: str, port: str) -> Option<str> {
+    let number: Option<u16> = try std.num.parse_u16(port)
+    if (number?) == 0 || "${number?}" != port { return .None }
+    let ip: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(address)
+    let place = match ip {
+        .Some(.V4(four)) => if four.bits() >> 24 == 0 || four.bits() >> 24 >= 224 { return .None } else { four.text() }
+        .Some(.V6(six)) => if six == std.sys.Ipv6Addr.UNSPECIFIED || six.hi >> 56 == 0xFF { return .None } else { six.text() }
+        .None => if address.ends_with(".local") && is_of(address[..address.len() - ".local".len()], 1, 63, "-") { address.clone() } else { return .None }
+    }
+    .Some("$place $port")
+}
+/// `least` to `most` letters, digits and what stands in `more`.
+priv fn is_of(text: str, least: u64, most: u64, more: str) -> bool {
+    text.len() >= least && text.len() <= most && std.bytes.of_str(text).all({ b => (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || std.bytes.of_str(more).contains(b) })
+}
