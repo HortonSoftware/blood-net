@@ -126,7 +126,8 @@ struct Own {
     signs: bool = false, tried: u64 = 0
     /// When the program last called anything, last asked for news, and since when nobody reaches its computer.
     called: u64 = 0, asked: Moment = Moment {}, away: Option<u64> = .None
-    news: Vec<steam.Word> = [], post: Vec<(u32, Vec<u8>)> = []
+    /// `heap`: so many at the front of `post` were handed over together, and the program has not looked at them yet.
+    news: Vec<steam.Word> = [], post: Vec<(u32, Vec<u8>)> = [], heap: u64 = 0
     status: Vec<(str, str)> = []
     /// Steam's own command line for this program, and the text that waits for the next one.
     text: str = "", next: str = ""
@@ -346,7 +347,7 @@ fn Valve.wipes(mut v: Valve, who: u64) {
     for lobby in v.lobbies(who) { v.leaves(lobby - LOBBY, who) }
     for p in mut v.papers { if p.by == who { p.cancelled = true } }
     for l in mut v.looks { if l.by == who { l.open = false } }
-    v.steams[who].status = []; v.steams[who].news = []; v.steams[who].post = []; v.steams[who].found = []; v.steams[who].server = 0; v.steams[who].online = false
+    v.steams[who].status = []; v.steams[who].news = []; v.steams[who].post = []; v.steams[who].heap = 0; v.steams[who].found = []; v.steams[who].server = 0; v.steams[who].online = false
 }
 
 /// Every function of Valve's begins here. `false`: nothing is behind it any more, and the answer is an empty one.
@@ -631,7 +632,8 @@ fn Valve.close(mut v: Valve, me: u64, line: u32, reason: i32, linger: bool) {
     let .Some((i, side)) = v.mine(me, line, "closes") else { return }
     let (e, other) = (v.wires[i].ends[side], v.wires[i].ends[1 - side])
     v.wires[i].ends[side].open = false
-    v.steams[me].post.retain({ p => p.0 != line })
+    let n = v.steams[me].post.len()
+    while n > v.steams[me].heap { n -= 1; if v.steams[me].post[n].0 == line { let _ = v.steams[me].post.try_remove(n) } }
     v.says(i, side, steam.valve.k_ESteamNetworkingConnectionState_None, 0)
     if e.state > STANDS || !other.open { return }
     // What was sent surely still goes out first, but only if we want to wait for it.
@@ -701,12 +703,15 @@ fn Valve.arrives(mut v: Valve, who: u64, i: u64, side: u64, move bytes: Vec<u8>,
 }
 /// Valve keeps so many messages of one line for a program that does not read.
 const UNREAD: u64 = 1_000
-/// The next message for a program, and the line it came on.
+/// The next message for a program, and the line it came on. Valve hands over up to 64 at once, and those still come if the line is closed before they are read.
 fn Valve.reads(mut v: Valve, me: u64) -> Option<(u32, Vec<u8>)> {
+    if v.steams[me].heap == 0 { v.steams[me].heap = std.num.min(HEAP, v.steams[me].post.len()) }
     let mail = v.steams[me].post.try_remove(0)?
+    v.steams[me].heap -= 1
     if v.end_of(mail.0) is .Some((i, side)) { v.wires[i].ends[side].unread -= 1 }
     .Some(mail)
 }
+const HEAP: u64 = 64
 
 // ---- friends, status and invitations ----
 

@@ -8,7 +8,7 @@ enum Ask {
     Show(str, str), Hide, Window, Pick(u64, str), Invite(u64, u64, str)
     Create(i32, u32), Join(u64), Leave(u64), Members(u64), OwnerOf(u64), Kind(u64, i32), Places(u64, u32), Doors(u64, bool), Write(u64, str, str), Read(u64, str)
     Search(str, u32), Within(i32, u32), Found(u32)
-    Call(u64), Take(u32), Close(u32, i32, bool), Send(u32, Vec<u8>, bool), Waiting(u32)
+    Call(u64), Take(u32), Close(u32, i32, bool), Send(u32, Vec<u8>, bool), Waiting(u32), Mail
     Ticket(u64), Cancel(u32), Check(u64, Vec<u8>), EndCheck(u64), Unlock(str)
     /// The program ends, and somebody starts it again.
     Again
@@ -51,6 +51,7 @@ fn asked(a: Ask, mut ticket: Vec<u8>) -> str needs { steam.Client } {
         .Close(line, reason, linger) => { steam.Client.close(line, reason, linger); "" }
         .Send(line, bytes, surely) => "${steam.Client.send(line, bytes, surely)}"
         .Waiting(line) => "${steam.Client.waiting(line)}"
+        .Mail => { let into: Vec<u8> = []; if steam.Client.receive(mut into) is .Some(line) { "$line: ${std.bytes.load_u32_le(into, 1)}" } else { "none" } }
         .Ticket(whom) => "${steam.Client.make_ticket(whom, mut ticket)}"
         .Cancel(ticket) => { steam.Client.cancel_ticket(ticket); "" }
         .Check(who, bytes) => "${steam.Client.check_ticket(who, bytes)}"
@@ -335,11 +336,9 @@ impl Scene for Stays {
         s.is(s.ask(2, .OwnerOf(LOBBY)), "0")
         s.is(s.ask(2, .Read(LOBBY, "tag")), "")
         s.tell(2, .Join(LOBBY)); s.town.wait(200)
-        s.is(s.ask(2, .Members(LOBBY)), "[P1, P3, P2]")
-        s.tell(3, .Leave(LOBBY)); s.town.wait(3_000)
         s.tell(2, .Leave(LOBBY)); s.turn()
-        s.is(s.ask(2, .Members(LOBBY)), "[P1, P2]") // as it was the last time
-        s.tell(1, .Leave(LOBBY))
+        s.is(s.ask(2, .Members(LOBBY)), "[P1, P3, P2]") // as it was the last time
+        s.tell(3, .Leave(LOBBY)); s.tell(1, .Leave(LOBBY))
     }
 }
 
@@ -826,6 +825,22 @@ impl Scene for Unread {
     }
 }
 
+test "standin: what was handed over before its line was closed still comes, and nothing after it" { provide { Bare, Steam(nobody(), 0) } { assert play<HandedOver>(calm()) == "" } }
+struct HandedOver {}
+impl Scene for HandedOver {
+    fn plays(s: Stage) {
+        s.ready(); s.line(0); s.line(2); s.loads(2, true)
+        for n in 0..70u32 { s.tell(1, .Send(LINE, packet(n), false)) }
+        s.turn(); s.tell(1, .Send(LINE + 2, packet(100), false)); s.town.wait(100); let _ = s.answers(2)
+        s.tell(2, .Mail); s.tell(2, .Close(LINE + 1, 1_000, false))
+        for _ in 0..65 { s.tell(2, .Mail) }
+        s.turn()
+        let read = s.answers(2)
+        s.is(plain(std.text.join([read[i].clone() for i in [0u64, 2, 64, 65, 66]], "; ")), "#1: 0; #1: 1; #1: 63; #3: 100; none")
+        s.tell(1, .Close(LINE, 1_000, false)); s.tell(1, .Close(LINE + 2, 1_000, false)); s.tell(2, .Close(LINE + 3, 1_000, false))
+    }
+}
+
 /// As large as anything the room sends.
 fn large(n: u32) -> Vec<u8> { let b = packet(n); b.append_move(Vec.filled(net.LINE - b.len(), 7)); b }
 fn calm() -> Valve { let v = two(); v.habits.lost = 0; v.habits.twice = 0; v.habits.late = 0; v }
@@ -1278,6 +1293,13 @@ impl Scene for Server {
         s.tell(1, .Close(LINE + 1, 1_000, false)); s.tell(2, .Close(LINE, 1_000, false)); s.tell(2, .Close(LINE + 2, 1_000, false))
         s.tell(1, .Stop); s.turn(); s.tell(1, .Start(.Server)); s.tell(1, .SignIn); s.town.wait(1_200)
         s.is(s.number(1, .Me) != me && steam.kind_of(s.number(1, .Me)) == 4, true)
+        // While Valve cannot be reached it gets no number, and hears so again and again, but only once it has asked for one.
+        s.tell(1, .Stop); s.turn(); s.forget(); s.valve.with_mutex { mut v => v.offline.push(1) }; s.tell(1, .Start(.Server)); s.town.wait(12_000)
+        s.is(s.heard(1), "relay 3")
+        s.tell(1, .SignIn); s.town.wait(20_500)
+        s.is((s.heard(1), s.ask(1, .Me)), ("offline 3; offline 3", "0"))
+        s.valve.with_mutex { mut v => v.offline = [] }; s.town.wait(600)
+        s.is(s.heard(1), "relay 100; online")
     }
 }
 
@@ -1542,7 +1564,7 @@ test "standin: the first look at Steam says what is not as it should be" {
         let (refused, deaf, poor, slow, other) = (two(), two(), two(), two(), two())
         refused.says_no = [(1, .Refused)]
         assert looked(move refused, NEVER) == ("", "Steam does not open this game for this account.")
-        deaf.habits.relay = NEVER
+        deaf.habits.relay = 30_100
         assert looked(move deaf, NEVER).1 == "the relay was not ready after 30 seconds."
         poor.no_lobby = [(1, steam.valve.k_EResultAccessDenied)]
         assert looked(move poor, NEVER).1 == "Steam makes no lobby 1, its answer is 15."
