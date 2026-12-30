@@ -1,6 +1,6 @@
 # Floe: the game, the screen and the guide
 
-Everything above the room: the game Floe, the service `Screen` with a window, a page and a stand-in for tests, the menus and their words, the sounds, the tests of the whole, and the guide for newcomers. The room is in [room.md](room.md), the ways to other players are in [ways.md](ways.md). Written for Blood 0.0.26.
+Everything above the room: the game Floe, the service `Screen` with a window, a page and a stand-in for tests, the menus and their words, the sounds, the tests of the whole, and the guide for newcomers. The room is in [room.md](room.md), the ways to other players are in [ways.md](ways.md), how one works here and what proves what is in [checks.md](checks.md). Written for Blood 0.0.26.
 
 **How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)*, *(computed)* or *(assumed)*. Measured was on one Windows 11 desktop PC and, where it is about pages, in Chrome 159, in December 2026. *(read: Microsoft)* is learn.microsoft.com, *(read: MDN)* is developer.mozilla.org. Everything without a mark is a decision. Numbers and texts in quotes are exact: code and tests use them as they stand here.
 
@@ -646,6 +646,8 @@ The clock, chance and the shelf of a page come from `web.page.Browser` (`ways.md
 
 A test puts hands in, lets the game run and looks at what came out. The hands are taken one after the other, one for each picture. When none is left, the last one stays as it lies, without its presses, taps and text. Painting is nearly all the work of a picture, and a match on made-up time has about 15,000 of them. With `looks: 60` one in a second is painted. Whoever looks less often than that is away, and a match that they play alone waits (6.1). `next` waits 8 ms on the clock that the test provides.
 
+`screen/png.blood`: `png(dots, wide, times)`, a picture as a file. With it a test keeps what a player saw, for whoever has no window: the guide does it with `Stage.dots` (first-game.md, part 5), `floe.tools` with the known moments and the icon.
+
 ## 6 Screens and words
 
 There is no title page and nothing to load. Whoever starts Floe stands on the ice at once, with three bots that already play about. To the left the menu; Enter begins.
@@ -806,7 +808,7 @@ Called once when a match is won in `room.sure()`, by this player, with at least 
 
 ## 7 Tests
 
-The names of tests are the names in the code. No name stands twice in the whole repository, because the hunt for planted bugs calls each test by its name alone. Only the game of the stranger (8.6) may repeat the names of the guide: the hunt wants at least so many passes, so that does no harm.
+How a test is run stands in [checks.md](checks.md), part 1. The names of tests are the names in the code. No name stands twice in the whole repository, because the hunt for planted bugs calls each test by its name alone. Only the game of the stranger (8.6) may repeat the names of the guide: the hunt wants at least so many passes, so that does no harm.
 
 ### 7.1 How they run
 

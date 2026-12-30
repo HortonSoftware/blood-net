@@ -1,6 +1,6 @@
 # Ways to other players
 
-Everything below the room: the service `net.Net`, and Steam, browsers, plain UDP and WebTransport under it, with the programs that belong to them. What a room does with it is in `room.md`, the game is in `game.md`, who builds what in `parts.md`. Written for Blood 0.0.26.
+Everything below the room: the service `net.Net`, and Steam, browsers, plain UDP and WebTransport under it, with the programs that belong to them. What a room does with it is in `room.md`, the game is in `game.md`, how one works here and what proves what in `checks.md`. Written for Blood 0.0.26.
 
 **How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)* or *(assumed)*. A name behind "measured" is the report of that trial, in `from/reports` of the working folder, `C:/Users/Stephen/AppData/Local/blood-net`; a name that begins with `build-` or `review-` is one in its folder `reports`. Everything without a mark is a decision. The interfaces are the files that are named at each part: every signature stands there with its comment, and only `net.Net` stands here as well. Where this text and a file in `main` differ in a name, a signature or a comment, the file is right. Where they differ in a rule, this text is, unless the file has a finer rule with a test for it. Numbers and sentences in quotes are exact: code and tests use them as they stand here.
 
@@ -1891,7 +1891,7 @@ Which tests to run after a change, word by word. Line 4 and what else in the pla
 
 ## 10 Map
 
-What each package is stands in [The whole](#0-the-whole). Which part builds what, from what, and in which order stands in `parts.md`. Here only what holds for all of them.
+What each package is stands in [The whole](#0-the-whole). Here only what holds for all of them.
 
 - **`workspace.blood`** names every member. One grant stands: `http` to `schedule`. Whoever needs `tls` or `tls.io` names it itself. Whoever has `webtransport` among its `deps` allows `.Fs`, because `tls` declares it; nothing there reads a file.
 - **`tools/setup.ps1`** also makes `steam/session/vendor/steam_api64.lib` with `zig dlltool`. **`b`** sets `BLOOD_CPU=-mno-simd128` for every build for browsers.
