@@ -36,15 +36,7 @@ fn with_and_without_steam(town: pretend.Town, valve: view Shared<Mutex<pretend.V
         town.enter(2)
         let three = fork { on_a_page(town, internet, 3, all[2]) }
         town.enter(3)
-        for i: u64 in 0..3 { all[i].keys("y") }
-        let (seconds, over) = (0u64, false)
-        while !over && seconds < 700 {
-            for n in 0..60 { for i: u64 in 0..3 { all[i].does(blind(seconds * 60 + n, 5)) } }
-            town.wait(1_000)
-            seconds += 1
-            over = all[0].phase() is .Won
-        }
-        assert over
+        let seconds = play_to_a_winner(town, all)
         // What each of them says about Steam at the door shows that they were three different programs.
         assert all[0].door("Steam") == "Nobody can join just now." && all[1].door("Steam") == "This copy of the game came without Steam." && all[2].door("Steam") == ""
         let (first, second, third) = (all[0].seen.with_mutex { mut s => s.clone() }, all[1].seen.with_mutex { mut s => s.clone() }, all[2].seen.with_mutex { mut s => s.clone() })
@@ -57,6 +49,58 @@ fn with_and_without_steam(town: pretend.Town, valve: view Shared<Mutex<pretend.V
         (move three).join_ok()
         "$seconds s, $worlds worlds compared, seat ${first.winner} won all three"
     }
+}
+/// Each of them begins and does the same with their hands until the first has a winner. How many seconds that was.
+fn play_to_a_winner(town: pretend.Town, all: Vec<Place>) -> u64 {
+    for p in all { p.keys("y") }
+    let seconds = 0u64
+    while !(all[0].phase() is .Won) {
+        assert seconds < 700
+        for n in 0..60 { for p in all { p.does(blind(seconds * 60 + n, 5)) } }
+        town.wait(1_000)
+        seconds += 1
+    }
+    seconds
+}
+/// The same match as a program of its own: `whole --alone with | missing | without`. It writes down what it says about Steam at the door, who has won, and what it took for sure.
+fn alone_with_steam(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, all: Vec<Place>) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    scope {
+        let one = fork { on_steam(town, valve, 1, all[0]) }
+        town.enter(1)
+        writes_down(play_to_a_winner(town, all), all[0])
+        town.close(1)
+        (move one).join_ok()
+    }
+}
+fn alone_on_a_page(town: pretend.Town, internet: view Shared<Mutex<pretend.Web>>, all: Vec<Place>) needs { web.Pipes, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    scope {
+        let one = fork { on_a_page(town, internet, 1, all[0]) }
+        town.enter(1)
+        writes_down(play_to_a_winner(town, all), all[0])
+        town.close(1)
+        (move one).join_ok()
+    }
+}
+priv fn writes_down(seconds: u64, at: Place) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Steam: ${at.door("Steam")}")
+    at.seen.with_mutex { mut s => std.sys.Stdio.eprintln("Winner: seat ${s.winner} won after $seconds s"); std.sys.Stdio.eprintln("Kim ${s.written()}") }
+}
+/// Three programs, one after the other, and what each of them wrote down side by side. What they say at the door shows that they were three different ones.
+fn one_match_in_three_programs() -> str needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { browser.Trouble } {
+    let (all, ends): (Vec<Report>, Vec<str>) = ([], [])
+    for (how, door) in [("with", "Nobody can join just now."), ("missing", "This copy of the game came without Steam."), ("without", "")] {
+        let c = start("whole", ["--alone", how.clone()])?
+        defer (move c).end()
+        all.push(report(c.says("Kim ", 600_000)?))
+        ends.push(c.says("Winner: ", 1_000)?)
+        let said = c.says("Steam:", 1_000)?
+        if said != door { fail browser.Trouble { what: "$how Steam the door says \"$said\", and not \"$door\"" } }
+    }
+    for i in 1..3 { if ends[i] != ends[0] { fail browser.Trouble { what: "not the same end: ${std.text.join(ends, "; ")}" } } }
+    let worlds = all[0].seen.seen.len()
+    for r in all { if r.people != 1 || r.seen.seen.len() != worlds { fail browser.Trouble { what: "not the same match: ${r.people} people, ${r.seen.seen.len()} worlds, and not $worlds" } } }
+    let _ = same_worlds(all, std.num.max(worlds, 200))
+    "$worlds worlds of each compared, and in all three ${ends[0]}"
 }
 /// As in `with_steam` and `with_link`, but all three begin with the same world and the same dice.
 priv fn on_steam(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, who: u64, at: Place) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random } {
