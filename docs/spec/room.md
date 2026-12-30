@@ -1420,6 +1420,7 @@ After each step, for the ticks from the last one that was confirmed on:
 2. What has no partner is new: the game hears it, unless its tick is more than 30 ticks old. Half a second late, a splash only confuses.
 3. What was told and whose tick is confirmed leaves the list, and so does what was told and never came true, 12 ticks after the word passed it.
 4. When a new room takes back ticks that counted as final (6.7), what was heard stays heard. When the machine takes the world of another match, the list of told cues is emptied.
+5. When a match of its own begins (after `leave`, or 6.8), what was told of the ticks before its first is never the partner of a cue after it (new). A guess that the old room had not said by then comes true no more, so the press of a moment later is another one.
 
 So a cue comes once, also when its tick runs ten times, moves by some ticks, or is run by the stand-in. What cannot be taken back is a cue of a guess that was wrong: a bump that did not happen. It is rare and short. **What must not be wrong** the game takes from `sure()`: scores, achievements, the end of a round, a save. Its world is about a tenth of a second old and nobody can take it back.
 
@@ -1649,6 +1650,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | cue: a tick that runs again is heard once | Also when the cue moves by three ticks |
 | cue: two equal ones stay two | 8.4, point 1 |
 | cue: half a second late is too late | 8.4, point 2 |
+| cue: a guess of the match before is not taken for a sound of the new one | 8.4, point 5 |
 | cue: the draft of a picture is silent | 8.1 |
 | busy: the room goes on while the game does something else | Five seconds without `step`: 298 to 302 ticks. It runs in Blood's own machine with a clock that jumps, so it takes no time |
 | busy: whoever left while a way held the game up is gone | 7.2. The game's `Came(5)` is held up, the stand-in hands in `Left(5, ..)` meanwhile: nobody is on the list afterwards |
@@ -1992,6 +1994,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | The visit is not looked at | 5.1, line 4 | - | door: a knock that comes late gives no chair |
 | Whoever comes back keeps the old life | 5.3 | - | door: whoever comes back gets their chair |
 | The heir answers each packet with last words | 6.6, point 2 | S25 in storm-found.md | goodbye: the heir answers once in a step, however many last words are there |
+| A guess of the match before swallows a sound of the new one | 8.4, point 5 | S27 in storm-found.md | cue: a guess of the match before is not taken for a sound of the new one |
 | Every room gives the life right after the last one | 5.8 | S23 in storm-found.md | life: no two rooms give the same one next |
 | Whoever comes anew takes a life that it has had before | 5.8 | S23 in storm-found.md | list: nobody takes a life that they have had before |
 | The bans do not travel with the list | 5.7 | - | door: somebody banned stays out, also after the room has moved |
