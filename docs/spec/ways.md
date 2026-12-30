@@ -1182,7 +1182,7 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 |---|---|---|---|
 | 1 | socket n stands | 6 | a packet on line n |
 | 2 | socket n is gone | 7 | line n is gone |
-| 3 | a message of the meeting server on socket n | 8 | the page was opened with a link, or its address changed |
+| 3 | a message of the meeting server on socket n | 8 | the page was opened with a link, or another one was opened in it |
 | 4 | the browser's description for line n | 9 | the page is hidden |
 | 5 | line n is open | 10 | the page is seen again |
 
@@ -1193,6 +1193,7 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 - **A page that the browser loads in secret** (`document.prerendering`) takes no lock and calls nobody until somebody looks at it.
 - **With fingers the newest tab is the player.** A link that is tapped in a chat opens a new tab, and the old one stays behind it with the lock: the same person would take a second seat, or find their match full. If `matchMedia('(pointer: coarse)').matches`, the tab asks for the lock with `{ steal: true }` and without `signal`. The older one, whose request then ends with `AbortError`, says so to `page.js` with `dispatchEvent(new Event('elsewhere'))`, once the game has looked for the first time. That one does what it does on `pagehide`, shows "This game goes on in another tab.", and asks for the lock no more.
 - **The address** of the page shows the code of the match's room, after a `dial` only once it has led in (`history.replaceState`), so that loading it again leads back. That is told as a link and becomes a wish, an empty one if this player was alone there. When the door shuts and nobody else is there, the address loses the code.
+- **Another link in the same tab** changes only what stands behind the `#`. It counts if it is not the page's own code, and if the entry of the history bears no mark (`history.state` is `null`). `page.js` marks its two entries, and the lower one keeps the code that stood there at the first press: Back would lead a guest who has left into that match again, and a host away from their own guests.
 - **Clock and chance** are `performance.now()`, `Date.now()` and `crypto.getRandomValues`. The clocks of `std` ask for functions that no browser has; the test "the page's module asks for nothing that the two scripts do not offer" finds that before a player does.
 - **No timer for a line.** How long a try may take is decided in Blood, which then calls `web_drop`. That ends a try as well as a line: a page that leaves while Chrome still holds a try back does not come in afterwards.
 - **`web_reach`** takes only a link with 64 hex digits behind the `#`. Any other is a line that is gone. **`web_meet`** gets the description twice, as an offer and as an answer, and takes the one that fits.
@@ -1811,6 +1812,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a page that does not look for a while finds the newest packets in Chrome | for this row and the next two the test calls `web.js` itself, with a memory of its own, and holds a `webtransport.Host` in its own program. 3,000 packets come and nobody looks: then there are the newest 1,024. Bug: the list keeps everything |
 | a page that leaves while a try waits does not come in afterwards in Chrome | the `Host` hears nothing until the page has left. Bug: the try is forgotten, but not closed |
 | a link without a fingerprint is a line that is gone in Chrome | 63 digits, letters that are none, nothing behind the `#`. Bug: what is no digit counts as 0 |
+| whoever goes back is not led to the link that they once came by in Chrome | `page.js` and `web.js` together, around a module that does nothing: in the match of that link, after leaving it, and in another one. A link that is opened later counts. **Bug: every change of the address is a link** |
 
 ### The tour
 

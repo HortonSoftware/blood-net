@@ -102,8 +102,9 @@ export function lines({ memory, soon }) {
   // What the game has put there itself is no news, also when its player goes back to it.
   const link = address => { const { hash } = new URL(address); if (hash.length > 1 && hash !== shown) push(LINK, 0, new TextEncoder().encode(hash.slice(1))) }
   const seen = () => push(document.hidden ? HIDDEN : SHOWN)
-  // By now the game may have written its own code over it.
-  addEventListener('hashchange', event => link(event.newURL))
+  // By now the game may have written its own code over it. An entry that page.js has marked is no link that anybody opens: whoever comes to one went back, and
+  // its code is as old as the entry.
+  addEventListener('hashchange', event => { if (history.state === null) link(event.newURL) })
   document.addEventListener('visibilitychange', seen)
   link(location.href)
   if (document.hidden) seen()
