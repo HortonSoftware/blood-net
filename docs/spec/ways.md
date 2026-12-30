@@ -144,6 +144,9 @@ pub struct Sign {
     /// The ids of everybody who has a seat, also of those who are away. A way keeps a line to each of them that it can reach
     /// and lets them back in without an invitation.
     pub seated: Vec<str> = []
+    /// The ids of the program without a player that opened this match, as long as it has its chair here, whoever holds the room now. It belongs here like
+    /// whoever has a seat, and takes none.
+    pub house: Vec<str> = []
     /// The ids of people who may not come in, and of owners whose copy may not.
     pub banned: Vec<str> = []
     /// The machine that holds the room. `.None`: this one.
@@ -350,9 +353,9 @@ When the new line is greeted, the old one is closed after 10 more seconds of sil
 
 **Goodbye.** `part` and `shut` say BYE three times at once on every line and then close it. Whoever takes a BYE closes every line to that peer, and tells `Left(peer, why)` if the room knows them. A way that tells `Shut(line, why)` is taken for the same. Only `Silent`, `WayDown` and `Busy` say nothing about the person: they end this one line. So a line that is dead or one too many is closed with `Silent`.
 
-**Limits.** At most 16 lines that have not greeted yet, 5 s for each. The oldest goes for a new one, with `Busy`. Lines whose proven id stands in `Sign.seated` do not count among the 16 and are never the one that goes, so a flood of new lines does not keep out a player who is just coming back. At most 128 lines in all. Of one line 1,000 packets a second are taken, twice as many at once; the rest is dropped. A room sends 240 at most: three pieces of a world and a packet in each step.
+**Limits.** At most 16 lines that have not greeted yet, 5 s for each. The oldest goes for a new one, with `Busy`. Lines whose proven id stands in `Sign.seated` or `Sign.house` do not count among the 16 and are never the one that goes, so a flood of new lines does not keep out a player who is just coming back. At most 128 lines in all. Of one line 1,000 packets a second are taken, twice as many at once; the rest is dropped. A room sends 240 at most: three pieces of a world and a packet in each step.
 
-**Strangers share one small allowance.** Of all peers together that have no id in `Sign.seated`, are not `Sign.host` and were not met at the place of the last `dial`, 120 packets a second are taken; the rest is dropped. A knock every 20 steps and a greeting every 100 ms are 13 a second, so eight newcomers at once fit. Without this a crowd of strangers fills the 256 packets that a room fetches in a step, and the presses of the players come too late.
+**Strangers share one small allowance.** Of all peers together that do not sit in this match (below) and were not met at the place of the last `dial`, 120 packets a second are taken; the rest is dropped. A knock every 20 steps and a greeting every 100 ms are 13 a second, so eight newcomers at once fit. Without this a crowd of strangers fills the 256 packets that a room fetches in a step, and the presses of the players come too late.
 
 ### Where a match can be found
 
@@ -372,7 +375,7 @@ What `net/lines.blood` does step by step:
 
 - **`dial`.** `Ways.knows` says which place the text means; none: `false`. This player is there already, or their match has this address and whoever was met there still has a line: `Refused(.NoAnswer)`. The same place as the `dial` under way: nothing. Else `Ways.leave` for what the last `dial` tried, and `Ways.dial`. **The address of the present match is never left** as long as this player is in it, also not when they ask for it once more or a `dial` came to nothing. Else the way forgets a server without a player, and nobody calls it when the network is back *(measured: review-udp)*.
 - **The next `open` ends it.** With a host who was not in the match before it has led into theirs: `Ways.leave` for every place and address of the old match. Of what was tried, what the host names belongs to the match now; of a kind that the host does not name, the one where this machine has got in (`Ways.places()`); and the address, if the host can be there. `Ways.leave` for the rest. With any other sign it has not: `Ways.leave` for what was tried, `Ways.dial` for the places of this match again, and then `Ways.open` with its sign.
-- **Somebody sits in this match** if they are `Sign.host`, or if one of their proven ids stands in `Sign.seated`.
+- **Somebody sits in this match** if they are `Sign.host`, or if one of their proven ids stands in `Sign.seated` or `Sign.house`. So a server without a player belongs to its match also while a player's machine holds the room, because the server stood still or its network was bad for a moment.
 - Every `Refused` that the room hears comes with the way back and with `Ways.open` for the sign that stands.
 
 While a `dial` is under way:
@@ -381,7 +384,7 @@ While a `dial` is under way:
 - **The greeting of everybody who does not sit in the present match counts.** Of what it names, each kind of place that was not tried yet is tried as well, but never one of the present match. The host may be a page although the invitation led into a lobby. The room knocks at the same people.
 - **Nobody is asked whether this match has banned them.** Whoever was thrown out here may hold the other one. The room gives them no seat here all the same.
 
-**Whoever belongs nowhere is let go.** A peer that has no seat, is not the host and names none of these places for 30 s gets BYE with `NotInvited`, and the room hears `Left(peer, .NotInvited)`. Not while a `dial` is under way. That is for people who were refused and stay at the line.
+**Whoever belongs nowhere is let go.** A peer that does not sit in this match and names none of these places for 30 s gets BYE with `NotInvited`, and the room hears `Left(peer, .NotInvited)`. Not while a `dial` is under way. That is for people who were refused and stay at the line.
 
 **Back after a crash.** While somebody else has a seat, `net.Lines` writes the time, the places, and the address if one led into this match, into `net-last` on the shelf: at every change, and once a minute. `shut`, leaving, and a match in which nobody else has a seat any more empty it. So a program that finds something there, at most 5 minutes old, was ended without a goodbye the last time, and its seat is still kept. Three seconds after the start it calls `Ways.dial` for the first of them by itself, and tells nobody. When a greeting of somebody there is taken, it gives that place as a wish, and the room's `dial` finds the way made already. `Refused`, or nobody within the 35 s: `Ways.leave`, and the next one. So whoever only started the game never reads a refusal. It tries none if by then the ways had a wish of their own, the player has dialled or opened the door, or `Sign.seated` does not name this player: a server stays where it is.
 
@@ -946,7 +949,7 @@ One WebSocket for each room that a player is in, only binary messages, none abov
 |---|---|
 | 1 ENTER | version 1 (1), badge (128), code (10 letters, or 10 zeros for a new room), ticket (32, or zeros). 172 in all. The first message of a connection, and only the first |
 | 2 PASS | member (2), what they get (1 to 1,197). Also to their own number |
-| 3 DOOR | 1 open, 0 shut. Then the numbers (2 each) of the members who have a seat in the match, one's own too |
+| 3 DOOR | 1 open, 0 shut. Then the numbers (2 each) of the members who are in the match, one's own too: whoever has a seat, and its server without a player |
 | 4 OUT | member (2) |
 
 Whoever leaves a room closes the socket. The next room gets a new one.
@@ -961,7 +964,7 @@ Whoever leaves a room closes the socket. The next room gets a new one.
 
 After ENTER comes ROOM and then one MEMBER for each who is there, whoever has been there the longest first. The others get MEMBER for the newcomer.
 
-**The keeper** is whoever has been there the longest of those whom the last DOOR named. While none of them is there, it is whoever has made the room, and without them whoever has been there the longest. DOOR and OUT count only from the keeper. Nobody has to know who that is: **every** machine of the match sends DOOR and OUT whenever its sign or the members change, and all of them have the same sign. So while somebody with a seat or whoever has made the room is there, nobody else shuts the door or throws anybody out; what a stranger can do at another moment stands in [part 8](#8-strangers). Whoever has made the room counts because a server without a player has no seat that its guests could name.
+**The keeper** is whoever has been there the longest of those whom the last DOOR named. While none of them is there, it is whoever has made the room, and without them whoever has been there the longest. DOOR and OUT count only from the keeper. Nobody has to know who that is: **every** machine of the match sends DOOR and OUT whenever its sign or the members change, and all of them have the same sign. So while somebody with a seat or whoever has made the room is there, nobody else shuts the door or throws anybody out; what a stranger can do at another moment stands in [part 8](#8-strangers). Whoever has made the room counts because until the first DOOR nobody is named.
 
 **No login.** A badge proves nothing to the server but that somebody made it. The proof is between the players: only the owner of a badge can seal a packet that opens for the other side.
 
@@ -1017,7 +1020,7 @@ What a match of eight needs of this at most: 780 PASS and 430 KB a second, from 
 - Every socket ends. Direct lines go on, and so does every match whose players all have one. For the others `Lost` comes after 3 s and the room waits. A direct line that breaks meanwhile can only come back after the server, because cards and links go through it.
 - Each player calls again after 1, 2, 4 and then every 5 s, plus up to 1 s of chance, so that not all come at once.
 - They show their ticket. The first one makes the room again under the same code and counts as the one who has made it, the others come in, and each knows the others by their badges. Links that were sent out are still good.
-- It has forgotten who was barred and who has a seat. Every machine of the match says DOOR again, and OUT for everybody in `Sign.banned` whose badge is there. If a guest was back before a server without a player, nobody names that server as long as guests are there, and a crowd pushes it out; its ticket brings it back each time.
+- It has forgotten who was barred and who has a seat. Every machine of the match says DOOR again, and OUT for everybody in `Sign.banned` whose badge is there. A server without a player is named like whoever has a seat (`Sign.house`), also if a guest was back before it.
 - If it stays away for longer than 60 s, players without any other line to each other are `Left(.Silent)`. The room then does what it does when somebody vanishes.
 
 ### The program
@@ -1286,7 +1289,7 @@ After 5 s and four packets in a row without an answer: `Refused(.NoAnswer)`. Tha
 - **Proof of address.** A cookie is good only from the address and port, for the session and the start key that it was made for, and for 30 to 60 s: its secret changes every 30 s and the one before still counts. Before it came back, nobody gets more than 170 bytes for 1,200.
 - **Proof of who they are.** A sealed word opens only if the caller has the secret behind the badge. OK opens only if the other one has theirs. So nobody can stand between two who know each other's keys. At the very first call to an address the caller knows no key: somebody on the way can answer in the other one's place, with a true badge of their own. That is a false match, and they do not learn the word. But they have 10 bytes with which they can try all words at home, 820 million million of them: too many for the length of a match, not for a server that runs on and on. Only the key in the address would end that; it stays as it is.
 - **The word** is not asked of people in `Sign.seated`, and of anybody when `guests` is `Everybody`. Otherwise a wrong one gets `NotInvited`, somebody in `Sign.banned` `Banned`, and `Nobody` gives `Closed`.
-- **A server without a player stands in no `seated`.** So whoever is at a place that this player dialled belongs here too, until `leave`, a goodbye, or five minutes without a line. Only the goodbye of the start that is there now counts: a server that fell over and stands again has the same key, and the line to its old start ends later *(measured: review-udp)*.
+- **A server without a player stands in `Sign.house`** and belongs here like whoever has a seat: it is called again for as long as the match has it, and the machine that holds the room introduces it to the guests (MEET). Before the first sign of that match has come nobody knows that. So whoever is at a place that this player dialled belongs here too, until `leave`, a goodbye, or five minutes without a line. Only the goodbye of the start that is there now counts: a server that fell over and stands again has the same key, and the line to its old start ends later *(measured: review-udp)*.
 - **A session** is 8 random bytes of each side. A BOX carries the session of the one who receives it, so a line is found without trying keys.
 - **A line belongs to one address.** Whoever moves to another network calls again.
 - **Quiet** is a line on which nothing has come for 2.5 s, by the clock at the moment of the question. `net.Lines` calls `renew` after 3 s, and before it calls `next`: with the time of the turn before, the way found the line good and was asked again only 5 s later. So every change of network cost 8 s of silence, and costs 3.2 now *(measured: review-udp)*.
@@ -1304,7 +1307,7 @@ Sizes: 1,101 bytes of a line become 1,125 sealed and 1,134 as a BOX. With 28 or 
 
 ### Guests find each other
 
-Two guests of one host have no line to each other yet, and the host passes nothing on. So the machine that holds the room introduces them: to each of two people with a seat and a line over this way it sends MEET about the other one, at once and every 15 s, but once a second at most. Else whoever makes line after line would drive it to introduce everybody each time.
+Two guests of one host have no line to each other yet, and the host passes nothing on. So the machine that holds the room introduces them: to each of two who are in the match and have a line over this way it sends MEET about the other one, at once and every 15 s, but once a second at most. Else whoever makes line after line would drive it to introduce everybody each time.
 
 | Byte 0 | then |
 |---|---|
@@ -1312,7 +1315,7 @@ Two guests of one host have no line to each other yet, and the host passes nothi
 
 The address is the one from which the host hears them. Both call it at the same time, from the socket on which they speak to the host, so that both routers have seen a packet go out before one comes in. About 7 of 10 pairs of homes can do that *(read: landscape, theirs)*; in one house and with public addresses it always works.
 
-**Whose MEET counts.** `Sign.host` is a number of `net.Lines` and says nothing to a way. So MEET counts from everybody who belongs here, for people whom the room's own list names (`Sign.seated`), and at most eight calls for each teller run at once. A liar in the match can make a program knock at eight wrong addresses, no more. A MEET about somebody who is reached already is kept for 30 s and used when that line goes quiet: so whoever has just moved is told of before the old line is silent. A pair that finds no line has what it has over other ways. One such pair is a guest in the host's own house and one outside: the host hears the first from an address of its own network, which leads the other nowhere.
+**Whose MEET counts.** `Sign.host` is a number of `net.Lines` and says nothing to a way. So MEET counts from everybody who belongs here, for people whom the room's own list names (`Sign.seated` and `Sign.house`), and at most eight calls for each teller run at once. A liar in the match can make a program knock at eight wrong addresses, no more. A MEET about somebody who is reached already is kept for 30 s and used when that line goes quiet: so whoever has just moved is told of before the old line is silent. A pair that finds no line has what it has over other ways. One such pair is a guest in the host's own house and one outside: the host hears the first from an address of its own network, which leads the other nowhere.
 
 ### What Blood gives, and the buffer
 

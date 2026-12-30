@@ -7,7 +7,7 @@ namespace ways
 struct Stage { town: pretend.Town, roads: Vec<Shared<Mutex<pretend.Roads>>>, homes: Vec<Home>, parties: Vec<Party> = [Party {}], turns: u64 = 0, answers: u64 = 100, story: Vec<str> = [] }
 struct Home {
     table: Shared<Mutex<net.Table>>, shelf: Shared<Mutex<Map<str, Vec<u8>>>>
-    /// `run` counts its starts. `house`: it has no player, so it takes no seat, goes nowhere, and holds its room as long as it runs.
+    /// `run` counts its starts. `house`: it has no player, so it takes no seat and goes nowhere.
     runs: bool = false, awake: bool = true, chance: u64, run: u64 = 0, house: bool = false
     /// Which party it is in, 0: none, and what its sign says of it now. `thrown`: it was sent out while it slept, and has not heard of it yet. `mates`: who had a seat in its last
     /// party, as far as it knew.
@@ -30,7 +30,8 @@ struct Home {
 /// Somebody whom a program knows. Every program sends its number, its start and its count of turns to all of them in every turn: `last` is the highest count that came, and `holes`
 /// are those below it that did not.
 struct Met { peer: net.Peer, who: net.Who, program: u64, run: u64 = 0, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
-/// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested. `full`: the room says so to everybody new, though its sign does not.
+/// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested. `house`: the program without a player that has opened it, whoever holds
+/// the room now. `full`: the room says so to everybody new, though its sign does not.
 struct Party { host: u64 = 0, house: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [], full: bool = false }
 enum Act { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut(net.Why), Links, Start, Send(net.Peer, u64) }
 
@@ -251,7 +252,9 @@ fn Stage.sign_of(mut s: Stage, me: u64) -> Option<net.Sign> {
     }
     let seated: Vec<str> = []
     for x in s.parties[p].seated { seated.push("steam:$x"); seated.push("key:$x") }
-    s.homes[me].last = net.Sign { guests: s.parties[p].guests, seats: s.parties[p].seats, taken: s.parties[p].seated.len(), seated, banned: s.parties[p].banned.clone(), host }
+    let h = s.parties[p].house
+    let house: Vec<str> = if h == 0 { [] } else { ["steam:$h", "key:$h"] }
+    s.homes[me].last = net.Sign { guests: s.parties[p].guests, seats: s.parties[p].seats, taken: s.parties[p].seated.len(), seated, house, banned: s.parties[p].banned.clone(), host }
     .Some(s.homes[me].last.clone())
 }
 /// After every turn: a goodbye that is due, the answer of the party for which this player has set out, and the sign, if it has to say something new.
@@ -275,7 +278,7 @@ fn Stage.room(mut s: Stage, me: u64) needs { Bare } {
 }
 fn Stage.puts_up_sign(mut s: Stage, me: u64) needs { Bare } {
     let .Some(sign) = s.sign_of(me) else { return () }
-    let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.banned} ${sign.host}"
+    let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.house} ${sign.banned} ${sign.host}"
     if text != s.homes[me].sign { s.homes[me].shown = sign.seated.clone(); let _ = s.does(me, .Open(sign)); s.homes[me].sign = text }
 }
 /// Whoever has set out knocks at everybody who is not in the same party. Only the one that holds the other room answers, and not while they sleep or are on the way themselves. And
@@ -1355,19 +1358,71 @@ test "whoever leaves and can tell nobody leaves the lobby and the room as well" 
         s.wait(5_000)
         assert s.places(3, STEAM).is_empty() && s.places(3, WEB).is_empty() && s.places(2, STEAM) == [lobby] && s.places(2, WEB) == [room]
         (move s).end()
-        // A guest of a server, which has no seat.
-        s = Stage.new(2)
-        s.homes[1].house = true
+        // The only guest of a server, which has no seat. The server holds the room, or stood still for a moment, and the guest does.
+        for holder: u64 in 1..3 {
+            s = Stage.new(2)
+            s.homes[1].house = true
+            s.hosts(1)
+            s.wait(1_000)
+            s.joins([2], 1, STEAM)
+            s.wait(6_000)
+            assert s.together(1, 2) && s.places(2, STEAM) == s.places(1, STEAM)
+            s.parties[s.homes[1].party].host = holder
+            for way in 0..3 { s.cuts(way, 1, 2, true) }
+            s.wait(65_000)
+            // Whoever shuts the door is still there.
+            s.parties[s.homes[1].party].guests = .Nobody
+            s.wait(500)
+            assert s.places(2, STEAM) == s.places(1, STEAM) && s.places(2, WEB) == s.places(1, WEB)
+            s.leaves(2, false)
+            s.wait(1_000)
+            assert s.places(2, STEAM).is_empty() && s.places(2, WEB).is_empty() && s.places(1, STEAM).len() == 1
+            (move s).end()
+        }
+    }
+}
+
+test "whoever held the room leaves and can tell nobody, after somebody else has left before" {
+    provide { Bare } {
+        let s = Stage.new(3)
         s.hosts(1)
         s.wait(1_000)
-        s.joins([2], 1, STEAM)
+        let (lobby, room) = (s.link(1, STEAM), s.link(1, WEB))
+        s.joins([2, 3], 1, STEAM)
         s.wait(6_000)
-        assert s.together(1, 2) && s.places(2, STEAM) == s.places(1, STEAM)
-        for way in 0..3 { s.cuts(way, 1, 2, true) }
-        s.wait(65_000)
-        s.leaves(2, false)
+        // 1 hears in one turn that 3 has left, and puts up the sign without 3.
+        s.homes[1].awake = false
+        s.leaves(3, false)
+        s.wait(200)
+        s.homes[1].awake = true
         s.wait(1_000)
-        assert s.places(2, STEAM).is_empty() && s.places(2, WEB).is_empty() && s.places(1, STEAM).len() == 1
+        assert s.together(1, 2) && s.places(2, STEAM) == [lobby.clone()]
+        s.homes[2].awake = false
+        s.wait(65_000)
+        s.leaves(1, false)
+        s.wait(1_000)
+        s.wakes(2)
+        s.wait(5_000)
+        assert s.places(1, STEAM).is_empty() && s.places(1, WEB).is_empty() && s.places(2, STEAM) == [lobby] && s.places(2, WEB) == [room]
+        (move s).end()
+    }
+}
+
+test "a server whose match a player holds is still in it" {
+    provide { Bare } {
+        let s = Stage.new(3)
+        s.only(UDP)
+        s.homes[1].house = true
+        s.hosts(1)
+        s.wait(100)
+        s.joins([2, 3], 1, UDP)
+        s.wait(2_000)
+        assert s.knows(2) == [1, 3] && s.knows(3) == [1, 2]
+        // The server stood still for half a second, so the machine of 2 holds the room now. The server runs again, and has the room back only when its network is well.
+        s.parties[s.homes[1].party].host = 2
+        for me: u64 in 1..4 { s.homes[me].news = [] }
+        s.wait(40_000)
+        for me: u64 in 1..4 { assert s.heard(me, []) && s.knows(me).len() == 2 }
         (move s).end()
     }
 }

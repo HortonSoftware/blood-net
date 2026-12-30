@@ -112,6 +112,9 @@ pub struct Sign {
     /// The ids of everybody who has a seat, also of those who are away. A way keeps a line to each of them that it can reach
     /// and lets them back in without an invitation.
     pub seated: Vec<str> = []
+    /// The ids of the program without a player that opened this match, as long as it has its chair here, whoever holds the room now. It belongs here like
+    /// whoever has a seat, and takes none.
+    pub house: Vec<str> = []
     /// The ids of people who may not come in, and of owners whose copy may not.
     pub banned: Vec<str> = []
     /// The machine that holds the room. `.None`: this one.
