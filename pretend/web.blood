@@ -29,8 +29,9 @@ pub struct Web {
     addresses: Vec<(u64, str)> = []
 }
 /// A page from its loading to its end, or one run of a game on a PC. `list`: what it has not taken yet, and how much of that are packets. `sockets`, `lines`, `guests`: the highest
-/// numbers so far. `made`: how many lines over WebRTC it has asked for. `failed`: when its calls over WebTransport came to nothing.
-struct Tab { who: u64, list: Vec<(web.Heard, Vec<u8>)> = [], packets: u64 = 0, sockets: u32 = 0, lines: u32 = 0, guests: u32 = 0, made: u64 = 0, hidden: bool = false, failed: Vec<u64> = [] }
+/// numbers so far. `made`: how many lines over WebRTC it has asked for. `failed`: when its calls over WebTransport came to nothing. `looked`: when it took something last, or wanted to,
+/// and `awake`: since when it does so at least once a second.
+struct Tab { who: u64, list: Vec<(web.Heard, Vec<u8>)> = [], packets: u64 = 0, sockets: u32 = 0, lines: u32 = 0, guests: u32 = 0, made: u64 = 0, hidden: bool = false, failed: Vec<u64> = [], looked: u64 = 0, awake: u64 = 0 }
 /// A socket to the server. `guest`: its number in the hall, 0: it is not there. `ours`: the program has it. `over`: it has ended, and that stands in the list. `mute`: nothing gets
 /// through any more. `said`: how many messages it took. `out`, `back`: when the last one that is under way arrives there, and here.
 @derive(Copy) struct Plug { id: u64, who: u64, n: u32, guest: u64 = 0, up: bool = false, ours: bool = true, over: bool = false, mute: bool = false, said: u64 = 0, out: u64 = 0, back: u64 = 0 }
@@ -160,6 +161,8 @@ fn Web.pushes(mut w: Web, who: u64, heard: web.Heard, move bytes: Vec<u8>) {
 priv fn is_a_packet(heard: web.Heard, bytes: [u8]) -> bool { heard is .Packet(_) || heard is .Told(_) && !bytes.is_empty() && bytes[0] == 5 }
 fn Web.takes(mut w: Web, who: u64, mut into: Vec<u8>) -> Option<web.Heard> {
     let i = w.tab(who)
+    if w.now > w.tabs[i].looked + Web.SECOND { w.tabs[i].awake = w.now }
+    w.tabs[i].looked = w.now
     let (heard, bytes) = w.tabs[i].list.try_remove(0)?
     if is_a_packet(heard, bytes) { w.tabs[i].packets -= 1 }
     match heard {
@@ -363,7 +366,9 @@ fn Web.posts(mut w: Web, out: Vec<meeting.Post>) {
         let .Some(i) = w.plugs.find_index({ x => x.guest == p.to }) else { continue }
         if !p.bytes.is_empty() { w.brings(i, p.bytes.clone()) }
         if !p.last { continue }
-        if p.bytes.is_empty() && !w.plugs[i].mute { let who = w.plugs[i].who; w.blames(who, "made the server hang up") }
+        // Whoever stands still cannot say ENTER within 5 s.
+        let (who, now) = (w.plugs[i].who, w.now)
+        if p.bytes.is_empty() && !w.plugs[i].mute && w.tabs.any({ t => t.who == who && now <= t.looked + Web.SECOND && now >= t.awake + 6 * Web.SECOND }) { w.blames(who, "made the server hang up") }
         w.plugs[i].guest = 0
         w.brings(i, [])
     }
@@ -379,7 +384,7 @@ fn Web.happens(mut w: Web, what: Coming) needs { std.sys.Random } {
     let out: Vec<meeting.Post> = []
     match what {
         .Rings(id) => {
-            let .Some(i) = w.plugs.find_index({ p => p.id == id && p.ours }) else { return }
+            let .Some(i) = w.plugs.find_index({ p => p.id == id && p.ours && !p.over }) else { return }
             if w.down || w.cut.contains(w.plugs[i].who) { return w.is_over(i) }
             if w.hall.open(w.now) is .Some(guest) { w.plugs[i].guest = guest; w.later(w.socket, .Stands(id)) } else { w.is_over(i) }
         }
