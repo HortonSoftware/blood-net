@@ -1,0 +1,146 @@
+/// Finding back, and going on without the others: what a machine does by itself when nothing comes forward any more, and what its player can
+/// ask for then. The rules are those of parts 3.3, 5.4 and 6.8 of docs/spec/room.md.
+namespace net
+
+/// What it keeps for that: when it came into its match, and when it may knock by itself again. `ended`: lives of this match that are over
+/// for good, one each. Either they have said their last words, or their player sits here again with another start of the game.
+struct Trail { entered: u64, again: u64, ended: Vec<u64> }
+fn Trail.new(now: u64) -> Trail { Trail { entered: now, again: 0, ended: [] } }
+
+/// Nothing has come forward here for a second, and it is not alone. Its player reads "The line is down. Trying to get back in ...".
+fn Core.stuck<W, P, C>(c: Core<W, P, C>) -> bool { !c.alone() && c.clock > c.moved + TOLD }
+
+/// Whether somebody else is stuck as well, by what they say in every step.
+fn Core.stuck_too<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
+    let o = c.others[p]
+    o.life > 0 && o.said.heir is .None && o.heard + LATELY >= c.clock && o.lost > 0 && c.clock > o.lost + TOLD
+}
+/// So long a machine that is stuck lets somebody knock here before it believes that they have found no room of this match: a room that runs
+/// somewhere else has answered by then. And as long again for each stuck machine with a lower place that it hears, so that one of them goes first.
+/// Whoever has just said goodbye may have opened a new match in that moment. Then its list is on its way.
+fn Core.turn_comes<W, P, C>(c: Core<W, P, C>) -> u64 {
+    let wait = TURN
+    for p in 0..PLACES { if (p < c.place() && c.stuck_too(p)) || (c.others[p].parted > 0 && c.clock < c.others[p].heard + TURN) { wait += TURN } }
+    wait
+}
+
+// Finding back.
+
+/// Sets out by itself for the match with this number, unless its player wants to leave. `own`: it was in there, but its chair is gone. Then it comes
+/// like anybody else, and until it is there it says nothing as the one that it was: its words would count for whoever it is going to be.
+fn Core.go_back<W, P, C>(mut c: Core<W, P, C>, goal: u64, own: bool) {
+    if c.leaving.0 > 0 { return () }
+    c.visit.on = false
+    c.set_out()
+    c.visit.goal = goal
+    c.visit.own = own
+    for x in mut c.peers { x.knocks = 0; x.knocked = 0; x.no = .None }
+}
+/// Whether it is on the way back into a match in which its chair is gone.
+fn Core.comes_anew<W, P, C>(c: Core<W, P, C>) -> bool { c.visit.on && c.visit.own }
+/// A room does not know this player: they slept for long, or nobody heard them for long. That counts from the machine that holds the room or is
+/// to hold it, once this one hears it no more: a late one must not take the chair that it has got meanwhile. While it is stuck it counts from
+/// everybody who speaks with the number of this match, and whoever held the room may be in another match by now and lets them in there.
+fn Core.hear_stranger<W, P, C>(mut c: Core<W, P, C>, start: u64, game: u64) {
+    let boss = c.list.speaks_for(c.term.num, start) || c.list.speaks_for(c.agreed, start)
+    let counts = if boss && game == c.game { c.adrift } else { c.stuck() && (boss || game == c.game) }
+    if counts && c.clock >= c.trail.again { c.go_back(game, true) }
+}
+/// Whether this start of a program sits in the chair that a number names.
+fn List.speaks_for(l: List, num: u64, start: u64) -> bool { l.has(owner(num), owner_life(num), start) }
+/// While this machine is stuck nobody whom it knows may be left to name the room. Then somebody who came, or came back, while it heard nothing shows
+/// it by speaking as the room, under a number that is no older than where this machine stands. It asks there for the list, by a knock with the visit
+/// that it is on, and takes the one that has them both. `true`: this came from such a machine.
+fn Core.hear_unknown<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer, start: u64, kind: u64, bytes: [u8], at: u64) -> bool fails { std.Malformed } {
+    if kind != ROOM && kind != PIECE { return false }
+    let on = at
+    let x = if kind == PIECE { Piece.read(bytes, mut on)? } else { Piece { what: 1, num: take(bytes, mut on, 32)?, mark: 0, index: 0, total: 0 } }
+    if x.what != 1 || x.num < c.term.num || c.list.speaks_for(x.num, start) { return false }
+    if kind == ROOM {
+        if c.clock >= c.trail.again { c.trail.again = c.clock + KNOCK_AGAIN; c.knock(from, c.game, c.list.chairs[c.me].visit.to_u64()) }
+        return true
+    }
+    let .Some(l) = c.read_list(x, bytes[on / 8..bytes.len()]) else { return true }
+    if !l.speaks_for(x.num, start) || c.sits_anew(l) || !l.has(c.place(), c.life, c.mine.start) { return true }
+    c.spoken = x.mark
+    c.list = l
+    c.take_list()
+    // This machine does not stand in the history of that room yet.
+    c.strange = true
+    true
+}
+/// Whether a list of this match has this player in another chair, or in theirs with another life: the answer to a knock that this machine had given up.
+/// Then it comes anew. Whatever it said until then would count for somebody who has promised nothing.
+fn Core.sits_anew<W, P, C>(mut c: Core<W, P, C>, l: List) -> bool {
+    if !l.seats(c.mine.start) || l.has(c.place(), c.life, c.mine.start) { return false }
+    c.go_back(c.game, true)
+    true
+}
+fn Core.knock<W: World, P: Pad, C>(mut c: Core<W, P, C>, to: Peer, game: u64, visit: u64) {
+    let w = Bits.new()
+    Head { kind: KNOCK, why: 0, game }.write(mut w)
+    Knock { shape: c.shape(), house: !c.setup.player, visit }.write(mut w)
+    c.send(to, w)
+}
+
+// Going on without the others.
+
+/// "Play on without them": the same world goes on here as a new match. Only while the line is down, so a press that comes a moment after it is back
+/// does no harm.
+fn Core.play_on<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) { if c.standing() is .Retrying { c.open_anew(); c.status = c.standing() } }
+/// A new match with the same world, the same door and the same chairs. Everybody else is away until they come. Whoever is stuck too comes by
+/// themselves: they get the list as long as they are not here.
+fn Core.open_anew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
+    let (list, me, last) = (World.fresh(c.list), c.me, c.row(c.tick + KEPT - 1))
+    for i in 0..list.chairs.len() { if i != me && c.others[list.place(i)].parted >= 2 { list.chairs[i].taken = false } }
+    list.out_of = [c.game.to_u32()]
+    list.out_of.append_copy(c.list.out_of)
+    list.out_of.truncate(MATCHES)
+    for i in 0..last.len() { if i != me { last[i] = if list.chairs[i].taken { .Away } else { .Empty } } }
+    c.part_with()
+    c.visit.on = false
+    c.opened += 1
+    c.begin_anew(match_number(c.mine.start, c.opened), list, me, number_above(0, c.place(), c.life), c.tick)
+    c.put_row(c.tick + KEPT - 1, last)
+    World.become(mut c.sure, c.world)
+}
+/// A new match without a press, when it is certain that this one is over (part 6.8). Whoever had a say in it has started their game again, so their old
+/// program will never speak again, and now they knock here. Without all of those not enough can ever come together. And nobody is missing: everybody
+/// else with a say is here and stuck as well. If somebody were missing, the match might go on with them.
+fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
+    if !c.stuck() || c.outdated() || c.strange || c.visit.on { return () }
+    let (now, wait, over) = (c.clock, c.turn_comes(), 0u64)
+    for x in c.peers {
+        // They still knock, and have done so for long enough.
+        if now > x.asked + 2 * KNOCK_AGAIN || now < x.asks + wait { continue }
+        let .Some(i) = c.list.chair_of(x.who, x.house) else { continue }
+        let p = c.list.place(i)
+        if i != c.me && c.list.chairs[i].start != x.who.start && c.others[p].heard + SILENT < now { over |= one(p, c.list.chairs[i].life.to_u64()) }
+    }
+    if over == 0 { return () }
+    // Whoever may still say something, and whose word is here or can never be anywhere.
+    let (there, known): (u64, Vec<u64>) = (0, [over])
+    known.append_copy(c.given)
+    known.append_copy(c.trail.ended)
+    for i in 0..c.list.chairs.len() {
+        let p = c.list.place(i)
+        let it = one(p, c.list.chairs[i].life.to_u64())
+        if life_of(over, p) == 0 { there |= it }
+        if i == c.me { known.push(it) } else if c.stuck_too(p) { known.push(it); known.push(c.others[p].said.speaks) }
+    }
+    if !c.term.over(c.settled, there) { return () }
+    for r in [c.term.rule, c.term.before] { for p in 0..PLACES { let life = life_of(r.members, p); if life > 0 && !known.any({ g => life_of(g, p) == life }) { return () } } }
+    c.open_anew()
+}
+/// The list of another match, while this machine is on no way to one. It goes there if that match came out of this one and nothing comes forward
+/// here, or if both came out of the same one a moment ago: then everybody goes to the one with the lower number. But whoever has no chair here will
+/// not come: they had said goodbye before this match was opened, and that was when they opened theirs.
+fn Core.go_along<W, P, C>(mut c: Core<W, P, C>, start: u64, game: u64, x: Piece, bytes: [u8]) {
+    if x.what != 1 || c.clock < c.trail.again { return () }
+    let .Some(all) = c.visit.pages.take(x, bytes, c.clock) else { return () }
+    let .Ok(l) = (try List.of(all)) else { return () }
+    if l.mark() != x.mark || l.chairs.len() != c.list.chairs.len() || !l.seats(c.mine.start) || !l.speaks_for(x.num, start) { return () }
+    let here = c.game
+    let goes = if l.out_of.any({ g => g.to_u64() == here }) { c.stuck() } else { (game < here || !c.list.seats(start)) && c.clock < c.trail.entered + TOGETHER && l.out_of.any({ g => c.list.out_of.contains(g) }) }
+    if goes { c.go_back(game, false) }
+}
