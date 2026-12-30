@@ -576,6 +576,142 @@ impl Scene for OutOfReach {
     }
 }
 
+// ---- a gap in the network ----
+
+fn Stage.cuts(s: Stage, who: u64) { s.valve.with_mutex { mut v => v.cut.push(who) } }
+/// The network of all is back.
+fn Stage.heals(s: Stage) { s.valve.with_mutex { mut v => v.cut = [] } }
+fn Stage.turns(s: Stage, count: u64) { for _ in 0..count { s.turn() } }
+
+/// Many gaps that differ by a turn: what waited must come in its order, whatever the moment at which the network is back.
+test "standin: whoever was out of reach hears the newest last" { provide { Bare, Steam(nobody(), 0) } { assert play<NewestLast>(two()) == "" } }
+struct NewestLast {}
+impl Scene for NewestLast {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby(); s.town.wait(2_500)
+        for n in 0..15u64 {
+            s.cuts(2)
+            s.tell(1, .Write(LOBBY, "a", "old $n")); s.turns(1 + n / 3 * 2)
+            // Both changes lie in the gap, or the second one is on its way when it ends.
+            s.tell(1, .Write(LOBBY, "a", "new $n")); s.turns(if n < 6 { 30 + n } else { 12 + n % 3 })
+            s.heals(); s.town.wait(1_000)
+            s.is(s.ask(2, .Read(LOBBY, "a")), "new $n")
+        }
+        s.tell(1, .Leave(LOBBY)); s.tell(2, .Leave(LOBBY))
+    }
+}
+
+test "standin: whoever was out of reach knows who is in the lobby, and whose it is" { provide { Bare, Steam(nobody(), 0) } { assert play<WhoIsLeft>(three()) == "" } }
+struct WhoIsLeft {}
+impl Scene for WhoIsLeft {
+    fn plays(s: Stage) {
+        s.ready()
+        for n in 0..6u64 {
+            s.tell(1, .Create(1, 4)); s.town.wait(300)
+            let lobby = s.valve.with_mutex { mut v => v.lobbies(1)[0] }
+            s.tell(2, .Join(lobby)); s.town.wait(2_500); s.cuts(2)
+            // Cleo comes and goes, and at the next moment Ann goes, too.
+            s.tell(3, .Join(lobby)); s.town.wait(300); s.turns(n / 3)
+            s.tell(3, .Leave(lobby)); s.turn(); s.tell(1, .Leave(lobby)); s.town.wait(2_800); s.turns(n)
+            s.heals(); s.town.wait(200)
+            s.is((s.ask(2, .Members(lobby)), s.ask(2, .OwnerOf(lobby))), ("[P2]", "P2"))
+            s.tell(2, .Leave(lobby)); s.town.wait(1_000)
+        }
+    }
+}
+
+test "standin: what was sent surely comes before the end of its line, also over a gap" { provide { Bare, Steam(nobody(), 0) } { assert play<LastWords>(calm()) == "" } }
+struct LastWords {}
+impl Scene for LastWords {
+    fn plays(s: Stage) {
+        s.ready()
+        for n in 0..6u32 {
+            s.line(2 * n); s.cuts(2)
+            s.tell(1, .Send(LINE + 2 * n, word(1), true)); s.turn()
+            s.tell(1, .Send(LINE + 2 * n, word(2), true)); s.turn()
+            s.tell(1, .Close(LINE + 2 * n, 1_005, true)); s.town.wait(1_000); s.turns(n.to_u64())
+            s.heals(); s.town.wait(500)
+            s.is((s.got(2), s.heard(2)), ([1, 2], plain("${LINE + 2 * n + 1} from P1: 4 (1005)")))
+            s.tell(2, .Close(LINE + 2 * n + 1, 0, false)); s.turn(); s.forget()
+        }
+    }
+}
+
+test "standin: without a network a player writes only into their own Steam" { provide { Bare, Steam(nobody(), 0) } { assert play<OwnSteam>(two()) == "" } }
+struct OwnSteam {}
+impl Scene for OwnSteam {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby(); s.tell(1, .Write(LOBBY, "taken", "2")); s.town.wait(2_500); s.forget()
+        let was = s.valve.with_mutex { mut v => v.lobby(LOBBY) }
+        s.cuts(1)
+        s.is(s.ask(1, .Write(LOBBY, "taken", "1")), "true")
+        s.is((s.ask(1, .Places(LOBBY, 3)), s.ask(1, .Kind(LOBBY, 2)), s.ask(1, .Doors(LOBBY, false))), ("true", "true", "true"))
+        s.is(s.ask(1, .Read(LOBBY, "taken")), "1")
+        s.town.wait(1_000)
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY) }, was)
+        s.is((s.heard(1), s.words(2).len(), s.ask(2, .Read(LOBBY, "taken"))), ("", 0, "2"))
+        // The network is back, and the room has it all.
+        s.heals(); s.turn()
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY) }, Lobby { kind: 2, places: 3, joinable: false, owner: 1, members: [1, 2], data: [("taken", "1")] })
+        s.town.wait(300)
+        s.is(s.ask(2, .Read(LOBBY, "taken")), "1")
+        s.tell(2, .Leave(LOBBY)); s.tell(1, .Leave(LOBBY))
+    }
+}
+
+test "standin: whoever leaves without a network stays in the lobby for the others" { provide { Bare, Steam(nobody(), 0) } { assert play<Ghost>(two()) == "" } }
+struct Ghost {}
+impl Scene for Ghost {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby(); s.town.wait(2_500); s.forget()
+        // They leave, or their program ends: Valve hears of neither. The lobby is Ann's until her half minute is over.
+        s.cuts(1); s.tell(1, .Leave(LOBBY)); s.town.wait(5_000)
+        s.is((s.ask(1, .OwnerOf(LOBBY)), s.clean(1)), ("0", true))
+        s.is((s.heard(2), s.ask(2, .Members(LOBBY))), ("", "[P1, P2]"))
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).owner }, 1)
+        s.town.wait(24_500)
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [1, 2])
+        s.town.wait(1_000)
+        s.is(s.valve.with_mutex { mut v => (v.lobby(LOBBY).members, v.lobby(LOBBY).owner) }, ([2], 2))
+        s.town.wait(2_500)
+        s.is((s.heard(1), s.heard(2), s.ask(2, .OwnerOf(LOBBY))), ("", "members L0", "P2"))
+        // Back earlier than that, all of it goes up at once, in its order. Nobody hears that they were put out: they had left.
+        s.heals(); s.is(s.joins(1, LOBBY), "in 1 L0")
+        s.tell(1, .Join(LOBBY)); s.town.wait(3_000); s.forget()
+        s.cuts(1); s.tell(1, .Leave(LOBBY)); s.tell(1, .Stop); s.town.wait(3_000)
+        s.is((s.clean(1), s.heard(2)), (true, ""))
+        s.tell(1, .Start(.Player)); s.heals(); s.tell(1, .Join(LOBBY)); s.town.wait(200)
+        s.is(s.heard(1), "relay 3; in 1 L0")
+        s.town.wait(2_500)
+        s.is((s.heard(2), s.ask(2, .Members(LOBBY))), ("members L0; members L0", "[P2, P1]"))
+        s.tell(1, .Leave(LOBBY)); s.tell(2, .Leave(LOBBY))
+    }
+}
+
+test "standin: friends read what somebody showed while they still had a network" {
+    let v = two()
+    v.friends = [(1, 2)]
+    provide { Bare, Steam(nobody(), 0) } { assert play<OldText>(move v) == "" }
+}
+struct OldText {}
+impl Scene for OldText {
+    fn plays(s: Stage) {
+        s.ready(); s.tell(1, .Create(1, 4)); s.tell(1, .Show("connect", "+join steam:7")); s.town.wait(300); s.cuts(1)
+        s.is((s.ask(1, .Show("connect", "+join steam:8")), s.ask(1, .Invite(person(2), LOBBY, ""))), ("true", "true"))
+        s.is((s.ask(2, .TextOf(person(1))), s.valve.with_mutex { mut v => v.invited.len() }), ("+join steam:7", 0))
+        s.heals(); s.turn()
+        s.is((s.ask(2, .TextOf(person(1))), s.valve.with_mutex { mut v => v.invited.clone() }), ("+join steam:8", ["2 by 1"]))
+        // Not even taking it away helps, until Valve has given them up.
+        s.cuts(1); s.tell(1, .Hide); s.town.wait(1_000)
+        s.is((s.clean(1), s.ask(2, .TextOf(person(1)))), (false, "+join steam:8"))
+        s.town.wait(30_000)
+        s.is((s.ask(2, .TextOf(person(1))), s.ask(2, .LobbyOf(person(1)))), ("", "0"))
+        s.heals(); s.tell(1, .Show("connect", "+join steam:9")); s.turn()
+        s.is(s.ask(2, .TextOf(person(1))), "+join steam:9")
+        s.tell(1, .Hide)
+    }
+}
+
 // ---- what takes a moment ----
 
 test "standin: the relay takes its time" { provide { Bare, Steam(nobody(), 0) } { assert play<RelayLate>(two()) == "" } }
@@ -1154,7 +1290,7 @@ impl Scene for Offline {
         s.tell(1, .Send(LINE, packet(1), false)); s.tell(2, .Send(LINE + 1, packet(2), false)); s.town.wait(100)
         s.is((s.got(1), s.got(2)), ([2], [1]))
         s.valve.with_mutex { mut v => v.offline = [] }; s.town.wait(100)
-        s.is(s.heard(1), "ticket 1: 1; online")
+        s.is(s.heard(1), "online; ticket 1: 1")
         s.is(s.joins(1, LOBBY), "in 1 L0")
         // A lobby of one's own takes no new data either, and that is nobody's fault.
         s.valve.with_mutex { mut v => v.offline.push(2) }; s.forget(); s.turn()
