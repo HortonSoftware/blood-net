@@ -161,13 +161,16 @@ It is on the branch `agree` and will be in `main` before the parts are cut. So n
 - Tests: "agree: every case of a small match", "agree: a thousand stories, in many of which the match moves", "agree: whoever names itself is still bound by an older yes".
 - `tools/accept/agree.blood` has its checks and nine planted bugs. So `room_checks()` holds nothing about the model, and `room_bugs()` none of its bugs.
 
-## 28. `net` lies in the repository and is being built
+## 28. The room and the ways lie in the repository and are being built
 
-Since 6:42 PM on 29 December `main` has the package `net` as the room's writer left it (commit da0caf7), and `docs/spec/room.md` in its first full form (0542f57). Two groups build on it: the ground (branch `room-base`: part A and E of 12.4) and the core (branch `room-core`: part B, then C). They read `room.md` in the working folder of the repository, and the last of them reads what changed in it since then (`git log -p docs/spec/room.md`) and brings the code to it.
+On 29 December the lead put the writers' stubs into `main`: at 6:42 PM `net` for the room, at 6:56 PM everything for the ways (packages `steam`, `steam.session`, `steam.first`, `web`, `web.page`, `web.wires`, `udp`, `meeting`, `meeting.server`, `house`, `trial`, `trial.page`, `trial.program`, `pretend`, and `ways` for tests over more than one way). `docs/spec/room.md` and `docs/spec/ways.md` are in `main` as their writers left them. `game.md` follows.
+
+These parts are being built from them now, each by a builder, a reviewer and a fixer: `room-base` and `room-core` with the random matches (parts A, B, C and E of 12.4 in `room.md`), `webtransport`, `lines` (net.Lines, keys, shelf, the made-up town), `meeting`, `web`, `udp`, `standin` (the made-up Steam) and `steam`. Later come `wires`, `page` with `trial`, `house`, and the game. Each fixer reads what has changed in `docs/spec` since its builder began and brings the code to it.
 
 What that means for the critics and the editor:
 
-- The files in `main` are the truth for `net`, `agree`, `steam/valve`, `webtransport` (once it is joined), `vendor`, `tools/accept`, `tools/browser` and `tools/steam`. The joint workspace takes them from `main` as they are when the editor begins. It does not carry older copies back.
-- A change that a critic asks for in the room goes into the text of `room.md`, in its place, and into `parts.md` as one line under "changed since the builders began": which part of the text, what was there, what is there now, and why. Not into the files of `net`.
-- The rules of part 6 were proven and played. Whoever wants to change one of them needs a story that breaks it, not a taste.
-- The interface between the room and the ways (`pub shareable service Net`, `News`, `Sign`, `Who`, `Why`) is what everybody builds on from now on. A change there costs every part. It needs a reason that a player would feel.
+- The files in `main` are the truth for the code. The joint workspace takes them from there as they are when the editor begins, and carries no older copies back. Whatever of the game is new comes from its writer's stubs.
+- A change that a critic asks for goes into the text, in its place, and into `parts.md` as one line under "changed since the builders began": which part of which text, what was there, what is there now, and why. Not into the code.
+- The rules of part 6 in `room.md` were proven and played. Whoever wants to change one of them needs a story that breaks it, not a taste.
+- The interfaces that several parts share (`net/ways.blood`, `net/why.blood`, `net/below.blood`, `web/pipes.blood`, `steam/client.blood`, `udp/socket.blood`, `webtransport/host.blood`, and what `room.md` calls the public interface) are what everybody builds on from now on. A change there costs every part. It needs a reason that a player would feel.
+- `parts.md` cuts only what is left: `wires`, `page` with `trial`, `house`, the game with its programs, the tour, the matches with real browsers, the server's thousand matches, the mixed match, the guide. For each: files, exact names of the tests, the piece of the plan that it proves, and what it has to wait for.
