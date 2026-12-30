@@ -116,7 +116,7 @@ From the top:
 /// What the PC can try by itself: two players in one program, over real sockets, whom nobody sees or hears, and two tests that every game has about its rules.
 namespace mine
 
-fn player(stage: view Shared<Mutex<screen.Stage>>, port: u16) needs { net.Net, net.Ways, net.Shelf, screen.Screen, std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } {
+fn player(stage: view Shared<Mutex<screen.Stage>>, port: u16) needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Net } {
     provide { net.Shelf.Forget, net.Ways.None, udp.Live(port, "127.0.0.1"), net.Lines(net.game("mine", RULES)), screen.Acted(stage.share()) } { play() }
 }
 /// The next thing that this player does.
@@ -147,7 +147,7 @@ fn free_port() -> u16 needs { std.sys.Net } {
 test "two players meet, and both see the same" {
     let (one, two) = (Shared.new_mutex(screen.Stage {}), Shared.new_mutex(screen.Stage {}))
     defer { Shared.release_mutex(move one); Shared.release_mutex(move two) }
-    provide { std.sys.Host, std.tasks.PoolTasks, net.Net.Alone, net.Ways.None, net.Shelf.Forget, screen.Screen.Closed } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let port = free_port()
         scope {
             let first = fork { player(one, port) }
@@ -157,13 +157,12 @@ test "two players meet, and both see the same" {
             does(two, screen.Hands { text: link(one) }) // Ctrl+V: join
             let met = soon { => blue(one) > 50 && blue(two) > 50 }
             let before = sum(one)
-            does(two, screen.Hands { x: 127 }) // the arrow to the right, for half a second
-            std.sys.Clock.sleep(std.time.millis(500))
+            does(two, screen.Hands { x: 127 }) // the arrow to the right, until the other one sees it
+            let moved = met && soon { => sum(one) != before }
             does(two, screen.Hands {})
             // Where something always moves, two programs never show the same at one moment. So it counts what each of them has shown.
             let (ones, twos): (Vec<u64>, Vec<u64>) = ([], [])
             let same = met && soon { => ones.push(sum(one)); twos.push(sum(two)); twos.contains(ones[ones.len() - 1]) || ones.contains(twos[twos.len() - 1]) }
-            let moved = sum(one) != before
             one.with_mutex { mut s => s.open = false }
             two.with_mutex { mut s => s.open = false }
             (move first).join_ok()
@@ -194,6 +193,7 @@ test "rules: no world and no press ends a tick" (seed: u64, mut t: std.Tape) {
     for _ in 0..200 {
         let (bytes, at): (Vec<u8>, u64) = ([], 0)
         net.World.write(w, mut bytes)
+        assert bytes.len() <= 524_288 // the room takes no larger world
         let (inner, last): (u8, u8) = match t.pick(4) { 0 => (0, 128), 1 => (255, 127), 2 => (0, 0), _ => (255, 255) } // the smallest and the largest number of a type, 0 and -1
         let (from, many): (u64, u64) = (t.pick(bytes.len()), 1 << t.pick(4))
         for i in from..std.num.min(from + many, bytes.len()) { bytes[i] = if i + 1 == from + many { last } else { inner } }
