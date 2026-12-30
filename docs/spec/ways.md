@@ -218,7 +218,7 @@ pub shareable service Net default Net.Alone {
     fn next(mut into: Vec<u8>) -> Option<News>;
     /// Tells them why and closes every line to them. They do not come back as this peer.
     fn part(peer: Peer, why: Why);
-    /// `.None` asks for this player.
+    /// `.None` asks for this player. A number that is not there, or not any more, is nobody: an empty `Who`, with start 0.
     fn who(peer: Option<Peer>) -> Who;
     fn doors() -> Vec<Door>;
     /// Invites one friend, by their id. "": opens the window in which Steam lets this player pick.
@@ -2097,7 +2097,7 @@ It holds one `Host` on the socket that it shares with WebRTC. It gives it what `
 | To this PC or a home network | Chrome refuses until the player allows it *(measured)*. So a program without a public address offers no link |
 | How long a link is good | 12 days, or until the program ends. After 10 days `web.wires` makes a new `Host` as soon as no page is in, after 11 in any case. Whoever loses this line has the others, and gets the new link at once |
 | Lines at once | 32 (`most`), so that a flood has an end |
-| Handshakes at once | 32, 16 of them from one address, 10 s for each |
+| Handshakes at once | 64, 8 of them from one address, 3 s for each |
 | Silence | a page that is closed or loaded again has left at once. One that vanished has left after 8 to 10 s |
 
 A page with a content policy has to name the address under `connect-src` *(read)*. Ours has none.
@@ -2237,7 +2237,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | Steam | Valve's relay takes the packets. A call from a stranger waits 5 s and is closed; 16 at most, on a server 32, and for one more the oldest goes | "a stranger's call is not answered, and seventeen of them do not keep a friend out" |
 | The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept | "a connection that sends too much loses only its own messages" |
 | UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share | "ten thousand first words leave nothing behind", "whoever has a seat gets in while strangers knock without end" |
-| WebTransport | 32 handshakes at once, 16 from one address, 10 s each; from half of them on newcomers have to prove their address first. Three addresses with 24 packets a second can still keep newcomers out *(theirs: webtransport-review)*. They play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
+| WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Eight addresses with eight each can still keep newcomers out for as long as they go on *(reckoned)*. They play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
 | Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at | "sixteen silent lines at the door, and the next one still gets in", "a way that floods does not starve the others" |
 
 **What nothing here helps against:**
