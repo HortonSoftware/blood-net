@@ -1,0 +1,77 @@
+/// The screen of a page. Everything that lasts from one picture to the next lies in page.js: the layer is made new for
+/// every call from the browser.
+namespace page
+
+/// The functions of page.js.
+pub extern service Page {
+    /// The room for the picture, in pixels of the glass. 1: this player has fingers and no keys. 2: nobody can see the page now. 3: both.
+    fn glass(mut wide: u32, mut high: u32) -> u32 = "page_glass"
+    /// Fills `into` as `read_hands` below reads it and returns how many numbers there are.
+    fn hands(mut into: [i32]) -> u32 = "page_hands"
+    /// What was pasted or typed since the last call, as UTF-8.
+    fn text(mut into: [u8]) -> u32 = "page_text"
+    fn show(wide: u32, high: u32, times: u32, dots: [u32]) = "page_show"
+    fn hungry() -> u32 = "page_hungry"
+    fn sound(pairs: [i16]) = "page_sound"
+    /// 0: it could do nothing. 1: it is in the clipboard. 2: the phone asks where to send it.
+    fn copy(text: [u8]) -> u32 = "page_copy"
+    fn typing(on: u32) = "page_typing"
+    fn address(mut into: [u8]) -> u32 = "page_address"
+}
+
+pub layer Live: screen.Screen needs { Page } {
+    fn next() -> bool { true }
+    fn view() -> screen.View { fit_glass().0 }
+    fn hands() -> screen.Hands {
+        let numbers: Vec<i32> = Vec.filled(80, 0)
+        let count = Page.hands(mut numbers).to_u64()
+        let bytes: Vec<u8> = Vec.filled(1_000, 0)
+        let long = std.num.min(Page.text(mut bytes).to_u64(), 1_000)
+        let h = read_hands(numbers[0..std.num.min(count, 80)], fit_glass().1)
+        h.text = std.text.from_utf8_lossy(bytes[0..long])
+        h
+    }
+    fn seen() -> bool { let (wide, high): (u32, u32) = (0, 0); Page.glass(mut wide, mut high) & 2 == 0 }
+    fn show(picture: screen.Picture) { Page.show(picture.wide.to_u32(), picture.high.to_u32(), fit_glass().1.to_u32(), picture.dots) }
+    fn hungry() -> u64 { Page.hungry().to_u64() }
+    fn sound(pairs: [i16]) { Page.sound(pairs) }
+    fn copy(text: str) -> screen.Sent { match Page.copy(std.bytes.of_str(text)) { 1 => .Copied, 2 => .Asked, _ => .Failed } }
+    fn typing(on: bool) { Page.typing(if on { 1 } else { 0 }) }
+}
+
+/// Where this page came from, such as "https://play.example.org". The meeting server is there, too.
+pub fn address() -> str needs { Page } {
+    let bytes: Vec<u8> = Vec.filled(300, 0)
+    let long = std.num.min(Page.address(mut bytes).to_u64(), 300)
+    std.text.from_utf8_lossy(bytes[0..long])
+}
+
+fn fit_glass() -> (screen.View, u64) needs { Page } {
+    let (wide, high): (u32, u32) = (0, 0)
+    let touch = Page.glass(mut wide, mut high) & 1 == 1
+    let (view, times) = screen.fit(wide.to_u64(), high.to_u64())
+    (screen.View { touch, ..view }, times)
+}
+
+/// The numbers of page.js: 0 keys that are down, 1 what went down since the last call, 2 and 3 the gamepad's stick, 4 what
+/// was used last, 5 whether there is a mouse, 6 and 7 where, 8 how many fingers, 9 how many taps, then three numbers for
+/// each finger and two for each tap. Places come in pixels of the glass, from the corner of the picture.
+fn read_hands(n: [i32], times: u64) -> screen.Hands {
+    if n.len() < 10 { return screen.Hands {} }
+    let t = times.to_i32()
+    let by: screen.By = match n[4] { 1 => .Gamepad, 2 => .Fingers, _ => .Keys }
+    let h = screen.Hands.of(n[0].to_u32(), n[1].to_u32(), screen.cut_dead_zone(n[2], n[3]), by)
+    if n[5] == 1 { h.mouse = .Some((n[6] / t, n[7] / t)) }
+    let at: u64 = 10
+    for _ in 0..n[8] {
+        if at + 3 > n.len() { return h }
+        h.fingers.push(screen.Finger { id: n[at].to_u32(), x: n[at + 1] / t, y: n[at + 2] / t })
+        at += 3
+    }
+    for _ in 0..n[9] {
+        if at + 2 > n.len() { return h }
+        h.taps.push((n[at] / t, n[at + 1] / t))
+        at += 2
+    }
+    h
+}

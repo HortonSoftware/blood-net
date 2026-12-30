@@ -1,0 +1,60 @@
+/// Stars: two to four players run after a star.
+namespace stars
+
+/// What one player holds down. Nothing else travels between the machines.
+@derive(Copy, Default, net.Pad) pub struct Pad { x: i8, y: i8 }
+/// The world. Every machine has the same one.
+@derive(net.World) pub struct Runner { @net.World(smooth: 40) x: i32, @net.World(smooth: 40) y: i32, points: u32, mark: net.Mark }
+@derive(net.World) pub struct World { runners: Vec<Runner>, star: u32, rng: std.rand.Rng }
+fn World.new() -> World { World { runners: [Runner { x: 70 + i * 60, y: 90, points: 0, mark: net.Mark.new() } for i in 0..4i32], star: 4_340, rng: std.rand.seeded(1) } }
+fn World.star_at(w: World) -> (i32, i32) { (20 + (w.star % 280).to_i32(), 20 + (w.star / 280 % 130).to_i32()) } // any number is a place on the field
+
+/// The rules: what happens in one sixtieth of a second. A world can come from somebody else's machine, so they work with any numbers.
+impl net.Rules<Pad, ()> for World {
+    fn tick(mut w: World, seats: [net.Seat<Pad>], mut _cues: Vec<()>) {
+        if w.runners.len() != 4 { w = World.new() }
+        for i in 0..4u64 {
+            let .Here(pad) = seats[i] else { continue }
+            w.runners[i].x = std.num.clamp(w.runners[i].x, 10, 310) + pad.x.to_i32() / 50
+            w.runners[i].y = std.num.clamp(w.runners[i].y, 10, 170) + pad.y.to_i32() / 50
+            if (w.runners[i].x - w.star_at().0).abs() + (w.runners[i].y - w.star_at().1).abs() > 12 { continue }
+            w.runners[i].points = std.num.min(w.runners[i].points, 98) + 1
+            w.star = w.rng.below(36_400).to_u32()
+        }
+    }
+}
+
+fn paint(mut p: screen.Picture, room: net.Room<World, Pad, ()>) needs { screen.Screen } {
+    let (w, colours): (view World, [u32; 4]) = (room.world(), [0xE4572E, 0x2B7FD4, 0x3FA34D, 0xD25FB0])
+    p.begin(screen.Screen.view(), screen.ink(0xF4F1E8))
+    p.disc(w.star_at().0, w.star_at().1, 4, screen.ink(0xF5B700))
+    for i in room.players().map({ x => x.seat }) {
+        p.disc(w.runners[i].x, w.runners[i].y, 8, screen.ink(colours[i]))
+        p.write_middle("${w.runners[i].points}", w.runners[i].x, w.runners[i].y - 3, screen.ink(0xFFFFFF))
+    }
+    p.write_middle(if room.status() is .Alone { "Enter: invite   Ctrl+V: join" } else { "${room.status()}" }, 160, 168, screen.ink(0x333333))
+    p.write(room.trouble(), 4, 4, screen.ink(0xE4572E)) // what the rules computed differently on two machines: never anything, if they are clean
+    screen.Screen.show(p)
+}
+
+/// The game itself. It does not know whether it runs in a window, in a page or in a test.
+fn play() needs { net.Net, screen.Screen, std.tasks.Tasks } {
+    net.play(World.new()) { mut room =>
+        let (picture, inviting) = (screen.Picture.new(), false)
+        while screen.Screen.next() {
+            let hands = screen.Screen.hands()
+            room.step(Pad { x: hands.x.to_i8(), y: hands.y.to_i8() })
+            paint(mut picture, room)
+            if hands.yes { room.invite(); inviting = true }
+            for d in room.doors() { if inviting && d.link != "" { inviting = screen.Screen.copy(d.link) is .Failed } }
+            if hands.text != "" { room.join(hands.text.trim()) }
+        }
+    }
+}
+
+pub fn main() needs { std.sys.Env } {
+    provide {
+        std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Folder(net.folder("stars")), net.Ways.None
+        udp.Live(4433, "127.0.0.1"), net.Lines(net.game("stars", 1)), window.Windows, window.Live("Stars")
+    } { play() }
+}

@@ -1,0 +1,146 @@
+/// Floe without a screen, for tests between several programs, and the proofs of the acceptance run. Everything stays on this PC.
+///
+/// A player whose hands are a script. Whoever may, begins the match. Each link goes to standard error as soon as there is one: "Address 127.0.0.1:4433/ABCDE23456",
+/// "Link http://127.0.0.1:50112/#ABCDE23456". At the end there is one line for each person in it, "Kim here 4 phase Play tick 36012 trouble - seen 64:1234 65:5678",
+/// and "Robin" for the friend, and one about the ways: "Ways Link 1 came 35990 went 36000, Link 2 came ..".
+///
+///     whole [--seconds 60] [--port 4433] [--meeting http://127.0.0.1:50112] [--join PLACE] [--friend | --window]
+///
+/// `--port`: people can come in by address. `--meeting`: over the meeting server at that address. `--join`: goes there. `--friend`: a second person sits in this
+/// program and comes in over Steam's stand-in. `--window`: with a real window that nobody sees, and with keys that are posted to it.
+///
+///     whole --in Chrome --join LINK [--seconds 580] [--hide] [--socket-only]     a real browser that opens the link and plays: visitor.blood
+///     whole --customers     eight rooms of floe-server and a thousand players who come one after the other: customers.blood
+///     whole --thousand      a thousand whole matches in this one process, on made-up time: thousand.blood
+///     whole --known         writes "known N", what the known match comes to in this build
+///     whole --tour [ROUND]  all that Steam does for a match, on the stand-in: tour.blood
+///     whole --prove known | minutes | everybody | server | webtransport | play | steamless
+///
+/// `--tour` and `--prove` end with one line that says what was counted, and with 0 only if all of it held.
+namespace floe.whole
+
+struct Plan {
+    seconds: u64 = 60, port: u16 = 0, meeting: str = "", join: str = "", friend: bool = false, window: bool = false
+    browser: str = "", hides: bool = false, socket_only: bool = false
+    does: str = "", round: u64 = 0 // "known", "tour", "customers", "thousand"; "": a player
+    proves: str = ""
+}
+/// `.None`: something that this program does not know.
+fn plan(args: [str]) -> Option<Plan> {
+    let (p, i) = (Plan {}, 0u64)
+    while i < args.len() {
+        let next = if i + 1 < args.len() { args[i + 1].clone() } else { "" }
+        match args[i] {
+            "--friend" => { p.friend = true; i += 1; continue }
+            "--window" => { p.window = true; i += 1; continue }
+            "--hide" => { p.hides = true; i += 1; continue }
+            "--socket-only" => { p.socket_only = true; i += 1; continue }
+            "--customers" | "--thousand" | "--known" => { p.does = args[i][2..].clone(); i += 1; continue }
+            "--tour" => { p.does = "tour"; p.round = (try std.num.parse_u64(next)).ok() ?? 0 }
+            "--prove" => p.proves = next
+            "--in" => p.browser = next
+            "--seconds" => p.seconds = (try std.num.parse_u64(next)).ok()?
+            "--port" => p.port = (try std.num.parse_u64(next)).ok()?.to_u16()
+            "--meeting" => p.meeting = next
+            "--join" => p.join = next
+            _ => return .None
+        }
+        i += 2
+    }
+    .Some(p)
+}
+
+/// Blood lets only the body of `main` provide something that calls C, so every way to start this program stands here.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(p) = plan(std.os.args()) else { std.sys.Stdio.eprintln("floe/whole/main.blood says what this program can do."); return 2 }
+    let said: Vec<str> = []
+    try {
+        if p.browser != "" {
+            let which: browser.Which = if p.browser == "Edge" { .Edge } else { .Chrome }
+            provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(which) } { in_browser(p)? }
+            return 0
+        }
+        match p.does {
+            "known" => { std.sys.Stdio.eprintln("known ${floe.known_match(36_000)}"); return 0 }
+            "customers" => { provide { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone } { return customers() } }
+            "thousand" => {
+                let valve = Shared.new_mutex(pretend.Valve.new([""]))
+                provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Steam(valve.share(), 0) } { thousand() }
+                Shared.release_mutex(move valve)
+                return 0
+            }
+            "tour" => {
+                let (valve, internet) = (Shared.new_mutex(pretend.Valve.new([""])), Shared.new_mutex(pretend.Web.new([7; 32])))
+                let (counted, held) = provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Steam(valve.share(), 0), pretend.Browser(internet.share(), 0) } { tour(p.round) }
+                Shared.release_mutex(move valve)
+                Shared.release_mutex(move internet)
+                std.sys.Stdio.eprintln(counted)
+                return if held { 0 } else { 1 }
+            }
+            _ => {}
+        }
+        match p.proves {
+            "known" => {
+                let all: Vec<str> = []
+                provide { std.sys.Host } { for program in ["whole", "whole-dev"] { all.push(known_in(program)?) } }
+                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { all.push(known_in_page()?) }
+                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Edge) } { all.push(known_in_page()?) }
+                for one in all { assert one == "${floe.KNOWN}" }
+                said.push("ten minutes of the known match: release build ${all[0]}, dev build ${all[1]}, Chrome ${all[2]}, Edge ${all[3]}")
+            }
+            "minutes" => { provide { std.sys.Host, std.tasks.PoolTasks } { let (one, two) = both_ways(); said.push(one?); said.push(two?) } }
+            "everybody" => { provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { said.push(everybody()?) } }
+            "server" => { provide { std.sys.Host } { said.push(server_program()?) } }
+            "webtransport" => {
+                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { said.push("Chrome: ${over_webtransport()?}") }
+                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Edge) } { said.push("Edge: ${over_webtransport()?}") }
+            }
+            "play" => {
+                provide { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Lines(net.game("floe", floe.RULES)), floe.Prize.None, window.Windows } {
+                    provide { window.Hidden("Floe", three_keys(), []) } { said.push(alone_in_window("keys")) }
+                    provide { window.Hidden("Floe", [], a_gamepad()) } { said.push(alone_in_window("a gamepad")) }
+                }
+                let (town, internet, kim) = (pretend.Town.new(1), Shared.new_mutex(pretend.Web.new([7; 32])), Place.new())
+                provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Browser(internet.share(), 0) } { said.push(alone_to_the_end(town, internet, kim)) }
+                (move town).end()
+                Shared.release_mutex(move internet)
+                (move kim).end()
+                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { said.push("in Chrome ${with_keys()?}, ${with_fingers()?}, ${with_gamepad()?}"); said.push(window_and_page()?) }
+            }
+            "steamless" => {
+                let (town, valve, internet, all): (pretend.Town, Shared<Mutex<pretend.Valve>>, Shared<Mutex<pretend.Web>>, Vec<Place>) = (pretend.Town.new(3), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Kim", "Kim"])), Shared.new_mutex(pretend.Web.new([7; 32])), [Place.new() for _ in 0..3])
+                provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Steam(valve.share(), 0), pretend.Browser(internet.share(), 0) } { said.push(with_and_without_steam(town, valve, internet, all)) }
+                (move town).end()
+                Shared.release_mutex(move valve)
+                Shared.release_mutex(move internet)
+                for one in move all { (move one).end() }
+            }
+            "" => {}
+            _ => { std.sys.Stdio.eprintln("There is no proof \"${p.proves}\"."); return 2 }
+        }
+    } catch { browser.Trouble { what, .. } => { std.sys.Stdio.eprintln("${p.browser}${p.does}${p.proves}: $what"); return 1 } }
+    if said.len() > 0 { std.sys.Stdio.eprintln(std.text.join(said, "; ")); return 0 }
+
+    // Nothing of all that: a player.
+    let kim = Place.new()
+    if p.window {
+        provide { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, web.wires.Live(0, "127.0.0.1"), web.Live(web.at(p.meeting)), net.Lines(net.game("floe", floe.RULES)), floe.Prize.None, window.Windows } {
+            provide { window.Hidden("Floe", many_keys(p.seconds), []) } { play_a_while(kim, p, "Kim", 0) }
+        }
+        (move kim).end()
+        return 0
+    }
+    let (robin, valve) = (Place.new(), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Robin"])))
+    let counts: Shared<Mutex<Vec<trial.Count>>> = Shared.new_mutex([])
+    provide {
+        std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, udp.Live(p.port, "127.0.0.1")
+        web.wires.Live(0, "127.0.0.1"), web.Live(web.at(p.meeting)), pretend.Steam(valve.share(), 1), steam.Live(480)
+        trial.Counted(counts.share()), net.Lines(net.game("floe", floe.RULES)), screen.Acted(kim.stage.share()), floe.Prize.None
+    } { both(kim, robin, valve, p) }
+    std.sys.Stdio.eprintln("Ways ${counts.with_mutex { mut all => trial.counted(all) }}")
+    (move kim).end()
+    (move robin).end()
+    Shared.release_mutex(move valve)
+    Shared.release_mutex(move counts)
+    0
+}

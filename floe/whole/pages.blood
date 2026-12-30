@@ -1,0 +1,215 @@
+/// Floe in a real browser, with each kind of hands and with others. The browser stands in front, in the test or the `main` itself. The server that hands out the page is a
+/// child, and so is every player without a page. Each function ends with what it has counted.
+namespace floe.whole
+
+/// Runs before the page's own scripts. A clipboard that is nobody's, a gamepad that the test holds, and a page that has the keyboard.
+const FIRST: str = """
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => { window.copied = text; return Promise.resolve() } } })
+    window.pad = { mapping: 'standard', axes: [0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false })) }
+    window.with_pad = false
+    navigator.getGamepads = () => with_pad ? [pad] : []
+    document.hasFocus = () => true
+    """
+
+/// The server with the page of Floe, and where the page is.
+fn server(own: str) -> (Child, str) needs { std.sys.Process, std.sys.Clock } fails { browser.Trouble } {
+    let s = start("meeting", ["--folder", "out/page", "--port", "0", "--keep", own_folder(own)])?
+    errdefer (move s).end()
+    let at = s.says("The page is at", 5_000)?
+    (s, at)
+}
+fn open_floe(address: str) -> browser.Page needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let page = browser.open(address, FIRST)?
+    page.until("!!globalThis.floe", 20_000)?
+    page
+}
+fn press(page: browser.Page, code: str, key: str, ms: i64) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    page.key(code, key, true)?
+    std.sys.Clock.sleep(std.time.millis(ms))
+    page.key(code, key, false)?
+}
+/// Somebody in a page who does something else every half second.
+fn play_along(page: browser.Page, seconds: u64) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let keys = ["ArrowRight", "Space", "ArrowUp", "Space", "ArrowLeft", "ArrowDown", "Space"]
+    let (end, n) = (std.sys.Clock.now() + seconds * 1_000_000_000, 0u64)
+    while std.sys.Clock.now() < end { let key = keys[n % 7]; press(page, key, if key == "Space" { " " } else { key }, 400)?; std.sys.Clock.sleep(std.time.millis(100)); n += 1 }
+}
+/// Menu, down to "Invite", in; as soon as there is a link "Copy link" is the first row; then the menu is closed again. The link that was copied.
+fn invite(page: browser.Page) -> str needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    for key in ["Escape", "ArrowDown", "Enter"] { press(page, key, key, 50)? }
+    page.until("floe.tell(8) === '1'", 10_000)?
+    std.sys.Clock.sleep(std.time.millis(100)) // until the next picture shows the row
+    press(page, "Enter", "Enter", 50)?
+    page.until("!!window.copied", 5_000)?
+    for key in ["Escape", "Escape"] { press(page, key, key, 50)? }
+    page.run("copied")?
+}
+/// What `floe.tell` says, as a number.
+fn tell(page: browser.Page, what: u32) -> u64 needs { browser.Browser } fails { browser.Trouble } { std.num.parse_u64(page.run("floe.tell($what)")?) ?? 0 }
+fn report_of(page: browser.Page) -> Report needs { browser.Browser } fails { browser.Trouble } {
+    let seen = floe.Witness.read(page.run("Array.from({ length: Number(floe.tell(5)) }, (_, i) => floe.tell(16 + 2 * i) + ':' + floe.tell(17 + 2 * i)).join(' ')")?)
+    Report { people: tell(page, 1)?, trouble: if tell(page, 4)? == 0 { "-" } else { "differs" }, seen }
+}
+/// The page has thrown no error and was refused nothing, and at most `most` calls into its module took longer than a tenth of a second: that would hold up everybody
+/// else while this page holds the room. One or two may have been the PC's own fault.
+fn all_well(page: browser.Page, most: u64) needs { browser.Browser } fails { browser.Trouble } {
+    let nothing: Vec<str> = []
+    assert browser.Browser.complaints() == nothing
+    assert (std.num.parse_u64(page.run("String(floe.late())")?) ?? 99) <= most
+}
+
+// ---- the known match
+
+/// What this browser makes of it.
+fn known_in_page() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server("known")?
+    defer (move s).end()
+    let page = open_floe(address)?
+    let sum = page.run("floe.known(36000)")?
+    (move page).close()?
+    sum
+}
+
+// ---- alone, with each kind of hands
+
+/// The match has begun and the round runs. Then `hands` push to the right for half a second, and then they hold the button and let it go: the animal has walked and
+/// dashed. How many pixels it came.
+fn walked(page: browser.Page, before: u64) -> u64 needs { browser.Browser } fails { browser.Trouble } {
+    let now = tell(page, 6)?
+    assert now > before + 8
+    now - before
+}
+fn with_keys() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server("keys")?
+    defer (move s).end()
+    let page = open_floe(address)?
+    press(page, "Enter", "Enter", 50)?
+    page.until("floe.tell(2) === '2'", 10_000)?
+    let before = tell(page, 6)?
+    press(page, "ArrowRight", "ArrowRight", 500)?
+    let far = walked(page, before)?
+    press(page, "Space", " ", 400)?
+    page.until("floe.tell(7) !== '0'", 2_000)?
+    all_well(page, 1)?
+    (move page).close()?
+    "keys $far px and a dash"
+}
+/// A phone held upright: 390 by 844 points are a picture of 195 by 422, so a point is half a pixel of the picture.
+fn with_fingers() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server("fingers")?
+    defer (move s).end()
+    let page = open_floe(address)?
+    page.size(390, 844, true)?
+    page.fingers(.Start, [(195.0, 688.0)])? // the wide row at the foot is "Play"
+    page.fingers(.End, [])?
+    page.until("floe.tell(2) === '2'", 10_000)?
+    let before = tell(page, 6)?
+    page.fingers(.Start, [(80.0, 700.0)])?
+    page.fingers(.Move, [(130.0, 700.0)])?
+    std.sys.Clock.sleep(std.time.millis(500))
+    let far = walked(page, before)?
+    page.fingers(.Start, [(130.0, 700.0), (320.0, 700.0)])? // the other thumb
+    std.sys.Clock.sleep(std.time.millis(400))
+    page.fingers(.End, [(130.0, 700.0)])?
+    page.until("floe.tell(7) !== '0'", 2_000)?
+    all_well(page, 1)?
+    (move page).close()?
+    "fingers $far px and a dash"
+}
+fn with_gamepad() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server("gamepad")?
+    defer (move s).end()
+    let page = open_floe(address)?
+    let _ = page.run("with_pad = true, 1")?
+    for button in ["9", "0"] { // Start opens the menu on "Play", and A takes it
+        let _ = page.run("pad.buttons[$button].pressed = true, 1")?
+        std.sys.Clock.sleep(std.time.millis(100))
+        let _ = page.run("pad.buttons[$button].pressed = false, 1")?
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    page.until("floe.tell(2) === '2'", 10_000)?
+    let before = tell(page, 6)?
+    let _ = page.run("pad.axes[0] = 1")?
+    std.sys.Clock.sleep(std.time.millis(500))
+    let far = walked(page, before)?
+    let _ = page.run("pad.axes[0] = 0, pad.buttons[0].pressed = true, 1")?
+    std.sys.Clock.sleep(std.time.millis(400))
+    let _ = page.run("pad.buttons[0].pressed = false, 1")?
+    page.until("floe.tell(7) !== '0'", 2_000)?
+    all_well(page, 1)?
+    (move page).close()?
+    "a gamepad $far px and a dash"
+}
+
+// ---- with others
+
+/// One page invites with keys, the other one opens the link. Then the first one, which holds the room, goes behind another tab for ten seconds. The room moves to
+/// the other page at once, and in the end that one is closed. If its goodbye did not arrive, the first one would stand still for good, because two cannot know who of
+/// them has gone.
+fn two_pages() needs { browser.Browser, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
+    let (s, address) = server("two")?
+    defer (move s).end()
+    let one = open_floe(address)?
+    let two = open_floe(invite(one)?)?
+    two.until("floe.tell(0) === '4' && floe.tell(1) === '2'", 20_000)?
+    press(one, "Enter", "Enter", 50)?
+    two.until("floe.tell(2) === '2'", 10_000)?
+    one.hide()?
+    let before = tell(two, 3)?
+    std.sys.Clock.sleep(std.time.millis(10_000))
+    assert tell(two, 3)? > before + 540 // nine of ten seconds
+    assert tell(two, 0)? == 4 && tell(two, 1)? == 2
+    one.show()?
+    let _ = same_worlds([report_of(one)?, report_of(two)?], 20)
+    all_well(two, 2)?
+    (move two).close()?
+    let then = tell(one, 3)?
+    std.sys.Clock.sleep(std.time.millis(5_000))
+    assert tell(one, 1)? == 1 && tell(one, 3)? > then + 270
+    all_well(one, 2)?
+    (move one).close()?
+}
+
+/// Runs before the page's own scripts, behind FIRST. With `silent` the page says nothing any more, to nobody and over no line, as if its PC had stopped.
+const SILENT: str = """
+    window.silent = false
+    for (const kind of [window.RTCDataChannel, window.WebSocket]) { const send = kind.prototype.send; kind.prototype.send = function (data) { if (!silent) send.call(this, data) } }
+    delete window.WebTransport
+    """
+/// A page opens the match and so holds the room, and a program comes by its link. Then another tab covers the page for a minute, and after that it falls silent. Two
+/// cannot know who of them has gone, so the program only goes on if the room has moved to it long before.
+fn page_and_program() needs { browser.Browser, std.sys.Clock, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server("moves")?
+    defer (move s).end()
+    let page = browser.open(address, "$FIRST\n$SILENT")?
+    page.until("!!globalThis.floe", 20_000)?
+    let program = start("whole", ["--meeting", address.trim_matches("/"), "--join", invite(page)?, "--seconds", "100"])?
+    defer (move program).end()
+    page.until("floe.tell(1) === '2'", 20_000)?
+    page.hide()?
+    let before = tell(page, 3)?
+    std.sys.Clock.sleep(std.time.millis(60_000))
+    let then = tell(page, 3)?
+    assert then > before + 3_540 // 59 of 60 seconds
+    let _ = page.run("silent = true, 1")?
+    let r = report(program.says("Kim", 120_000)?)
+    assert r.people == 1 && r.trouble == "-"
+    assert r.seen.seen.len() > 0 && r.seen.seen[r.seen.seen.len() - 1].0.to_u64() > then + 600 // ten seconds more, at least
+    (move page).close()?
+}
+/// A program with a real window that nobody sees opens the match, and the page gets nothing but its link. Both play for half a minute.
+fn window_and_page() -> str needs { browser.Browser, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
+    let (s, address) = server("friends")?
+    defer (move s).end()
+    let host = start("whole", ["--window", "--meeting", address.trim_matches("/"), "--seconds", "60"])?
+    defer (move host).end()
+    let page = open_floe(host.says("Link", 20_000)?)?
+    page.until("floe.tell(0) === '4' && floe.tell(1) === '2'", 20_000)?
+    play_along(page, 30)?
+    let mine = report_of(page)?
+    all_well(page, 2)?
+    assert mine.people == 2
+    let theirs = report(host.says("Kim", 60_000)?)
+    (move page).close()?
+    "a window and a page in one match with ${same_worlds([mine, theirs], 20)} worlds compared"
+}

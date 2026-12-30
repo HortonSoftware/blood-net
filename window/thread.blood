@@ -1,0 +1,158 @@
+/// The window has a thread of its own, because Windows holds on to the thread of a window for as long as somebody drags it,
+/// sizes it or has its menu open. The game's thread never does more than read what this one posts to it.
+namespace window
+
+/// What the window's thread needs to begin. `game` is the number of the game's thread.
+struct Order { title: str, wide: i32, high: i32, game: u32 }
+
+// Messages of Windows, winuser.h.
+const DESTROYED: u32 = 0x0002
+const FOCUS: u32 = 0x0007
+const NO_FOCUS: u32 = 0x0008
+const CLOSE: u32 = 0x0010
+const ERASE: u32 = 0x0014
+const LEAST_SIZE: u32 = 0x0024
+const KEY_DOWN: u32 = 0x0100
+const KEY_UP: u32 = 0x0101
+const CHARACTER: u32 = 0x0102
+const ALT_DOWN: u32 = 0x0104
+const ALT_UP: u32 = 0x0105
+const COMMAND: u32 = 0x0112
+const PRESSED: u32 = 0x0201
+const WHEEL: u32 = 0x020A
+const NEW_DPI: u32 = 0x02E0
+/// 0x8000 is WM_APP: from there on the numbers are ours. What goes to the game is Windows' own number and this.
+const OURS: u32 = 0x8000
+/// To the game: the window is there, `a` is its handle, 0 if it could not be made.
+const MADE: u32 = 0x8000
+/// To the window: show yourself; end.
+const SHOW: u32 = 0x8001
+const END: u32 = 0x8002
+
+const STYLE: u32 = 0x02CF_0000 | 0x0400_0000 // WS_OVERLAPPEDWINDOW and WS_CLIPCHILDREN, then WS_CLIPSIBLINGS
+const CLASS_STYLE: u32 = 0x0020 // CS_OWNDC
+const ANYWHERE: i32 = -2_147_483_648 // CW_USEDEFAULT
+const LEAST_WIDE: i32 = 480
+const LEAST_HIGH: i32 = 320
+
+/// The window's thread from its first to its last step.
+priv fn keep_window(order: Order) -> u32 needs { User32, Kernel32, Memory, Own } {
+    let own = Kernel32.module(0)
+    let class = Class {
+        size: 80, style: CLASS_STYLE, procedure: Own.procedure(), class_extra: 0, window_extra: EXTRA, instance: own
+        icon: User32.icon(own, 1), cursor: User32.cursor(0, 32512), background: 0, menu: 0, name: kept(wide_text("blood-net")), small_icon: 0
+    }
+    let known = User32.register(class)
+    let frame = Rect { left: 0, top: 0, right: order.wide, bottom: order.high }
+    let _ = User32.outside(mut frame, STYLE, 0, 0, User32.dpi())
+    let window = if known == 0 { 0 } else { User32.create(0, known.to_u64(), wide_text(order.title), STYLE, ANYWHERE, ANYWHERE, frame.right - frame.left, frame.bottom - frame.top, 0, 0, own, 0) }
+    if window != 0 { let _ = User32.set_long(window, GAME, order.game.to_i64()) }
+    let _ = User32.post_thread(order.game, MADE, window, 0)
+    if window == 0 { return 1 }
+    let letter = Letter { window: 0, what: 0, a: 0, b: 0, time: 0, at: Point { x: 0, y: 0 }, _private: 0 }
+    while User32.wait(mut letter, 0, 0, 0) > 0 {
+        let _ = User32.translate(letter)
+        let _ = User32.dispatch(letter)
+    }
+    0
+}
+
+/// Room for four numbers of ours at the window itself: the procedure has nowhere else to keep something.
+const EXTRA: i32 = 32
+const GAME: i32 = 0 // the number of the game's thread
+const BEFORE: i32 = 8 // where the window was before it filled the screen: left and top, right and bottom, and how it was shown
+
+/// Windows calls this, on the window's thread, for everything that happens to the window.
+@c_fn("blood_net_window_proc")
+pub fn window_proc(window: u64, what: u32, a: u64, b: i64) -> i64 needs { User32, Memory } {
+    match what {
+        KEY_DOWN | ALT_DOWN => {
+            let again = b & 0x4000_0000 != 0
+            if !again && (a == 0x7A || (a == 0x0D && what == ALT_DOWN)) { fill_or_not(window) } else if !again { tell(window, KEY_DOWN, a, b) }
+            if what == ALT_DOWN { User32.usual(window, what, a, b) } else { 0 }
+        }
+        KEY_UP | ALT_UP => {
+            tell(window, KEY_UP, a, b)
+            if what == ALT_UP { User32.usual(window, what, a, b) } else { 0 }
+        }
+        CHARACTER | PRESSED | WHEEL | FOCUS | NO_FOCUS | CLOSE => { tell(window, what, a, b); 0 }
+        // Alt alone and F10 would open the window's menu; Alt and the space bar still do.
+        COMMAND if a & 0xFFF0 == 0xF100 && b != 32 => 0
+        ERASE => 1
+        LEAST_SIZE => {
+            let _ = Memory.put(b.to_u64() + 24, two(LEAST_WIDE, LEAST_HIGH), std.ffi.CSize.from_u64(8))
+            0
+        }
+        NEW_DPI => {
+            let bytes: [u8; 16] = [0; 16]
+            let _ = Memory.take(mut bytes, b.to_u64(), std.ffi.CSize.from_u64(16))
+            let (left, top, right, bottom) = (four(bytes, 0), four(bytes, 4), four(bytes, 8), four(bytes, 12))
+            let _ = User32.place(window, 0, left, top, right - left, bottom - top, 0x0014)
+            0
+        }
+        SHOW => { let _ = User32.show(window, 1); 0 }
+        END => { let _ = User32.destroy(window); 0 }
+        DESTROYED => { User32.quit(0); 0 }
+        _ => User32.usual(window, what, a, b)
+    }
+}
+
+/// Passes something on to the game's thread. The number of that thread stands at the window; 0 until it is there.
+priv fn tell(window: u64, what: u32, a: u64, b: i64) needs { User32 } {
+    let game = User32.get_long(window, GAME)
+    if game != 0 { let _ = User32.post_thread(game.to_u32(), OURS + what, a, b) }
+}
+
+/// The whole screen without a frame, or back to where the window was.
+priv fn fill_or_not(window: u64) needs { User32 } {
+    let style = User32.get_long(window, -16)
+    let framed = style & 0x00CF_0000 != 0
+    if framed {
+        let was = Placement { size: 44, flags: 0, show: 0, min: Point { x: 0, y: 0 }, max: Point { x: 0, y: 0 }, normal: Rect { left: 0, top: 0, right: 0, bottom: 0 } }
+        let screen = Monitor { size: 40, all: was.normal, work: was.normal, flags: 0 }
+        if User32.get_placement(window, mut was) == 0 || User32.monitor_info(User32.monitor(window, 2), mut screen) == 0 { return }
+        let _ = User32.set_long(window, BEFORE, both(was.normal.left, was.normal.top))
+        let _ = User32.set_long(window, BEFORE + 8, both(was.normal.right, was.normal.bottom))
+        let _ = User32.set_long(window, BEFORE + 16, was.show.to_i64())
+        let _ = User32.set_long(window, -16, style & ~0x00CF_0000)
+        let _ = User32.place(window, 0, screen.all.left, screen.all.top, screen.all.right - screen.all.left, screen.all.bottom - screen.all.top, 0x0220)
+    } else {
+        let (a, b) = (User32.get_long(window, BEFORE), User32.get_long(window, BEFORE + 8))
+        let _ = User32.set_long(window, -16, style | 0x00CF_0000)
+        let normal = Rect { left: first(a), top: second(a), right: first(b), bottom: second(b) }
+        let _ = User32.set_placement(window, Placement { size: 44, flags: 0, show: User32.get_long(window, BEFORE + 16).to_u32(), min: Point { x: 0, y: 0 }, max: Point { x: 0, y: 0 }, normal })
+        let _ = User32.place(window, 0, 0, 0, 0, 0, 0x0227)
+    }
+}
+
+/// Two numbers in the space of one, and back.
+priv fn both(low: i32, high: i32) -> i64 { (low.to_u32().to_u64() | (high.to_u32().to_u64() << 32)).to_i64() }
+priv fn first(both: i64) -> i32 { (both & 0xFFFF_FFFF).to_u32().to_i32() }
+priv fn second(both: i64) -> i32 { ((both >> 32) & 0xFFFF_FFFF).to_u32().to_i32() }
+
+/// Two or one numbers of four bytes as they lie in memory, the lowest byte first.
+priv fn two(a: i32, b: i32) -> [u8; 8] {
+    let all = both(a, b).to_u64()
+    let bytes: [u8; 8] = [0; 8]
+    for i: u64 in 0..8 { bytes[i] = ((all >> (i * 8)) & 255).to_u8() }
+    bytes
+}
+priv fn four(bytes: [u8], at: u64) -> i32 {
+    (bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8) | (bytes[at + 2].to_u32() << 16) | (bytes[at + 3].to_u32() << 24)).to_i32()
+}
+
+/// Text as Windows takes it, with its closing 0.
+priv fn wide_text(text: str) -> Vec<u16> {
+    let units = std.utf16.utf8_to_utf16(text)
+    units.push(0)
+    units
+}
+/// A copy that stays where it is until the program ends.
+priv fn kept(units: [u16]) -> u64 needs { Kernel32, Memory } {
+    let bytes: Vec<u8> = []
+    for u in units { bytes.push((u & 255).to_u8()); bytes.push((u >> 8).to_u8()) }
+    let size = std.ffi.CSize.from_u64(bytes.len())
+    let at = Kernel32.alloc(0, size)
+    if at != 0 { let _ = Memory.put(at, bytes, size) }
+    at
+}
