@@ -78,6 +78,10 @@ priv fn Place.room(mut p: Place, who: u64) -> (str, Vec<u8>, u16) {
 }
 priv fn somebody() -> net.Badge needs { std.sys.Random } { provide { net.Shelf.Forget } { net.new_keys().badge } }
 priv fn is_no(heard: Vec<web.Answer>, why: net.Why) -> bool { heard == [web.Answer.No { why }] }
+/// Whether they were sent away for this reason, whatever they heard before.
+priv fn Place.went(mut p: Place, who: u64, why: net.Why) -> bool { let heard = p.hears(who); p.ended.contains(who) && !heard.is_empty() && heard[heard.len() - 1] == (web.Answer.No { why }) }
+priv fn door(open: bool, seated: Vec<u16>) -> Vec<u8> { web.Ask.write(.Door { open, seated: seated.clone() }) }
+priv fn out(who: u16) -> Vec<u8> { web.Ask.write(.Out { who }) }
 
 test "everybody hears of everybody, whoever was there first comes first" {
     provide { Dice(1) } {
@@ -276,7 +280,7 @@ test "a ticket opens a shut door, and makes a room again that has gone" {
         let b = p.enters(bob, code, [])
         let (_, of_bob, _) = p.room(b)
         p.goes(b)
-        p.says(a, web.Ask.write(.Door { open: false, seated: [] }))
+        p.says(a, door(false, []))
         let _ = p.hears(a)
         let without = p.enters(bob, code, [])
         assert is_no(p.hears(without), .Closed)
@@ -311,13 +315,21 @@ test "sixteen are in a room, and thirty-two with those who come back" {
         let friends = [somebody() for _ in 0..33]
         let tickets: Vec<Vec<u8>> = []
         for f in friends { let who = p.enters(f, code, []); let (_, ticket, _) = p.room(who); tickets.push(ticket); p.goes(who) }
-        for i in 0..15 { let who = p.enters(friends[i], code, []); assert p.room(who).0 == code }
+        // All of them have a seat, so nobody goes for another one.
+        let seated: Vec<u16> = [1]
+        for i in 0..15 { let who = p.enters(friends[i], code, []); let (at, _, me) = p.room(who); assert at == code; seated.push(me) }
+        p.says(a, door(true, seated))
         let more = p.enters(friends[15], code, [])
         assert is_no(p.hears(more), .Full)
         let there: Vec<u64> = []
-        for i in 15..31 { let who = p.enters(friends[i], code, tickets[i]); assert p.room(who).0 == code; there.push(who) }
+        for i in 15..31 { let who = p.enters(friends[i], code, tickets[i]); let (at, _, me) = p.room(who); assert at == code; there.push(who); seated.push(me) }
+        p.says(a, door(true, seated))
         let late = p.enters(friends[31], code, tickets[31])
         assert is_no(p.hears(late), .Full)
+        // One of them has none any more, and goes for the next one with a ticket.
+        p.says(a, door(true, [n for n in seated if n != seated[19]]))
+        let after = p.enters(friends[31], code, tickets[31])
+        assert p.room(after).0 == code && p.went(there[3], .Busy) && p.hall.guests.len() == WITH_TICKET
         // Whoever is one of the 32 and comes again finds their own place.
         let again = p.enters(friends[20], code, tickets[20])
         let old = p.hears(there[5])
@@ -329,17 +341,17 @@ test "a ticket is worth nothing with another key" {
         let (p, ann, eve) = (place(), somebody(), somebody())
         let a = p.enters(ann, "", [])
         let (code, of_ann, _) = p.room(a)
-        p.says(a, web.Ask.write(.Door { open: false, seated: [] }))
+        p.says(a, door(false, []))
         let thief = p.enters(eve, code, of_ann)
         assert is_no(p.hears(thief), .Closed) && !p.ended.contains(a)
         // Nor for another room, nor with another byte in it, nor from another server.
         let other = p.enters(ann, "", [])
         let (_, of_other, _) = p.room(other)
-        let spoiled = of_ann.clone()
-        spoiled[31] ^= 1
+        let spoiled = [of_ann.clone() for _ in 0..2]
+        spoiled[0][0] ^= 1
+        spoiled[1][31] ^= 1
         let elsewhere = Hall.new([6; 32], [])
-        let forged = elsewhere.ticket(code, ann.key)
-        for ticket in [of_other, spoiled, forged.to_vec()] { let who = p.enters(ann, code, ticket); assert is_no(p.hears(who), .Closed) }
+        for ticket in [of_other, spoiled[0].clone(), spoiled[1].clone(), elsewhere.ticket(code, ann.key, [9; 16])] { let who = p.enters(ann, code, ticket); assert is_no(p.hears(who), .Closed) }
         p.goes(a)
         let late = p.enters(eve, code, of_ann)
         assert p.hears(late).is_empty()
@@ -375,7 +387,7 @@ test "whoever is thrown out does not come back, and the old code is dead" {
         assert p.room(back).0 == fresh && p.hears(a).len() == 1
         // The new ticket is as good as the old one was.
         p.goes(b)
-        p.says(a, web.Ask.write(.Door { open: false, seated: [] }))
+        p.says(a, door(false, []))
         let bob_back = p.enters(bob, fresh, told[1].2)
         assert p.room(bob_back).0 == fresh && p.hall.rooms() == 1
     }
@@ -405,22 +417,126 @@ test "only the keeper shuts the door and throws out, and the next one takes over
         let (code, _, _) = p.room(a)
         let (b, c) = (p.enters(bob, code, []), p.enters(cid, code, []))
         for who in [a, b, c] { let _ = p.hears(who) }
-        for who in [b, c] { p.says(who, web.Ask.write(.Door { open: false, seated: [] })); p.says(who, web.Ask.write(.Out { who: 1 })); p.says(who, web.Ask.write(.Out { who: 3 })) }
+        for who in [b, c] { p.says(who, door(false, [])); p.says(who, web.Ask.write(.Out { who: 1 })); p.says(who, web.Ask.write(.Out { who: 3 })) }
         for who in [a, b, c] { assert p.hears(who).is_empty() && !p.ended.contains(who) }
         let d = p.enters(dan, code, [])
-        assert p.room(d) == (code.clone(), p.hall.ticket(code, dan.key).to_vec(), 4)
+        assert p.room(d).2 == 4
         p.goes(a)
         for who in [b, c, d] { let _ = p.hears(who) }
         p.says(c, web.Ask.write(.Out { who: 4 }))
         assert p.hears(d).is_empty()
-        p.says(b, web.Ask.write(.Door { open: false, seated: [] }))
+        p.says(b, door(false, []))
         let late = p.enters(ann, code, [])
         assert is_no(p.hears(late), .Closed)
-        p.says(b, web.Ask.write(.Door { open: true, seated: [] }))
+        p.says(b, door(true, []))
         p.says(b, web.Ask.write(.Out { who: 2 })) // nobody throws out themselves
         assert p.hears(b).is_empty()
         p.says(b, web.Ask.write(.Out { who: 3 }))
         assert is_no(p.hears(c), .Banned) && p.room(d).0 == p.room(b).0
+    }
+}
+test "whoever has no seat shuts no door and throws nobody out" {
+    provide { Dice(16) } {
+        let (p, ann, bob, cid, eve) = (place(), somebody(), somebody(), somebody(), somebody())
+        let a = p.enters(ann, "", [])
+        let (code, _, _) = p.room(a)
+        let (e, b) = (p.enters(eve, code, []), p.enters(bob, code, []))
+        p.says(a, door(true, [1, 3]))
+        p.goes(a)
+        for who in [e, b] { let _ = p.hears(who) }
+        // Eve has been there the longest now, but it is Bob who has a seat.
+        for word in [door(false, [2]), out(3)] { p.says(e, word) }
+        assert p.hears(b).is_empty() && !p.ended.contains(b)
+        let c = p.enters(cid, code, [])
+        assert p.room(c).2 == 4
+        p.says(b, door(false, [3, 4]))
+        let late = p.enters(ann, code, [])
+        assert is_no(p.hears(late), .Closed)
+        p.says(b, out(2))
+        assert p.went(e, .Banned) && p.room(b).0 != code
+        // As many numbers as fit, and none of anybody who is there: then it is whoever has been there the longest, and that is still Bob.
+        p.says(b, door(true, [1_000 + n for n in 0..599u16]))
+        p.says(c, door(false, [4]))
+        let (fresh, _, _) = p.room(c)
+        let d = p.enters(ann, fresh, [])
+        assert p.room(d).2 == 5
+        // A number too many makes it no message. That ends whoever said it, and nobody else.
+        let _ = p.hears(b)
+        p.says(b, door(true, [1_000 + n for n in 0..1_000u16]))
+        assert p.ended.contains(b) && p.hears(b).is_empty() && p.hears(d) == [web.Answer.Gone { who: 3 }] && !p.ended.contains(c)
+        p.says(c, door(false, []))
+        let last = p.enters(bob, fresh, [])
+        assert is_no(p.hears(last), .Closed)
+    }
+}
+test "sixteen strangers at the door keep no friend out" {
+    provide { Dice(17) } {
+        let (p, ann, bob, cid) = (place(), somebody(), somebody(), somebody())
+        let a = p.enters(ann, "", [])
+        let (code, _, _) = p.room(a)
+        let b = p.enters(bob, code, [])
+        p.says(a, door(true, [1, 2]))
+        // Beside Ann and Bob there is room for 14. For each one more the one goes who has been there the longest.
+        let crowd = [p.enters(somebody(), code, []) for _ in 0..16]
+        for i in 0..16 { assert p.ended.contains(crowd[i]) == (i < 2) && (i >= 2 || p.went(crowd[i], .Busy)) }
+        for who in [a, b] { let _ = p.hears(who) }
+        let c = p.enters(cid, code, [])
+        assert p.went(crowd[2], .Busy) && p.hears(a) == [web.Answer.Gone { who: 5 }, .Member { who: 19, badge: cid.write() }]
+        let to_c = p.hears(c)
+        assert to_c.len() == 16 && to_c[0] is .Room { me: 19, .. } && to_c[1..3] == [web.Answer.Member { who: 1, badge: ann.write() }, .Member { who: 2, badge: bob.write() }]
+        // Once the friend has a seat, a hundred more who come and stay take it from nobody.
+        p.says(a, door(true, [1, 2, 19]))
+        let more = [p.enters(somebody(), code, []) for _ in 0..100]
+        for i in 3..16 { assert p.went(crowd[i], .Busy) }
+        for i in 0..100 { assert p.ended.contains(more[i]) == (i < 87) }
+        for who in [a, b, c] { assert !p.ended.contains(who) }
+    }
+}
+test "whoever comes back with their ticket has their seat again, also in a crowd" {
+    provide { Dice(18) } {
+        let (p, ann, bob) = (place(), somebody(), somebody())
+        let a = p.enters(ann, "", [])
+        let (code, of_ann, me) = p.room(a)
+        p.says(a, door(true, [me]))
+        for _ in 0..15 { let _ = p.enters(somebody(), code, []) }
+        // Her line dies twice, and the server notices it only once. Each time every stranger has been there longer than she has.
+        for noticed in [false, true] {
+            let old = a
+            if noticed { p.goes(old) }
+            a = p.enters(ann, code, of_ann)
+            me = p.room(a).2
+            assert me != 0 && (noticed || p.went(old, .Elsewhere))
+            for _ in 0..40 { let _ = p.enters(somebody(), code, []) }
+            assert !p.ended.contains(a)
+        }
+        p.says(a, door(false, [me]))
+        let late = p.enters(bob, code, [])
+        assert is_no(p.hears(late), .Closed)
+    }
+}
+test "a copy of somebody's badge pushes nobody out and gets nobody's seat" {
+    provide { Dice(19) } {
+        let (p, ann, bob) = (place(), somebody(), somebody())
+        let a = p.enters(ann, "", [])
+        let (code, of_ann, _) = p.room(a)
+        let b = p.enters(bob, code, [])
+        p.says(a, door(true, [1, 2]))
+        // Eve has the link, and everybody in a room sees the badges of the others. She shows Ann's, and then once more with the ticket that she was given for it.
+        let first = p.enters(ann, code, [])
+        let (_, of_eve, _) = p.room(first)
+        let eve = p.enters(ann, code, of_eve)
+        assert of_eve != of_ann && p.went(first, .Elsewhere) && !p.ended.contains(a)
+        // Ann's line dies, and Bob goes. Then nobody with a seat is there, until Ann comes back.
+        p.goes(a)
+        p.says(eve, door(false, [4]))
+        let c = p.enters(somebody(), code, [])
+        assert p.room(c).2 == 5
+        let back = p.enters(ann, code, of_ann)
+        p.goes(b)
+        assert p.room(back).2 == 6 && !p.ended.contains(eve)
+        p.says(eve, door(false, [4]))
+        p.says(back, out(5))
+        assert p.went(c, .Banned)
     }
 }
 test "a room goes with its last member" {
@@ -466,7 +582,7 @@ test "whoever comes with another version, without a proven badge or with no mess
         wrong_letter[130] = 'O'
         for (word, why) in [(older, net.Why.OlderGame), (newer, .NewerGame), (unsigned, .NotProven)] { let who = p.comes(); p.says(who, word); assert is_no(p.hears(who), why) && p.ended.contains(who) }
         // No message, or the wrong one at the start: the connection ends without a word.
-        for word in [wrong_letter, enter[..171].to_vec(), [1], [], [77, 1, 2], web.Ask.write(.Pass { to: 1, bytes: [1] }), web.Ask.write(.Door { open: false, seated: [] })] {
+        for word in [wrong_letter, enter[..171].to_vec(), [1], [], [77, 1, 2], web.Ask.write(.Pass { to: 1, bytes: [1] }), door(false, [])] {
             let who = p.comes()
             p.says(who, word)
             assert p.hears(who).is_empty() && p.ended.contains(who)
@@ -538,14 +654,14 @@ priv fn Place.is_sound(p: Place) -> bool {
     let codes = 0u64
     for n in h.rooms.keys_view() {
         let .Some(r) = h.rooms.get_view(n) else { return false }
-        if r.members.is_empty() || r.members.len() > WITH_TICKET || r.barred.len() > KEPT || r.dead.len() > KEPT || r.gone.len() > KEPT { return false }
+        if r.members.is_empty() || r.members.len() > WITH_TICKET || r.seated.len() > WITH_TICKET || r.barred.len() > KEPT || r.dead.len() > KEPT || r.gone.len() > KEPT { return false }
         for k in 0..r.members.len() {
             let m = r.members[k]
             let .Some(g) = h.guests.get_cloned(m.guest) else { return false }
             if m.number == 0 || g.room != n || r.barred.contains(m.badge.key) { return false }
-            for other in r.members[k + 1..] { if other.number == m.number || other.guest == m.guest { return false } }
+            for other in r.members[k + 1..] { if other.number == m.number || other.guest == m.guest || other.mark == m.mark { return false } }
             let .Some(known) = p.knows.get_cloned(m.guest) else { return false }
-            if known.me != m.number || known.code != r.code || known.ticket != h.ticket(r.code, m.badge.key).to_vec() { return false }
+            if known.me != m.number || known.code != r.code || known.ticket != h.ticket(r.code, m.badge.key, m.mark) { return false }
             if known.there != [(o.number, o.badge.write()) for o in r.members if o.guest != m.guest] { return false }
         }
         for c in r.dead { if h.codes.get_cloned(c) != .Some(n) || c == r.code { return false } }
@@ -581,7 +697,7 @@ test "any bytes from anybody end nothing" (seed: u64) {
                 web.Ask.write(.Enter { badge: people[person].write(), code: if r.below(8) == 0 { "" } else { code }, ticket: if r.below(3) == 0 { [] } else { ticket } })
             } else if choice == 9 { [r.below(6).to_u8() for _ in 0..r.below(6)] }
             else if choice < 13 { web.Ask.write(.Out { who: to }) }
-            else if choice < 16 { web.Ask.write(.Door { open: r.below(3) > 0, seated: [] }) }
+            else if choice < 16 { let some = [n for n in numbers if r.below(3) == 0]; door(r.below(3) > 0, some) }
             else { web.Ask.write(.Pass { to, bytes: Vec.filled(1 + r.below(1_197), 3) }) }
             if r.below(25) == 0 && !word.is_empty() { for _ in 0..1 + r.below(4) { word[r.below(std.num.min(word.len(), 200))] = r.below(256).to_u8() } }
             p.says(who, word)
@@ -601,7 +717,7 @@ test "any bytes from anybody end nothing" (seed: u64) {
             there = [w for w in there if !p.ended.contains(w)]
             assert p.is_sound()
         }
-        assert joined > 20 && back > 5 && passed > 30 && thrown + wrong + shut > 5 // usually about 95, 50, 130 and 35
+        assert joined > 20 && back > 5 && passed > 30 && thrown + wrong + shut > 5 // usually about 95, 35, 135 and 25
         // And two friends meet as if nothing had been.
         let (ann, bob) = (somebody(), somebody())
         let a = p.enters(ann, "", [])
