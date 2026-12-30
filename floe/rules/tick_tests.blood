@@ -1,0 +1,988 @@
+/// Every rule of the tick by itself. What bots think is in `bots_tests.blood`, the ice in `ice_tests.blood`.
+namespace floe.rules
+
+// ---- helpers
+
+/// Presses nothing and wants no bots.
+const IDLE: Pad = Pad { stick: 0, button: false, goal: 0, bots: 3, start: false, stop: false, pause: false, host: false }
+const RIGHT: Pad = Pad { stick: 1, ..IDLE }
+const PRESS: Pad = Pad { button: true, ..IDLE }
+
+/// The quiet world: the lobby, two people and no bots, so nobody thinks. Seat 1 stands in its corner, the seats 2 and 3 are gone.
+/// The ice is the first one that carries everywhere from -50 to 60 pixels on the line through the middle.
+fn quiet() -> World {
+    let w = World.new(1)
+    w.ground = 1
+    while !w.carries_along() { w.ground += 1 }
+    // Without bots only from the second tick on: the first one still has the settings of a new world.
+    for _ in 0..2 { w.next(IDLE) }
+    w
+}
+priv fn World.carries_along(w: World) -> bool {
+    for x in 0..111i32 { if !carries(w.ground, 0, (x - 50) * PIXEL, 0) { return false } }
+    true
+}
+/// One tick. Seat 0 holds down `pad`, seat 1 nothing, the others are empty.
+fn World.next(mut w: World, pad: Pad) -> Vec<Cue> {
+    let cues: Vec<Cue> = []
+    w.turn([.Here(pad), .Here(IDLE), .Empty, .Empty], mut cues)
+    cues
+}
+/// One tick of a table with people in all four seats.
+fn World.four(mut w: World, pads: [Pad; 4]) -> Vec<Cue> {
+    let cues: Vec<Cue> = []
+    w.turn([.Here(pads[0]), .Here(pads[1]), .Here(pads[2]), .Here(pads[3])], mut cues)
+    cues
+}
+/// Puts an animal somewhere, in pixels, at rest and with nothing left of what it did before.
+fn World.put(mut w: World, i: u64, x: i32, y: i32) {
+    w.animals[i].stand_at(i, 0)
+    w.animals[i].x = x * PIXEL
+    w.animals[i].y = y * PIXEL
+}
+/// It has been in the water for a while, on the ring in the direction of `way`.
+fn World.sink(mut w: World, i: u64, way: u8) {
+    w.put(i, way_x(way), way_y(way))
+    w.animals[i].put_at(way_x(way), way_y(way), RING)
+    w.animals[i].state = .Swims
+    w.animals[i].fell = w.tick.wrapping_sub(1_000)
+    w.animals[i].wait = 0
+}
+/// The first tick of a round of four people, on the ice of the quiet world.
+fn round_of_four() -> World {
+    let w = quiet()
+    let ground = w.ground
+    w.four([Pad { start: true, ..IDLE }, IDLE, IDLE, IDLE])
+    while !(w.phase is .Play) { w.four([IDLE; 4]) }
+    w.ground = ground
+    w
+}
+/// The same spot or speed after so many quarter turns: what was to the right is below then.
+fn spun(turns: u8, x: i32, y: i32) -> (i32, i32) { match turns { 0 => (x, y), 1 => (-y, x), 2 => (-x, -y), _ => (y, -x) } }
+fn sum(w: World) -> u64 {
+    let (bytes, sum): (Vec<u8>, u64) = ([], 0)
+    net.World.write(w, mut bytes)
+    for b in bytes { sum = stir(sum ^ b.to_u64()) }
+    sum
+}
+fn count(cues: Vec<Cue>, what: Cue) -> u64 { [c for c in cues if c == what].len() }
+
+// ---- the whole
+
+/// 3,600 ticks with four people who press whatever the dice say, and the sum of the world after every 60. With `other`, seat 0
+/// pushes the stick another way for one tick, the first one from 1,800 on in which it stands in a round. Which tick that is, and
+/// the sum right after it.
+priv fn course(seed: u64, other: bool) -> (Vec<u64>, u64, u64) {
+    let (w, dice, sums, when, then): (World, u64, Vec<u64>, u64, u64) = (World.new(seed), seed, [], 0, 0)
+    let pads: [Pad; 4] = [Pad { start: true, ..Pad.default() }; 4]
+    for t in 0..3_600u64 {
+        for i in 0..SEATS {
+            dice = stir(dice)
+            if dice % 20 == 0 { pads[i].stick = ((dice >> 8) % 70).to_u8(); pads[i].button = (dice >> 16) % 2 == 1 }
+        }
+        let now = pads
+        if when == 0 && t >= 1_800 && w.phase is .Play && w.animals[0].state is .Stands {
+            when = t
+            if other { now[0].stick = (now[0].stick + 16) % 32 + 1 }
+        }
+        w.four(now)
+        if when == t { then = sum(w) }
+        if t % 60 == 59 { sums.push(sum(w)) }
+    }
+    (sums, when, then)
+}
+test "the same number and the same presses give the same match" (seed: u64) {
+    let ((one, when, then), (two, _, _), (other, _, other_then)) = (course(seed, false), course(seed, false), course(seed, true))
+    assert one == two && when >= 1_800
+    // One other press is another match at once. Later the next round may put everybody back to the same places.
+    for i in 0..when / 60 { assert one[i] == other[i] }
+    assert then != other_then
+}
+
+test "every number of a strange world is brought into its bounds, and no other is touched" {
+    for high in [false, true] {
+        let (w, byte, long) = (World.new(1), if high { 255u8 } else { 128 }, if high { std.i32.MAX } else { std.i32.MIN })
+        w.winner = byte - 1; w.goal = byte; w.bots = byte; w.tick = std.u32.MAX; w.clock = std.u32.MAX; w.age = std.u32.MAX
+        for a in mut w.animals {
+            a.x = long; a.y = long; a.vx = long; a.vy = long; a.ball_x = long; a.ball_y = long; a.ball_vx = long; a.ball_vy = long
+            a.face = byte; a.hit_from = byte; a.puff = byte; a.rest = byte; a.fish = byte; a.over = byte; a.ball = byte; a.wait = byte; a.plan = byte; a.press = byte
+        }
+        w.tidy()
+        let (edge, fast) = (if high { 200 * PIXEL } else { -200 * PIXEL }, if high { 2_048i32 } else { -2_048 })
+        assert w.winner == NOBODY && w.goal == 2 && w.bots == 3 && w.tick < 1_000_000_000 && w.clock == 1_000_000 && w.age == 1_000_000
+        for i in 0..SEATS {
+            assert w.animals[i].x == edge && w.animals[i].y == edge && w.animals[i].ball_x == edge && w.animals[i].ball_y == edge
+            assert w.animals[i].vx == fast && w.animals[i].vy == fast && w.animals[i].ball_vx == fast && w.animals[i].ball_vy == fast
+            assert w.animals[i].face == byte % 32 && w.animals[i].hit_from == byte % 32 && w.animals[i].puff == 45 && w.animals[i].rest == 24 && w.animals[i].fish == 99
+            assert w.animals[i].over == 7 && w.animals[i].ball == 70 && w.animals[i].wait == 90 && w.animals[i].plan == 0 && w.animals[i].press == 45
+        }
+    }
+    // Not four animals: a new world.
+    let w = World.new(1)
+    let _ = w.animals.pop()?
+    w.next(IDLE)
+    assert w.animals.len() == 4 && w.phase is .Lobby
+    // A world as it comes out of a match stays as it is.
+    for t in 0..3_000u32 {
+        w.four([Pad { stick: (t / 50 % 33).to_u8(), button: t % 90 < 40, start: true, ..IDLE }; 4])
+        let before = sum(w)
+        w.tidy()
+        assert sum(w) == before
+    }
+}
+
+// ---- one animal by itself
+
+test "the stick moves at 84 pixels a second, halfway at half of it" {
+    for (pad, speed) in [(RIGHT, 357i32), (Pad { stick: 33, ..IDLE }, 179), (Pad { button: true, ..RIGHT }, 134)] {
+        let w = quiet()
+        w.put(0, -50, 0)
+        for _ in 0..90 { w.next(pad) }
+        assert w.animals[0].vx == speed && w.animals[0].vy == 0 && w.animals[0].state is .Stands
+    }
+    // Down is down, and what is no direction is nothing.
+    let w = quiet()
+    w.put(0, 0, -20)
+    for _ in 0..90 { w.next(Pad { stick: 9, ..IDLE }) }
+    assert w.animals[0].vx == 0 && w.animals[0].vy == 357 && w.animals[0].face == 8
+    for stick in [0u8, 65, 200, 255] {
+        w.put(0, 0, 0)
+        w.next(Pad { stick, ..IDLE })
+        assert w.animals[0].x == 0 && w.animals[0].y == 0
+    }
+}
+
+/// How far it goes when the button was down for `ticks`, and the speed it has in the end.
+priv fn slide(ticks: u32) -> (i32, i32) {
+    let w = quiet()
+    w.put(0, -50, 0)
+    for _ in 0..ticks { w.next(PRESS) }
+    w.next(RIGHT)
+    for _ in 0..129 { w.next(IDLE) }
+    ((w.animals[0].x + 50 * PIXEL) / PIXEL, w.animals[0].vx)
+}
+test "a short press dashes about 40 pixels, a full one 100" {
+    let ((short, slow), (full, fast)) = (slide(1), slide(45))
+    assert short >= 35 && short <= 50 && slow == 0
+    assert full >= 95 && full <= 115 && fast == 0
+    // Fuller than full there is not.
+    assert slide(80).0 == full && slide(44).0 < full
+}
+
+test "a dash keeps a quarter of the speed and goes where the stick points, else where the animal looks" {
+    // It slides to the right, looks down, and nobody pushes the stick.
+    let w = quiet()
+    w.put(0, 0, 0)
+    w.animals[0].vx = 400
+    w.animals[0].face = 8
+    w.animals[0].puff = 45
+    let cues = w.next(IDLE)
+    assert count(cues, .Dash { who: 0 }) == 1 && w.animals[0].puff == 0 && w.animals[0].dashed == w.tick
+    assert w.animals[0].vx == slower(100) && w.animals[0].vy == slower(1_150)
+    // With the stick to the left it goes there, with the push of this tick on top, and looks there as well.
+    w.put(0, 0, 0)
+    w.animals[0].face = 8
+    w.animals[0].puff = 9
+    w.next(Pad { stick: 17, ..IDLE })
+    assert w.animals[0].vx == slower(-450 - 140 - 16) && w.animals[0].vy == 0 && w.animals[0].face == 16
+}
+
+test "after a dash it rests for 24 ticks, and a button that is held then puffs at once" {
+    let w = quiet()
+    w.put(0, 0, 0)
+    assert count(w.next(PRESS), .Puff { who: 0 }) == 1 && count(w.next(IDLE), .Dash { who: 0 }) == 1
+    for _ in 0..23 { assert w.next(PRESS).is_empty() && w.animals[0].puff == 0 }
+    assert count(w.next(PRESS), .Puff { who: 0 }) == 1 && w.animals[0].puff == 1
+}
+
+// ---- collisions
+
+test "whoever is heavier is thrown less" {
+    let w = quiet()
+    w.put(0, -11, 0)
+    w.put(1, 11, 0)
+    w.animals[0].puff = 45
+    w.animals[0].vx = 400
+    w.animals[1].vx = -400
+    w.next(PRESS)
+    // Both were as fast when they met: 400 after the ice has taken its part.
+    let (full, light) = (slower(400) - w.animals[0].vx, w.animals[1].vx + slower(400))
+    assert full > 400 && (light * 100 / full - 150).abs() <= 1
+}
+
+/// How fast seat 1 is after seat 0 has run into it with 600. Seat 0 dashed `ago` ticks before that, or never.
+priv fn thrown(ago: u32) -> i32 {
+    let w = quiet()
+    w.tick = if ago > 0 { 100 } else { 5 }
+    w.put(0, -10, 0)
+    w.put(1, 9, 0)
+    w.animals[0].vx = 600
+    if ago > 0 { w.animals[0].dashed = 101 - ago }
+    w.next(IDLE)
+    // Both feel the same hit, each from its side, and whoever dashed gets nothing on top.
+    assert w.animals[0].hit.to_i32() == slower(600) / 12 && w.animals[1].hit == w.animals[0].hit
+    assert w.animals[0].hit_from == 0 && w.animals[1].hit_from == 16 && w.animals[0].bumped == w.tick && w.animals[1].bumped == w.tick
+    assert slower(600) - w.animals[0].vx == slower(600) * 486 / 256 / 2
+    w.animals[1].vx
+}
+test "whoever is hit by a dash is thrown a quarter farther, for twenty ticks" {
+    let plain = slower(600) * 486 / 256 / 2
+    assert thrown(0) == plain && thrown(21) == plain && thrown(20) == plain * 5 / 4 && thrown(1) == plain * 5 / 4
+}
+
+test "a hit is heard and felt from 100 units a tick on, and whoever parts does not bounce" {
+    // The ice takes 4 of the first two speeds before they meet.
+    for (speed, heard) in [(103i32, 0u64), (104, 1), (-300, 0)] {
+        let w = quiet()
+        w.put(0, -5, 0)
+        w.put(1, 8, 0)
+        w.animals[0].vx = speed
+        let cues = w.next(IDLE)
+        assert count(cues, .Bump { who: 0, other: 1 }) == heard && w.animals[1].hit > 0 == (heard == 1)
+        assert w.animals[1].vx == if speed > 0 { slower(speed) * 486 / 256 / 2 } else { 0 }
+        // They touched: they were moved apart all the same.
+        assert w.animals[1].x > 8 * PIXEL
+    }
+    // The hardest hit there is. Whoever is lighter would fly off with 2,500, but nobody is ever faster than 2,048.
+    let w = quiet()
+    w.put(0, -11, -11)
+    w.put(1, 11, 11)
+    w.animals[0].puff = 45
+    w.animals[0].vx = 2_048
+    w.animals[0].vy = 2_048
+    w.animals[1].vx = -2_048
+    w.animals[1].vy = -2_048
+    w.next(PRESS)
+    assert w.animals[0].hit == 255 && w.animals[1].hit == 255 && w.animals[1].vx == 2_048 && w.animals[1].vy == 2_048
+}
+
+test "two that touch are moved apart by their weight, and in the same spot the lower seat goes left" {
+    let w = quiet()
+    w.put(0, 0, 0)
+    w.put(1, 10, 0)
+    w.animals[0].puff = 45
+    w.next(PRESS)
+    // 20 pixels is how far apart a full one and a slim one have to be. The slim one goes 6 of the 10 that are missing.
+    assert w.animals[0].x == -4 * PIXEL && w.animals[1].x == 16 * PIXEL && w.animals[0].y == 0 && w.animals[1].vx == 0
+    w.put(0, 5, 3)
+    w.put(1, 5, 3)
+    w.next(IDLE)
+    assert w.animals[0].x == -4 * PIXEL && w.animals[1].x == 14 * PIXEL && w.animals[0].y == 3 * PIXEL
+}
+
+test "no seat has an advantage in a collision" (seed: u64) {
+    let dice = World.new(seed)
+    let orders: Vec<[u64; 4]> = []
+    for a in 0..SEATS { for b in 0..SEATS { for c in 0..SEATS { if a != b && a != c && b != c { orders.push([a, b, c, 6 - a - b - c]) } } } }
+    assert orders.len() == 24
+    let touched = 0u64
+    for _ in 0..500 {
+        let heap: Vec<[i32; 6]> = []
+        while heap.len() < 4 {
+            let one: [i32; 6] = [7_000, 7_000, 4_096, 4_096, 46, 50]
+            for k: u64 in 0..6 { one[k] = dice.roll(one[k].to_u64()).to_i32() - if k < 4 { one[k] / 2 } else { 0 } }
+            if !heap.any({ h => h[0] == one[0] && h[1] == one[1] }) { heap.push(one) }
+        }
+        let first: Vec<[i32; 5]> = []
+        for order in orders {
+            let (w, cues): (World, Vec<Cue>) = (World.new(1), [])
+            w.tick = 1_000
+            for n in 0..SEATS {
+                let i = order[n]
+                w.animals[i].state = .Stands
+                w.animals[i].x = heap[n][0]; w.animals[i].y = heap[n][1]; w.animals[i].vx = heap[n][2]; w.animals[i].vy = heap[n][3]
+                w.animals[i].puff = heap[n][4].to_u8()
+                w.animals[i].dashed = 1_000 - heap[n][5].to_u32()
+            }
+            w.bump(mut cues)
+            touched += cues.len()
+            let after: Vec<[i32; 5]> = [[w.animals[i].x, w.animals[i].y, w.animals[i].vx, w.animals[i].vy, w.animals[i].hit.to_i32()] for i in order]
+            if first.is_empty() { first = after } else { for n in 0..SEATS { for k: u64 in 0..5 { assert after[n][k] == first[n][k] } } }
+        }
+    }
+    assert touched > 24 * 500
+}
+
+// ---- ice and water
+
+test "an animal falls in the seventh tick without ice, not before" {
+    let w = quiet()
+    w.put(0, 100, 0)
+    for _ in 0..6 { assert w.next(IDLE).is_empty() && w.animals[0].state is .Stands }
+    // Its puff is gone then, and so is the wait for a snowball from the last time it swam.
+    w.animals[0].puff = 9
+    w.animals[0].wait = 50
+    assert count(w.next(PRESS), .Splash { who: 0 }) == 1 && w.animals[0].state is .Swims && w.animals[0].fell == w.tick
+    assert w.animals[0].puff == 0 && w.animals[0].wait == 0
+    // One tick on ice, and the count begins anew.
+    w.put(0, 100, 0)
+    for _ in 0..6 { w.next(IDLE) }
+    w.animals[0].x = 0
+    w.next(IDLE)
+    w.animals[0].x = 100 * PIXEL
+    for _ in 0..6 { w.next(IDLE); assert w.animals[0].state is .Stands }
+    w.next(IDLE)
+    assert w.animals[0].state is .Swims
+}
+
+test "whoever fell is at the ring after 30 ticks, and climbs back after 60 only when nothing is at stake" {
+    for lobby in [true, false] {
+        let w = if lobby { quiet() } else { round_of_four() }
+        // Right behind the rim.
+        let x = 61i32
+        while carries(w.ground, 0, x * PIXEL, 0) { x += 1 }
+        w.put(0, x, 0)
+        w.animals[0].over = 6
+        w.four([IDLE; 4])
+        assert w.animals[0].state is .Swims
+        for _ in 0..28 { w.four([IDLE; 4]) }
+        assert w.animals[0].x < RING - 60
+        w.four([IDLE; 4])
+        assert w.animals[0].x == RING && w.animals[0].y == 0
+        for _ in 0..30 { w.four([IDLE; 4]); assert w.animals[0].state is .Swims }
+        w.four([IDLE; 4])
+        if lobby { assert w.animals[0].state is .Stands && far(w.animals[0].x, w.animals[0].y) / PIXEL == 39 } else {
+            for _ in 0..300 { w.four([IDLE; 4]) }
+            assert w.animals[0].state is .Swims && w.phase is .Play
+        }
+    }
+    // The last ice of all can go right in the middle. From there it swims to the right.
+    let w = quiet()
+    w.put(0, 0, 0)
+    w.age = 4_000
+    for _ in 0..40 { w.next(IDLE) }
+    assert w.animals[0].x == RING && w.animals[0].y == 0
+}
+
+test "whoever swims goes the shorter way round and throws once in a second and a half" {
+    let w = round_of_four()
+    w.sink(0, 0)
+    let (over_28, ticks) = (false, 0u32)
+    while w.animals[0].x > PIXEL * 4 || w.animals[0].y > 0 {
+        w.four([Pad { stick: 25, ..IDLE }, IDLE, IDLE, IDLE])
+        ticks += 1
+        assert w.animals[0].y <= 0 && ticks <= 90 && (far(w.animals[0].x, w.animals[0].y) - RING).abs() <= 2
+        if way_of(w.animals[0].x, w.animals[0].y) == 28 { over_28 = true }
+    }
+    // A quarter of the ring, 448 units a tick. It looks where it wants to go.
+    assert over_28 && ticks >= 72 && ticks <= 75 && w.animals[0].face == 24
+    // There it lies still.
+    let x = w.animals[0].x
+    for _ in 0..5 { w.four([Pad { stick: 25, ..IDLE }, IDLE, IDLE, IDLE]) }
+    let there = w.animals[0].x
+    for _ in 0..30 { w.four([Pad { stick: 25, ..IDLE }, IDLE, IDLE, IDLE]) }
+    assert (x - there).abs() < 5 * PIXEL && w.animals[0].x == there
+
+    let thrown: Vec<u32> = []
+    for t in 0..400u32 { if count(w.four([Pad { button: t % 2 == 0, ..IDLE }, IDLE, IDLE, IDLE]), .Throw { who: 0 }) == 1 { thrown.push(t) } }
+    assert thrown == [0u32, 90, 180, 270, 360]
+    // One long press is one throw, and one that came too early is none.
+    let throws = 0u64
+    for _ in 0..200 { throws += count(w.four([PRESS, IDLE, IDLE, IDLE]), .Throw { who: 0 }) }
+    assert throws == 0
+    w.four([IDLE; 4])
+    for _ in 0..200 { throws += count(w.four([PRESS, IDLE, IDLE, IDLE]), .Throw { who: 0 }) }
+    assert throws == 1
+    // In the lobby there is none at all, and none any more when the round or the match is decided.
+    for phase in [Phase.Lobby, .Over, .Won] {
+        w.enter(phase)
+        w.sink(0, 0)
+        w.animals[0].fell = w.tick
+        for t in 0..59u32 { assert count(w.four([Pad { button: t % 2 == 0, ..IDLE }, IDLE, IDLE, IDLE]), .Throw { who: 0 }) == 0 }
+        assert w.phase == phase && w.animals[0].state is .Swims
+    }
+}
+
+test "a snowball hits whoever stands in its way and nobody who swims" {
+    // Seat 0 throws from the left; seat 1 swims opposite, seat 2 stands in the middle, seat 3 above it.
+    let w = round_of_four()
+    w.sink(0, 16)
+    w.sink(1, 0)
+    w.put(2, 0, 0)
+    w.put(3, 0, -30)
+    let cues = w.four([PRESS, IDLE, IDLE, IDLE])
+    assert count(cues, .Throw { who: 0 }) == 1 && w.animals[0].ball == 69 && w.animals[0].ball_vx == 563 && w.animals[0].ball_vy == 0 && w.animals[0].threw == w.tick
+    let ticks = 1u32
+    while w.animals[0].ball > 0 { cues.append_move(w.four([IDLE; 4])); ticks += 1 }
+    // 82 pixels less the 12 at which they touch, at 2.2 a tick.
+    assert ticks == 32 && count(cues, .Snow { who: 2 }) == 1 && [c for c in cues if c is .Snow { .. }].len() == 1
+    assert w.animals[2].vx == 320 && w.animals[2].vy == 0 && w.animals[2].hit == 30 && w.animals[2].hit_from == 16 && w.animals[2].bumped == w.tick
+    // Whoever has none in the air carries it along.
+    w.four([IDLE; 4])
+    assert w.animals[0].ball_x == w.animals[0].x && w.animals[0].ball_y == w.animals[0].y
+    // Two stand side by side: it hits one.
+    w.put(2, 0, 10)
+    w.put(3, 0, -10)
+    cues = []
+    for t in 0..90u32 { cues.append_move(w.four([Pad { button: t == 60, ..IDLE }, IDLE, IDLE, IDLE])) }
+    for _ in 0..30 { cues.append_move(w.four([IDLE; 4])) }
+    assert [c for c in cues if c is .Snow { .. }].len() == 1
+    w.put(3, 0, -30)
+    // Nobody in its way: it flies for 70 ticks up to the other swimmer, who feels nothing.
+    w.put(2, 0, 30)
+    for _ in 0..80 { w.four([IDLE; 4]) }
+    cues = w.four([PRESS, IDLE, IDLE, IDLE])
+    ticks = 1
+    while w.animals[0].ball > 0 { cues.append_move(w.four([IDLE; 4])); ticks += 1 }
+    assert ticks == 70 && (w.animals[0].ball_x - 72 * PIXEL).abs() < PIXEL && cues.len() == 1 && w.animals[1].hit == 0
+    // Nothing is ever faster than 2,048.
+    w.put(2, 0, 0)
+    w.animals[2].vx = 2_040
+    w.animals[0].ball = 5
+    w.animals[0].ball_x = 0
+    w.animals[0].ball_y = 0
+    assert count(w.four([IDLE; 4]), .Snow { who: 2 }) == 1 && w.animals[2].vx == 2_048
+}
+
+// ---- the four sides
+
+/// Two push each other about in the middle; of two swimmers one throws, and the ball of the other one is in the air. The dice say where they are and
+/// what they press, and all of it is turned by so many quarters. What becomes of it, tick by tick, and turned back again.
+priv fn seen_from(turns: u8, seed: u64, phase: Phase) -> Vec<i32> {
+    let (w, dice, told): (World, World, Vec<i32>) = (World.new(1), World.new(seed), [])
+    w.four([IDLE; 4])
+    w.enter(phase)
+    w.tick = 1_000
+    let (pads, turn) = ([IDLE; 4], 8 * turns)
+    for i in 0..SEATS {
+        let (at, to, stick) = ((dice.roll(32).to_u8() + turn) % 32, (dice.roll(32).to_u8() + turn) % 32, dice.roll(64).to_u8())
+        pads[i] = Pad { stick: stick / 32 * 32 + (stick + turn) % 32 + 1, button: i == 2 || dice.roll(2) == 0, ..IDLE }
+        if i < 2 {
+            // Never both as far out: in the very same spot the lower seat goes left.
+            let (out, speed) = ((dice.roll(7) * 2 + i).to_i32(), dice.roll(12).to_i32())
+            w.put(i, 0, 0)
+            w.animals[i].x = way_x(at) * out
+            w.animals[i].y = way_y(at) * out
+            w.animals[i].vx = way_x(to) * speed / 4
+            w.animals[i].vy = way_y(to) * speed / 4
+            w.animals[i].puff = dice.roll(46).to_u8()
+        } else {
+            w.sink(i, at)
+            w.animals[i].fell = w.tick - TO_RING
+            w.animals[i].held = false
+        }
+        w.animals[i].face = to
+    }
+    w.animals[3].throw(w.tick)
+    w.animals[3].ball_x = w.animals[3].x / 3
+    w.animals[3].ball_y = w.animals[3].y / 3
+    // Until somebody comes near the rim, which is another one on every side, or the swimmers climb back.
+    for _ in 0..29 {
+        w.four(pads)
+        for i in 0..SEATS {
+            let a: view Animal = w.animals[i]
+            if a.state is .Stands && far(a.x, a.y) > 48 * PIXEL { return told }
+            for (x, y) in [(a.x, a.y), (a.vx, a.vy), (a.ball_x, a.ball_y), (a.ball_vx, a.ball_vy)] {
+                let back = spun((4 - turns) % 4, x, y)
+                told.push(back.0)
+                told.push(back.1)
+            }
+            let from = if a.bumped == 0 { 0 } else { (a.hit_from + 32 - turn) % 32 }
+            for n in [(a.face + 32 - turn) % 32, from, a.hit, a.puff, a.rest, a.over, a.ball, a.wait] { told.push(n.to_i32()) }
+        }
+    }
+    told
+}
+test "what holds to the right holds to every side" (seed: u64) {
+    for n: u64 in 0..20 {
+        for phase in [Phase.Lobby, .Play, .Over, .Won] {
+            let right = seen_from(0, seed * 1_000 + n, phase)
+            for turns: u8 in 1..4 { assert seen_from(turns, seed * 1_000 + n, phase) == right }
+        }
+    }
+}
+
+// ---- rounds and matches
+
+test "the countdown says 3, 2, 1, and nobody moves before it is over" {
+    let w = quiet()
+    let told: Vec<(u32, u8)> = []
+    for t in 0..121u32 {
+        for c in w.next(Pad { start: t == 0, button: true, stick: 1, ..IDLE }) { if c is .Count { left } { told.push((t, left)) } else { assert t == 120 && c is .Puff { .. } } }
+        if t < 120 { assert w.phase is .Ready && w.animals[0].vx == 0 && w.animals[0].puff == 0 && w.animals[0].held }
+    }
+    assert told == [(0u32, 3u8), (40, 2), (80, 1), (120, 0)]
+    // Whoever has held the button through it begins at once.
+    assert w.phase is .Play && w.animals[0].puff == 1 && w.age == 0
+}
+
+test "the moment of the start decides about the ice" {
+    let grounds: Vec<u64> = []
+    for later in 0..20u32 {
+        let w = quiet()
+        for _ in 0..later { w.next(IDLE) }
+        w.next(Pad { start: true, ..IDLE })
+        assert !grounds.contains(w.ground)
+        grounds.push(w.ground)
+    }
+}
+
+test "a start that is held down begins one match" {
+    let (w, begun) = (quiet(), 0u64)
+    for _ in 0..300 { begun += count(w.next(Pad { start: true, ..IDLE }), .Count { left: 3 }) }
+    assert w.round == 1 && begun == 1 && w.phase is .Play
+}
+
+test "every seat gets every corner" {
+    let (w, stood): (World, [[u32; 4]; 4]) = (World.new(3), [[0; 4]; 4])
+    w.four([IDLE; 4])
+    for _ in 0..200 {
+        for a in mut w.animals { a.vx = 300; a.vy = 300; a.puff = 9; a.rest = 20; a.over = 3; a.ball = 5 }
+        w.new_round(mut [])
+        let taken: [bool; 4] = [false; 4]
+        for i in 0..SEATS {
+            let way = way_of(w.animals[i].x, w.animals[i].y)
+            let corner = (way / 8).to_u64()
+            assert way % 8 == 4 && !taken[corner] && w.animals[i].x == way_x(way) * 40 && w.animals[i].y == way_y(way) * 40
+            // Nothing is left of the round before.
+            assert w.animals[i].face == (way + 16) % 32 && w.animals[i].vx == 0 && w.animals[i].vy == 0 && w.animals[i].state is .Stands
+            assert w.animals[i].puff == 0 && w.animals[i].rest == 0 && w.animals[i].over == 0 && w.animals[i].ball == 0
+            taken[corner] = true
+            stood[i][corner] += 1
+        }
+    }
+    for i in 0..SEATS { for corner in 0..SEATS { assert stood[i][corner] >= 30 } }
+}
+
+test "the last one who stands gets the fish, and a draw gives none" {
+    let w = round_of_four()
+    let (round, ground) = (w.round, w.ground)
+    for i in 0..3u64 { w.sink(i, 4 * i.to_u8()) }
+    w.animals[0].ball = 20
+    w.animals[3].vx = 600
+    w.animals[3].puff = 7
+    let cues = w.four([IDLE, IDLE, IDLE, PRESS])
+    assert count(cues, .Fish { who: 3 }) == 1 && w.animals[3].fish == 1 && w.winner == 3 && w.phase is .Over
+    // Balls and puffs are gone. Nobody steers any more, and it comes to rest within 3 pixels for each pixel a tick.
+    assert w.animals[0].ball == 0 && w.animals[3].puff == 0
+    let x = w.animals[3].x
+    for _ in 0..149 { assert w.phase is .Over; w.four([IDLE, IDLE, IDLE, Pad { stick: 1, ..PRESS }]) }
+    assert w.animals[3].vx == 0 && w.animals[3].puff == 0 && w.animals[3].x - x < 3 * slower(600) && w.animals[3].x > x
+    // Then the next round, on other ice.
+    assert count(w.four([IDLE; 4]), .Count { left: 3 }) == 1 && w.phase is .Ready && w.round == round + 1 && w.winner == NOBODY && w.ground != ground
+
+    // The last two fall in the same tick.
+    w = round_of_four()
+    w.sink(0, 0)
+    w.sink(1, 8)
+    w.put(2, 100, 0)
+    w.put(3, -100, 0)
+    w.animals[2].over = 6
+    w.animals[3].over = 6
+    let cues = w.four([IDLE; 4])
+    assert count(cues, .Draw) == 1 && !cues.any({ c => c is .Fish { .. } }) && w.winner == NOBODY && w.phase is .Over
+    for _ in 0..150 { w.four([IDLE; 4]) }
+    assert w.phase is .Ready && w.round == round + 1
+    for i in 0..SEATS { assert w.animals[i].fish == 0 && w.animals[i].state is .Stands }
+}
+
+test "a match ends when somebody has enough fish" {
+    for (goal, enough) in [(0u8, 3u8), (1, 5), (2, 7)] {
+        let w = round_of_four()
+        w.goal = goal
+        for fish in [enough - 2, enough - 1] {
+            while !(w.phase is .Play) { w.four([IDLE; 4]) }
+            for i in 1..SEATS { w.sink(i, 4 * i.to_u8()) }
+            w.animals[0].fish = fish
+            w.age = 500
+            let cues = w.four([IDLE; 4])
+            for _ in 0..150 { cues.append_move(w.four([IDLE; 4])) }
+            if fish + 1 < enough { assert w.phase is .Ready && count(cues, .Won { who: 0 }) == 0 } else {
+                assert w.phase is .Won && count(cues, .Won { who: 0 }) == 1 && w.winner == 0 && w.age == 0
+                // Nothing is at stake any more: whoever fell climbs back.
+                w.four([IDLE; 4])
+                for i in 0..SEATS { assert w.animals[i].state is .Stands }
+                // And everybody plays about.
+                let x = w.animals[0].x
+                w.four([RIGHT, IDLE, IDLE, IDLE])
+                assert w.animals[0].x > x
+            }
+        }
+    }
+}
+
+/// Two people in the first tick after a match.
+priv fn won() -> World {
+    let w = round_of_four()
+    w.next(IDLE)
+    w.enter(.Won)
+    w.age = 0
+    w.animals[0].fish = 3
+    w
+}
+priv fn World.both(mut w: World, a: Pad, b: Pad) { w.turn([.Here(a), .Here(b), .Empty, .Empty], mut []) }
+test "another match needs everybody, or eight seconds" {
+    // Nobody asks: the clock stands and nothing begins by itself.
+    let w = won()
+    for _ in 0..2_000 { w.both(IDLE, IDLE) }
+    assert w.phase is .Won && w.clock == WON
+    // Both ask as early as they can.
+    w = won()
+    for t in 1..240u32 { w.both(if t == 151 { PRESS } else { IDLE }, if t == 151 { PRESS } else { IDLE }); assert w.phase is .Won }
+    assert w.animals[0].again && w.animals[1].again
+    w.both(IDLE, IDLE)
+    assert w.phase is .Ready && w.animals[0].fish == 0 && !w.animals[0].again && w.round == 1
+    // A tick before that it is too early, and a button that has been down since then does not ask.
+    w = won()
+    for t in 1..400u32 { w.both(if t == 150 { PRESS } else { IDLE }, if t >= 100 { PRESS } else { IDLE }) }
+    assert !w.animals[0].again && !w.animals[1].again && w.phase is .Won
+    // One of the two asks. If the clock has stood still by then, it goes on from there.
+    for (asks, begins) in [(200u32, 720u32), (1_000, 1_479)] {
+        w = won()
+        for t in 1..begins { w.both(if t == asks { PRESS } else { IDLE }, IDLE); assert w.phase is .Won }
+        w.both(IDLE, IDLE)
+        assert w.phase is .Ready
+    }
+    // Nobody waits for somebody whose line is down.
+    w = won()
+    for t in 1..240u32 { w.turn([.Here(if t == 151 { PRESS } else { IDLE }), .Away, .Empty, .Empty], mut []); assert w.phase is .Won }
+    w.turn([.Here(IDLE), .Away, .Empty, .Empty], mut [])
+    assert w.phase is .Ready
+}
+
+test "stop leads back to the lobby, with new ice and without fish" {
+    for phase in [Phase.Ready, .Play, .Over, .Won] {
+        let w = round_of_four()
+        w.enter(phase)
+        w.age = 700
+        w.animals[2].fish = 2
+        let ground = w.ground
+        // Only the first at the table can do it.
+        w.four([IDLE, Pad { stop: true, ..IDLE }, IDLE, IDLE])
+        assert w.phase == phase && w.ground == ground
+        w.four([Pad { stop: true, ..IDLE }, IDLE, IDLE, IDLE])
+        assert w.phase is .Lobby && w.ground != ground && w.age == 0 && w.animals[2].fish == 0
+        // Held down on, it changes nothing more.
+        ground = w.ground
+        w.four([Pad { stop: true, ..IDLE }, IDLE, IDLE, IDLE])
+        assert w.phase is .Lobby && w.ground == ground
+    }
+}
+
+test "the pause stops everything for one person and nothing for two" {
+    let wait = Pad { pause: true, ..Pad.default() }
+    // In the lobby and in the countdown it does nothing.
+    let w = World.new(5)
+    for _ in 0..10 { w.turn([.Here(wait), .Empty, .Empty, .Empty], mut []) }
+    assert w.tick == 10 && !w.paused
+    w.turn([.Here(Pad { start: true, ..wait }), .Empty, .Empty, .Empty], mut [])
+    for _ in 0..119 { w.turn([.Here(wait), .Empty, .Empty, .Empty], mut []); assert !w.paused }
+    w.turn([.Here(Pad.default()), .Empty, .Empty, .Empty], mut [])
+    for _ in 0..30 { w.turn([.Here(Pad.default()), .Empty, .Empty, .Empty], mut []) }
+    assert w.phase is .Play
+    let tick = w.tick
+    w.turn([.Here(wait), .Empty, .Empty, .Empty], mut [])
+    let still = sum(w)
+    for _ in 0..60 { w.turn([.Here(wait), .Empty, .Empty, .Empty], mut []) }
+    assert w.paused && w.tick == tick && sum(w) == still
+    // Somebody else has a seat, also one whose line is down.
+    for other in [net.Seat<Pad>.Here(Pad.default()), .Away] {
+        tick = w.tick
+        w.turn([.Here(wait), .Empty, other, .Empty], mut [])
+        assert !w.paused && w.tick == tick + 1
+    }
+}
+
+test "only the first person at the table decides, and only in the lobby" {
+    let (w, mine, theirs) = (World.new(5), Pad { goal: 1, bots: 1, ..Pad.default() }, Pad { goal: 2, bots: 2, start: true, ..Pad.default() })
+    w.turn([.Here(mine), .Here(theirs), .Empty, .Empty], mut [])
+    assert w.goal == 1 && w.bots == 1 && w.phase is .Lobby
+    // The first one is whoever is here, not whoever has the lowest seat.
+    w.turn([.Away, .Here(Pad { start: false, ..theirs }), .Empty, .Empty], mut [])
+    assert w.goal == 2 && w.bots == 2
+    w.turn([.Empty, .Empty, .Empty, .Here(mine)], mut [])
+    assert w.goal == 1 && w.bots == 1
+    // With nobody here the settings stay. What is no setting is the first one.
+    w.turn([.Away, .Empty, .Empty, .Empty], mut [])
+    assert w.goal == 1 && w.bots == 1
+    w.turn([.Here(Pad { goal: 9, bots: 9, ..mine }), .Empty, .Empty, .Empty], mut [])
+    assert w.goal == 2 && w.bots == 0
+    // From the start on nobody's count, until the lobby is back.
+    w.turn([.Here(Pad { start: true, ..mine }), .Empty, .Empty, .Empty], mut [])
+    for _ in 0..200 { w.turn([.Here(theirs), .Here(theirs), .Empty, .Empty], mut []) }
+    assert w.goal == 1 && w.bots == 1 && !(w.phase is .Lobby)
+}
+
+test "whoever opened the match is first at the table, whatever their seat, and when they go the settings stay" {
+    // Ann opened the match and sits on seat 2. A newcomer gets the lowest free seat.
+    let (w, guest) = (World.new(5), Pad { goal: 1, bots: 1, ..Pad.default() })
+    let ann = Pad { host: true, goal: 2, bots: 2, ..Pad.default() }
+    let start = Pad { start: true, ..Pad.default() }
+    w.turn([.Here(guest), .Empty, .Here(ann), .Empty], mut [])
+    assert w.goal == 2 && w.bots == 2
+    w.turn([.Here(start), .Empty, .Here(ann), .Empty], mut [])
+    assert w.phase is .Lobby
+    w.turn([.Here(guest), .Empty, .Here(Pad { start: true, ..ann }), .Empty], mut [])
+    assert w.phase is .Ready
+    w.turn([.Here(Pad { stop: true, ..guest }), .Empty, .Here(ann), .Empty], mut [])
+    assert w.phase is .Ready
+    w.turn([.Here(guest), .Empty, .Here(Pad { stop: true, ..ann }), .Empty], mut [])
+    assert w.phase is .Lobby
+    // Whoever has nothing to change holds down what the world has. So nothing changes when Ann loses the line, is back, or goes.
+    for ann_now in [net.Seat<Pad>.Away, .Here(Pad { host: true, goal: w.goal, bots: w.bots, ..Pad.default() }), .Empty] {
+        w.turn([.Here(Pad { goal: w.goal, bots: w.bots, ..Pad.default() }), .Empty, ann_now, .Empty], mut [])
+        assert w.goal == 2 && w.bots == 2
+    }
+    // While Ann is away the lowest seat that is here decides.
+    w.turn([.Empty, .Here(guest), .Away, .Here(ann)], mut [])
+    assert w.goal == 2 && w.bots == 2
+    w.turn([.Empty, .Here(guest), .Away, .Here(Pad { goal: 0, bots: 0, ..Pad.default() })], mut [])
+    assert w.goal == 1 && w.bots == 1
+    // Two who say it, which no honest program does: the lower seat, on every machine.
+    w.turn([.Here(Pad.default()), .Here(Pad { host: true, ..guest }), .Here(ann), .Empty], mut [])
+    assert w.goal == 1 && w.bots == 1
+}
+
+// ---- people come and go
+
+/// One tick with one person in seat 0 and `who` in seat 2.
+priv fn come(mut w: World, who: net.Seat<Pad>) -> Vec<Cue> {
+    let cues: Vec<Cue> = []
+    w.turn([.Here(Pad.default()), .Empty, who, .Empty], mut cues)
+    cues
+}
+test "whoever comes takes over the bot, and a button that they hold does nothing" {
+    let pad = Pad.default()
+    let (w, down) = (round_of_four(), Pad { button: true, ..pad })
+    w.bots = 0
+    come(mut w, .Empty)
+    // A bot that is about to dash.
+    w.put(2, 20, 0)
+    w.animals[2].fish = 2
+    w.animals[2].puff = 30
+    w.animals[2].press = 9
+    assert w.animals[2].by is .Bot
+    let cues = come(mut w, .Here(pad))
+    assert w.animals[2].by is .Person && w.animals[2].fish == 2 && w.animals[2].x == 20 * PIXEL && w.animals[2].puff == 0 && count(cues, .Dash { who: 2 }) == 0
+    // And back: the bot begins with nothing as well, neither the person's puff nor the plan of the bot before.
+    for _ in 0..30 {
+        w.put(2, 20, 0)
+        come(mut w, .Here(pad))
+        w.animals[2].puff = 30
+        w.animals[2].plan = 5
+        w.animals[2].press = 40
+        assert count(come(mut w, .Empty), .Dash { who: 2 }) == 0 && w.animals[2].by is .Bot && w.animals[2].puff <= 1 && w.animals[2].press != 39
+    }
+
+    // In the water: a button that is down when they come throws nothing until it was let go.
+    w.sink(2, 0)
+    for _ in 0..100 { assert count(come(mut w, .Here(down)), .Throw { who: 2 }) == 0 }
+    come(mut w, .Here(pad))
+    assert count(come(mut w, .Here(down)), .Throw { who: 2 }) == 1
+
+    // After a match: it does not ask for another one either.
+    come(mut w, .Empty)
+    w.enter(.Won)
+    w.clock = 200
+    for _ in 0..100 { come(mut w, .Here(down)) }
+    assert !w.animals[2].again
+    come(mut w, .Here(pad))
+    come(mut w, .Here(down))
+    assert w.animals[2].again
+    // Nor does the next one in that seat, if this one has.
+    come(mut w, .Empty)
+    come(mut w, .Here(pad))
+    assert !w.animals[2].again
+}
+
+test "whoever comes where nobody played begins in the water, and stands in the next round" {
+    let (w, cues): (World, Vec<Cue>) = (round_of_four(), [])
+    // When the round has just been decided, and in the middle of one.
+    for phase in [Phase.Over, .Play] {
+        w.next(IDLE)
+        assert w.animals[2].state is .Gone && w.animals[2].by is .Nobody
+        w.enter(phase)
+        w.turn([.Here(IDLE), .Here(IDLE), .Here(PRESS), .Empty], mut cues)
+        // Before their own corner, on the ring, and the button they came with throws nothing.
+        assert w.animals[2].state is .Swims && w.animals[2].by is .Person && way_of(w.animals[2].x, w.animals[2].y) == 20
+        assert (far(w.animals[2].x, w.animals[2].y) - RING).abs() < PIXEL && w.phase == phase && w.animals[2].fell == w.tick - 1
+    }
+    for _ in 0..60 { w.turn([.Here(IDLE), .Here(IDLE), .Here(PRESS), .Empty], mut cues) }
+    assert w.animals[2].state is .Swims && cues.is_empty()
+    w.new_round(mut cues)
+    assert w.animals[2].state is .Stands && w.animals[3].state is .Gone
+    // In the lobby and after a match they stand on the ice at once, in their own corner.
+    for phase in [Phase.Lobby, .Won] {
+        w.enter(phase)
+        w.next(IDLE)
+        w.put(0, 0, 0)
+        w.put(1, 0, 30)
+        w.turn([.Here(IDLE), .Here(IDLE), .Here(IDLE), .Empty], mut cues)
+        assert w.animals[2].state is .Stands && way_of(w.animals[2].x, w.animals[2].y) == 20 && far(w.animals[2].x, w.animals[2].y) / PIXEL == 39
+    }
+    // So it is for everybody in a new world.
+    let new = World.new(9)
+    for i in 0..SEATS { assert new.animals[i].state is .Gone && new.animals[i].by is .Nobody }
+    new.next(IDLE)
+    for i in 0..SEATS { assert new.animals[i].state is .Stands && way_of(new.animals[i].x, new.animals[i].y).to_u64() == 4 + 8 * i }
+}
+
+/// Whether all who play stand, each in a corner of its own.
+priv fn World.in_corners(w: World) -> bool {
+    let corners: Vec<u8> = []
+    for i in 0..SEATS {
+        if w.animals[i].by is .Nobody { continue }
+        let way = way_of(w.animals[i].x, w.animals[i].y)
+        if !(w.animals[i].state is .Stands) || way % 8 != 4 || corners.contains(way) { return false }
+        corners.push(way)
+    }
+    true
+}
+test "whoever comes during 3, 2, 1 stands in the corner that is free" {
+    // Each time the dice of the lobby give other corners.
+    for n: u64 in 0..18 {
+        // Two people without bots begin. A third one comes, at the earliest a tick later, at the latest in the tick in which the round begins.
+        let w = quiet()
+        for _ in 0..n { w.next(IDLE) }
+        w.next(Pad { start: true, ..IDLE })
+        for _ in 0..7 * n { w.next(IDLE) }
+        assert w.phase is .Ready
+        w.turn([.Here(IDLE), .Here(IDLE), .Here(IDLE), .Empty], mut [])
+        assert w.animals[2].by is .Person && w.in_corners()
+        // The second one goes. Two are left, so it is a round, and nobody has won it.
+        for _ in 0..130 { w.turn([.Here(IDLE), .Empty, .Here(IDLE), .Empty], mut []) }
+        assert w.phase is .Play && w.animals[0].fish == 0
+        // One is left alone in the countdown: the easy bots stand on the ice as well.
+        w.new_round(mut [])
+        w.turn([.Here(IDLE), .Empty, .Empty, .Empty], mut [])
+        for i in 1..SEATS { assert w.animals[i].by is .Bot }
+        assert w.in_corners()
+        // So do bots that were switched on in the very tick of the start.
+        w = quiet()
+        for _ in 0..n { w.next(IDLE) }
+        w.next(Pad { start: true, ..Pad.default() })
+        w.next(Pad.default())
+        for i in 2..SEATS { assert w.animals[i].by is .Bot }
+        assert w.phase is .Ready && w.in_corners()
+    }
+}
+
+test "whoever is away is played by a bot and finds their animal again" {
+    let w = round_of_four()
+    w.bots = 0
+    let pad = Pad.default()
+    w.animals[1].fish = 2
+    let (x, y, moved) = (w.animals[1].x, w.animals[1].y, 0i32)
+    for _ in 0..300 { w.turn([.Here(pad), .Away, .Here(pad), .Here(pad)], mut []); moved = std.num.max(moved, far(w.animals[1].x - x, w.animals[1].y - y)) }
+    assert moved > 20 * PIXEL && w.animals[1].by is .Away && w.animals[1].fish >= 2
+    let fish = w.animals[1].fish
+    w.turn([.Here(pad), .Here(pad), .Here(pad), .Here(pad)], mut [])
+    assert w.animals[1].by is .Person && w.animals[1].fish == fish
+    // Without bots it stands still meanwhile.
+    w = round_of_four()
+    let there = (w.animals[1].x, w.animals[1].y)
+    for _ in 0..300 { w.turn([.Here(IDLE), .Away, .Here(IDLE), .Here(IDLE)], mut []) }
+    assert w.bots == 3 && w.animals[1].by is .Away && w.animals[1].x == there.0 && w.animals[1].y == there.1
+}
+
+test "without bots empty seats are empty, and one person alone gets easy ones" {
+    let w = round_of_four()
+    w.animals[2].fish = 2
+    w.next(IDLE)
+    for i in 2..SEATS { assert w.animals[i].by is .Nobody && w.animals[i].state is .Gone && w.animals[i].fish == 0 }
+    // The second one leaves in mid-round: an easy bot plays on for them, and the round goes on.
+    w.turn([.Here(IDLE), .Empty, .Empty, .Empty], mut [])
+    for i in 1..SEATS { assert w.animals[i].by is .Bot }
+    for i in 2..SEATS { assert w.animals[i].state is .Swims }
+    assert w.skill().every == 24 && w.animals[1].state is .Stands
+    // Bots go as they came once there are two again.
+    w.next(IDLE)
+    for i in 2..SEATS { assert w.animals[i].by is .Nobody && w.animals[i].state is .Gone }
+    // Somebody whose line is down is somebody.
+    w.turn([.Here(IDLE), .Empty, .Away, .Empty], mut [])
+    assert w.animals[1].by is .Nobody && w.animals[2].by is .Away
+}
+
+test "a bot thinks before anybody has moved in this tick" {
+    // A hard bot in the middle thinks in the next tick. In it seat 0, full, lets go and dashes across its view, or holds on.
+    let plans: Vec<(u8, u8)> = []
+    for button in [false, true] {
+        let w = round_of_four()
+        w.bots = 2
+        w.tick = 242
+        for i in 2..SEATS { w.sink(i, 8) }
+        w.put(0, 40, 0)
+        w.put(1, 0, 0)
+        w.animals[0].puff = 45
+        let seats: [net.Seat<Pad>; 4] = [.Here(Pad { button, stick: 9, ..Pad.default() }), .Empty, .Empty, .Empty]
+        w.turn(seats, mut [])
+        let first = w.animals[1].plan
+        for _ in 0..6 { w.turn(seats, mut []) }
+        plans.push((first, w.animals[1].plan))
+    }
+    // It has the same plan. What it did it sees six ticks later, at its next thought.
+    assert plans[0].0 == plans[1].0 && plans[0].0 != 0 && plans[0].1 != plans[1].1
+}
+
+test "a bot holds the button as long as its plan says" {
+    // Seat 0 stands still at the right, a normal bot 60 pixels behind it.
+    let (w, pad) = (round_of_four(), Pad.default())
+    w.bots = 0
+    for i in 2..SEATS { w.sink(i, 8) }
+    w.put(0, 40, 0)
+    w.put(1, -20, 0)
+    let (began, long): (u32, u32) = (0, 0)
+    for _ in 0..600 {
+        let cues: Vec<Cue> = []
+        // Until it begins, it stays where it is.
+        if began == 0 { w.put(1, -20, 0) }
+        w.turn([.Here(pad), .Empty, .Empty, .Empty], mut cues)
+        if count(cues, .Puff { who: 1 }) == 1 { began = w.tick; long = w.animals[1].press.to_u32() + 1 }
+        if count(cues, .Dash { who: 1 }) == 1 { break }
+    }
+    assert began > 0 && long == 30 && w.animals[1].dashed == began + long
+}
+
+test "no match goes on for ever" (seed: u64) {
+    let (w, dice, phase, since): (World, u64, Phase, u32) = (World.new(seed), seed, .Lobby, 0)
+    let seats: [net.Seat<Pad>; 4] = [.Here(Pad.default()), .Empty, .Empty, .Empty]
+    let (rounds, matches) = (0u32, 0u32)
+    for t in 0..20_000u32 {
+        // Every ten seconds somebody comes, goes or loses their line.
+        if t % 600 == 599 {
+            dice = stir(dice)
+            seats[(dice >> 8) % 4] = match (dice >> 16) % 4 { 0 => .Empty, 1 => .Away, _ => .Here(Pad.default()) }
+        }
+        for i in 0..SEATS {
+            if !(seats[i] is .Here(_)) { continue }
+            dice = stir(dice)
+            if dice % 20 == 0 { seats[i] = .Here(Pad { stick: ((dice >> 8) % 65).to_u8(), button: (dice >> 16) % 2 == 1, start: true, bots: ((dice >> 24) % 4).to_u8(), ..Pad.default() }) }
+        }
+        w.turn(seats, mut [])
+        assert w.animals.len() == 4
+        if w.phase != phase || w.clock == 0 { phase = w.phase; since = 0; if phase is .Ready { rounds += 1 }; if phase is .Won { matches += 1 } } else { since += 1 }
+        let asked = false
+        for i in 0..SEATS { if w.animals[i].again && w.animals[i].by is .Person { asked = true } }
+        assert match phase { .Lobby => true, .Ready => since < READY, .Play => since < 3_696, .Over => since < OVER, .Won => w.clock <= WON || (asked && w.clock <= 720) }
+    }
+    assert rounds > 5 && matches > 0
+}
+
+test "every table goes on: people, lines that are down and empty seats in any mixture, in each phase and with each setting" {
+    let (w, dice) = (World.new(11), World.new(12))
+    for table in 0..81u64 {
+        for setting in 0..20u64 {
+            w.enter([Phase.Lobby, .Ready, .Play, .Over, .Won][setting % 5])
+            w.bots = (setting / 5).to_u8()
+            w.age = dice.roll(4_000).to_u32()
+            for t in 0..40u32 {
+                // Anything that a pad can hold, and from the first at the table the settings as they are.
+                let seats: Vec<net.Seat<Pad>> = []
+                for kind in [table % 3, table / 3 % 3, table / 9 % 3, table / 27] {
+                    let n = dice.roll(65_536)
+                    seats.push(match kind { 0 => .Empty, 1 => .Away, _ => .Here(Pad { stick: (n % 256).to_u8(), button: n / 256 % 2 == 1, goal: (n / 512 % 16).to_u8(), bots: w.bots, start: n % 97 == 0, stop: n % 211 == 0, pause: n % 5 == 0, host: n % 3 == 0 }) })
+                }
+                w.turn(seats, mut [])
+                let bots = w.bots != 3 || people(seats) < 2
+                assert w.animals.len() == 4
+                for i in 0..SEATS {
+                    let by: By = match seats[i] { .Here(_) => .Person, .Away => .Away, .Empty => if bots { .Bot } else { .Nobody } }
+                    let right = by == w.animals[i].by
+                    assert right
+                    assert (w.animals[i].state is .Gone) == (w.animals[i].by is .Nobody)
+                    assert far(w.animals[i].x, w.animals[i].y) < 220 * PIXEL && w.animals[i].puff <= FULL && w.animals[i].fish < 100
+                }
+            }
+        }
+    }
+}

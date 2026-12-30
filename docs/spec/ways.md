@@ -530,7 +530,7 @@ The first line that fits is the door. `open` is true only in the last three.
 
 If Steam's window cannot open, the last three go on with: " Steam's window is off. Invite from the list in the game."
 
-`open` means that a friend who presses the button now gets in. `link` is `steam:LOBBY`, in a server's match `steam:SERVER/WORD`, and "" before there is one.
+`open` means that a friend who presses the button now gets in. `link` is `steam:LOBBY`, in a server's match `steam:SERVER/WORD`, and "" before there is one. It is "" as well while a `dial` is under way: the lobby is that of the other match then, and a room does not go where its own door leads.
 
 ### Waiting for the relay
 
@@ -1293,12 +1293,12 @@ After 5 s and four packets in a row without an answer: `Refused(.NoAnswer)`. Tha
 - **Again.** When a line to somebody with a seat is quiet or gone, both sides call at the address where the other one was last, after 1, 2, 4 and then every 5 s, as long as they have the seat. Neither needs the word. Both have to call, because a router lets in only answers.
 - **The way's own words on a line**, sealed like everything: 16 MEET (below), and 17 CLOSE with one byte, a `Why`: this line ends now.
 - **Two lines at most** between two starts: if both called, both carry everything; a third one takes the place of the quieter one.
-- **Seals are kept** for the last 1,024 starts that were let in. So a SHOW from before opens nothing.
+- **Seals are kept** for every start that has a line or is called, and for the last sixteen others. Of up to 1,024 starts before those, 40 bytes: the SHA-256 of the badge and the count of the newest packet. So a SHOW from before opens nothing, and a server does not grow by 500 bytes with each player who was there once *(measured: build-proofs)*.
 - What does not open or fit is dropped without an answer.
 
 Sizes: 1,101 bytes of a line become 1,125 sealed and 1,134 as a BOX. With 28 or 48 bytes of UDP and IP that is 1,182, and it goes through every network whose packets hold 1,200 *(calculated)*.
 
-**Limits.** A SHOW costs us an X25519, 0.065 ms, and with the right word a check of a signature as well, 0.07 to 0.09 ms *(measured: build-udp)*. From one address 4 a second are looked at; of an IPv6 address the first 48 bits count, because a home gets up to 65,536 of the smaller blocks. From people whom nobody knows 256 a second in all, 17 ms of work; those in `Sign.seated` have 32 a second for themselves. The key of this program itself does not count as one of them, because everybody gets it with the COOKIE. A start that was let in before needs no share. More are dropped; the caller sends again. **New lines have the same limits once more**, counted when the seal has opened, also for a start that was let in before. Else one person with the link could have the host open and close lines until everybody's picture stutters: 5,300 SHOW a second cost it 16 ms in each turn *(measured: review-udp)*.
+**Limits.** A SHOW costs us an X25519, 0.065 ms, and with the right word a check of a signature as well, 0.07 to 0.09 ms *(measured: build-udp)*. From one address 4 a second are looked at; of an IPv6 address the first 48 bits count, because a home gets up to 65,536 of the smaller blocks. From people whom nobody knows 256 a second in all, 17 ms of work; those in `Sign.seated` have 32 a second for themselves. The key of this program itself does not count as one of them, because everybody gets it with the COOKIE. A start whose seal is still kept needs no share. More are dropped; the caller sends again. **New lines have the same limits once more**, counted when the seal has opened, also for a start that was let in before. Else one person with the link could have the host open and close lines until everybody's picture stutters: 5,300 SHOW a second cost it 16 ms in each turn *(measured: review-udp)*.
 
 **The first byte** of all these packets is 128 to 132. WebRTC begins with 0 to 63, QUIC with 64 to 127 and 192 to 255 *(read: RFC 9443)*. This way has a socket of its own today, and could share theirs.
 

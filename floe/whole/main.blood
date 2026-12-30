@@ -1,27 +1,35 @@
 /// Floe without a screen, for tests between several programs, and the proofs of the acceptance run. Everything stays on this PC.
 ///
 /// A player whose hands are a script. Whoever may, begins the match. Each link goes to standard error as soon as there is one: "Address 127.0.0.1:4433/ABCDE23456",
-/// "Link http://127.0.0.1:50112/#ABCDE23456". At the end there is one line for each person in it, "Kim here 4 phase Play tick 36012 trouble - seen 64:1234 65:5678",
-/// and "Robin" for the friend, and one about the ways: "Ways Link 1 came 35990 went 36000, Link 2 came ..".
+/// "Link http://127.0.0.1:50112/#ABCDE23456". At the end there are three lines for each person in it, and the same for "Robin", the friend:
 ///
-///     whole [--seconds 60] [--port 4433] [--meeting http://127.0.0.1:50112] [--join PLACE] [--friend | --window]
+///     Ways Kim Link 1 came 35990 went 36000, Link 2 came ..              what came and went over each line: trial/counted.blood
+///     Course of Kim: ms 600012 from 600 till 36611 stood 40 ..           how the match went: course.blood
+///     Kim here 4 phase Phase.Play tick 36012 trouble - seen 64:1234 ..   who was there, and what their witness saw: report.blood
 ///
+///     whole [--name Kim] [--seconds 60] [--with 4] [--port 4433] [--meeting http://127.0.0.1:50112] [--join PLACE] [--friend | --window]
+///
+/// `--with`: the seconds count only from the moment when so many people are in the match, and afterwards this player stays until somebody ends the program.
 /// `--port`: people can come in by address. `--meeting`: over the meeting server at that address. `--join`: goes there. `--friend`: a second person sits in this
 /// program and comes in over Steam's stand-in. `--window`: with a real window that nobody sees, and with keys that are posted to it.
 ///
-///     whole --in Chrome --join LINK [--seconds 580] [--hide] [--socket-only]     a real browser that opens the link and plays: visitor.blood
+///     whole --in Chrome --join LINK --with 3 [--seconds 60] [--hide] [--without WebRTC,WebTransport] [--lose-the-server]
+///
+/// A real browser that opens the link and plays: visitor.blood. `--hide`: halfway through another tab covers it. `--without`: a browser that does not know these. `--lose-the-server`: it says when it has a direct
+/// line and waits for a line on standard input and for the end of its meeting server.
+///
 ///     whole --customers     eight rooms of floe-server and a thousand players who come one after the other: customers.blood
 ///     whole --thousand      a thousand whole matches in this one process, on made-up time: thousand.blood
 ///     whole --known         writes "known N", what the known match comes to in this build
 ///     whole --tour [ROUND]  all that Steam does for a match, on the stand-in: tour.blood
-///     whole --prove known | minutes | everybody | server | webtransport | play | steamless
+///     whole --prove known | minutes | everybody | server | webtransport | play | steamless     the first five and `--seconds`: long.blood, programs.blood
 ///
 /// `--tour` and `--prove` end with 0 only if all of it held, and with one line: first what was shown, in the words that tools/accept/floe.blood demands, then what was counted.
 namespace floe.whole
 
 struct Plan {
-    seconds: u64 = 60, port: u16 = 0, meeting: str = "", join: str = "", friend: bool = false, window: bool = false
-    browser: str = "", hides: bool = false, socket_only: bool = false
+    name: str = "Kim", seconds: u64 = 0, people: u64 = 0, port: u16 = 0, meeting: str = "", join: str = "", friend: bool = false, window: bool = false
+    browser: str = "", hides: bool = false, without: str = "", loses: bool = false
     does: str = "", round: u64 = 0 // "known", "tour", "customers", "thousand"; "": a player
     proves: str = ""
 }
@@ -34,12 +42,15 @@ fn plan(args: [str]) -> Option<Plan> {
             "--friend" => { p.friend = true; i += 1; continue }
             "--window" => { p.window = true; i += 1; continue }
             "--hide" => { p.hides = true; i += 1; continue }
-            "--socket-only" => { p.socket_only = true; i += 1; continue }
+            "--lose-the-server" => { p.loses = true; i += 1; continue }
             "--customers" | "--thousand" | "--known" => { p.does = args[i][2..].clone(); i += 1; continue }
             "--tour" => { p.does = "tour"; p.round = (try std.num.parse_u64(next)).ok() ?? 0 }
             "--prove" => p.proves = next
             "--in" => p.browser = next
+            "--without" => p.without = next
+            "--name" => p.name = next
             "--seconds" => p.seconds = (try std.num.parse_u64(next)).ok()?
+            "--with" => p.people = (try std.num.parse_u64(next)).ok()?
             "--port" => p.port = (try std.num.parse_u64(next)).ok()?.to_u16()
             "--meeting" => p.meeting = next
             "--join" => p.join = next
@@ -47,6 +58,7 @@ fn plan(args: [str]) -> Option<Plan> {
         }
         i += 2
     }
+    if p.seconds == 0 { p.seconds = if p.proves == "minutes" || p.proves == "everybody" { LONG } else { 60 } }
     .Some(p)
 }
 
@@ -61,13 +73,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
             return 0
         }
         match p.does {
-            "known" => { std.sys.Stdio.eprintln("known ${floe.known_match(36_000)}"); return 0 }
+            "known" => { let _ = dbg(DEV); std.sys.Stdio.eprintln("known ${floe.known_match(36_000)}"); return 0 }
             "customers" => { provide { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone } { return customers() } }
             "thousand" => {
-                let valve = Shared.new_mutex(pretend.Valve.new([""]))
-                provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(valve.share(), 0) } { thousand() }
+                let (valve, held) = (Shared.new_mutex(pretend.Valve.new([""])), 1u8)
+                provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(valve.share(), 0) } { held = thousand() }
                 Shared.release_mutex(move valve)
-                return 0
+                return held
             }
             "tour" => {
                 let (valve, internet) = (Shared.new_mutex(pretend.Valve.new([""])), Shared.new_mutex(pretend.Web.new([7; 32])))
@@ -82,20 +94,19 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         match p.proves {
             "known" => {
                 let all: Vec<str> = []
-                provide { std.sys.Host } { for program in ["whole", "whole-dev"] { all.push(known_in(program)?) } }
-                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { all.push(known_in_page()?) }
-                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Edge) } { all.push(known_in_page()?) }
-                for one in all { assert one == "${floe.KNOWN}" }
+                provide { std.sys.Host } { for (program, dev) in [("whole", false), ("whole-dev", true)] { all.push(known_in(program, dev)?) } }
+                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { all.push(known_in_page("Chrome")?) }
+                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Edge) } { all.push(known_in_page("Edge")?) }
+                for one in all { if one != "${floe.KNOWN}" { fail browser.Trouble { what: "it should be ${floe.KNOWN} everywhere, and is ${std.text.join(all, ", ")}" } } }
                 said = move all
                 shown = "ten minutes of the known match are the same in the release build, the dev build, Chrome and Edge"
             }
-            "minutes" => { provide { std.sys.Host, std.tasks.PoolTasks } { let (one, two) = both_ways(); said.push(one?); said.push(two?) }; shown = "ten minutes in Chrome and in Edge over WebRTC and WebSocket together, and ten minutes over the WebSocket alone, 0 worlds differ" }
-            "everybody" => { provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { said.push(everybody()?) }; shown = "ten minutes in one match with two players over Steam, a page in Chrome and a program over plain UDP, 0 worlds differ" }
-            "server" => { provide { std.sys.Host } { said.push(server_program()?) }; shown = "floe-server held a match in each of 2 rooms, 4 players for a minute, 0 worlds differ" }
+            "minutes" => { provide { std.sys.Host, std.tasks.PoolTasks } { let (one, two) = both_ways(p.seconds); said.push(one?); said.push(two?) }; shown = "${span(p.seconds)} in Chrome and in Edge over WebRTC and WebSocket together, and ${span(p.seconds)} over the WebSocket alone, 0 worlds differ" }
+            "everybody" => { provide { std.sys.Host } { said.push(everybody(p.seconds)?) }; shown = "${span(p.seconds)} in one match with two players over Steam, a page in Chrome and a program over plain UDP, 0 worlds differ" }
+            "server" => { provide { std.sys.Host } { said.push(server_program(p.seconds)?) }; shown = "floe-server held a match in each of 2 rooms, 4 players for ${span(p.seconds)}, 0 worlds differ" }
             "webtransport" => {
-                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { said.push("Chrome: ${over_webtransport()?}") }
-                provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Edge) } { said.push("Edge: ${over_webtransport()?}") }
-                shown = "a minute over WebTransport alone in Chrome and a minute in Edge, 0 worlds differ"
+                provide { std.sys.Host } { for name in ["Chrome", "Edge"] { said.push(over_webtransport(name, p.seconds)?) } }
+                shown = "${span(p.seconds)} over WebTransport alone in Chrome and ${span(p.seconds)} in Edge, 0 worlds differ"
             }
             "play" => {
                 provide { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Lines(net.game("floe", floe.RULES)), floe.Prize.None, window.Windows } {
@@ -126,22 +137,21 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     if shown != "" { std.sys.Stdio.eprintln("$shown: ${std.text.join(said, "; ")}"); return 0 }
 
     // Nothing of all that: a player.
-    let kim = Place.new()
+    let (kim, counts): (Place, Shared<Mutex<Vec<trial.Count>>>) = (Place.new(), Shared.new_mutex([]))
     if p.window {
         provide { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, web.wires.Live(0, "127.0.0.1"), web.Live(web.at(p.meeting)), net.Lines(net.game("floe", floe.RULES)), floe.Prize.None, window.Windows } {
-            provide { window.Hidden("Floe", many_keys(p.seconds), []) } { play_a_while(kim, p, "Kim", 0) }
+            provide { window.Hidden("Floe", many_keys(p.seconds), []) } { play_a_while(kim, p, "Kim", 0, counts) }
         }
         (move kim).end()
+        Shared.release_mutex(move counts)
         return 0
     }
     let (robin, valve) = (Place.new(), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Robin"])))
-    let counts: Shared<Mutex<Vec<trial.Count>>> = Shared.new_mutex([])
     provide {
         std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, udp.Live(p.port, "127.0.0.1")
         web.wires.Live(0, "127.0.0.1"), web.Live(web.at(p.meeting)), pretend.Turns.Uncounted, pretend.Steam(valve.share(), 1), steam.Live(480)
         trial.Counted(counts.share()), net.Lines(net.game("floe", floe.RULES)), screen.Acted(kim.stage.share()), floe.Prize.None
-    } { both(kim, robin, valve, p) }
-    std.sys.Stdio.eprintln("Ways ${counts.with_mutex { mut all => trial.counted(all) }}")
+    } { both(kim, robin, valve, counts, p) }
     (move kim).end()
     (move robin).end()
     Shared.release_mutex(move valve)
