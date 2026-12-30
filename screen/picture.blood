@@ -1,0 +1,101 @@
+/// Painting by hand: whole numbers only, so the same picture comes out on every machine, to the last pixel.
+namespace screen
+
+/// A picture, row by row from the top left. One `u32` is one pixel: red in its lowest byte, then green, blue and 255.
+/// OpenGL and a canvas take it as it is.
+pub struct Picture { pub wide: u64, pub high: u64, pub dots: Vec<u32>, priv top: i32, priv bottom: i32, priv letters: Vec<Letter> }
+
+/// The colour that is written 0xRRGGBB, as a pixel.
+pub fn ink(hex: u32) -> u32 { ((hex >> 16) & 0xff) | (hex & 0xff00) | ((hex & 0xff) << 16) | 0xff00_0000 }
+/// `over` laid on `under`: 0 of it shows nothing, 256 covers.
+pub fn mix(under: u32, over: u32, part: u32) -> u32 {
+    let out: u32 = 0xff00_0000
+    for shift in [0u32, 8, 16] { out |= ((((under >> shift) & 255) * (256 - part) + ((over >> shift) & 255) * part) >> 8) << shift }
+    out
+}
+
+pub fn Picture.new() -> Picture { Picture { wide: 0, high: 0, dots: [], top: 0, bottom: 0, letters: read_letters() } }
+/// Makes the picture as large as `view` and fills it with one colour. A game begins each picture with this.
+pub fn Picture.begin(mut p: Picture, view: View, colour: u32) {
+    if p.wide != view.wide || p.high != view.high {
+        p.wide = view.wide
+        p.high = view.high
+        p.dots = Vec.filled(p.wide * p.high, colour)
+    } else { for d in mut p.dots { d = colour } }
+    p.rows(0, p.high.to_i32())
+}
+/// From now on only the rows from `top` up to, not including, `bottom` are painted: for what is half under water.
+pub fn Picture.rows(mut p: Picture, top: i32, bottom: i32) { p.top = std.num.clamp(top, 0, p.high.to_i32()); p.bottom = std.num.clamp(bottom, p.top, p.high.to_i32()) }
+
+/// One pixel. What lies outside of the picture is left out, here and everywhere below.
+pub fn Picture.dot(mut p: Picture, x: i32, y: i32, colour: u32) {
+    if x >= 0 && y >= p.top && x.to_u64() < p.wide && y < p.bottom { p.dots[y.to_u64() * p.wide + x.to_u64()] = colour }
+}
+/// A filled rectangle.
+pub fn Picture.bar(mut p: Picture, x: i32, y: i32, wide: i32, high: i32, colour: u32) { p.tint(x, y, wide, high, colour, 256) }
+/// A rectangle that lets shine through what is under it; `part` as in `mix`.
+pub fn Picture.tint(mut p: Picture, x: i32, y: i32, wide: i32, high: i32, colour: u32, part: u32) {
+    let (left, right) = (std.num.clamp(x, 0, p.wide.to_i32()).to_u64(), std.num.clamp(x + wide, 0, p.wide.to_i32()).to_u64())
+    let (top, bottom) = (std.num.clamp(y, p.top, p.bottom).to_u64(), std.num.clamp(y + high, p.top, p.bottom).to_u64())
+    for row in top..bottom {
+        for i in row * p.wide + left..row * p.wide + right { p.dots[i] = if part >= 256 { colour } else { mix(p.dots[i], colour, part) } }
+    }
+}
+/// The edge of a rectangle, one pixel thick.
+pub fn Picture.frame(mut p: Picture, x: i32, y: i32, wide: i32, high: i32, colour: u32) {
+    p.bar(x, y, wide, 1, colour)
+    p.bar(x, y + high - 1, wide, 1, colour)
+    p.bar(x, y, 1, high, colour)
+    p.bar(x + wide - 1, y, 1, high, colour)
+}
+/// A filled circle around the pixel `x`, `y`, 2 times `radius` and 1 pixel across.
+pub fn Picture.disc(mut p: Picture, x: i32, y: i32, radius: i32, colour: u32, part: u32 = 256) {
+    for dy in -radius..=radius { let half = half_width(radius, dy); p.tint(x - half, y + dy, 2 * half + 1, 1, colour, part) }
+}
+/// The outer `thick` pixels of a circle.
+pub fn Picture.ring(mut p: Picture, x: i32, y: i32, radius: i32, thick: i32, colour: u32, part: u32 = 256) {
+    for dy in -radius..=radius {
+        let half = half_width(radius, dy)
+        let inner = radius - thick
+        let hole = if dy < -inner || dy > inner { -1 } else { half_width(inner, dy) }
+        if hole < 0 { p.tint(x - half, y + dy, 2 * half + 1, 1, colour, part) } else {
+            p.tint(x - half, y + dy, half - hole, 1, colour, part)
+            p.tint(x + hole + 1, y + dy, half - hole, 1, colour, part)
+        }
+    }
+}
+/// How far a circle reaches to each side in the row `dy` from its middle.
+pub fn half_width(radius: i32, dy: i32) -> i32 { std.u32.isqrt((radius * radius + radius - dy * dy).to_u32()).to_i32() }
+/// A line one pixel thick, both ends in it.
+pub fn Picture.line(mut p: Picture, x0: i32, y0: i32, x1: i32, y1: i32, colour: u32) {
+    let steps = std.num.max((x1 - x0).abs(), (y1 - y0).abs())
+    if steps == 0 { p.dot(x0, y0, colour); return }
+    for i in 0..=steps { p.dot(x0 + ((x1 - x0) * i * 2 + steps) / (steps * 2), y0 + ((y1 - y0) * i * 2 + steps) / (steps * 2), colour) }
+}
+
+/// A small drawing, written in the source with the digits 0 to 9 for its colours and `.` for nothing.
+pub struct Art { pub wide: i32, pub high: i32, priv dots: Vec<u8> }
+pub fn Art.read(text: str) -> Art {
+    let rows = [row.clone() for row in text.split("\n") if row != ""]
+    let wide = std.bytes.of_str(rows[0]).len()
+    let dots: Vec<u8> = []
+    for row in rows { for sign in std.bytes.of_str(row)[0..wide] { dots.push(sign) } }
+    Art { wide: wide.to_i32(), high: rows.len().to_i32(), dots }
+}
+/// Paints a small drawing, its top left corner at `x`, `y`. `inks[3]` is the colour of the digit 3. `mirror`: left is right.
+pub fn Picture.stamp(mut p: Picture, art: Art, x: i32, y: i32, inks: [u32], mirror: bool = false) {
+    for row in 0..art.high {
+        for column in 0..art.wide {
+            let sign = art.dots[(row * art.wide + if mirror { art.wide - 1 - column } else { column }).to_u64()]
+            if sign >= '0' && sign <= '9' && (sign - '0').to_u64() < inks.len() { p.dot(x + column, y + row, inks[(sign - '0').to_u64()]) }
+        }
+    }
+}
+
+/// One number for the whole picture: two pictures with the same number are the same.
+@overflow(wrap)
+pub fn Picture.sum(p: Picture) -> u64 {
+    let sum: u64 = 0xcbf2_9ce4_8422_2325 ^ (p.wide << 32) ^ p.high
+    for d in p.dots { sum = (sum ^ d.to_u64()) * 0x0000_0100_0000_01b3 }
+    sum
+}

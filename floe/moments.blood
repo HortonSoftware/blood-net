@@ -1,0 +1,131 @@
+/// Moments of the game whose pictures are known: a test compares their sums, and `b run floe.tools.main -- pictures` writes them out for
+/// whoever wants to see them.
+namespace floe
+
+enum When { Lobby, Count, Early, Cracks, Splash, Fish, Won }
+struct Moment { name: str, when: When, view: screen.View, by: screen.By, page: Option<Page> }
+
+const WIDE: screen.View = screen.View { wide: 320, high: 180 }
+const TALL: screen.View = screen.View { wide: 180, high: 320, touch: true }
+
+fn moments() -> Vec<Moment> {
+    [
+        Moment { name: "lobby", when: .Lobby, view: WIDE, by: .Keys, page: .None }
+        Moment { name: "lobby-phone", when: .Lobby, view: TALL, by: .Fingers, page: .None }
+        Moment { name: "count", when: .Count, view: WIDE, by: .Gamepad, page: .None }
+        Moment { name: "early", when: .Early, view: WIDE, by: .Keys, page: .None }
+        Moment { name: "cracks", when: .Cracks, view: WIDE, by: .Keys, page: .None }
+        Moment { name: "cracks-phone", when: .Cracks, view: TALL, by: .Fingers, page: .None }
+        Moment { name: "splash", when: .Splash, view: WIDE, by: .Keys, page: .None }
+        Moment { name: "fish", when: .Fish, view: WIDE, by: .Keys, page: .None }
+        Moment { name: "won", when: .Won, view: WIDE, by: .Gamepad, page: .None }
+        Moment { name: "invite", when: .Lobby, view: WIDE, by: .Keys, page: .Some(.Invite) }
+        Moment { name: "invite-phone", when: .Lobby, view: TALL, by: .Fingers, page: .Some(.Invite) }
+        Moment { name: "join", when: .Lobby, view: WIDE, by: .Keys, page: .Some(.Join) }
+        Moment { name: "settings", when: .Early, view: WIDE, by: .Gamepad, page: .Some(.Settings) }
+        Moment { name: "line-down", when: .Early, view: WIDE, by: .Keys, page: .Some(.Home) }
+    ]
+}
+pub fn moment_names() -> Vec<str> { let names = [m.name.clone() for m in moments()]; names.push("animals"); names }
+
+/// Paints the moment `n` of `moment_names`.
+pub fn paint_moment(n: u64) -> screen.Picture {
+    let all = moments()
+    if n >= all.len() { return sheet() }
+    let m: view Moment = all[n]
+    let g = Game.of(Taste {}, true)
+    let f = Facts { alone: false, hosts: true, people: [(1, "Robin"), (3, "Alex")], steam: true, link: "https://play.example.org/#ABCDE23456", code: "ABCDE23456" }
+    let w = play_until(m.when)
+    f.playing = !(w.phase is .Lobby)
+    f.again = m.when is .Won
+    if m.name == "line-down" { f.away = true; f.broken = true; f.trouble = "${net.Status.Retrying}" }
+    if m.page is .Some(page) { g.menu.turn_to(page); if page is .Join { g.menu.text = "ABCD23" } }
+    g.paint(w, Sight { me: 0, names: ["Kim", "Robin", "", "Alex"], named: true }, ["Kim", "Robin", "Walrus", "Alex"], f, m.view, m.by)
+    let Game { picture, .. } = g
+    picture
+}
+
+/// A match from the number 7 with one person, who goes in circles and dashes now and then, and three bots, up to the first
+/// tick of that kind.
+fn play_until(when: When) -> rules.World {
+    let (w, cues): (rules.World, Vec<rules.Cue>) = (rules.World.new(7), [])
+    for t in 0..30_000u32 {
+        let pad = rules.Pad { stick: (t / 40 % 32 + 1).to_u8(), button: t % 120 > 90, start: t > 90, ..rules.Pad.default() }
+        cues.clear()
+        w.turn([.Here(pad), .Empty, .Empty, .Empty], mut cues)
+        let there = match when {
+            .Lobby => t == 80
+            .Count => w.phase is .Ready && w.clock == 50
+            .Early => w.phase is .Play && w.clock == 200
+            .Cracks => w.phase is .Play && w.clock == 1_200
+            .Splash => w.phase is .Play && cues.any({ c => c is .Splash { .. } })
+            .Fish => w.phase is .Over && w.clock == 30
+            .Won => w.phase is .Won && w.clock == 200
+        }
+        if there { return w }
+    }
+    w
+}
+
+/// One match that every machine has to compute and paint alike: `ticks` of it from the number 7. The presses come out of dice, and people come, go
+/// and lose their line. The answer is one number, made of every sixtieth world and of a picture every ten seconds, wide and tall in turn.
+pub fn known_match(ticks: u32) -> u64 {
+    let (w, cues): (rules.World, Vec<rules.Cue>) = (rules.World.new(7), [])
+    let (dice, sum): (u64, u64) = (7, 0)
+    let pads: [rules.Pad; 4] = [rules.Pad { start: true, ..rules.Pad.default() }; 4]
+    let g = Game.of(Taste {}, true)
+    for t in 0..ticks {
+        let seats: Vec<net.Seat<rules.Pad>> = []
+        for i: u64 in 0..rules.SEATS {
+            dice = rules.stir(dice)
+            if dice % 24 == 0 { pads[i].stick = ((dice >> 8) % 70).to_u8(); pads[i].button = (dice >> 16) % 2 == 1 }
+            seats.push(match (t / 900 + i.to_u32()) % 5 { 3 => .Away, 4 => .Empty, _ => .Here(pads[i]) })
+        }
+        cues.clear()
+        w.turn(seats, mut cues)
+        sum = rules.stir(sum ^ cues.len())
+        if t % 60 == 0 { sum = rules.stir(sum ^ sum_of(w)) }
+        if t % 600 == 599 {
+            let (view, by): (screen.View, screen.By) = if t % 1_200 == 599 { (WIDE, .Keys) } else { (TALL, .Fingers) }
+            g.paint(w, Sight { me: 0, names: ["Kim", "Robin", "Sam", "Alex"], named: true }, ["Kim", "Robin", "Sam", "Alex"], Facts {}, view, by)
+            sum = rules.stir(sum ^ g.picture.sum())
+        }
+    }
+    sum
+}
+/// What `known_match(36_000)`, ten minutes, comes to. After a change of the rules or of the picture `b run floe.tools.main -- match` tells the new one.
+pub const KNOWN: u64 = 0 // STUB: written in once it has run
+
+/// The icon of the program and of the page: the penguin alone, 16 by 16, on a colour that stands for nothing.
+pub fn paint_icon() -> screen.Picture {
+    let p = screen.Picture.new()
+    p.begin(screen.View { wide: 16, high: 16 }, screen.ink(NOTHING))
+    paint_animal(mut p, kinds()[0], faces(), Pose { kind: 0, hat: HATS[0], x: 8, y: 12, radius: 6 })
+    p
+}
+pub const NOTHING: u32 = 0xFF00FF
+
+/// All animals in eight directions and eight states, 480 by 544.
+fn sheet() -> screen.Picture {
+    let (p, kinds, faces) = (screen.Picture.new(), kinds(), faces())
+    p.begin(screen.View { wide: 480, high: 544 }, screen.ink(ICE[1]))
+    for state in 0..8i32 {
+        for kind in 0..4i32 {
+            for turn in 0..8i32 {
+                let pose = Pose { kind: kind.to_u64(), hat: HATS[kind.to_u64()], x: state % 2 * 240 + turn * 30 + 15, y: state / 2 * 136 + kind * 34 + 27, face: (turn * 4).to_u8() }
+                match state {
+                    1 => pose.step = 256
+                    2 => pose.radius = 11
+                    3 => pose = stretched(pose, 40, turn % 4 == 0)
+                    4 => { pose.eyes = .Squeezed; pose = stretched(pose, -40, turn % 4 == 0) }
+                    5 => pose.eyes = .Wide
+                    6 => pose.eyes = .Happy
+                    7 => pose.eyes = .Shut
+                    _ => {}
+                }
+                paint_animal(mut p, kinds[kind.to_u64()], faces, pose)
+            }
+        }
+    }
+    p
+}

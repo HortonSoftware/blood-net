@@ -1,0 +1,53 @@
+/// Eight rooms of the real floe-server and a thousand players who come one after the other, over real sockets on 127.0.0.1. Whoever measures the memory of the rooms from
+/// outside learns from standard error which programs they are and how far it is: "room 1 is 12345", then "100", "200", .. "1000" players in all.
+namespace floe.whole
+
+const ROOMS: u64 = 8
+const EACH: u64 = 125
+
+/// The exit code: 1 if a room did not start or a player did not get to play. Why stands on standard error.
+fn customers() -> u8 needs { net.Net, net.Ways, net.Shelf, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let (served, failed) = (Shared.new_mutex(0u64), Shared.new_mutex(0u64))
+    defer { Shared.release_mutex(move served); Shared.release_mutex(move failed) }
+    scope {
+        let rooms = [fork { if (try one_room(k, served)) is .Err(t) { std.sys.Stdio.eprintln("room $k: ${t.what}"); failed.with_mutex { mut n => n += 1 } } } for k: u64 in 1..=ROOMS]
+        let told = 0u64
+        while told < ROOMS * EACH / 100 && failed.with_mutex({ mut n => n }) == 0 {
+            std.sys.Clock.sleep(std.time.millis(100))
+            let so_far = served.with_mutex { mut n => n } / 100
+            if so_far > told { told = so_far; std.sys.Stdio.eprintln("${told * 100}") }
+        }
+        for r in move rooms { (move r).join_ok() }
+    }
+    if failed.with_mutex({ mut n => n }) == 0 { 0 } else { 1 }
+}
+/// One room, which is started as the parent of a house starts it, and everybody who comes to it.
+fn one_room(k: u64, served: view Shared<Mutex<u64>>) needs { net.Net, net.Ways, net.Shelf, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } fails { browser.Trouble } {
+    let room = start("floe-server", ["--room", "1", "--port", "${free_port(2)}", "--address", "127.0.0.1", "--folder", "out/tests/customers/$k"])?
+    defer (move room).end()
+    std.sys.Stdio.eprintln("room $k is ${room.number()}")
+    let place = room.says("room 1  Address:", 10_000)?
+    for n in 1..=EACH {
+        if !customer(place) { fail browser.Trouble { what: "player $n did not get to play" } }
+        served.with_mutex { mut s => s += 1 }
+    }
+}
+/// Somebody whom the room has never seen: a key, a socket and a start of their own. Whether they have played.
+fn customer(place: str) -> bool needs { net.Net, net.Ways, net.Shelf, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.tasks.Tasks } {
+    provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("floe", floe.RULES)) } { come_play_leave(place) }
+}
+/// Comes in, begins the match, plays the first second of it and says goodbye.
+fn come_play_leave(place: str) -> bool needs { net.Net, std.sys.Clock, std.tasks.Tasks } {
+    net.play(floe.rules.World.new(1)) { mut room =>
+        room.join(place)
+        let (played, end, turn) = (false, std.sys.Clock.now() + 20_000_000_000, 0u64)
+        while !played && std.sys.Clock.now() < end {
+            turn += 1
+            let (there, h) = (!room.players().any({ p => p.host }), blind(turn, 3)) // nobody with a seat has the say in a room without a player
+            room.step(floe.rules.Pad { stick: floe.rules.way_of(h.x, h.y) + 1, button: h.button, start: there, ..floe.rules.Pad.default() })
+            played = there && room.sure().phase is .Play && room.sure().clock > 60
+            std.sys.Clock.sleep(std.time.millis(8))
+        }
+        played
+    }
+}
