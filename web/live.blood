@@ -215,18 +215,14 @@ fn Desk.dial(mut d: Desk, code: str) needs { net.Shelf, Pipes } {
     d.ends_all(.Quest)
     d.visits.push(Visit { aim: .Dial, until: d.age + 15 * SECOND, code: code.clone(), ticket })
 }
-fn Desk.leave(mut d: Desk, code: str) needs { net.Shelf, Pipes } {
+fn Desk.leave(mut d: Desk, code: str) needs { Pipes } {
     let .Some(i) = d.visits.find_index({ v => v.code == code && (v.aim == .Match || v.aim == .Dial) }) else { return }
-    if d.visits[i].aim == .Match {
-        d.forgets_ticket()
-        Pipes.show("")
-    }
+    if d.visits[i].aim == .Match { Pipes.show("") }
     d.visits[i].aim = .Leaving
     d.visits[i].until = d.age + 10 * SECOND
     d.due = 0
 }
-/// The room has said goodbye to everybody already. A page does that whenever it goes, also when it is only loaded again, and nobody knows whether the browser still sends it. So the
-/// ticket stays: whoever still has their seat gets back to it.
+/// The room has said goodbye to everybody already.
 fn Desk.shut(mut d: Desk) needs { Pipes } {
     while !d.visits.is_empty() { d.end(0) }
     for x in d.directs { Pipes.drop(x.n) }
@@ -357,7 +353,8 @@ fn Desk.keeps_room(mut d: Desk) needs { net.Shelf, Pipes } {
     d.visits.push(fresh)
 }
 /// "net-ticket": the code of the last match's room and the ticket for it, so that a page that is loaded again gets back in, also through a shut door. One byte more says that others had a
-/// seat in that match. Without it that is the room of this player alone, and good for their next match too.
+/// seat in that match. Without it that is the room of this player alone, and good for their next match too. Nobody throws a ticket away: a page says goodbye whenever it goes, and whether
+/// the browser has still sent that nobody knows. Whoever has their seat no more hears it from the room.
 fn Desk.keeps(mut d: Desk, i: u64) needs { net.Shelf } {
     let kept = std.bytes.of_str(d.visits[i].code)
     kept.push_bytes(d.visits[i].ticket)
@@ -365,8 +362,6 @@ fn Desk.keeps(mut d: Desk, i: u64) needs { net.Shelf } {
     if !d.owns_room() || d.age - d.visits[i].company < 3 * SECOND { kept.push_byte(1) }
     if kept != d.kept { let _ = net.Shelf.put("net-ticket", kept); d.kept = kept }
 }
-/// A match with others in it goes on without this player.
-fn Desk.forgets_ticket(mut d: Desk) needs { net.Shelf } { if d.kept.len() > net.CODE + TICKET { let _ = net.Shelf.put("net-ticket", []); d.kept = [] } }
 fn Desk.ticket_for(d: Desk, code: str) -> Vec<u8> needs { net.Shelf } {
     let kept = net.Shelf.get("net-ticket")
     if kept.len() < net.CODE + TICKET || code == d.lost || std.text.from_utf8_lossy(kept[..net.CODE]) != code { [] } else { kept[net.CODE..net.CODE + TICKET].to_vec() }
@@ -388,7 +383,10 @@ fn Desk.look_after(mut d: Desk) needs { net.Shelf, Pipes, std.sys.Random } {
         let link = Pipes.reachable()
         if link != d.link { d.link = link; for m in mut d.met { m.reach = 0 } }
     }
-    for i in 0..d.visits.len() { if d.visits[i].aim == .Match || d.visits[i].aim == .Dial { for k in 0..d.visits[i].members.len() { if d.visits[i].members[k].line != 0 { d.goes_direct(i, k) } } } }
+    for i in 0..d.visits.len() {
+        if d.visits[i].aim != .Match && d.visits[i].aim != .Dial { continue }
+        for k in 0..d.visits[i].members.len() { if d.visits[i].members[k].line != 0 { d.goes_direct(i, k) } }
+    }
     for m in 0..d.met.len() { if d.met[m].link != "" { d.calls(m) } }
     let k = 0
     while k < d.directs.len() { if d.minds_direct(k) { k += 1 } }
@@ -415,7 +413,10 @@ fn Desk.minds_visit(mut d: Desk, i: u64) -> bool needs { Pipes, std.sys.Random }
     // A dead socket often says nothing. So whoever hears nothing asks the server for a word, by a packet to themselves.
     let (asks, gives_up) = if d.visits[i].members.any({ m => m.line != 0 }) { (2u64, 5u64) } else { (10u64, 15u64) }
     if age - d.visits[i].heard >= gives_up * SECOND { Pipes.hang_up(d.visits[i].n); d.cut(i); d.rings(i); return true }
-    if age - d.visits[i].heard >= asks * SECOND && age - d.visits[i].asked >= asks * SECOND / 2 { d.visits[i].asked = age; let _ = Pipes.tell(d.visits[i].n, Ask.Pass { to: d.visits[i].me, bytes: [0] }.write()) }
+    if age - d.visits[i].heard >= asks * SECOND && age - d.visits[i].asked >= asks * SECOND / 2 {
+        d.visits[i].asked = age
+        let _ = Pipes.tell(d.visits[i].n, Ask.Pass { to: d.visits[i].me, bytes: [0] }.write())
+    }
     if aim == .Match || aim == .Dial { for k in 0..d.visits[i].members.len() { d.greets(i, k) } }
     if aim == .Match && !d.visiting { d.speaks(i) }
     true
@@ -440,7 +441,8 @@ fn Desk.waits(mut d: Desk, i: u64) needs { std.sys.Random } {
 fn Desk.cut(mut d: Desk, i: u64) {
     for m in d.visits[i].members.clone() { d.breaks(m.line, .WayDown) }
     let v = d.visits[i].clone()
-    d.visits[i] = Visit { aim: v.aim, until: v.until, greeted: v.greeted, code: v.code, ticket: v.ticket, stun: v.stun, been: v.been, company: v.company, moved: v.moved, tries: v.tries, next: v.next }
+    let kept = Visit { aim: v.aim, until: v.until, greeted: v.greeted, code: v.code, ticket: v.ticket, stun: v.stun, been: v.been, company: v.company, moved: v.moved }
+    d.visits[i] = Visit { tries: v.tries, next: v.next, ..kept }
 }
 /// A phone loses its room, or stands still, while its player looks into the chat, where they have just sent the link.
 fn Desk.asks_on(mut d: Desk, i: u64) {
