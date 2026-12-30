@@ -1,0 +1,138 @@
+/// The picture. It is made of whole numbers alone, so what it comes to is the same on every machine, and one number stands for each moment.
+namespace floe
+
+/// The worlds of all moments, each with its moment, played once.
+fn worlds() -> Vec<rules.World> { [play_until(m.when) for m in moments()] }
+
+test "the known pictures" {
+    let known: Vec<(str, u64)> = [
+        ("lobby", 0)
+        ("lobby-phone", 0)
+        ("count", 0)
+        ("early", 0)
+        ("cracks", 0)
+        ("cracks-phone", 0)
+        ("splash", 0)
+        ("fish", 0)
+        ("won", 0)
+        ("invite", 0)
+        ("invite-phone", 0)
+        ("join", 0)
+        ("settings", 0)
+        ("line-down", 0)
+        ("animals", 0)
+    ]
+    let (names, wrong) = (moment_names(), "")
+    for i in 0..names.len() {
+        let sum = paint_moment(i).sum()
+        if i >= known.len() || known[i].0 != names[i] || known[i].1 != sum { wrong.push("\n        (\"${names[i]}\", $sum)") }
+    }
+    if wrong != "" || names.len() != known.len() { std.test.fail_msg("Other pictures than before. Look at them, .\\b run floe.tools.main -- pictures, and if they are meant to be like that, write down here:$wrong") }
+}
+
+@timeout(ms: 120_000)
+test "the known match comes to its number" {
+    let (minute, ten) = (known_match(3_600), known_match(36_000))
+    if minute != 0 || ten != KNOWN { std.test.fail_msg("Another match than before. If the rules or the picture were changed on purpose, write down: a minute of it comes to $minute, here; ten minutes, KNOWN in floe/moments.blood, to $ten") }
+}
+
+@timeout(ms: 120_000)
+test "every size of the picture can be painted" {
+    // Glasses of every shape between 480 by 320 and 7,680 by 4,320, two strips, and one that is smaller than anything is made for.
+    let glasses: Vec<(u64, u64)> = [(480 + n % 8 * 7_200 / 7, 320 + n / 8 * 1_000) for n in 0..40u64]
+    for one in [(2_000u64, 200u64), (200, 2_000), (200, 100)] { glasses.push(one) }
+    assert glasses.len() == 43
+    let (all, worlds, g) = (moments(), worlds(), Game.of(Taste {}, true))
+    // The menus lie over another world each time: the lobby, a round, a match that is won.
+    let turn: u64 = 0
+    for (wide, high) in glasses {
+        let (view, _) = screen.fit(wide, high)
+        for touch in [false, true] {
+            view.touch = touch
+            for i in 0..all.len() { g.paint_at(all[i], worlds[i], view, all[i].by) }
+            for by in [screen.By.Keys, .Gamepad, .Fingers] {
+                // Nobody has shown yet that they can walk, then nobody that they can dash.
+                for knows in 0..3u8 { g.taste.knows = knows; g.paint_at(all[3], worlds[3], view, by) }
+                for page in [Page.Home, .Invite, .Friends, .Join, .Settings, .Person { seat: 1 }] {
+                    turn += 1
+                    g.paint_at(Moment { name: "", when: .Lobby, view, by, page: .Some(page) }, worlds[[0u64, 3, 8][turn / 2 % 3]], view, by)
+                }
+            }
+            assert g.picture.wide == view.wide && g.picture.dots.len() == view.wide * view.high
+        }
+    }
+}
+
+test "the same world paints the same picture, whatever was painted before" {
+    let (all, worlds, g) = (moments(), worlds(), Game.of(Taste {}, true))
+    let alone: Vec<u64> = []
+    for i in 0..all.len() {
+        let fresh = Game.of(Taste {}, true)
+        fresh.paint_at(all[i], worlds[i], all[i].view, all[i].by)
+        alone.push(fresh.picture.sum())
+    }
+    for i in 0..all.len() {
+        for k in 0..all.len() {
+            g.paint_at(all[i], worlds[i], all[i].view, all[i].by)
+            g.paint_at(all[k], worlds[k], all[k].view, all[k].by)
+            std.test.assert_eq("${all[k].name} after ${all[i].name}", g.picture.sum(), alone[k])
+        }
+    }
+}
+
+/// How bright a dot is, 0 to 255.
+fn bright(dot: u32) -> i32 { (((dot & 255) * 77 + ((dot >> 8) & 255) * 150 + ((dot >> 16) & 255) * 29) >> 8).to_i32() }
+
+test "in grey no two animals are alike" {
+    let (p, kinds, faces) = (screen.Picture.new(), kinds(), faces())
+    p.begin(screen.View { wide: 24 * 4, high: 24 * 32 }, screen.ink(ICE[1]))
+    for turn in 0..32i32 { for kind in 0..4i32 { paint_animal(mut p, kinds[kind.to_u64()], faces, Pose { kind: kind.to_u64(), hat: HATS[kind.to_u64()], x: kind * 24 + 12, y: turn * 24 + 21, face: turn.to_u8() }) } }
+    let grey = [bright(dot) for dot in p.dots]
+    for turn in 0..32u64 { for one in 0..3u64 { for other in one + 1..4 {
+        let differ: u64 = 0
+        for y in 0..24u64 { for x in 0..24u64 { if (grey[(turn * 24 + y) * 96 + one * 24 + x] - grey[(turn * 24 + y) * 96 + other * 24 + x]).abs() >= 30 { differ += 1 } } }
+        if differ < 30 { std.test.fail_msg("the animals $one and $other looking to $turn: only $differ dots differ") }
+    } } }
+}
+
+/// Whether a dot can be the top of ice to which nothing happens yet but cracks.
+fn is_top(dot: u32) -> bool {
+    for colour in [ICE[0], ICE[1], ICE[2], SEAM, SNOW, RIM, SHADE, CLEFT] { if dot == screen.ink(colour) { return true } }
+    false
+}
+
+@timeout(ms: 120_000)
+test "the painted floe is the floe of the rules" {
+    let p = screen.Picture.new()
+    for n in 0..20u64 {
+        let ground = rules.stir(n)
+        let f = Floor.new(ground)
+        let (under, ends): (Vec<u64>, Vec<u32>) = ([], [rules.breaks_at(ground, piece) for piece in 0..rules.PIECES])
+        for y in -HALF..HALF { for x in -HALF..HALF {
+            let piece = rules.piece_under(ground, x * rules.PIXEL, y * rules.PIXEL)
+            let i = under.len()
+            under.push(piece)
+            if f.pieces[i].to_u64() != if ends[piece] == rules.NEVER_THERE { 255 } else { piece } { std.test.fail_msg("ground $ground at $x, $y: the rules say $piece, the picture ${f.pieces[i]}") }
+        } }
+        // So it is painted, at every age: ice where the rules have ice, and nowhere else. Only the pieces that go in the next second tremble and
+        // sink, by 3 pixels at most, so around them nobody looks.
+        for age in [0u32, 500, 800, 1_100, 1_400, 1_700, 2_000, 2_300, 2_600, 2_900, 3_200, 3_500, 3_800] {
+            p.begin(screen.View { wide: 180, high: 180 }, screen.ink(NOTHING))
+            f.paint(mut p, 90, 90, age + n.to_u32() * 7, age)
+            let now = age + n.to_u32() * 7
+            let (seen, wrong): (u64, u64) = (0, 0)
+            for y in 4..ACROSS - 1 { for x in 1..ACROSS - 1 {
+                let near_end = false
+                for dy in -3..=1i32 { for dx in -1..=1i32 {
+                    let end = ends[under[((y + dy) * ACROSS + x + dx).to_u64()]]
+                    if end > now && end - now <= 60 { near_end = true }
+                } }
+                if near_end { continue }
+                seen += 1
+                let there = ends[under[(y * ACROSS + x).to_u64()]] > now
+                if is_top(p.dots[((y + 10) * 180 + x + 10).to_u64()]) != there { wrong += 1 }
+            } }
+            if wrong > 0 || seen < 20_000 { std.test.fail_msg("ground $ground, $now ticks old: $wrong of $seen dots are not what the rules say") }
+        }
+    }
+}
