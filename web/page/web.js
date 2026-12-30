@@ -106,6 +106,9 @@ export function lines({ memory, soon }) {
   document.addEventListener('visibilitychange', seen)
   link()
   if (document.hidden) seen()
+  // The first WebRTC line since a browser was started holds its page up for most of a second. That time is spent now, while the game is still being loaded, and
+  // not when a friend comes into a game that is running.
+  setTimeout(() => { try { new RTCPeerConnection().close() } catch {} })
 
   return {
     web_call(n, at, count) {
