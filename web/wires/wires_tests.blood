@@ -254,3 +254,144 @@ test "looking up a name holds nobody up" {
     provide { std.sys.Host } { provide { std.sys.Threads.Live } { for _ in 0..5 { calm = calm || longest()? < 20_000_000 } } }
     assert calm
 }
+
+/// A hall without encryption, and a socket to it that stands.
+fn plain_hall(n: u32, mut told: Vec<str>) -> Hall needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let hall = open_hall(.None)?
+    web.Pipes.call(n, "ws://127.0.0.1:${hall.port()}/meet")
+    let _ = until(mut hall, mut told, "up $n")
+    hall
+}
+/// Goes on until the hall has seen its visitor off.
+fn seen_off(mut hall: Hall) needs { web.Pipes, std.sys.Net, std.sys.Random } {
+    let told: Vec<str> = []
+    for _ in 0..800 { if hall.gone > 0 { return () }; hall.step(); turn(mut told); nap() }
+}
+
+fn last_words() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = plain_hall(1, mut told)?
+    // The hall has said something that nobody has read yet: a socket that is closed over it takes back what it sent.
+    for i in 0..50 { hall.say("news $i") }
+    hall.step()
+    let sent = web.Pipes.tell(1, std.bytes.of_str("goodbye"))
+    web.Pipes.hang_up(1)
+    let after = web.Pipes.tell(1, std.bytes.of_str("too late"))
+    seen_off(mut hall)
+    let (heard, goodbye) = (hall.heard.clone(), hall.goodbye)
+    (move hall).close()
+    if sent && !after && heard == ["goodbye"] && goodbye { "" } else { "sent $sent, after $after, heard $heard, goodbye $goodbye" }
+}
+test "what was told before hanging up still arrives" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert last_words()? == "" } } }
+}
+
+fn until_the_end() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = plain_hall(7, mut told)?
+    let big = "x".repeat(1_000)
+    for i in 0..600 { hall.say("$i $big") }
+    while hall.tx.len() > 0 { hall.step(); turn(mut told) }
+    (move hall).close()
+    for _ in 0..800 { if told.contains("down 7") { break }; turn(mut told); nap() }
+    let wanted: Vec<str> = ["up 7"]
+    for i in 0..600 { wanted.push("told 7 $i $big") }
+    wanted.push("down 7")
+    let after = web.Pipes.tell(7, std.bytes.of_str("too late"))
+    if told == wanted && !after { "" } else { "${told.len()} things, the last one ${told[told.len() - 1]}" }
+}
+test "what the server said before it went is told, and then its end" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert until_the_end()? == "" } } }
+}
+
+fn too_much() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = plain_hall(1, mut told)?
+    hall.deaf = true
+    let big = "x".repeat(4_000)
+    let taken: Vec<str> = []
+    let refused: u64 = 0
+    // The system takes a few megabytes before it says that the other end is slow.
+    for i in 0..10_000 { if refused < 10 { if web.Pipes.tell(1, std.bytes.of_str("$i $big")) { taken.push("$i $big") } else { refused += 1 } } }
+    hall.deaf = false
+    for _ in 0..800 { if hall.heard.len() >= taken.len() { break }; hall.step(); turn(mut told); nap() }
+    // It was slow, and that is all: now it hears again.
+    let again = web.Pipes.tell(1, std.bytes.of_str("again"))
+    taken.push("again")
+    for _ in 0..800 { if hall.heard.len() >= taken.len() { break }; hall.step(); turn(mut told); nap() }
+    let heard = hall.heard.clone()
+    (move hall).close()
+    if refused == 10 && again && heard == taken && told == ["up 1"] { "" } else { "refused $refused, again $again, taken ${taken.len()}, heard ${heard.len()}, told $told" }
+}
+test "what would come late to the meeting server is left out, and nothing else" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert too_much()? == "" } } }
+}
+
+fn two_at_once() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let early = web.Pipes.tell(1, std.bytes.of_str("too early"))
+    let one = plain_hall(1, mut told)?
+    let two = open_hall(.None) catch { e => { (move one).close(); fail e } }
+    web.Pipes.call(2, "ws://127.0.0.1:${two.port()}/meet")
+    let waiting = web.Pipes.tell(2, std.bytes.of_str("too early"))
+    let _ = until(mut two, mut told, "up 2")
+    let _ = web.Pipes.tell(1, std.bytes.of_str("first"))
+    let _ = web.Pipes.tell(2, std.bytes.of_str("second"))
+    one.say("from one")
+    two.say("from two")
+    let _ = until(mut one, mut told, "told 1 from one")
+    let _ = until(mut two, mut told, "told 2 from two")
+    // The next one stands while the first is still saying goodbye, and the second is not disturbed.
+    web.Pipes.hang_up(1)
+    web.Pipes.call(3, "ws://127.0.0.1:${one.port()}/meet")
+    let next = until(mut one, mut told, "up 3")
+    let still = web.Pipes.tell(2, std.bytes.of_str("still here"))
+    for _ in 0..800 { if two.heard.len() >= 2 { break }; two.step(); nap() }
+    let (first, second) = (one.heard.clone(), two.heard.clone())
+    (move one).close()
+    (move two).close()
+    if early || waiting { return "told before it stood" }
+    if first == ["first"] && second == ["second", "still here"] && next && still && !told.contains("down 1") { "" } else { "$first $second next $next still $still: $told" }
+}
+test "two sockets stand at once, each with its number, and a third while one is left" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert two_at_once()? == "" } } }
+}
+
+fn unusable() -> Vec<str> needs { web.Pipes } {
+    let told: Vec<str> = []
+    // Without encryption only to this PC itself; and what is no address at all.
+    for address in ["ws://play.example.org/meet", "http://play.example.org/meet", "play.example.org", ""] { web.Pipes.call(told.len().to_u32() + 1, address); turn(mut told) }
+    told
+}
+test "an address that cannot be used is down at once" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert unusable() == ["down 1", "down 2", "down 3", "down 4"] } } }
+}
+
+fn no_answer() -> str needs { web.Pipes, std.sys.Net, std.sys.Random, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = open_hall(.None)?
+    hall.dumb = true
+    web.Pipes.call(1, "ws://127.0.0.1:${hall.port()}/meet")
+    for _ in 0..800 { if hall.asked != "" { break }; hall.step(); turn(mut told); nap() }
+    let asked = hall.asked != ""
+    std.sys.Clock.TestControl.advance(std.time.millis(9_990))
+    turn(mut told)
+    let patient = told.is_empty()
+    std.sys.Clock.TestControl.advance(std.time.millis(20))
+    turn(mut told)
+    // One that stands is not given up, however long nobody says anything.
+    hall.dumb = false
+    for _ in 0..800 { if hall.gone > 0 { break }; hall.step(); nap() }
+    web.Pipes.call(2, "ws://127.0.0.1:${hall.port()}/meet")
+    let _ = until(mut hall, mut told, "up 2")
+    std.sys.Clock.TestControl.advance(std.time.millis(3_600_000))
+    turn(mut told)
+    let stands = web.Pipes.tell(2, std.bytes.of_str("still here"))
+    (move hall).close()
+    if asked && patient && stands && told == ["down 1", "up 2"] { "" } else { "asked $asked, patient $patient, stands $stands: $told" }
+}
+test "a socket that does not stand after ten seconds is given up" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Dns.Live, std.sys.TlsRoots.Empty, std.sys.Threads.Live, std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Made(0, "127.0.0.1") } { assert no_answer()? == "" }
+    }
+}
