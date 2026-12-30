@@ -1,20 +1,45 @@
-/// Pages that come to one UDP socket over WebTransport. Pure: no socket, no clock and no random numbers of its own. `take` gets what came, `flush` gives what is to be sent.
+/// Players who come to one UDP socket over WebTransport: pages in a browser. Pure: no socket, no clock and no random numbers of its own. `take`
+/// gets what came, `flush` gives what is to be sent.
 ///
-/// STUB. The package is being built on a branch of its own, out of the finished trial `webtransport` and its review. This is its interface, with the certificate and without
-/// the engine. Nobody builds it a second time.
+/// A page comes in with a link: where the server is, a word that those know who were invited, and the fingerprint of a certificate that is made
+/// here at the start. So the server needs no name, and nobody has to sign anything.
 namespace webtransport
 
+/// Every player is asked so often whether they are still there. Whoever has not answered for so long after that is gone.
+const ASK: std.time.Duration = std.time.Duration { ns: 2_000_000_000 }
+const SILENCE: std.time.Duration = std.time.Duration { ns: 8_000_000_000 }
+/// How long a connection may last on which nobody is in: no page has asked yet, or it was refused.
+const PATIENCE: std.time.Duration = std.time.Duration { ns: 5_000_000_000 }
+/// Bytes that wait for one player. They go out before anything newer: with more of them, a player would see the past first after a break.
+const KEPT: u64 = 1_500
+/// Packets from one player between two calls of `flush`. More is no game.
+const MOST_HEARD: u64 = 256
+/// Handshakes at once, how many of them from one address, and how long each may take. From half of them on, newcomers first have to show that
+/// they are where they say. So strangers need eight addresses of their own to keep others out.
+const NEWCOMERS: u64 = 64
+const NEIGHBOURS: u64 = 8
+const HANDSHAKE: std.time.Duration = std.time.Duration { ns: 3_000_000_000 }
 /// For how many days a link is good.
 const GOOD_DAYS: i64 = 12
 
 pub linear struct Host {
     /// What arrived, and who came and left, in this order; take it out.
     pub mail: Vec<Mail> = []
+    engine: bquic.Endpoint
+    secret: [u8; 32]
     word: str
     print: [u8; 32]
     most: u64
-    players: Vec<u64> = []
+    now: std.time.Instant = std.time.Instant { ns: 0 }
+    /// Every connection that is through its handshake.
+    seats: Map<bquic.ConnId, Seat> = Map.new()
+    /// The connection of each player who is in.
+    players: Map<u64, bquic.ConnId> = Map.new()
+    /// How many connections there have been.
+    begun: u64 = 0
+    packets: bquic.Batch = bquic.Batch.new()
 }
+
 pub enum Mail {
     /// A page is in. `pass` is what its link had after the `?`.
     Came { who: u64, pass: str }
@@ -22,32 +47,190 @@ pub enum Mail {
     /// Their line is gone: they left, or were silent for 8 to 10 s. Everybody who came leaves once, but nothing more is told of whom you dropped.
     Left { who: u64 }
 }
+
 pub struct Packet { pub to: std.sys.SocketAddr, pub data: Vec<u8> }
+
+/// One connection.
+struct Seat {
+    line: bquic.wt.Transport
+    /// Its player, if `Host.players` knows them.
+    who: u64
+    /// When the player is asked again whether they are there, or when a connection without one ends.
+    due: std.time.Instant
+    /// Packets from the player since the last `flush`.
+    heard: u64 = 0
+}
+
 /// A `Host` that cannot be.
 pub struct BadHost { pub why: str }
 
+impl std.Show for BadHost { fn show(b: Self, mut out: str) { out.push(b.why) } }
+
 /// `entropy` must be 32 bytes that nobody can guess, never used again, and `wall` the date and time. `word` is letters, digits, `-` and `_`.
-/// At most `most` lines at once: a limit against floods, not the number of players.
+///
+/// The link is good for 12 days, because browsers take a certificate that nobody signed for 14 at most. Whoever runs longer makes a new `Host`
+/// in time.
+///
+/// At most `most` players are in at once. That protects the memory from somebody who opens page after page, and says nothing of how many may
+/// play: Chrome gives up a broken line a second before this side does, so whoever comes back is there while their old line still counts.
 pub fn Host.new(entropy: [u8; 32], wall: std.time.Timestamp, word: str, most: u64) -> Host fails { BadHost } {
-    let Papers { identity, print } = new_papers(entropy, wall)?
-    identity.wipe() // STUB: the engine keeps it
-    Host { word: word.clone(), print, most }
+    if word.is_empty() || std.text.find_byte_from(word, 0, { b => !is_plain(b) }) is .Some(_) { fail BadHost { why: "the word of a link is letters, digits, - and _" } }
+    let papers = new_papers(entropy, wall)?
+    let engine = bquic.Endpoint.new(bquic.ServerConfig {
+        identities: [papers.identity], alpn: [bquic.h3.ALPN], idle_timeout: SILENCE,
+        // One request, the three streams that HTTP/3 needs, and the packets.
+        limits: bquic.Limits {
+            stream_window: 8192, connection_window: 16_384, bidi_streams: 1, uni_streams: 3, stream_send_buffer: 4096, connection_send_buffer: 8192,
+            max_window: 0, message_buffer: KEPT,
+        },
+        // All players may share one address. It cannot take the room of the others.
+        max_connections: most + 3 * NEWCOMERS, max_connections_per_address: .Some(most + NEIGHBOURS),
+        max_handshakes: NEWCOMERS, max_handshakes_per_address: NEIGHBOURS, handshake_timeout: HANDSHAKE,
+        max_growth: 0, ticket_lifetime: std.time.Duration { ns: 0 },
+    }, derive(entropy, "engine")) catch { e => fail BadHost { why: "$e" } }
+    Host { engine: move engine, secret: derive(entropy, "streams"), word: word.clone(), print: papers.print, most }
 }
-/// All that a page needs to come in, as one text. `place` is where others find this server, such as "203.0.113.7:4433". Good for 12 days.
+
+priv fn is_plain(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' }
+
+/// All that a page needs to come in, as one text. `place` is where others find this server, such as "203.0.113.7:4433".
 pub fn Host.link(h: Host, place: str) -> str { "https://$place/${h.word}#${std.enc.hex_32(h.print)}" }
+
 /// Whether a packet can be for a `Host` when other things come to the same socket (RFC 9443).
 pub fn is_ours(packet: [u8]) -> bool { !packet.is_empty() && packet[0] & 0x40 != 0 }
+
 /// Takes a packet for which `is_ours` holds.
-pub fn Host.take(mut h: Host, now: std.time.Instant, from: std.sys.SocketAddr, packet: [u8]) { let _ = (h.most, now.ns, from.port(), packet.len()) } // STUB
+pub fn Host.take(mut h: Host, now: std.time.Instant, from: std.sys.SocketAddr, packet: [u8]) {
+    h.now = now
+    h.packets.push(packet, from)
+    h.engine.receive(mut h.packets, now)
+    h.hear()
+}
+
 /// Whether packets for this player can go out now.
 pub fn Host.open(h: Host, who: u64) -> bool { h.players.contains(who) }
+
 /// Players who are in.
 pub fn Host.count(h: Host) -> u64 { h.players.len() }
-/// One packet, once; `flush` follows it. False: they are not in, it is too long for them, or 1,500 bytes wait for them already.
-pub fn Host.send(mut h: Host, who: u64, data: [u8]) -> bool { h.players.contains(who) && data.len() < h.most } // STUB
-/// Ends their line, without a word. Nothing more is told of them.
-pub fn Host.drop(mut h: Host, who: u64) { h.players.retain { p => p != who } } // STUB
-/// Once in every step, and after every `send`: puts what is to be sent into `out`.
-pub fn Host.flush(mut h: Host, now: std.time.Instant, mut out: Vec<Packet>) { let _ = (h.most, now.ns, out.len()) } // STUB
+
+/// Sends a packet once; the road may lose it. False: they are not in, it is too long for them, or 1,500 bytes wait for them already.
+pub fn Host.send(mut h: Host, who: u64, data: [u8]) -> bool {
+    let id = h.players.get_cloned(who) ?? return false
+    let .Some(seat) = h.seats.get_view(id) else { return false }
+    let .Some(session) = seat.line.session() else { return false }
+    h.engine.with(id) { mut c => seat.line.send_datagram(mut c, session, data) ?? false } ?? false
+}
+
+/// Ends a player's line. Their page sees that it is closed, and nothing more is told of them.
+pub fn Host.drop(mut h: Host, who: u64) {
+    h.mail.retain({ m => m.who() != who })
+    let id = h.players.remove(who) ?? return
+    h.end(id)
+}
+
+priv fn Mail.who(m: Mail) -> u64 { match m { .Came { who, .. } => who, .Packet { who, .. } => who, .Left { who } => who } }
+
+/// Once in every step of the server, and whenever something was given to `send` that shall not wait: puts what is to be sent into `out`.
+pub fn Host.flush(mut h: Host, now: std.time.Instant, mut out: Vec<Packet>) {
+    h.now = now
+    h.engine.expire(now)
+    h.hear()
+    for id in h.seats.keys() { h.look_after(id) }
+    while h.engine.transmit(mut h.packets, now) {
+        let count = h.packets.items.len()
+        for d in h.packets.items { out.push(Packet { to: d.peer, data: h.packets.bytes.view_of()[d.at..d.at + d.len].to_vec() }) }
+        h.engine.sent(mut h.packets, count, now)
+    }
+}
+
 /// Ends all connections without a word, and forgets the keys.
-pub fn Host.wipe(move h: Host) { let Host { .. } = move h }
+pub fn Host.wipe(move h: Host) {
+    let Host { engine, .. } = h
+    engine.wipe()
+}
+
+/// What has happened on the connections.
+priv fn Host.hear(mut h: Host) {
+    while h.engine.event() is .Some((id, event)) {
+        if event is .Connected { h.seat(id) }
+        let seat = h.seats.remove(id) ?? continue
+        let _ = h.engine.with(id) { mut c => seat.line.handle(mut c, event) }
+        while seat.line.event() is .Some(e) { h.heed(id, mut seat, e) }
+        if event is .Closed(_) { h.leave(seat.who) } else { h.seats.insert(id, move seat) }
+    }
+}
+
+priv fn Host.seat(mut h: Host, id: bquic.ConnId) {
+    h.begun += 1
+    let key: [u8; 16] = [0; 16]
+    let _ = std.slice.copy_bytes(mut key, derive(h.secret, "${h.begun}")[..16])
+    let config = bquic.wt.Config { h3: bquic.h3.Config { max_field_section_size: 4096, max_headers: 64, max_control_frame: 1024, max_pending_streams: 4, max_pending_priorities: 4 }, max_buffered_streams: 0 }
+    let line = bquic.wt.Transport.server(config, key) ?? return
+    h.seats.insert(id, Seat { line, who: h.begun, due: later(h.now, PATIENCE) })
+}
+
+priv fn Host.heed(mut h: Host, id: bquic.ConnId, mut seat: Seat, e: bquic.wt.Event) {
+    match e {
+        // The draft wants a server to look at the page's Origin. That tells which site a page is from, but here the link is the key, and it
+        // reaches a player over a sealed line: whoever has it may come in from any site.
+        .SessionRequest { session, path, .. } => {
+            let pass: Option<str> = if h.count() < h.most { asked(path, h.word) } else { .None }
+            if move pass is .Some(pass) {
+                let _ = h.engine.with(id) { mut c => seat.line.accept(mut c, session, .None, []) ?? () }
+                seat.due = later(h.now, ASK)
+                h.players.insert(seat.who, id)
+                h.mail.push(.Came { who: seat.who, pass })
+            } else {
+                let _ = h.engine.with(id) { mut c => seat.line.reject(mut c, session, 403, []) ?? () }
+            }
+        }
+        .DatagramsReadable => {
+            let came = h.engine.with(id) { mut c => seat.read(mut c) } ?? []
+            for data in move came {
+                seat.heard += 1
+                if seat.heard <= MOST_HEARD { h.mail.push(.Packet { who: seat.who, data }) }
+            }
+        }
+        // Chrome leaves without telling QUIC.
+        .SessionClosed { .. } => {
+            h.leave(seat.who)
+            h.end(id)
+        }
+        _ => {}
+    }
+}
+
+/// All that waits here from the page.
+priv fn Seat.read(mut s: Seat, mut c: bquic.Connection) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let data = std.bytes.Bytes.new()
+    while s.line.read_datagram(mut c, mut data) is .Some(_) { out.push(std.mem.take(mut data).into_vec()) }
+    out
+}
+
+/// The pass of a page that asks for the right thing, `/word` or `/word?pass`.
+priv fn asked(path: str, word: str) -> Option<str> {
+    let at = std.text.find(path, "?") ?? path.len()
+    if !std.crypto.ct_eq(path[..at], "/$word") { return .None }
+    .Some(path[std.num.min(at + 1, path.len())..].clone())
+}
+
+priv fn Host.leave(mut h: Host, who: u64) { if h.players.remove(who) is .Some(_) { h.mail.push(.Left { who }) } }
+
+priv fn Host.end(mut h: Host, id: bquic.ConnId) {
+    let now = h.now
+    let _ = h.engine.with(id) { mut c => c.disconnect(bquic.h3.H3_NO_ERROR, "", now) }
+}
+
+/// What is due for a connection, whether anything came or not.
+priv fn Host.look_after(mut h: Host, id: bquic.ConnId) {
+    let seat = h.seats.remove(id) ?? return
+    seat.heard = 0
+    if h.now >= seat.due {
+        seat.due = later(h.now, ASK)
+        if h.open(seat.who) { let _ = h.engine.with(id) { mut c => c.ping() } } else { h.end(id) }
+    }
+    h.seats.insert(id, move seat)
+}
+
+priv fn later(now: std.time.Instant, by: std.time.Duration) -> std.time.Instant { std.time.Instant { ns: now.ns + by.ns.to_u64() } }

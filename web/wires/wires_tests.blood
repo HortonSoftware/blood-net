@@ -1,0 +1,745 @@
+/// The way out of a PC, tried on 127.0.0.1 alone: the meeting server, its certificate and its name are made up here.
+namespace web.wires
+
+/// A meeting server for one visitor at a time. It lives in the test itself, and goes one step whenever it is asked.
+linear struct Hall {
+    door: std.os.Fd
+    /// `.None`: without encryption.
+    lock: Option<tls.TlsServer>
+    visitor: Option<Road> = .None
+    rx: std.bytes.Bytes = std.bytes.Bytes.new()
+    tx: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The first lines of the visitor, what he has said since, whether he said goodbye, and how many are gone again.
+    asked: str = ""
+    heard: Vec<str> = []
+    goodbye: bool = false
+    gone: u64 = 0
+    /// Answers to its pings.
+    pongs: u64 = 0
+    /// Tests turn these: it reads nothing, never answers the first lines, or is only a tunnel that has lost its server.
+    deaf: bool = false
+    dumb: bool = false
+    lost: bool = false
+}
+fn open_hall(move lock: Option<tls.TlsServer>) -> Hall needs { std.sys.Net } fails { std.sys.IoError } {
+    match move (try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})) {
+        .Ok(door) => {
+            let _ = try std.sys.Net.set_nonblocking(door, true)
+            Hall { door, lock: move lock }
+        }
+        .Err(e) => { if move lock is .Some(l) { (move l).close() }; fail e }
+    }
+}
+fn Hall.port(h: Hall) -> u16 needs { std.sys.Net } { std.sys.Net.local_port(h.door) ?? 0 }
+fn Hall.close(move h: Hall) needs { std.sys.Net } {
+    let Hall { door, lock, visitor, .. } = move h
+    if move lock is .Some(l) { (move l).close() }
+    if move visitor is .Some(r) { leave(move r) }
+    std.sys.Net.close_quiet(move door)
+}
+fn leave(move r: Road) needs { std.sys.Net } { if move (move r).end() is .Some(q) { (move q).leave() } }
+fn Hall.seat(mut h: Hall, move r: Road) needs { std.sys.Net } { if move std.mem.replace(mut h.visitor, .Some(move r)) is .Some(old) { leave(move old) } }
+fn Hall.say(mut h: Hall, words: str) { http.ws_encode_frame_into(mut h.tx, true, http.WS_OPCODE_BINARY, std.bytes.of_str(words), .None) }
+fn Hall.ping(mut h: Hall) { http.ws_encode_frame_into(mut h.tx, true, http.WS_OPCODE_PING, b"still there?", .None) }
+fn Hall.step(mut h: Hall) needs { std.sys.Net, std.sys.Random } {
+    let visitor: Option<Road> = std.mem.replace(mut h.visitor, .None)
+    if move visitor is .Some(r) { h.serve(move r); return () }
+    if move (try std.sys.Net.accept_nonblocking(h.door)) is .Ok(fd) {
+        h.asked = ""
+        h.goodbye = false
+        h.rx.clear()
+        h.tx.clear()
+        let road: Road = if h.lock is .Some(l) { .Shaking { hs: tls.io.Handshake.server_manual(l, move fd, entropy()) } } else { .Bare { fd } }
+        h.seat(move road)
+    }
+}
+fn Hall.serve(mut h: Hall, move r: Road) needs { std.sys.Net } {
+    match move r {
+        .Shaking { hs } => match move (try (move hs).advance()) {
+            .Ok(.Waiting { hs }) => h.seat(.Shaking { hs })
+            .Ok(.Open { stream }) => h.seat(.Safe { stream })
+            .Err(_) => h.gone += 1
+        }
+        open => h.talk(move open)
+    }
+}
+fn Hall.talk(mut h: Hall, move r: Road) needs { std.sys.Net } {
+    let (road, stands) = (move r, true)
+    while stands && !h.deaf {
+        let (next, came) = (move road).read(mut h.rx)
+        road = move next
+        if came is .Some(0) { break }
+        stands = came is .Some(_)
+    }
+    if h.asked == "" && std.text.from_utf8_lossy(h.rx).ends_with("\r\n\r\n") {
+        h.asked = std.text.from_utf8_lossy(h.rx)
+        h.rx.clear()
+        let key = ""
+        for line in h.asked.split("\r\n") { if line.lower().starts_with("sec-websocket-key: ") { key = line[19..].trim().clone() } }
+        if h.lost { h.tx.push_str("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n") } else if !h.dumb { h.tx.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${http.websocket_accept_key(key)}\r\n\r\n") }
+    }
+    while h.asked != "" && !h.goodbye {
+        let .Frame { frame, consumed } = http.ws_decode_frame(h.rx, 65_536) else { break }
+        if frame.opcode == http.WS_OPCODE_CLOSE { h.goodbye = true } else if frame.opcode == http.WS_OPCODE_PONG { h.pongs += 1 } else { h.heard.push(std.text.from_utf8_lossy(frame.payload)) }
+        h.rx.consume(consumed)
+    }
+    while stands && h.tx.len() > 0 {
+        let (next, went) = (move road).write(h.tx)
+        road = move next
+        if went is .Some(0) { break }
+        if went is .Some(n) { h.tx.consume(n) } else { stands = false }
+    }
+    if stands && !h.goodbye { h.seat(move road) } else { leave(move road); h.gone += 1 }
+}
+
+/// Time that passes for the network, whatever clock the test has.
+fn nap() { let _ = std.sync.WaitFlag.new().wait_timeout(1_000_000) }
+fn line(h: web.Heard, bytes: [u8]) -> str {
+    match h {
+        .Up(n) => "up $n", .Down(n) => "down $n", .Told(n) => "told $n ${std.text.from_utf8_lossy(bytes)}"
+        .Card(n) => "card $n", .Open(n) => "open $n", .Packet(n) => "packet $n ${std.text.from_utf8_lossy(bytes)}", .Shut(n) => "shut $n"
+        .Guest(n) => "guest $n ${std.text.from_utf8_lossy(bytes)}", .Link => "link", .Hidden(yes) => "hidden $yes"
+    }
+}
+/// What the pipes tell in this turn, a line for each.
+fn turn(mut told: Vec<str>) needs { web.Pipes } {
+    let into: Vec<u8> = []
+    while web.Pipes.next(mut into) is .Some(h) { told.push(line(h, into)) }
+}
+/// Both go on until `wanted` is among what the pipes have told. `false`: that did not come within some seconds.
+fn until(mut hall: Hall, mut told: Vec<str>, wanted: str) -> bool needs { web.Pipes, std.sys.Net, std.sys.Random } {
+    for _ in 0..800 {
+        hall.step()
+        turn(mut told)
+        if told.contains(wanted) { return true }
+        nap()
+    }
+    false
+}
+
+test "the six roots are those of their makers" {
+    // SHA-256 of each, as https://letsencrypt.org/certificates/, https://pki.goog/repository/ and https://www.ssl.com/repository/ named and gave them out on 29 December 2026.
+    let prints = [
+        "96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6"
+        "69729b8e15a86efc177a57afb7171dfc64add28c2fca8cf1507e34453ccb1470"
+        "d947432abde7b7fa90fc2e6b59101b1280e0e1c7e4e40fa3c6887fff57a7f4cf"
+        "349dfa4058c5e263123b398ae795573c4e1313c83fe68f93556cd5e8031b3c7d"
+        "c32ffd9f46f936d16c3673990959434b9ad60aafbb9e7cf33654f144cc1ba143"
+        "8faf7d2e2cb4709bb8e0b33666bf75a5dd45b5de480f8ea8d4bfe6bebc17f2ed"
+    ]
+    for i in 0..6 {
+        let chain = tls.cfg_chain_pem(ROOTS[i])?
+        assert chain.len() == 1
+        assert std.enc.hex_32(std.crypto.sha256(chain[0])) == prints[i]
+    }
+    // And they count even where the PC itself knows none.
+    provide { std.sys.TlsRoots.Empty, std.sys.Dns.Memory } { assert look("play.example.org", 443).roots.len() == 6 }
+}
+
+/// The names of the test, and a root that this PC does not know. A thread uses both, so they keep nothing.
+priv layer Names: std.sys.Dns {
+    fn resolve(host: str) -> Vec<str> fails { std.sys.DnsError } {
+        if host == "slow.example.org" { let _ = std.sync.WaitFlag.new().wait_timeout(300_000_000) }
+        if host == "two.example.org" { ["::1", "127.0.0.1"] } else { ["127.0.0.1"] }
+    }
+}
+priv layer Root: std.sys.TlsRoots { fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } { .Der { certs: [root_of(1)] } } }
+/// `Live` with these names and this root.
+layer Made(port: u16, shown: str): web.Pipes needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } {
+    let desk: Mutex<Desk> = open_desk(port, shown)
+    defer shut_desk(move desk)
+    fn call(n: u32, address: str) { let now = std.sys.Clock.now(); provide { Names, Root } { desk.with { mut d => d.call(n, address, now) } } }
+    fn hang_up(n: u32) { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); desk.with { mut d => d.hang_up(n, now, wall) } }
+    fn tell(n: u32, bytes: [u8]) -> bool { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); desk.with { mut d => d.tell(n, bytes, now, wall) } }
+    fn next(mut into: Vec<u8>) -> Option<web.Heard> { let (now, wall) = (std.sys.Clock.now(), std.sys.Clock.wall()); desk.with { mut d => d.next(mut into, now, wall) } }
+    fn begin(_n: u32, _offers: bool, _stun: Vec<str>) {}
+    fn meet(_n: u32, _card: [u8]) {}
+    fn reach(_n: u32, _link: str) {}
+    fn reachable() -> str { "" }
+    fn send(_n: u32, _bytes: [u8]) -> bool { false }
+    fn drop(_n: u32) {}
+    fn show(_code: str) {}
+}
+const ERA: tls.CertValidity = tls.CertValidity { not_before: std.time.Timestamp { ns: 1_700_000_000_000_000_000 }, not_after: std.time.Timestamp { ns: 4_000_000_000_000_000_000 } }
+fn secret(n: u8) -> [u8; 32] { let s: [u8; 32] = [n; 32]; s }
+/// A small root of the test's own. Whoever has another number is somebody else.
+fn root_of(n: u8) -> Vec<u8> {
+    let made: Option<Vec<u8>> = try tls.cert_ca_p256(tls.CertAuthority { common_name: "Test Root $n", key: secret(n), serial: [n; 16], validity: ERA })
+    (move made) ?? []
+}
+/// What a meeting server shows: a certificate for `host`, vouched for by root `n`.
+fn lock_of(host: str, n: u8) -> tls.TlsServer fails { tls.CertWriteError, tls.ServerConfigError } {
+    let leaf = tls.cert_leaf_p256(host, ERA, root_of(n), secret(n), secret(77), [5; 16])?
+    let shown = tls.ServerIdentity { chain: [leaf], key: tls.ServerKey.p256(secret(77))?, names: [host.clone()] }
+    tls.TlsServer.from_config(tls.ServerConfig { identities: [move shown], fallback: .Some(0), alpn: ["http/1.1"] })?
+}
+
+fn over_tls() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
+    let hall = open_hall(.Some(lock_of("play.example.org", 1)?))?
+    let told: Vec<str> = []
+    web.Pipes.call(1, "wss://play.example.org:${hall.port()}/meet")
+    let up = until(mut hall, mut told, "up 1")
+    let sent = web.Pipes.tell(1, std.bytes.of_str("here I am"))
+    hall.say("welcome")
+    let answered = until(mut hall, mut told, "told 1 welcome")
+    let (asked, heard, port) = (hall.asked.clone(), hall.heard.clone(), hall.port())
+    (move hall).close()
+    if !up { return "no socket: $told" }
+    if !sent || heard != ["here I am"] { return "it heard $heard" }
+    if !answered || told != ["up 1", "told 1 welcome"] { return "we heard $told" }
+    if !asked.starts_with("GET /meet HTTP/1.1\r\n") || !asked.contains("\r\nHost: play.example.org:$port\r\n") { return asked }
+    ""
+}
+test "a game reaches the meeting server over TLS on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Made(0, "127.0.0.1") } { assert over_tls()? == "" } } }
+}
+
+/// `host`: whom we call. The server shows a certificate for `name` from root `n`.
+fn refused(host: str, name: str, n: u8) -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
+    let hall = open_hall(.Some(lock_of(name, n)?))?
+    let told: Vec<str> = []
+    web.Pipes.call(1, "wss://$host:${hall.port()}/meet")
+    let _ = until(mut hall, mut told, "down 1")
+    let asked = hall.asked.clone()
+    (move hall).close()
+    if told == ["down 1"] && asked == "" { "" } else { "$host, $name, $n: $told $asked" }
+}
+test "a certificate that nobody vouches for is refused on 127.0.0.1" {
+    provide { std.sys.Host } {
+        provide { std.sys.Threads.Live } {
+            provide { Made(0, "127.0.0.1") } {
+                assert refused("play.example.org", "play.example.org", 2)? == ""
+                assert refused("play.example.org", "other.example.org", 1)? == ""
+            }
+            // With the names and the roots of this PC.
+            provide { Live(0, "127.0.0.1") } { assert refused("localhost", "localhost", 1)? == "" }
+        }
+    }
+}
+
+fn two_places() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
+    let hall = open_hall(.Some(lock_of("two.example.org", 1)?))?
+    let told: Vec<str> = []
+    web.Pipes.call(1, "wss://two.example.org:${hall.port()}/meet")
+    let _ = until(mut hall, mut told, "up 1")
+    (move hall).close()
+    if told == ["up 1"] { "" } else { "$told" }
+}
+test "the second address of a name is tried on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Made(0, "127.0.0.1") } { assert two_places()? == "" } } }
+}
+
+/// How many more addresses there are behind the one that is being called.
+fn Desk.places_left(d: Desk) -> Option<u64> {
+    if d.calls.len() == 1 { if d.calls[0].road is .Connecting { left, .. } { return .Some(left.len()) } }
+    .None
+}
+/// Nobody listens at `::1`, but Windows says so only after two seconds. Here no such time passes.
+fn three_seconds() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
+    let hall = open_hall(.Some(lock_of("two.example.org", 1)?))?
+    let (d, told, now): (Desk, Told, u64) = (new_desk(0, "", TODAY), Told {}, 5_000_000_000)
+    provide { Names, Root } { d.call(1, "wss://two.example.org:${hall.port()}/meet", now) }
+    for _ in 0..800 { if d.places_left() is .Some(_) { break }; told.turn(mut d, now, TODAY); nap() }
+    told.turn(mut d, now + 2_900_000_000, TODAY)
+    let before = d.places_left()
+    told.turn(mut d, now + 3_100_000_000, TODAY)
+    let after = d.places_left()
+    for _ in 0..800 { if !told.all.is_empty() { break }; hall.step(); told.turn(mut d, now + 3_100_000_000, TODAY); nap() }
+    (move d).close()
+    (move hall).close()
+    if before == .Some(1) && after != .Some(1) && told.all == ["up 1"] { "" } else { "${before ?? 9} left before three seconds, ${after ?? 0} after them, told ${told.all}" }
+}
+test "an address has three seconds to answer before the next one is tried on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert three_seconds()? == "" } }
+}
+
+/// The longest that anything held us up, in nanoseconds, while a name is looked up that takes 300 ms: the call, the turns after it, and the end of the pipes with
+/// another look-up still under way. A socket that never stands, or never ends, counts as for ever.
+fn longest() -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, tls.CertWriteError, tls.ServerConfigError } {
+    let hall = open_hall(.Some(lock_of("slow.example.org", 1)?))?
+    let address = "wss://slow.example.org:${hall.port()}/meet"
+    let told: Vec<str> = []
+    let (most, before): (u64, u64) = (0, std.sys.Clock.now())
+    provide { Made(0, "127.0.0.1") } {
+        web.Pipes.call(1, address)
+        most = std.sys.Clock.now() - before
+        for _ in 0..800 {
+            hall.step()
+            before = std.sys.Clock.now()
+            turn(mut told)
+            most = std.num.max(most, std.sys.Clock.now() - before)
+            if !told.is_empty() { break }
+            nap()
+        }
+        web.Pipes.hang_up(1)
+        seen_off(mut hall)
+        before = std.sys.Clock.now()
+        web.Pipes.call(2, address)
+    }
+    most = std.num.max(most, std.sys.Clock.now() - before)
+    let hall_gone = hall.gone
+    (move hall).close()
+    if told == ["up 1"] && hall_gone == 1 { most } else { std.u64.MAX }
+}
+test "looking up a name holds nobody up" {
+    // Whoever else keeps this PC busy may stop us now and then. A look-up that is waited for would hold us up every time.
+    let calm = false
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { for _ in 0..5 { calm = calm || longest()? < 20_000_000 } } }
+    assert calm
+}
+
+/// Down and up again, while the name is still being looked up. How many look-ups nobody waits for: after the first call, after one to somebody else, after one more to
+/// the first server, and in the end.
+fn hurried() -> Vec<u64> needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } {
+    let (d, told, now, late): (Desk, Told, u64, Vec<u64>) = (new_desk(0, "", TODAY), Told {}, 5_000_000_000, [])
+    provide { Names, Root } {
+        d.call(1, "wss://slow.example.org:9/meet", now)
+        d.hang_up(1, now, TODAY)
+        late.push(d.late.len())
+        d.call(2, "wss://play.example.org:9/meet", now)
+        late.push(d.late.len())
+        d.call(3, "wss://slow.example.org:9/meet", now)
+        late.push(d.late.len())
+    }
+    d.hang_up(3, now, TODAY)
+    for _ in 0..800 { if d.late.is_empty() { break }; told.turn(mut d, now, TODAY); nap() }
+    late.push(d.late.len())
+    (move d).close()
+    late
+}
+test "a look-up that is still under way serves the next call to the same server" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert hurried() == [1, 1, 0, 0] } }
+}
+
+/// A hall without encryption, and a socket to it that stands.
+fn plain_hall(n: u32, mut told: Vec<str>) -> Hall needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let hall = open_hall(.None)?
+    web.Pipes.call(n, "ws://127.0.0.1:${hall.port()}/meet")
+    let _ = until(mut hall, mut told, "up $n")
+    hall
+}
+/// Goes on until the hall has seen its visitor off.
+fn seen_off(mut hall: Hall) needs { web.Pipes, std.sys.Net, std.sys.Random } {
+    let told: Vec<str> = []
+    for _ in 0..800 { if hall.gone > 0 { return () }; hall.step(); turn(mut told); nap() }
+}
+
+fn last_words() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = plain_hall(1, mut told)?
+    // The hall has said something that nobody has read yet: a socket that is closed over it takes back what it sent.
+    for i in 0..50 { hall.say("news $i") }
+    hall.step()
+    let sent = web.Pipes.tell(1, std.bytes.of_str("goodbye"))
+    web.Pipes.hang_up(1)
+    let after = web.Pipes.tell(1, std.bytes.of_str("too late"))
+    // And it goes on talking until it has read our goodbye.
+    hall.deaf = true
+    for i in 0..50 { hall.say("more news $i"); hall.step(); turn(mut told); nap() }
+    hall.deaf = false
+    seen_off(mut hall)
+    let (heard, goodbye) = (hall.heard.clone(), hall.goodbye)
+    (move hall).close()
+    if sent && !after && heard == ["goodbye"] && goodbye { "" } else { "sent $sent, after $after, heard $heard, goodbye $goodbye" }
+}
+test "what was told before hanging up still arrives on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert last_words()? == "" } } }
+}
+
+/// The hall never answers our goodbye.
+fn no_goodbye() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let hall = open_hall(.None)?
+    let (d, told, now): (Desk, Told, u64) = (new_desk(0, "", TODAY), Told {}, 5_000_000_000)
+    provide { Names, Root } { d.call(1, "ws://127.0.0.1:${hall.port()}/meet", now) }
+    for _ in 0..800 { if !told.all.is_empty() { break }; hall.step(); told.turn(mut d, now, TODAY); nap() }
+    d.hang_up(1, now, TODAY)
+    told.turn(mut d, now + 1_900_000_000, TODAY)
+    let early = d.calls.len()
+    told.turn(mut d, now + 2_100_000_000, TODAY)
+    let late = d.calls.len()
+    (move d).close()
+    (move hall).close()
+    if early == 1 && late == 0 && told.all == ["up 1"] { "" } else { "$early socket before two seconds, $late after them: ${told.all}" }
+}
+test "a server that does not answer our goodbye is left after two seconds on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert no_goodbye()? == "" } }
+}
+
+/// The same at the end of the program. The hall reads it only afterwards, so its answer to the goodbye never comes.
+fn last_of_all() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Threads, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let (hall, told, sent, end): (Hall, Vec<str>, bool, u64) = (open_hall(.None)?, [], false, 0)
+    provide { Live(0, "127.0.0.1") } {
+        web.Pipes.call(1, "ws://127.0.0.1:${hall.port()}/meet")
+        let _ = until(mut hall, mut told, "up 1")
+        for i in 0..50 { hall.say("news $i") }
+        hall.step()
+        sent = web.Pipes.tell(1, std.bytes.of_str("goodbye"))
+        end = std.sys.Clock.now()
+    }
+    let took = (std.sys.Clock.now() - end) / 1_000_000
+    for _ in 0..800 { if hall.gone > 0 { break }; hall.step(); nap() }
+    let (heard, goodbye) = (hall.heard.clone(), hall.goodbye)
+    (move hall).close()
+    if sent && heard == ["goodbye"] && goodbye && took < 1_500 { "" } else { "sent $sent, heard $heard, goodbye $goodbye, after $took ms" }
+}
+test "what was told right before the program ends still arrives on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert last_of_all()? == "" } }
+}
+
+fn until_the_end() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = plain_hall(7, mut told)?
+    let (big, most): (str, u64) = ("x".repeat(1_000), 0)
+    for i in 0..600 { hall.say("$i $big") }
+    while hall.tx.len() > 0 { hall.step(); let before = told.len(); turn(mut told); most = std.num.max(most, told.len() - before) }
+    (move hall).close()
+    for _ in 0..800 { if told.contains("down 7") { break }; let before = told.len(); turn(mut told); most = std.num.max(most, told.len() - before); nap() }
+    let wanted: Vec<str> = ["up 7"]
+    for i in 0..600 { wanted.push("told 7 $i $big") }
+    wanted.push("down 7")
+    let after = web.Pipes.tell(7, std.bytes.of_str("too late"))
+    // However much waits, one turn takes 262,144 bytes and what is left of the last piece.
+    if told == wanted && !after && most < 300 { "" } else { "${told.len()} things, $most in one turn, the last one ${told[told.len() - 1]}" }
+}
+test "what the server said before it went is told before its end on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert until_the_end()? == "" } } }
+}
+
+fn too_much() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = plain_hall(1, mut told)?
+    hall.deaf = true
+    let big = "x".repeat(4_000)
+    let taken: Vec<str> = []
+    let refused: u64 = 0
+    // The system takes a few megabytes before it says that the other end is slow.
+    for i in 0..10_000 { if refused < 10 { if web.Pipes.tell(1, std.bytes.of_str("$i $big")) { taken.push("$i $big") } else { refused += 1 } } }
+    // Nor do answers to its pings pile up in front of it.
+    for _ in 0..300 { hall.ping(); hall.step(); turn(mut told) }
+    hall.deaf = false
+    for _ in 0..800 { if hall.heard.len() >= taken.len() { break }; hall.step(); turn(mut told); nap() }
+    // It was slow, and that is all: now it hears again.
+    let again = web.Pipes.tell(1, std.bytes.of_str("again"))
+    taken.push("again")
+    for _ in 0..800 { if hall.heard.len() >= taken.len() { break }; hall.step(); turn(mut told); nap() }
+    let (heard, pongs) = (hall.heard.clone(), hall.pongs)
+    (move hall).close()
+    if refused == 10 && again && heard == taken && told == ["up 1"] && pongs > 0 && pongs < 10 { "" } else { "refused $refused, again $again, taken ${taken.len()}, heard ${heard.len()}, told $told, $pongs answers to pings" }
+}
+test "what would come late to the meeting server is left out, and nothing else, on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert too_much()? == "" } } }
+}
+
+fn two_at_once() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let early = web.Pipes.tell(1, std.bytes.of_str("too early"))
+    let one = plain_hall(1, mut told)?
+    let two = open_hall(.None) catch { e => { (move one).close(); fail e } }
+    web.Pipes.call(2, "ws://127.0.0.1:${two.port()}/meet")
+    let waiting = web.Pipes.tell(2, std.bytes.of_str("too early"))
+    let _ = until(mut two, mut told, "up 2")
+    let _ = web.Pipes.tell(1, std.bytes.of_str("first"))
+    let _ = web.Pipes.tell(2, std.bytes.of_str("second"))
+    one.say("from one")
+    two.say("from two")
+    let _ = until(mut one, mut told, "told 1 from one")
+    let _ = until(mut two, mut told, "told 2 from two")
+    // The next one stands while the first is still saying goodbye, and the second is not disturbed.
+    web.Pipes.hang_up(1)
+    web.Pipes.call(3, "ws://127.0.0.1:${one.port()}/meet")
+    let next = until(mut one, mut told, "up 3")
+    let still = web.Pipes.tell(2, std.bytes.of_str("still here"))
+    for _ in 0..800 { if two.heard.len() >= 2 { break }; two.step(); nap() }
+    let (first, second) = (one.heard.clone(), two.heard.clone())
+    (move one).close()
+    (move two).close()
+    if early || waiting { return "told before it stood" }
+    if first == ["first"] && second == ["second", "still here"] && next && still && !told.contains("down 1") { "" } else { "$first $second next $next still $still: $told" }
+}
+test "two sockets stand at once, and a third while one is left, on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "127.0.0.1") } { assert two_at_once()? == "" } } }
+}
+
+fn unusable() -> Vec<str> needs { web.Pipes } {
+    let told: Vec<str> = []
+    // Without encryption only to this PC itself; and what is no address at all.
+    for address in ["ws://play.example.org/meet", "http://play.example.org/meet", "play.example.org", ""] { web.Pipes.call(told.len().to_u32() + 1, address); turn(mut told) }
+    told
+}
+test "an address that cannot be used is down at once" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "") } { assert unusable() == ["down 1", "down 2", "down 3", "down 4"] } } }
+}
+
+fn no_answer() -> str needs { web.Pipes, std.sys.Net, std.sys.Random, std.sys.Clock.TestControl } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = open_hall(.None)?
+    hall.dumb = true
+    web.Pipes.call(1, "ws://127.0.0.1:${hall.port()}/meet")
+    for _ in 0..800 { if hall.asked != "" { break }; hall.step(); turn(mut told); nap() }
+    let asked = hall.asked != ""
+    std.sys.Clock.TestControl.advance(std.time.millis(9_990))
+    turn(mut told)
+    let patient = told.is_empty()
+    std.sys.Clock.TestControl.advance(std.time.millis(20))
+    turn(mut told)
+    // One that stands is not given up, however long nobody says anything.
+    hall.dumb = false
+    for _ in 0..800 { if hall.gone > 0 { break }; hall.step(); nap() }
+    web.Pipes.call(2, "ws://127.0.0.1:${hall.port()}/meet")
+    let _ = until(mut hall, mut told, "up 2")
+    std.sys.Clock.TestControl.advance(std.time.millis(3_600_000))
+    turn(mut told)
+    let stands = web.Pipes.tell(2, std.bytes.of_str("still here"))
+    (move hall).close()
+    if asked && patient && stands && told == ["down 1", "up 2"] { "" } else { "asked $asked, patient $patient, stands $stands: $told" }
+}
+test "a socket that does not stand after ten seconds is given up on 127.0.0.1" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Dns.Live, std.sys.TlsRoots.Empty, std.sys.Threads.Live, std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Made(0, "127.0.0.1") } { assert no_answer()? == "" }
+    }
+}
+
+fn lost_server() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = open_hall(.None)?
+    hall.lost = true
+    web.Pipes.call(1, "ws://127.0.0.1:${hall.port()}/meet")
+    let _ = until(mut hall, mut told, "down 1")
+    (move hall).close()
+    "$told"
+}
+test "a tunnel that has lost its server is down at once on 127.0.0.1" {
+    // The tunnel holds the line, and here no time passes in which it could be given up.
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Dns.Live, std.sys.TlsRoots.Empty, std.sys.Threads.Live, std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Made(0, "127.0.0.1") } { assert lost_server()? == "[down 1]" }
+    }
+}
+
+/// What a program was told, and the last card among it.
+struct Told { all: Vec<str> = [], card: Vec<u8> = [] }
+fn Told.add(mut t: Told, h: web.Heard, bytes: [u8]) { if h is .Card(_) { t.card = bytes.to_vec() }; t.all.push(line(h, bytes)) }
+/// Two programs in one loop, pages that call the first one, and time that passes only here, `pace` milliseconds in a step, from the time of this PC on. Each has real
+/// sockets on 127.0.0.1.
+linear struct Pair { a: Desk, b: Desk, pages: Vec<Page>, pace: u64 = 5, to_a: Told = Told {}, to_b: Told = Told {}, now: u64, wall: std.time.Timestamp = TODAY }
+const TODAY: std.time.Timestamp = std.time.Timestamp { ns: 1_800_000_000_000_000_000 }
+fn new_pair() -> Pair needs { std.sys.Net, std.sys.Clock, std.sys.Random } { Pair { now: std.sys.Clock.now(), a: new_desk(0, "127.0.0.1", TODAY), b: new_desk(0, "127.0.0.1", TODAY), pages: Vec.new_linear() } }
+fn Pair.close(move p: Pair) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let Pair { a, b, pages, .. } = move p
+    (move pages).drain_with { move page => (move page).close() }
+    (move a).close()
+    (move b).close()
+}
+fn Told.turn(mut t: Told, mut d: Desk, now: u64, wall: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let into: Vec<u8> = []
+    while d.next(mut into, now, wall) is .Some(h) { t.add(h, into) }
+}
+fn Pair.run(mut p: Pair, ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    for _ in 0..ms / p.pace {
+        p.now += p.pace * 1_000_000
+        p.to_a.turn(mut p.a, p.now, p.wall)
+        p.to_b.turn(mut p.b, p.now, p.wall)
+        for i in 0..p.pages.len() { p.pages[i].turn(p.now) }
+    }
+}
+/// Another page calls the first program.
+fn Pair.visit(mut p: Pair, link: str, pass: str) needs { std.sys.Net, std.sys.Random } { if move open_page(link, pass, p.now, p.wall) is .Some(page) { p.pages.push(move page) } }
+/// A line between the two, number `n` for both: `a` makes the offer. The cards go by hand.
+fn Pair.join(mut p: Pair, n: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    p.a.begin(n, true, [], p.now, p.wall)
+    p.run(5)
+    p.b.begin(n, false, [], p.now, p.wall)
+    p.b.meet(n, p.to_a.card, p.now)
+    p.run(5)
+    p.a.meet(n, p.to_b.card, p.now)
+}
+
+/// The first program is a real layer, the second one is in our hands. `offers`: whether the first one makes the offer.
+fn two_games(offers: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Threads, std.sys.Clock, std.sys.Random } {
+    let ben = new_desk(0, "127.0.0.1", std.sys.Clock.wall())
+    let (to_ann, to_ben) = (Told {}, Told {})
+    ben.begin(9, !offers, [], std.sys.Clock.now(), std.sys.Clock.wall())
+    provide { Live(0, "127.0.0.1") } {
+        web.Pipes.begin(5, offers, [])
+        let (ann_knows, ben_knows, into): (bool, bool, Vec<u8>) = (false, false, [])
+        for _ in 0..800 {
+            while web.Pipes.next(mut into) is .Some(h) { to_ann.add(h, into) }
+            to_ben.turn(mut ben, std.sys.Clock.now(), std.sys.Clock.wall())
+            if !ben_knows && !to_ann.card.is_empty() { ben_knows = true; ben.meet(9, to_ann.card, std.sys.Clock.now()) }
+            if !ann_knows && !to_ben.card.is_empty() { ann_knows = true; web.Pipes.meet(5, to_ben.card) }
+            if to_ann.all.contains("open 5") && to_ben.all.contains("open 9") { break }
+            nap()
+        }
+        let sent = web.Pipes.send(5, std.bytes.of_str("ahoi")) && ben.send(9, std.bytes.of_str("well met"), std.sys.Clock.now())
+        for _ in 0..800 {
+            while web.Pipes.next(mut into) is .Some(h) { to_ann.add(h, into) }
+            to_ben.turn(mut ben, std.sys.Clock.now(), std.sys.Clock.wall())
+            if !sent || to_ann.all.len() >= 3 && to_ben.all.len() >= 3 { break }
+            nap()
+        }
+    }
+    // The first program has ended, and says so.
+    for _ in 0..800 { to_ben.turn(mut ben, std.sys.Clock.now(), std.sys.Clock.wall()); if to_ben.all.contains("shut 9") { break }; nap() }
+    (move ben).close()
+    if to_ann.all == ["card 5", "open 5", "packet 5 well met"] && to_ben.all == ["card 9", "open 9", "packet 9 ahoi", "shut 9"] { "" } else { "${to_ann.all} ${to_ben.all}" }
+}
+test "two games find a direct line over WebRTC on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert two_games(true) == "" && two_games(false) == "" } }
+}
+
+/// A server that says how a machine looks from outside. \`asked\`: how often it was asked.
+linear struct Mirror { socket: udp.Socket, asked: u64 = 0 }
+fn Mirror.address(m: Mirror) -> str needs { std.sys.Net } { "stun:127.0.0.1:${m.socket.port()}" }
+/// Reads what has come. It answers only if it \`speaks\`: everybody looks like 203.0.113.7 with port 4434 to it.
+fn Mirror.turn(mut m: Mirror, speaks: bool) needs { std.sys.Net } {
+    while m.socket.receive() is .Some(from) {
+        m.asked += 1
+        if speaks { if rtc.stun_answer(m.socket.came, 0xCB00_7107, 4434) is .Some(answer) { let _ = m.socket.send(from, answer) } }
+    }
+}
+fn cards() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let .Some(good) = udp.open_socket(0, "127.0.0.1") else { return "no socket" }
+    let .Some(mute) = udp.open_socket(0, "127.0.0.1") else { (move good).close(); return "no socket" }
+    let (good, mute) = (Mirror { socket: good }, Mirror { socket: mute })
+    let p = new_pair()
+    let wrong: Vec<str> = []
+    // Nobody to ask: the side that offers has its card at once, the other one when it has theirs.
+    p.a.begin(1, true, ["stun:stun.example.org:3478", "nonsense"], p.now, p.wall)
+    p.b.begin(1, false, [], p.now, p.wall)
+    p.run(5)
+    if p.to_a.all != ["card 1"] || !p.to_b.all.is_empty() { wrong.push("at once: ${p.to_a.all} ${p.to_b.all}") }
+    p.run(3_000)
+    if !p.to_b.all.is_empty() { wrong.push("before theirs: ${p.to_b.all}") }
+    p.b.meet(1, p.to_a.card, p.now)
+    p.run(5)
+    if p.to_b.all != ["card 1"] { wrong.push("after theirs: ${p.to_b.all}") }
+    // One that answers: its word is in the card, and nobody waits any longer.
+    p.a.begin(2, true, [good.address()], p.now, p.wall)
+    p.run(5)
+    if p.to_a.all.contains("card 2") { wrong.push("before the answer") }
+    for _ in 0..100 { if !p.to_a.all.contains("card 2") { good.turn(true); p.run(5) } }
+    if !p.to_a.all.contains("card 2") || !std.text.from_utf8_lossy(p.to_a.card).contains("\ns 203.0.113.7 4434") { wrong.push("with the answer: ${p.to_a.all} ${std.text.from_utf8_lossy(p.to_a.card)}") }
+    // One that does not: it is asked again and again, for a second.
+    p.a.begin(3, true, [mute.address(), good.address()], p.now, p.wall)
+    p.run(500)
+    good.turn(true)
+    p.run(495)
+    mute.turn(false)
+    if p.to_a.all.contains("card 3") || mute.asked < 3 { wrong.push("within a second: ${p.to_a.all}, asked ${mute.asked} times") }
+    p.run(10)
+    if !p.to_a.all.contains("card 3") || !std.text.from_utf8_lossy(p.to_a.card).contains("\ns 203.0.113.7 4434") { wrong.push("after a second: ${p.to_a.all}") }
+    // However many it is given, it asks three: nobody shall be able to turn all visitors of a meeting server on somebody.
+    let before = mute.asked
+    p.a.begin(4, true, [mute.address() for _ in 0..9], p.now, p.wall)
+    p.run(200)
+    mute.turn(false)
+    if mute.asked != before + 3 { wrong.push("asked ${mute.asked - before} at once") }
+    // What is no card ends the line.
+    p.a.meet(3, std.bytes.of_str("1 no card"), p.now)
+    p.run(5)
+    if !p.to_a.all.contains("shut 3") { wrong.push("no card: ${p.to_a.all}") }
+    (move p).close()
+    let Mirror { socket: first, .. } = move good
+    let Mirror { socket: second, .. } = move mute
+    (move first).close()
+    (move second).close()
+    "${wrong}"
+}
+test "a card comes at once, or with what others have seen, a second later at most, on 127.0.0.1" {
+    provide { std.sys.Host } { assert cards() == "[]" }
+}
+
+fn over_and_out() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    let wrong: Vec<str> = []
+    let ahoi = std.bytes.of_str("ahoi")
+    if p.a.send(1, ahoi, p.now) { wrong.push("sent without a line") }
+    p.join(1)
+    if p.a.send(1, ahoi, p.now) { wrong.push("sent before it is open") }
+    p.run(500)
+    if !p.to_a.all.contains("open 1") || !p.to_b.all.contains("open 1") { wrong.push("not open") }
+    // The other end stands still, and at some point the next packet would come late.
+    let (taken, big): (u64, Vec<u8>) = (0, Vec.filled(1_000, 7))
+    while taken < 1_000 && p.a.send(1, big, p.now) { taken += 1 }
+    if taken < 16 || taken > 40 { wrong.push("$taken packets wait") }
+    // It goes on, and so does the line.
+    p.run(2_000)
+    if !p.a.send(1, ahoi, p.now) { wrong.push("still full") }
+    p.run(100)
+    if p.to_b.all[p.to_b.all.len() - 1] != "packet 1 ahoi" { wrong.push("the last one did not come") }
+    // Whoever drops a line hears no more of it, and the other end hears it at once.
+    let heard = p.to_a.all.len()
+    let _ = p.b.send(1, ahoi, p.now)
+    p.a.drop(1, p.now)
+    if p.a.send(1, ahoi, p.now) { wrong.push("sent after the end") }
+    p.run(300)
+    if p.to_b.all[p.to_b.all.len() - 1] != "shut 1" || p.b.send(1, ahoi, p.now) { wrong.push("the other end does not know: ${p.to_b.all[p.to_b.all.len() - 1]}") }
+    if p.to_a.all.len() != heard { wrong.push("told of a line that was dropped: ${p.to_a.all}") }
+    if !p.a.left.is_empty() { wrong.push("the answer to our goodbye was not heard") }
+    p.run(3_000)
+    if !p.a.left.is_empty() || !p.b.left.is_empty() || !p.b.lines.is_empty() { wrong.push("something stays behind") }
+    (move p).close()
+    "${wrong}"
+}
+test "a line takes only what goes out at once, and the other side hears its end on 127.0.0.1" {
+    provide { std.sys.Host } { assert over_and_out() == "[]" }
+}
+
+/// The first program has forgotten the old line, and the second one still believes in it when the next one comes from the same address.
+fn anew() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    p.join(1)
+    p.run(500)
+    p.a.lines = []
+    p.join(2)
+    p.run(500)
+    let (first, second) = (p.to_a.all.contains("open 2"), p.to_b.all.contains("open 2"))
+    (move p).close()
+    if first && second { "" } else { "open on this side: $first, on the other: $second" }
+}
+test "a new line between the same two programs stands beside the old one on 127.0.0.1" {
+    provide { std.sys.Host } { assert anew() == "" }
+}
+
+/// Somebody sends more than one turn takes. How much waits after the first turn, and after the second.
+fn flood() -> (u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let .Some(rude) = udp.open_socket(0, "127.0.0.1") else { return (0, 9) }
+    let (d, told, now): (Desk, Told, u64) = (new_desk(0, "127.0.0.1", TODAY), Told {}, 5_000_000_000)
+    let to = std.sys.SocketAddr.localhost(d.direct[0].socket.port())
+    for _ in 0..AT_ONCE + 500 { let _ = rude.send(to, b"?") }
+    told.turn(mut d, now, TODAY)
+    let rest: u64 = 0
+    while d.direct[0].socket.receive() is .Some(_) { rest += 1 }
+    for _ in 0..500 { let _ = rude.send(to, b"?") }
+    told.turn(mut d, now, TODAY)
+    let last: u64 = 0
+    while d.direct[0].socket.receive() is .Some(_) { last += 1 }
+    (move d).close()
+    (move rude).close()
+    (rest, last)
+}
+test "one turn takes a part of a flood, and the next one the rest, on 127.0.0.1" {
+    provide { std.sys.Host } { let (rest, last) = flood(); assert rest > 0 && last == 0 }
+}
+
+fn alone() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let (d, told, now): (Desk, Told, u64) = (new_desk(0, "", TODAY), Told {}, 5_000_000_000)
+    for _ in 0..100 { now += 1_000_000_000; told.turn(mut d, now, TODAY) }
+    let (sockets, link) = (d.direct.len(), d.reachable())
+    (move d).close()
+    if sockets == 0 && link == "" && told.all.is_empty() { "" } else { "$sockets sockets, link $link, told ${told.all}" }
+}
+test "a game for one never opens a UDP socket" {
+    provide { std.sys.Host } { assert alone() == "" }
+}
+
+fn no_page() -> str needs { web.Pipes } {
+    let told: Vec<str> = []
+    web.Pipes.reach(3, "https://203.0.113.7:4434/ABCDEFGHJK#0123?pass")
+    web.Pipes.show("ABCDEFGHJK")
+    turn(mut told)
+    turn(mut told)
+    if told == ["shut 3"] { "" } else { "$told" }
+}
+test "a program calls nobody over WebTransport, and has no page to show a code in" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { provide { Live(0, "") } { assert no_page() == "" } } }
+}
