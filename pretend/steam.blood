@@ -21,7 +21,7 @@ pub struct Habits {
     /// Until the relay is ready, and until Steam's own window can open.
     pub relay: u64 = 1_000
     pub window: u64 = 1_500
-    /// How long `start` holds up whoever calls it, in turns of the town.
+    /// How long `start` holds up whoever calls it, in 60ths of a second. Only for a test on a real clock: in a town no `sleep` takes any time.
     pub start: u64 = 0
     pub wish: u64 = 50
     pub ticket: u64 = 300
@@ -43,6 +43,8 @@ pub struct Habits {
     pub dropped: u64 = 30_000
     /// A Steam that does not reach its servers says so again each time it has tried in vain.
     pub retry: u64 = 10_000
+    /// So long after it has lost them it says that its player is out of the lobby. Valve's header has it so, Valve's page says that nobody is told.
+    pub kicked: u64 = NEVER
     /// A private lobby takes only who was invited, one for friends only friends. With an old game number such as 480 its number is enough.
     pub locked: bool = false
     /// The text of a start stands on the program's ordinary command line, not on Steam's.
@@ -60,11 +62,11 @@ pub struct Valve {
     pub no_file: Vec<u64> = [], pub wrong_file: Vec<u64> = [], pub by_hand: Vec<u64> = []
     /// Whose Steam does not open this game, and what it says instead.
     pub says_no: Vec<(u64, steam.NoSteam)> = []
-    /// Whose Steam is not running. Taken out again, it runs; whoever had a session meanwhile has lost it.
+    /// Whose Steam is not running. Taken out again, it runs; whoever had a session meanwhile has lost it. A server needs none.
     pub closed: Vec<u64> = []
     /// Whose Steam runs and does not reach its servers: 103, and nothing new works, while the lines go on.
     pub offline: Vec<u64> = []
-    /// Whose network is down, and one direction only: "2 to 1" by numbers. Nobody is told.
+    /// Whose network is down, and one direction only: "2 to 1" by numbers. Nobody is told, not even their own Steam: it says yes to what they do, and nothing of it reaches Valve.
     pub cut: Vec<u64> = [], pub deaf: Vec<(u64, u64)> = []
     /// Who plays on the other side of the world. Everybody else finds their lobbies only when the search looks everywhere, and then after all others.
     pub far: Vec<u64> = []
@@ -76,6 +78,8 @@ pub struct Valve {
     pub friends: Vec<(u64, u64)> = [], pub blocked: Vec<(u64, u64)> = []
     /// Who has less than the full account that lobbies ask for.
     pub limited: Vec<u64> = []
+    /// Who hears so many milliseconds later than the others who has come into their lobby and who has left it.
+    pub slow: Vec<(u64, u64)> = []
     /// What Steam answers this player on joining any lobby, and on making one.
     pub turned_away: Vec<(u64, u32)> = [], pub no_lobby: Vec<(u64, i32)> = []
     /// Valve's numbers of news that nobody here reads. Every start brings them, and they stand before what somebody waits for.
@@ -89,7 +93,11 @@ pub struct Valve {
     /// From whom, to whom, and how many messages Steam took: for what must go out on every line.
     pub sent: Vec<(u64, u64, u64)> = []
 
-    priv now: u64 = 0, priv given: u64 = 0, priv dice: std.rand.Rng, priv due: Vec<Due> = []
+    /// Which packets are lost, late or doubled. The same in each run, unless a test puts in a seed of its own.
+    pub dice: std.rand.Rng
+    priv now: u64 = 0, priv given: u64 = 0, priv due: Vec<Due> = []
+    /// What waits until its player reaches Valve's servers again, in the order in which it would have come.
+    priv held: Vec<Due> = []
     priv steams: Vec<Own>, priv rooms: Vec<Room> = [], priv wires: Vec<Wire> = [], priv papers: Vec<Paper> = [], priv looks: Vec<Look> = []
 }
 /// What Valve's servers know of a lobby, and also what the Steam of a member believes.
@@ -128,7 +136,8 @@ struct Own {
     called: u64 = 0, asked: Moment = Moment {}, away: Option<u64> = .None
     /// `heap`: so many at the front of `post` were handed over together, and the program has not looked at them yet.
     news: Vec<steam.Word> = [], post: Vec<(u32, Vec<u8>)> = [], heap: u64 = 0
-    status: Vec<(str, str)> = []
+    /// What the program shows of itself, and what of it Valve's servers know. Friends read only the second.
+    status: Vec<(str, str)> = [], shown: Vec<(str, str)> = []
     /// Steam's own command line for this program, and the text that waits for the next one.
     text: str = "", next: str = ""
     made: Vec<u64> = [], search: u64 = 0, found: Vec<(u64, Vec<(str, str)>)> = []
@@ -137,6 +146,7 @@ struct Own {
     /// A session ended and left something behind.
     left: bool = false
 }
+/// `is`: what Valve's servers know, and `seats`: whose own Steam believes that they are in it. Somebody who left without a network has no seat, and is still a member.
 struct Room { is: Lobby, seats: Vec<Seat> = [], past: Vec<(u64, Lobby)> = [], ended: u64 = 0, asked_in: Vec<u64> = [], put_out: Vec<u64> = [], stranger: bool = false, far: bool = false }
 /// A member, and what their Steam believes of the lobby. `told`: when the program heard that it is in.
 struct Seat { id: u64, who: u64, told: Option<u64> = .None, knows: Lobby }
@@ -150,7 +160,8 @@ struct Paper { by: u64, session: u64, whom: u64, ready: bool = false, cancelled:
 /// Somebody has a ticket looked at. `again`: it had been looked at before.
 struct Look { by: u64, session: u64, who: u64, paper: u64, again: bool, open: bool = true }
 
-/// What happens later to the program of `who`, unless its session has ended. `servers`: Valve's servers have a part in it, so not before `who` reaches them.
+/// What happens later to the program of `who`, unless its session has ended; with session 0 also after that. `servers`: Valve's servers have a part in it, so not before `who`
+/// reaches them.
 struct Due { at: u64, who: u64, session: u64, servers: bool, what: What }
 enum What {
     Tell(steam.Word), SignedIn, Relay
@@ -160,7 +171,10 @@ enum What {
     /// `sure`: its number among those that are sent surely, or 0.
     Packet { wire: u64, side: u64, bytes: Vec<u8>, sure: u64 }
     Paper(u64), Checked(u64)
+    /// What goes up to Valve's servers.
+    Leaves(u64), Changes { room: u64, change: Change }, Invites { whom: u64, lobby: u64 }
 }
+enum Change { Kind(i32), Places(u32), Doors(bool), Data(str, str) }
 
 pub fn Valve.new(move names: Vec<str>) -> Valve { Valve { dice: std.rand.seeded(1), steams: [Own {} for _ in 0..names.len()], names } }
 
@@ -184,8 +198,8 @@ pub fn Valve.launch(mut v: Valve, who: u64, text: str) {
     v.later(v.habits.wish, who, false, .Tell(.StartText))
 }
 /// What friends read in the status of `who` under this key.
-pub fn Valve.shows(v: Valve, who: u64, key: str) -> str { value_of(v.steams[who].status, key) }
-/// The lobbies in which `who` is, and what one of them says.
+pub fn Valve.shows(v: Valve, who: u64, key: str) -> str { value_of(v.steams[who].shown, key) }
+/// The lobbies in which `who` is, and what one of them says, both as Valve's servers know it.
 pub fn Valve.lobbies(v: Valve, who: u64) -> Vec<u64> { [LOBBY + r for r in 0..v.rooms.len() if v.rooms[r].is.members.contains(who)] }
 pub fn Valve.lobby(v: Valve, lobby: u64) -> Lobby { if v.room(lobby) is .Some(r) { v.rooms[r].is.clone() } else { Lobby {} } }
 /// Whether `who` has left nothing behind: no lobby, no open line, no status, no ticket.
@@ -222,8 +236,8 @@ fn Valve.goes_on(mut v: Valve, now: u64) {
 }
 fn Valve.happens(mut v: Valve, move d: Due) {
     let who = d.who
-    if v.steams[who].session != d.session || v.steams[who].gone { return }
-    if d.servers && !v.reaches(who) { d.at = v.now + AGAIN * MS; v.puts(move d); return }
+    if d.session != 0 && (v.steams[who].session != d.session || v.steams[who].gone) { return }
+    if d.servers && (!v.reaches(who) || v.held.any({ h => h.who == who })) { v.held.push(move d); return }
     match move d.what {
         .Tell(word) => v.tells(who, move word)
         .SignedIn => { v.steams[who].server = SERVER + who + 1000 * v.number(); v.steams[who].online = true; v.tells(who, .Online) }
@@ -250,9 +264,21 @@ fn Valve.happens(mut v: Valve, move d: Due) {
         .Packet { wire, side, bytes, sure } => v.arrives(who, wire, side, move bytes, sure)
         .Paper(i) => { v.papers[i].ready = true; v.tells(who, .Ticket { ticket: i.to_u32() + 1, result: steam.valve.k_EResultOK }) }
         .Checked(i) => v.checked(who, i)
+        .Leaves(r) => v.leaves(r, who)
+        .Changes { room, change } => v.changes(who, room, move change)
+        .Invites { whom, lobby } => { if v.room(lobby) is .Some(r) { v.rooms[r].asked_in.push(whom) }; v.invited.push("$whom by $who") }
     }
 }
-/// How soon something is tried again that a dead network or a sleeping computer held up.
+/// The Steam of `who` has something for Valve's servers. They get it as soon as they are reached, also if the program has ended by then.
+fn Valve.asks(mut v: Valve, who: u64, move what: What) { v.happens(Due { at: v.now, who, session: 0, servers: true, what }) }
+/// The network of `who` is back. All that waited for it happens now, the oldest first.
+fn Valve.catches_up(mut v: Valve, who: u64) {
+    let (theirs, others): (Vec<Due>, Vec<Due>) = ([], [])
+    for d in move std.mem.take(mut v.held) { if d.who == who { theirs.push(move d) } else { others.push(move d) } }
+    v.held = others
+    for d in move theirs { v.happens(move d) }
+}
+/// How soon a line tries again what a dead network or a sleeping computer held up.
 const AGAIN: u64 = 50
 /// Valve tells each change of a lobby's data, and does not say which. Nobody here reads it.
 fn data_changed() -> steam.Word { .Other { number: steam.valve.LobbyDataUpdate.NUMBER } }
@@ -268,15 +294,46 @@ fn Valve.blames(mut v: Valve, who: u64, what: str) {
 }
 
 fn Valve.awake(v: Valve, who: u64) -> bool { v.now <= v.steams[who].called + HANGS }
-/// Whether `who` reaches Valve's servers.
-fn Valve.reaches(v: Valve, who: u64) -> bool { v.awake(who) && !v.cut.contains(who) && !v.offline.contains(who) }
+/// Whether the Steam of `who` reaches Valve's servers. It runs on after the program has ended.
+fn Valve.reaches(v: Valve, who: u64) -> bool { (v.steams[who].session == 0 || v.awake(who)) && !v.cut.contains(who) && !v.offline.contains(who) }
 /// Whether something that `from` sends now comes to `to`, whose session stands.
 fn Valve.carries(v: Valve, from: u64, to: u64) -> bool { !v.cut.contains(from) && !v.deaf.contains((from, to)) && !v.cut.contains(to) && v.awake(to) }
 
 /// The switches that concern a whole Steam, and whoever has been out of reach for too long.
 fn Valve.looks_after(mut v: Valve, who: u64) {
-    if v.steams[who].session == 0 || v.steams[who].gone { return }
-    if v.closed.contains(who) { v.wipes(who); v.steams[who].gone = true; v.tells(who, .Gone); return }
+    if v.steams[who].session != 0 && !v.steams[who].gone { v.looks_at(who) }
+    if v.reaches(who) {
+        if v.steams[who].away is .Some(_) { for r in 0..v.rooms.len() { if v.rooms[r].put_out.contains(who) { v.steams[who].old.retain({ l => l.0 != LOBBY + r }) } } }
+        v.steams[who].away = .None
+        v.catches_up(who)
+        v.goes_up(who)
+        return
+    }
+    let since = v.steams[who].away ?? v.now
+    v.steams[who].away = .Some(since)
+    if v.offline.contains(who) && v.now - since >= v.habits.kicked * MS {
+        for r in 0..v.rooms.len() { if v.rooms[r].seats.any({ s => s.who == who }) { v.steps_out(who, r); v.rooms[r].put_out.push(who); v.tells(who, .Kicked { lobby: LOBBY + r }) } }
+    }
+    if v.now - since < v.habits.dropped * MS { return }
+    v.steams[who].shown = []
+    for lobby in v.lobbies(who) {
+        let r = lobby - LOBBY
+        if v.seat(who, lobby) is .Some((_, s)) {
+            // Their own Steam cannot know it yet, and goes on saying what it knew.
+            let knew = v.rooms[r].seats[s].knows.clone()
+            v.remembers(who, lobby, knew)
+            v.rooms[r].put_out.push(who)
+            // Somebody whose Steam knew that it was offline is not told: see `kicked`.
+            if !v.offline.contains(who) { v.later(0, who, true, .Tell(.Kicked { lobby })) }
+        }
+        v.leaves(r, who)
+    }
+}
+/// The status goes up to where friends read it.
+fn Valve.goes_up(mut v: Valve, who: u64) { if v.reaches(who) && v.steams[who].shown != v.steams[who].status { v.steams[who].shown = v.steams[who].status.clone() } }
+/// The Steam under a session that stands.
+fn Valve.looks_at(mut v: Valve, who: u64) {
+    if v.steams[who].role is .Player && v.closed.contains(who) { v.wipes(who); v.steams[who].gone = true; v.tells(who, .Gone); return }
     // An answer that comes late can bring somebody into a second lobby. Then one of the two is left at once.
     let both = [LOBBY + r for r in 0..v.rooms.len() if v.rooms[r].seats.any({ s => s.who == who && s.told is .Some(at) && v.now - at > SECOND })]
     if both.len() > 1 { v.blames(who, "stays in lobby ${both[0]} and in lobby ${both[1]}") }
@@ -286,23 +343,6 @@ fn Valve.looks_after(mut v: Valve, who: u64) {
         v.tells(who, .Offline { result: steam.valve.k_EResultNoConnection })
     }
     if !v.steams[who].online && reached && (v.steams[who].role is .Player || v.steams[who].server != 0) { v.steams[who].online = true; v.tells(who, .Online) }
-    if v.reaches(who) {
-        if v.steams[who].away is .Some(_) { for r in 0..v.rooms.len() { if v.rooms[r].put_out.contains(who) { v.steams[who].old.retain({ l => l.0 != LOBBY + r }) } } }
-        v.steams[who].away = .None
-        return
-    }
-    let since = v.steams[who].away ?? v.now
-    v.steams[who].away = .Some(since)
-    if v.now - since < v.habits.dropped * MS { return }
-    // Their own Steam cannot know it yet, and goes on saying what it knew.
-    for lobby in v.lobbies(who) {
-        let r = lobby - LOBBY
-        if v.seat(who, lobby) is .Some((_, s)) { let knew = v.rooms[r].seats[s].knows.clone(); v.remembers(who, lobby, knew) }
-        v.leaves(r, who)
-        v.rooms[r].put_out.push(who)
-        // Valve's own page and header do not agree on whether this is told. So somebody whose Steam knew that it was offline hears nothing.
-        if reached { v.later(0, who, true, .Tell(.Kicked { lobby })) }
-    }
 }
 
 // ---- the session ----
@@ -312,11 +352,12 @@ fn Valve.starts(mut v: Valve, me: u64, role: steam.Role, app: u32, now: Moment) 
     if v.steams[me].session != 0 { v.blames(me, "calls start twice"); return .None }
     if v.no_file.contains(me) { return .Some(.NoFile) }
     if v.wrong_file.contains(me) { return .Some(.WrongFile) }
-    if v.closed.contains(me) { return .Some(.NotRunning) }
+    if role is .Player && v.closed.contains(me) { return .Some(.NotRunning) }
     if v.by_hand.contains(me) { return .Some(.ByHand) }
     if of(v.says_no, me) is .Some(no) { return .Some(no) }
     let own = Own { role, app, session: v.number(), since: v.now, online: role is .Player && !v.offline.contains(me), signs: role is .Player, tried: v.now, called: v.now, asked: now }
     own.text = v.steams[me].text.clone(); own.next = v.steams[me].next.clone(); own.made = v.steams[me].made.clone(); own.left = v.steams[me].left
+    own.shown = v.steams[me].shown.clone(); own.away = v.steams[me].away
     v.steams[me] = own
     for number in v.others.clone() { v.tells(me, .Other { number }) }
     v.tells(me, .Relay { state: steam.valve.k_ESteamNetworkingAvailability_Attempting })
@@ -326,7 +367,8 @@ fn Valve.starts(mut v: Valve, me: u64, role: steam.Role, app: u32, now: Moment) 
 fn Valve.stops(mut v: Valve, me: u64, now: Moment) {
     v.goes_on(now.at)
     if v.steams[me].session == 0 { v.blames(me, "calls stop without a session"); return }
-    v.is_patient(me, now)
+    // On a real clock the pause in which the last words go out cannot be told from silence.
+    if now.turns is .Some(_) { v.is_patient(me, now) }
     for what in v.still_has(me, true) { v.blames(me, what); v.steams[me].left = true }
     v.wipes(me)
     v.steams[me].session = 0
@@ -344,10 +386,10 @@ fn Valve.still_has(v: Valve, who: u64, told: bool) -> Vec<str> {
 /// The session ends, and with it everything that Steam gave.
 fn Valve.wipes(mut v: Valve, who: u64) {
     for i in 0..v.wires.len() { for side in 0..2 { if v.wires[i].ends[side].who == who { v.wires[i].ends[side].open = false } } }
-    for lobby in v.lobbies(who) { v.leaves(lobby - LOBBY, who) }
+    for r in 0..v.rooms.len() { v.steps_out(who, r) }
     for p in mut v.papers { if p.by == who { p.cancelled = true } }
     for l in mut v.looks { if l.by == who { l.open = false } }
-    v.steams[who].status = []; v.steams[who].news = []; v.steams[who].post = []; v.steams[who].heap = 0; v.steams[who].found = []; v.steams[who].server = 0; v.steams[who].online = false
+    v.steams[who].status = []; v.goes_up(who); v.steams[who].news = []; v.steams[who].post = []; v.steams[who].heap = 0; v.steams[who].found = []; v.steams[who].server = 0; v.steams[who].online = false
 }
 
 /// Every function of Valve's begins here. `false`: nothing is behind it any more, and the answer is an empty one.
@@ -360,10 +402,11 @@ fn Valve.calls(mut v: Valve, me: u64, now: Moment, what: str) -> bool {
     v.is_patient(me, now)
     !v.steams[me].gone
 }
-/// Whoever has turns asks for news. A computer that stands still has none, so nothing is wrong with its silence.
+/// Whoever has turns asks for news. A computer that stands still has none, so nothing is wrong with its silence. Each thread of a real program reads the clock before it waits
+/// for the others here, so an older time can come after a newer one.
 fn Valve.is_patient(mut v: Valve, me: u64, now: Moment) {
     let last = v.steams[me].asked
-    let ms = if now.turns is .Some(n) && last.turns is .Some(l) { (n - l) * 1_000 / 60 } else { (now.at - last.at) / MS }
+    let ms = if now.turns is .Some(n) && last.turns is .Some(l) { n.saturating_sub(l) * 1_000 / 60 } else { now.at.saturating_sub(last.at) / MS }
     if v.steams[me].told || ms <= v.habits.patience { return }
     v.blames(me, "asks for no news for longer than ${v.habits.patience} ms")
     v.steams[me].asked = now
@@ -376,8 +419,8 @@ fn Valve.plays(mut v: Valve, me: u64, now: Moment, what: str) -> bool {
 fn Valve.word(mut v: Valve, me: u64, now: Moment) -> Option<steam.Word> {
     if !v.calls(me, now, "word") && (v.steams[me].session == 0 || v.steams[me].told) { return .None }
     v.steams[me].asked = now
-    if v.steams[me].gone { v.steams[me].told = true }
     let word = v.steams[me].news.try_remove(0)?
+    if word is .Gone { v.steams[me].told = true }
     // From here on the program knows what it has to give back.
     match word {
         .Entered { answer: 1, lobby, .. } | .Created { result: 1, lobby, .. } => if v.seat(me, lobby) is .Some((r, s)) && v.rooms[r].seats[s].told is .None { v.rooms[r].seats[s].told = .Some(v.now) }
@@ -450,8 +493,12 @@ fn Valve.welcome(v: Valve, room: Room, who: u64) -> bool {
 }
 /// Whoever leaves by themselves: their Steam goes on saying who was in it, and nothing else.
 fn Valve.leaves_by_choice(mut v: Valve, me: u64, lobby: u64) {
-    if v.seat(me, lobby) is .Some((r, s)) { let members = v.rooms[r].seats[s].knows.members.clone(); v.remembers(me, lobby, Lobby { members }) }
-    if v.room(lobby) is .Some(r) { v.leaves(r, me) }
+    if v.seat(me, lobby) is .Some((r, s)) { let members = v.rooms[r].seats[s].knows.members.clone(); v.remembers(me, lobby, Lobby { members }); v.steps_out(me, r) }
+}
+fn Valve.steps_out(mut v: Valve, who: u64, r: u64) {
+    if !v.rooms[r].seats.any({ s => s.who == who }) { return }
+    v.rooms[r].seats.retain({ s => s.who != who })
+    v.asks(who, .Leaves(r))
 }
 fn Valve.remembers(mut v: Valve, who: u64, lobby: u64, move knew: Lobby) { v.steams[who].old.retain({ l => l.0 != lobby }); v.steams[who].old.push((lobby, knew)) }
 /// What the Steam of `me` says of a lobby.
@@ -459,7 +506,7 @@ fn Valve.believes(v: Valve, me: u64, lobby: u64) -> Lobby { if v.seat(me, lobby)
 fn Valve.enters(mut v: Valve, r: u64, who: u64) {
     if v.rooms[r].is.members.is_empty() { v.rooms[r].is.owner = who }
     let owner = v.rooms[r].is.owner
-    for i in 0..v.rooms[r].seats.len() { let (seat, other) = (v.rooms[r].seats[i].id, v.rooms[r].seats[i].who); v.later(v.habits.members, other, true, .Seen { seat, whom: who, inside: true, owner }) }
+    v.spreads(r, who, true)
     v.rooms[r].is.members.push(who)
     v.rooms[r].put_out.retain({ w => w != who })
     let id = v.number()
@@ -474,9 +521,16 @@ fn Valve.leaves(mut v: Valve, r: u64, who: u64) {
     v.rooms[r].seats.retain({ s => s.who != who })
     let left = v.rooms[r].is.members.len()
     if left == 0 { v.rooms[r].ended = v.number(); v.rooms[r].is.owner = 0 } else if v.rooms[r].is.owner == who { v.rooms[r].is.owner = v.rooms[r].is.members[left - 1] }
-    let owner = v.rooms[r].is.owner
-    for i in 0..v.rooms[r].seats.len() { let (seat, other) = (v.rooms[r].seats[i].id, v.rooms[r].seats[i].who); v.later(v.habits.members, other, true, .Seen { seat, whom: who, inside: false, owner }) }
+    v.spreads(r, who, false)
     v.noted(r)
+}
+/// The others hear that somebody has come or gone, and only with that whose the lobby is.
+fn Valve.spreads(mut v: Valve, r: u64, whom: u64, inside: bool) {
+    let owner = v.rooms[r].is.owner
+    for i in 0..v.rooms[r].seats.len() {
+        let (seat, other) = (v.rooms[r].seats[i].id, v.rooms[r].seats[i].who)
+        v.later(v.habits.members + (of(v.slow, other) ?? 0), other, true, .Seen { seat, whom, inside, owner })
+    }
 }
 /// The lobby that `me` may write to now. Only its owner may, and a member's own Steam knows who that is.
 fn Valve.own(mut v: Valve, me: u64, lobby: u64, what: str) -> Option<u64> {
@@ -486,16 +540,36 @@ fn Valve.own(mut v: Valve, me: u64, lobby: u64, what: str) -> Option<u64> {
     } else if v.room(lobby) is .None || !v.rooms[lobby - LOBBY].put_out.contains(me) { v.blames(me, "changes the $what of lobby $lobby, in which they are not") }
     .None
 }
+/// One's own Steam takes the change and says yes.
+fn Valve.sets(mut v: Valve, me: u64, lobby: u64, what: str, move change: Change) -> bool {
+    let .Some(room) = v.own(me, lobby, what) else { return false }
+    v.asks(me, .Changes { room, change })
+    true
+}
 fn Valve.set_data(mut v: Valve, me: u64, lobby: u64, key: str, value: str) -> bool {
     let .Some(r) = v.own(me, lobby, "data") else { return false }
     if key == "" || key.len() > 255 || value.len() > 8_192 { return false }
-    put(mut v.rooms[r].is.data, key, value)
-    for i in 0..v.rooms[r].seats.len() {
-        let (seat, other) = (v.rooms[r].seats[i].id, v.rooms[r].seats[i].who)
-        if other == me { put(mut v.rooms[r].seats[i].knows.data, key, value); v.later(v.habits.data, me, true, .Tell(data_changed())) } else { v.later(v.habits.data, other, true, .Read { seat, key: key.clone(), value: value.clone() }) }
+    if v.seat(me, lobby) is .Some((_, s)) { put(mut v.rooms[r].seats[s].knows.data, key, value) }
+    v.asks(me, .Changes { room: r, change: .Data(key.clone(), value.clone()) })
+    v.later(v.habits.data, me, true, .Tell(data_changed()))
+    true
+}
+/// A change by the owner has come to Valve's servers.
+fn Valve.changes(mut v: Valve, who: u64, r: u64, move change: Change) {
+    if v.rooms[r].is.owner != who { return }
+    match move change {
+        .Kind(kind) => v.rooms[r].is.kind = kind
+        .Places(places) => v.rooms[r].is.places = places
+        .Doors(open) => v.rooms[r].is.joinable = open
+        .Data(key, value) => {
+            put(mut v.rooms[r].is.data, key, value)
+            for i in 0..v.rooms[r].seats.len() {
+                let (seat, other) = (v.rooms[r].seats[i].id, v.rooms[r].seats[i].who)
+                if other == who { put(mut v.rooms[r].seats[i].knows.data, key, value) } else { v.later(v.habits.data, other, true, .Read { seat, key: key.clone(), value: value.clone() }) }
+            }
+        }
     }
     v.noted(r)
-    true
 }
 fn Valve.data(v: Valve, me: u64, lobby: u64, key: str) -> str {
     let (inside, found) = (v.seat(me, lobby) is .Some(_), of(v.steams[me].found, lobby))
@@ -573,7 +647,7 @@ fn Valve.connect(mut v: Valve, me: u64, to: u64) -> u32 {
     let kind = steam.kind_of(to)
     if kind != steam.valve.k_EAccountTypeIndividual && kind != steam.valve.k_EAccountTypeGameServer && kind != steam.valve.k_EAccountTypeAnonGameServer { return 0 }
     let i = v.wires.len()
-    v.wires.push(Wire { to, ends: [End { who: me, session: v.steams[me].session, open: true, known: .Some(v.now), heard: v.now }, End {}] })
+    v.wires.push(Wire { to, ends: [End { who: me, session: v.steams[me].session, open: true, known: .Some(v.now), heard: v.now, at: v.now }, End {}] })
     v.says(i, 0, CONNECTING, 0)
     if v.offline.contains(me) { v.later(100, me, false, .Broken { wire: i, side: 0, reason: OFFLINE_MODE }) } else { v.later(2 * v.habits.travel, me, false, .Rings(i)) }
     line(i, 0)
@@ -594,7 +668,7 @@ fn Valve.rings(mut v: Valve, caller: u64, i: u64) {
     if !v.wires[i].ends[0].open || v.wires[i].ends[0].state != CONNECTING { return }
     if v.whose(v.wires[i].to) is .Some(called) && v.steams[called].relay && v.steams[called].online && v.steams[caller].relay && v.steams[caller].online
         && v.carries(caller, called) && v.carries(called, caller) {
-        v.wires[i].ends[1] = End { who: called, session: v.steams[called].session, open: true, heard: v.now }
+        v.wires[i].ends[1] = End { who: called, session: v.steams[called].session, open: true, heard: v.now, at: v.now }
         v.says(i, 1, CONNECTING, 0)
     } else { v.later(AGAIN, caller, false, .Rings(i)) }
 }
@@ -647,7 +721,8 @@ fn Due.sure(d: Due, i: u64, to: u64) -> u64 { if d.what is .Packet { wire, side,
 fn Valve.shuts(mut v: Valve, who: u64, i: u64, side: u64, reason: i32) {
     let (e, other) = (v.wires[i].ends[side], v.wires[i].ends[1 - side])
     if !e.open || e.state > STANDS { return }
-    if v.carries(other.who, who) { v.says(i, side, CLOSED_THERE, reason) } else if v.steams[other.who].session == other.session { v.later(AGAIN, who, false, .Shut { wire: i, side, reason }) }
+    let words = v.due.any({ d => d.sure(i, side) != 0 }) // sent surely before it, and still on their way
+    if !words && v.carries(other.who, who) { v.says(i, side, CLOSED_THERE, reason) } else if words || v.steams[other.who].session == other.session { v.later(AGAIN, who, false, .Shut { wire: i, side, reason }) }
 }
 
 /// Bytes that wait in front of this end.
@@ -698,8 +773,11 @@ fn Valve.arrives(mut v: Valve, who: u64, i: u64, side: u64, move bytes: Vec<u8>,
     if !e.open || e.state > STANDS { return }
     let here = e.state == STANDS && v.carries(other.who, who)
     let fits = here && e.unread < UNREAD
-    // One that is sent surely waits for those before it, and is tried again until the line ends.
-    if sure != 0 && (!fits || v.due.any({ d => d.sure(i, side) != 0 && d.sure(i, side) < sure })) { v.later(AGAIN, who, false, .Packet { wire: i, side, bytes, sure }); return }
+    // One that is sent surely waits for those before it, and is tried again until the line ends or whoever sent it is gone.
+    if sure != 0 && (!fits || v.due.any({ d => d.sure(i, side) != 0 && d.sure(i, side) < sure })) {
+        if v.steams[other.who].session == other.session { v.later(AGAIN, who, false, .Packet { wire: i, side, bytes, sure }) }
+        return
+    }
     if fits { v.wires[i].ends[side].unread += 1; v.steams[who].post.push((line(i, side), bytes)) }
 }
 /// Valve keeps so many messages of one line for a program that does not read.
@@ -738,8 +816,8 @@ fn Valve.friend_lobby(v: Valve, me: u64, number: u64) -> u64 {
     0
 }
 fn Valve.set_status(mut v: Valve, me: u64, key: str, value: str) -> bool {
-    let fits = key != "" && key.len() <= 64 && value.len() <= 256 && (v.shows(me, key) != "" || v.steams[me].status.len() < 20)
-    if !fits { v.blames(me, "shows ${value.len()} letters under \"$key\"") } else { put(mut v.steams[me].status, key, value) }
+    let fits = key != "" && key.len() <= 64 && value.len() <= 256 && (value_of(v.steams[me].status, key) != "" || v.steams[me].status.len() < 20)
+    if !fits { v.blames(me, "shows ${value.len()} letters under \"$key\"") } else { put(mut v.steams[me].status, key, value); v.goes_up(me) }
     fits
 }
 fn Valve.window(v: Valve, me: u64) -> bool { v.now >= v.steams[me].since + v.habits.window * MS }
@@ -751,8 +829,7 @@ fn Valve.open_window(mut v: Valve, me: u64, lobby: u64, text: str) {
 fn Valve.invite(mut v: Valve, me: u64, number: u64, lobby: u64, text: str) -> bool {
     let who = v.whose(number) ?? 0
     if who == 0 || v.offline.contains(me) || lobby == 0 && text == "" || lobby != 0 && v.seat(me, lobby) is .None { return false }
-    if v.room(lobby) is .Some(r) { v.rooms[r].asked_in.push(who) }
-    v.invited.push("$who by $me")
+    v.asks(me, .Invites { whom: who, lobby })
     true
 }
 
@@ -830,7 +907,7 @@ pub layer Steam(move valve: Shared<Mutex<Valve>>, me: u64): steam.Client needs {
     fn friend_lobby(who: u64) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friend_lobby") { v.friend_lobby(me, who) } else { 0 } } }
     fn friend_text(who: u64) -> str { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friend_text") && v.friend(me, who) is .Some(w) { v.shows(w, "connect") } else { "" } } }
     fn set_presence(key: str, value: str) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "set_presence") && v.set_status(me, key, value) } }
-    fn clear_presence() { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "clear_presence") { v.steams[me].status = [] } } }
+    fn clear_presence() { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "clear_presence") { v.steams[me].status = []; v.goes_up(me) } } }
 
     fn overlay() -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "overlay") && v.window(me) } }
     fn invite_window(lobby: u64, text: str) { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "invite_window") { v.open_window(me, lobby, text) } } }
@@ -841,9 +918,9 @@ pub layer Steam(move valve: Shared<Mutex<Valve>>, me: u64): steam.Client needs {
     fn leave_lobby(lobby: u64) { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "leave_lobby") { v.leaves_by_choice(me, lobby) } } }
     fn members(lobby: u64) -> Vec<u64> { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "members") { [person(m) for m in v.believes(me, lobby).members] } else { [] } } }
     fn lobby_owner(lobby: u64) -> u64 { let now = moment(me); valve.with_mutex { mut v => let owner = if v.plays(me, now, "lobby_owner") { v.believes(me, lobby).owner } else { 0 }; if owner == 0 { 0 } else { person(owner) } } }
-    fn set_kind(lobby: u64, kind: i32) -> bool { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "set_kind") && v.own(me, lobby, "kind") is .Some(r) { v.rooms[r].is.kind = kind; v.noted(r); true } else { false } } }
-    fn set_places(lobby: u64, places: u32) -> bool { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "set_places") && v.own(me, lobby, "places") is .Some(r) && places <= MOST { v.rooms[r].is.places = places; v.noted(r); true } else { false } } }
-    fn set_joinable(lobby: u64, joinable: bool) -> bool { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "set_joinable") && v.own(me, lobby, "doors") is .Some(r) { v.rooms[r].is.joinable = joinable; v.noted(r); true } else { false } } }
+    fn set_kind(lobby: u64, kind: i32) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "set_kind") && v.sets(me, lobby, "kind", .Kind(kind)) } }
+    fn set_places(lobby: u64, places: u32) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "set_places") && places <= MOST && v.sets(me, lobby, "places", .Places(places)) } }
+    fn set_joinable(lobby: u64, joinable: bool) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "set_joinable") && v.sets(me, lobby, "doors", .Doors(joinable)) } }
     fn set_data(lobby: u64, key: str, value: str) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "set_data") && v.set_data(me, lobby, key, value) } }
     fn data(lobby: u64, key: str) -> str { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "data") { v.data(me, lobby, key) } else { "" } } }
     fn search(tag: str, reach: i32, most: u32) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "search") { v.search(me, tag, reach, most) } else { 0 } } }
