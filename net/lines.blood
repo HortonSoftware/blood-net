@@ -32,6 +32,8 @@ pub struct Table {
     address: str = "", gate: u64 = 0
     /// While a `dial` of this player is under way: the way that was asked, when, all places that are tried for it, and how many peers there had been. No `dial`: 0.
     asked: u8 = 0, dialled: u64 = 0, tried: Vec<Stay> = [], before: u64 = 0
+    /// The place of the last `dial`, until the next `open`: also when no way had to go there, because this player was there already. Else "".
+    aim: str = ""
     /// What is still taken from all together who have no seat here.
     strangers: Share = Share {}
     /// Why the first machine at that place was none for this player, and since when that is known. The others there have 3 s more. With no reason it is 33 s after the `dial`.
@@ -492,11 +494,12 @@ fn Table.who(mut t: Table, peer: Option<Peer>) -> Who needs { Ways, Shelf, std.s
     t.learn(p.id)
     if t.index(p.id) is .Some(n) { t.peers[n].who.clone() } else { Who {} }
 }
-/// Asks the ways once more who they are. What was proven on a line that has gone stays proven.
+/// Asks the ways once more who they are. What was proven on a line that has gone stays proven. And whoever was once where this player wants to go counts as there until the way has
+/// ended, also if they set out themselves and name no place any more.
 fn Table.learn(mut t: Table, id: u64) needs { Ways } {
     let .Some(n) = t.index(id) else { return () }
-    let who = Who { start: t.peers[n].hello.start, ids: t.peers[n].who.ids.clone() }
-    for k in t.lines { if k.peer == id { for x in Ways.proof(.Some(k.line)) { who.add(x) } } }
+    let who = Who { start: t.peers[n].hello.start, ids: t.peers[n].who.ids.clone(), there: t.is_there(n) }
+    for k in t.lines { if k.peer == id { for x in Ways.proof(.Some(k.line)) { who.add(x); if !t.aim.is_empty() && x.place == t.aim { who.there = true } } } }
     if who.name.is_empty() { who.name = t.peers[n].hello.name.clone() }
     if who.owner.is_empty() { who.owner = t.peers[n].who.owner.clone() }
     t.peers[n].who = who
@@ -538,13 +541,12 @@ fn Table.belongs(t: Table, id: str) -> bool {
     t.sign.seated.contains(id)
 }
 fn Table.names_tried(t: Table, n: u64) -> bool { t.peers[n].hello.places.any({ p => t.tried.any({ s => s.place == p }) }) }
-/// Whether they may lead to the match for which this player has set out: they name a place that is tried, or they came after the `dial` and belong nowhere else.
-fn Table.from_there(t: Table, n: u64) -> bool {
-    t.names_tried(n) || (t.peers[n].peer.id > t.before || t.is_next_start(n)) && !t.sits(t.peers[n].peer.id) && !t.names_ours(n) && !t.is_elsewhere(n)
-}
-/// Whether this player asks once more for the address of the present match, and they came after the one who was met there: a server that fell over and stands again.
-fn Table.is_next_start(t: Table, n: u64) -> bool {
-    t.tried.any({ s => s.place == t.address }) && !t.peers.any({ r => r.hello.start == t.gate && r.peer.id >= t.peers[n].peer.id })
+/// Whether they are where this player wants to go, by what they say and by what the ways have met at that address. Nobody else counts on the way: whoever only stands at the door
+/// could end it, or lead it into a match of their own.
+fn Table.is_there(t: Table, n: u64) -> bool needs { Ways } {
+    if t.peers[n].who.there || t.names_tried(n) || !t.aim.is_empty() && t.peers[n].hello.places.contains(t.aim) { return true }
+    // A room has another link after somebody was banned, and with a ticket the old one still leads there. Then only the way knows where it has got in.
+    t.asked != 0 && t.peers[n].hello.places.any({ p => !t.here(p) && Stay.kind(p) == Stay.kind(t.tried[0].place) && Ways.places().contains(p) })
 }
 /// Whether they can be where this player wants to go, by what they say. No greeting names an address: whoever comes on that way may be the one at it.
 fn Table.may_be_there(t: Table, n: u64) -> bool {
@@ -569,6 +571,7 @@ fn Table.speak(mut t: Table) needs { Ways, Shelf, std.sys.Random } {
 fn Table.open(mut t: Table, sign: Sign) needs { Ways, Shelf, std.sys.Random } {
     if t.quiet && sign.is_alone() && sign.guests is .Nobody { t.sign = sign.clone(); return () }
     let led_in = t.asked != 0 && t.leads_in(sign)
+    t.aims("")
     t.news.retain({ n => !(n is .Refused(_)) })
     // Whoever is alone all at once has left, if the room knows none of the others and not all of them have gone: there was nobody to whom it could say goodbye. Only whoever held
     // the room and has an open door waits where they are: the time of a kept seat was over.
@@ -617,6 +620,8 @@ fn Table.leads_in(t: Table, sign: Sign) -> bool {
     if same || t.names_ours(n) { return false }
     !t.peers[n].hello.places.is_empty() || host.id > t.before || !before
 }
+/// This player wants to go there, and nobody has said yet that they are there.
+fn Table.aims(mut t: Table, place: str) { t.aim = place.clone(); for r in mut t.peers { r.who.there = false } }
 /// Sets out for another match, and closes nothing: nobody in the present one notices it. After `false` no `dial` is under way, not even the one before.
 fn Table.dial(mut t: Table, text: str, now: u64) -> bool needs { Ways, Shelf, std.sys.Random } {
     t.quiet = false
@@ -629,6 +634,7 @@ fn Table.dial(mut t: Table, text: str, now: u64) -> bool needs { Ways, Shelf, st
     // This player is there already, or will be in a moment. An address counts as long as whoever was met there is still here: else a server that fell over and stands again is meant.
     if t.is_ours(place) || place == t.address && t.peers.any({ r => r.hello.start == t.gate && r.stands }) {
         if t.asked != 0 { t.give_up() }
+        t.aims(place) // somebody of another match may be there as well
         t.news.push(.Refused(.NoAnswer))
         return true
     }
@@ -642,6 +648,7 @@ fn Table.sets_out(mut t: Table, place: str, now: u64) -> bool needs { Ways, Shel
     for id in strangers { if t.forget(id, .NotInvited, true) { t.news.push(.Left(Peer { id }, .NotInvited)) } }
     let way = Ways.dial(place)
     if way == 0 { if t.asked != 0 { t.give_up() }; return false }
+    if place != t.aim { t.aims(place) }
     t.asked = way; t.dialled = now; t.before = t.given; t.reason = .None; t.known = t.age + 33 * SECOND
     if place == t.address { t.known = t.age + MUTE } // there the way is already: it goes on calling, and tells nothing
     t.tried = [Stay { place: place.clone(), way }]
@@ -714,10 +721,9 @@ fn Table.refused(mut t: Table, way: u8, why: Why) needs { Ways, Shelf, std.sys.R
 fn Table.turned_away(mut t: Table, way: u8, why: Why) {
     if t.reason is .None && t.tried.any({ s => s.way == way }) { t.reason = .Some(why); t.known = t.age }
 }
-/// Whether there is somebody at whom the room can knock: not those who sit in the present match. In a try that nobody has asked for only those count who name the place: whoever
-/// names none is on the way there too, back after the same crash, say.
-fn Table.somebody_there(t: Table) -> bool {
-    for n in 0..t.peers.len() { if t.peers[n].stands && !t.sits(t.peers[n].peer.id) && t.from_there(n) && (!t.quiet || t.names_tried(n) || Stay.kind(t.tried[0].place) == 0) { return true } }
+/// Whether there is somebody who can let this player in: not those who sit in the present match.
+fn Table.somebody_there(t: Table) -> bool needs { Ways } {
+    for n in 0..t.peers.len() { if t.peers[n].stands && !t.sits(t.peers[n].peer.id) && t.is_there(n) { return true } }
     false
 }
 /// Everything that ten times a second is enough for.
@@ -781,7 +787,7 @@ fn Table.named_place(t: Table, n: u64, kind: u64) -> Option<str> needs { Ways } 
 fn Table.ask_around(mut t: Table) needs { Ways } {
     for kind: u64 in 1..3 {
         let named: Vec<str> = []
-        for n in 0..t.peers.len() { if t.from_there(n) && t.named_place(n, kind) is .Some(place) && !t.here(place) { named.push(place) } }
+        for n in 0..t.peers.len() { if t.is_there(n) && t.named_place(n, kind) is .Some(place) && !t.here(place) { named.push(place) } }
         let old = t.tried.find_index({ s => Stay.kind(s.place) == kind })
         if old is .Some(0) { continue }
         if old is .Some(i) {

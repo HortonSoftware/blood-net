@@ -19,7 +19,7 @@ struct Pal {
     met: Vec<Mate> = [], news: Vec<str> = [], words: Vec<str> = [], wrong: Vec<str> = []
 }
 /// Everybody sends their number and their count of turns to all that they know, in every turn. `last` is the highest count that came, and `holes` are those below it that did not.
-struct Mate { peer: net.Peer, pal: u64, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
+struct Mate { peer: net.Peer, pal: u64, there: bool = false, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
 /// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested.
 struct Round { host: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [] }
 enum Does { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut, Door, Me, Renew, Strays(str), Returns(str), Say(str), Forge(Vec<u8>), Tell(web.Ask) }
@@ -110,7 +110,7 @@ fn Cafe.asks(mut c: Cafe, me: u64, what: Does) -> Vec<str> needs { net.Net } {
             word.push_u64_le(me * 1_000_000_000 + turns)
             // Of whoever has no seat yet not everything is taken.
             let new = [i for i in 0..c.pals.len() if c.pals[i].round != c.pals[me].round || now < std.num.max(c.pals[i].joined, c.pals[me].joined) + 500_000_000]
-            for m in mut c.pals[me].met { if new.contains(m.pal) { m.holes = []; m.last = 0 }; if m.stands { let _ = net.Net.send(m.peer, word.view_of()) } }
+            for m in mut c.pals[me].met { if new.contains(m.pal) { m.holes = []; m.last = 0 }; if m.stands { let _ = net.Net.send(m.peer, word.view_of()) }; if m.since == now || turns % 60 == 0 { m.there = net.Net.who(.Some(m.peer)).there } }
             if net.Net.wish() is .Some(place) { said.push(place) }
         }
         .Open(sign) => net.Net.open(sign)
@@ -261,11 +261,12 @@ fn Cafe.puts_up_sign(mut c: Cafe, me: u64) needs { Offline } {
     let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.banned} ${sign.host}"
     if text != c.pals[me].sign { let _ = c.does(me, .Open(sign)); c.pals[me].sign = text }
 }
-/// Whoever has set out knocks at everybody who is not in the same match. Only the one that holds the other one answers, and not while they are on the way themselves.
+/// Whoever has set out knocks at everybody who is not in the same match. Only the one that holds the other one answers, and not while they are on the way themselves. An
+/// answer counts only from somebody who is where this player wants to go.
 fn Cafe.knocks(mut c: Cafe, me: u64) needs { Offline } {
     for m in c.pals[me].met.clone() {
         let (q, theirs) = (m.pal, c.pals[m.pal].round)
-        if !m.stands || theirs == c.pals[me].round || c.now() < std.num.max(m.since, c.pals[me].out) + c.answers * 1_000_000 { continue }
+        if !m.stands || !m.there || theirs == c.pals[me].round || c.now() < std.num.max(m.since, c.pals[me].out) + c.answers * 1_000_000 { continue }
         if c.rounds[theirs].host != q || c.pals[q].out != 0 || !c.pals[q].met.any({ x => x.pal == me && x.stands }) { continue }
         let no: Option<net.Why> = if c.rounds[theirs].banned.any({ b => c.pals[me].ids.contains(b) }) { .Some(.Banned) } else if c.rounds[theirs].seated.contains(me) { .None }
             else if c.rounds[theirs].guests is .Nobody { .Some(.Closed) } else if c.rounds[theirs].seated.len() >= c.rounds[theirs].seats { .Some(.Full) } else { .None }
@@ -1077,16 +1078,18 @@ test "whoever stood at the door for so long that a guest closed the line to them
     provide { Offline } {
         let c = Cafe.of_two(false)
         c.hosts(3)
+        c.hosts(4)
         c.wait(1_000)
-        // Two open each other's link at the same time. Neither answers the other one while they are on the way themselves. After 30 s 2 has had enough of 3, who is in the room and in no
-        // match of theirs.
-        let (link, other) = (c.link(1), c.link(3))
+        // 1 opens the link of 4, where nobody holds a match, and 3 that of 1, who answers nobody on the way. After 30 s 2 has had enough of 3, who is in the room and in no match of theirs.
+        let (link, other) = (c.link(1), c.link(4))
+        let empty = c.pals[4].round
+        c.rounds[empty].host = 0
         c.dials(1, other)
-        c.wait(1_000)
+        c.wait(4_000)
         c.dials(3, link)
-        c.wait(35_000)
+        c.wait(33_000)
         assert c.sure(c.pals[2].news.contains("3 left: NotInvited"), "2 was told ${c.pals[2].news}")
-        // 1 has given up and lets 3 in.
+        // 1 has given up, names its room again and lets 3 in.
         c.wait(8_000)
         c.counts_anew()
         c.wait(2_000)
