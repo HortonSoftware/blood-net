@@ -1344,6 +1344,7 @@ Nothing of this can be tried by an agent on this PC. Each is one short look.
 | Steam | first `tools\steam\first.cmd`, then the game, then a second account (`ways.md`, "The first real session") | the overlay lies on the picture, the invitation arrives, "Join Game" leads into the match |
 | Two homes, 40, 120 and 200 ms apart, also with 2 of 100 packets lost | some matches each | hardly ever "but I was gone already", and the numbers STALL and REPEAT of `room.md` annoy nobody |
 | Fun | four people who talk to each other while they play | they laugh, and somebody asks for another match |
+| How strong the bots are | somebody who has never played plays ten rounds alone against normal bots, with which the game begins, and ten against easy ones | they win some of each. Whoever plays no better than an easy bot wins 25 of 100 rounds against three easy ones, 5 against normal and 2 against hard ones *(measured)*. If the normal ones nearly always win, the game begins with easy ones: `bots: u8 = 1` in `floe/taste.blood`. Or `every` and `off` of `NORMAL` go up in `floe/rules/bots.blood`, and with them every known picture changes |
 | The guide | somebody who has never seen this repository goes by it | they get to two windows that play with each other without asking (8.6) |
 
 ## A Letters
