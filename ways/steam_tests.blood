@@ -26,7 +26,7 @@ struct Player {
     claims: str = ""
     runs: bool = false, run: u64 = 0, orders: Vec<Order> = []
     /// The match it is in. Whether its sign is up, and what stands on it. Since when it is on its way into another one.
-    at: u64 = 0, sign: str = "", drawn: Match = Match {}, holder: Option<net.Peer> = .None, out: Option<u64> = .None
+    at: u64 = 0, sign: str = "", drawn: Match = Match {}, holder: Option<net.Peer> = .None, out: Option<u64> = .None, aim: str = ""
     /// The match that it has just left, when it says goodbye to those in it, and who they are.
     old: u64 = 0, bye: Option<u64> = .None, mates: Vec<u64> = []
     /// Everybody who came, and all that its room was told: "2 came", "2 lost", "2 left: Goodbye", "refused: Full".
@@ -307,6 +307,7 @@ fn World.dials(mut w: World, me: u64, place: str) needs { net.Net } {
     if w.players[me].bye is .Some(_) { w.says_goodbye(me) }
     w.tells("$me dials $place")
     w.sets_out(me, true)
+    w.players[me].aim = place.clone()
     if net.Net.dial(place) { w.players[me].out = .Some(net.Net.now()) } else { w.sets_out(me, false); w.players[me].news.push("no place") }
 }
 fn World.sets_out(w: World, me: u64, on: bool) { w.web.with_mutex { mut r => r.sets_out(me, on) } }
@@ -314,6 +315,8 @@ fn World.sets_out(w: World, me: u64, on: bool) { w.web.with_mutex { mut r => r.s
 fn World.knocks(mut w: World, me: u64, since: u64, now: u64) needs { net.Net } {
     for k in w.players[me].met.clone() {
         let (q, theirs) = (k.program, w.players[k.program].at)
+        // It is the place of the match that this player is in already.
+        if k.stands && theirs == w.players[me].at && w.players[q].out is .None && w.players[q].doors.any({ d => d.link == w.players[me].aim }) { w.players[me].out = .None; w.players[me].sign = ""; w.tells("  $me is there already"); return () }
         if !k.stands || now < std.num.max(k.since, since) + w.answers * MS || theirs == w.players[me].at || w.matches[theirs].host != q || w.players[q].out is .Some(_) { continue }
         if !w.players[q].met.any({ x => x.program == me && x.stands }) { continue }
         let (m, ids) = (w.matches[theirs].clone(), w.ids_of(me))
@@ -1228,7 +1231,7 @@ impl Story for HostLeaves {
 test "Steam closes in mid-match and opens again" {
     provide { Night, pretend.Steam(nobody(), 0) } {
         assert evenings<Closes>([.Both, .Both, .Steam]) == ""
-        assert evenings<ClosesAlone>([.Steam, .Steam]) == ""
+        assert evenings<ClosesAlone>([.Steam, .Steam, .Steam]) == ""
     }
 }
 struct Closes {}
@@ -1281,6 +1284,17 @@ impl Story for ClosesAlone {
             e.is((e.news(1), e.news(2)), (["2 lost", "2 came"].to_vec(), ["1 lost", "1 came"].to_vec()), "what they were told when the Steam of $who had closed")
             e.wait(6_000)
         }
+        // Ann's Steam is back, and before it is in the lobby again she presses "Join Game" on Ben, who is still there. So does Cem.
+        let old = e.lobbies(1)
+        e.starts(3, .Nobody)
+        e.valve.with_mutex { mut v => v.closed = [1] }
+        e.wait(10_000)
+        e.valve.with_mutex { mut v => v.closed = [] }
+        while e.door(1).state.starts_with("Steam was closed.") { e.wait(17) }
+        for who in [1u64, 3] { e.accepts(who, 2) }
+        let _ = e.meet([1, 2, 3], 16_000)
+        e.wait(6_000)
+        for who in 1..4 { e.is(e.lobbies(who), old, "the lobbies of $who") }
     }
 }
 
