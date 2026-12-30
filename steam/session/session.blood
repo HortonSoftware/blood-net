@@ -10,29 +10,32 @@ shareable extern service Door {
     fn steam_game_server_shutdown() = "SteamGameServer_Shutdown"
 }
 
-/// That this program may open a session. Only `leave` and `leave_in` in this file can say so.
-pub struct Leave { priv given: bool }
+/// That this program may open a session, and whether a person reads at its terminal what Steam says. Only `leave` and `leave_in` in this file can say so.
+pub struct Leave { priv given: bool, priv read: bool }
+/// A game that finds this name around it writes down what Steam says. Steam does not set it: `steam.first` does.
+pub const READ: str = "STEAM_FIRST"
 
 pub fn Leave.is_given(l: Leave) -> bool { l.given }
 
 /// Whether somebody wants Steam here: Steam itself started the program, or a person at a terminal asked for it and says so once more.
 pub fn leave() -> Leave needs { std.sys.Env, std.sys.Stdio } {
     let by_steam = std.sys.Env.var_non_empty("SteamGameId") is .Some(_) && std.sys.Env.var_non_empty("SteamClientLaunch") is .Some(_)
-    Leave { given: by_steam || (steam.is_asked() && says_yes("This opens a real session with Steam, under the account that is signed in. Its friends see that it plays.")) }
+    let given = by_steam || (steam.is_asked() && says_yes("This opens a real session with Steam, under the account that is signed in. Its friends see that it plays."))
+    Leave { given, read: std.sys.Env.var_non_empty(READ) is .Some(_) }
 }
 /// The same for a server, which has to start again without anybody there. A person says yes once, and that lies in "FOLDER/steam-yes" from then on. Whoever empties
 /// or deletes that file has taken it back.
 pub fn leave_in(folder: str) -> Leave needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    if !steam.is_asked() { return Leave { given: false } }
+    if !steam.is_asked() { return Leave { given: false, read: false } }
     let kept: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded("$folder/steam-yes", 64)
-    if kept is .Some(text) && std.text.from_utf8_lossy(text.view_of()).trim() == "yes" { return Leave { given: true } }
+    if kept is .Some(text) && std.text.from_utf8_lossy(text.view_of()).trim() == "yes" { return Leave { given: true, read: true } }
     let given = says_yes("This server opens a real session with Steam, without an account, now and at every later start with --steam.")
     if given {
         // The rooms of this server look into it in a moment, and they have no terminal. At the first start the folder may still be missing.
         let _ = try std.sys.Fs.make_dir_all(folder)
         if (try std.sys.Fs.write_atomic("$folder/steam-yes", std.bytes.of_str("yes"))).is_err() { std.sys.Stdio.eprintln("That could not be written into $folder/steam-yes, so the rooms stay without Steam until that folder can be written.") }
     }
-    Leave { given }
+    Leave { given, read: given }
 }
 
 priv fn says_yes(what: str) -> bool needs { std.sys.Stdio } {
@@ -51,17 +54,22 @@ priv fn typed_line() -> str needs { std.sys.Stdio } {
 }
 
 /// In `main`: `provide { steam.session.Real(steam.session.leave()), steam.Valve, steam.Live(480), .. }`.
-pub layer Real(leave: Leave): steam.Opener needs { Door } {
-    fn open(role: steam.Role) -> i32 {
-        if !leave.given { return -1 }
+pub layer Real(leave: Leave): steam.Opener needs { Door, std.sys.Clock, std.sys.Stdio } {
+    let began: u64 = now()
+    fn may() -> bool { leave.given }
+    fn open(role: steam.Role) -> (i32, str) {
+        if !leave.given { return (-1, "") }
         let says: Vec<u8> = Vec.filled(1024, 0)
-        match role {
+        let answer = match role {
             .Player => Door.init_flat(mut says)
             .Server => Door.game_server_init_v2(0, 0, 65_535, 2, c"1.0.0.0", interfaces(), mut says)
         }
+        (answer, std.text.from_utf8_lossy(says[..says.find_index({ b => b == 0 }) ?? says.len()]))
     }
     fn close(role: steam.Role) { match role { .Player => Door.shutdown(), .Server => Door.steam_game_server_shutdown() } }
+    fn tell(line: str) { if leave.read { std.sys.Stdio.eprintln(steam.after(now() - began, line)) } }
 }
+priv fn now() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
 /// The interfaces that Valve's own header names for a server, in its order, each with a zero byte behind it, and one more at the end.
 priv fn interfaces() -> Vec<u8> {
     let out = std.bytes.Bytes.new()

@@ -2,20 +2,24 @@
 /// a test runs it over the stand-in, so that nobody opens a session for a mistake of ours.
 namespace steam
 
-/// What was not as it has to be.
+/// What was not as it has to be. Whoever ran it hands this on, so no name and no whole number of Steam's stands in it, as in `aloud.blood`.
 pub struct Surprise { pub what: str }
 
 /// Opens a session as game `app`, waits for the relay, makes 20 lobbies one after the other, writes into each and reads it back, leaves each and ends. It calls nobody,
 /// invites nobody, joins nothing, changes no status and unlocks nothing.
 pub fn look(app: u32) needs { Client, std.sys.Clock, std.sys.Stdio } fails { Surprise } {
     let began = ms()
-    if Client.start(.Player, app) is .Some(no) { fail Surprise { what: no.told() } }
+    if Client.start(.Player, app) is .Some(no) { fail Surprise { what: "${no.told()} ${Client.why()}".trim_end().clone() } }
     defer Client.stop()
-    say("A session         open after ${ms() - began} ms, for ${Client.name(Client.me())}")
+    let me = Client.me()
+    say("A session         open after ${ms() - began} ms, for ${end_of(me)}, whose name can${if Client.name(me) == "" { "not" } else { "" }} be read")
     let (seen, asked, ready) = (Seen {}, ms(), false)
     while !ready {
-        let .Some(word) = seen.next(asked + 30_000)? else { fail Surprise { what: "the relay was not ready after 30 seconds." } }
-        if word is .Relay { state } { ready = state == steam.valve.k_ESteamNetworkingAvailability_Current }
+        let .Some(word) = seen.next(asked + 30_000)? else {
+            let (state, words) = Client.relay()
+            fail seen.no("the relay was not ready after 30 seconds. It stands at $state${quoted(words)}.")
+        }
+        if word is .Relay { state } { ready = state == READY }
     }
     say("The relay         ready after ${ms() - asked} ms")
     let (slowest, in_first, named, at_once) = (0u64, 0u64, 0u64, 0u64)
@@ -31,7 +35,7 @@ pub fn look(app: u32) needs { Client, std.sys.Clock, std.sys.Stdio } fails { Sur
     say("                  who is in it was known at \"you are in\" $named times")
     say("                  its data could be read at once $at_once times")
     say("What Steam said   ${seen.all} messages, numbers that nobody here knows: ${seen.strange}")
-    if seen.odd.len() > 0 { fail Surprise { what: "these messages have another size than in steam/valve/structs.blood: ${seen.odd}." } }
+    if seen.odd.len() > 0 { fail seen.no("all else went well.") }
 }
 const LOBBIES: u64 = 20
 
@@ -40,6 +44,11 @@ struct OneLobby { after: u64, in_first: bool, named: bool, at_once: bool }
 /// Everything that Steam said: how many, the numbers that are not in our table, and those that are and had another size. `before`: the lobbies that are over.
 struct Seen { all: u64 = 0, strange: Vec<i32> = [], odd: Vec<i32> = [], before: Vec<u64> = [] }
 
+/// What went wrong, and behind it what is known by then and may be the reason for it.
+fn Seen.no(s: Seen, what: str) -> Surprise needs { Client } {
+    let (sizes, offline) = (s.odd.len() > 0, !Client.is_online())
+    Surprise { what: "$what${if sizes { " These messages have another size than in steam/valve/structs.blood, so nobody reads them: ${s.odd}." } else { "" }}${if offline { " Steam is offline." } else { "" }}" }
+}
 /// The next thing that Steam says; it is asked every 10 ms. `.None`: nothing until then.
 fn Seen.next(mut s: Seen, until: u64) -> Option<Word> needs { Client, std.sys.Clock } fails { Surprise } {
     while true {
@@ -58,24 +67,25 @@ fn Seen.next(mut s: Seen, until: u64) -> Option<Word> needs { Client, std.sys.Cl
 }
 /// Friends only, 4 places, the data "tag", "seats", "taken" and "name". Each step has 5 seconds.
 fn Seen.one_lobby(mut s: Seen, i: u64) -> OneLobby needs { Client, std.sys.Clock } fails { Surprise } {
-    let began = ms()
-    if Client.create_lobby(steam.valve.k_ELobbyTypeFriendsOnly, 4) == 0 { fail Surprise { what: "lobby $i could not be asked for." } }
+    let (began, call) = (ms(), Client.create_lobby(steam.valve.k_ELobbyTypeFriendsOnly, 4))
+    if call == 0 { fail s.no("lobby $i could not be asked for.") }
     // Two answers come, that it is there and that we are in it, and what the lobby before still says is passed over. `there` and `inside`: which of all words it was.
     let (lobby, there, inside, named) = (0u64, 0u64, 0u64, false)
     while there == 0 || inside == 0 {
         let .Some(word) = s.next(began + 5_000)? else {
             if lobby != 0 { Client.leave_lobby(lobby) }
-            fail Surprise { what: "lobby $i took more than 5 seconds." }
+            fail s.no("lobby $i took more than 5 seconds.")
         }
         match word {
             .Created { result, lobby: l, .. } => if there == 0 && !s.before.contains(l) {
-                if result != steam.valve.k_EResultOK { fail Surprise { what: "Steam makes no lobby $i, its answer is $result." } }
+                if result != steam.valve.k_EResultOK { fail s.no("Steam makes no lobby $i, its answer is ${in_words(result)}.") }
                 lobby = l; there = s.all
             }
             .Entered { answer, lobby: l, .. } => if inside == 0 && !s.before.contains(l) {
-                if answer != steam.valve.k_EChatRoomEnterResponseSuccess.to_u32() { fail Surprise { what: "Steam does not let us into our own lobby $i, its answer is $answer." } }
+                if answer != steam.valve.k_EChatRoomEnterResponseSuccess.to_u32() { fail s.no("Steam does not let us into our own lobby $i, its answer is $answer.") }
                 lobby = l; inside = s.all; named = Client.members(l) == [Client.me()]
             }
+            .Failed { call: c } => if c == call { fail s.no("Steam could not ask Valve for lobby $i.") }
             _ => {}
         }
     }
@@ -83,12 +93,12 @@ fn Seen.one_lobby(mut s: Seen, i: u64) -> OneLobby needs { Client, std.sys.Clock
     s.before.push(lobby)
     defer Client.leave_lobby(lobby)
     let written: Vec<(str, str)> = [("tag", "floe 3"), ("seats", "4"), ("taken", "1"), ("name", "A first look, $i of $LOBBIES")]
-    for (key, value) in written { if !Client.set_data(lobby, key, value) { fail Surprise { what: "lobby $i does not take \"$key\"." } } }
+    for (key, value) in written { if !Client.set_data(lobby, key, value) { fail s.no("lobby $i does not take \"$key\".") } }
     let (at_once, wrote) = (true, ms())
     for (key, value) in written {
         while Client.data(lobby, key) != value {
             at_once = false
-            if ms() - wrote > 5_000 { fail Surprise { what: "lobby $i says \"${Client.data(lobby, key)}\" under \"$key\", not \"$value\"." } }
+            if ms() - wrote > 5_000 { fail s.no("lobby $i says \"${Client.data(lobby, key)}\" under \"$key\", not \"$value\".") }
             let _ = s.next(ms() + 10)?
         }
     }

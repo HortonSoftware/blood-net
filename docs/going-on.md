@@ -86,7 +86,7 @@ It says where the page is. The server reads the files when it starts, so start i
 The program above has Steam in it. Without Steam, or without Valve's file, it runs as well, and the door says why nobody can come in that way. For the rest a person has to do some things, in this order:
 
 1. Get Valve's SDK 1.61 with an account for developers, and accept Valve's terms. Put `redistributable_bin\win64\steam_api64.dll` from it beside your program, into `out`. It is not in this repository, and it is not yours to pass on except with a game on Steam.
-2. Try it with the number 480, which Valve lends to everybody. It takes two people on two PCs with two accounts who are friends on Steam. Friends see that they play "Spacewar". On each PC: `tools\steam\first.cmd mine.exe`. It asks before it opens a session.
+2. Try it with the number 480, which Valve lends to everybody. It takes two people on two PCs with two accounts who are friends on Steam. Friends see that they play "Spacewar". On your PC: `tools\steam\first.cmd mine.exe`. On the other one three files in a folder are enough, `out\steam-first.exe`, `out\mine.exe` and `out\steam_api64.dll`, and there `.\steam-first.exe --steam --start mine.exe`. Both ask before they open a session.
 3. Get a number for your game. It costs 100 USD. Put it into `APP`.
 4. On Valve's pages for your game switch on "Use launch command line". Without it Steam warns a friend who presses "Join Game" while your game is closed.
 5. Achievements get their names on the same pages. `steam.Own.unlock("NAME")` gives one. The game does not know Steam, so it asks a small service of its own: see `Prize` in [`floe/game.blood`](../floe/game.blood) and [`floe/pc/main.blood`](../floe/pc/main.blood). Give one only for what stands in `room.sure()`, which nobody can take back.
@@ -111,7 +111,7 @@ Then:
 out\mine-server.exe --rooms 4 --port 4433 --address 203.0.113.7 --meeting https://play.example.org
 ```
 
-It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints new links. Ctrl+C says goodbye to everybody, and their matches go on among them. With `--steam`, and Valve's file beside the program, people come in over Steam as well; it asks once before it opens a session.
+It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints new links. Ctrl+C says goodbye to everybody, and their matches go on among them. With `--steam --folder out\server`, and Valve's file beside the program, people come in over Steam as well. It asks once before it opens a session, and keeps your yes in that folder, in the file `steam-yes`: whoever starts a server there from then on is not asked. So never pass that file on.
 
 ## Every machine has to compute the same
 

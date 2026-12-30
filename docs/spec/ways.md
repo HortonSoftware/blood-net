@@ -2,7 +2,7 @@
 
 Everything below the room: the service `net.Net`, and Steam, browsers, plain UDP and WebTransport under it, with the programs that belong to them. What a room does with it is in `room.md`, the game is in `game.md`, how one works here and what proves what in `checks.md`. Written for Blood 0.0.26.
 
-**How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)* or *(assumed)*. A name behind "measured" is the report of that trial, in `from/reports` of the working folder, `C:/Users/Stephen/AppData/Local/blood-net`; a name that begins with `build-` or `review-` is one in its folder `reports`. Everything without a mark is a decision. The interfaces are the files that are named at each part: every signature stands there with its comment, and only `net.Net` stands here as well. Where this text and a file in `main` differ in a name, a signature or a comment, the file is right. Where they differ in a rule, this text is, unless the file has a finer rule with a test for it. Numbers and sentences in quotes are exact: code and tests use them as they stand here.
+**How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)* or *(assumed)*. A name behind "measured" is the report of that trial, in `from/reports` of the working folder, `C:/Users/Stephen/AppData/Local/blood-net`; a name that begins with `build-`, `review-` or `mend-` is one in its folder `reports`. Everything without a mark is a decision. The interfaces are the files that are named at each part: every signature stands there with its comment, and only `net.Net` stands here as well. Where this text and a file in `main` differ in a name, a signature or a comment, the file is right. Where they differ in a rule, this text is, unless the file has a finer rule with a test for it. Numbers and sentences in quotes are exact: code and tests use them as they stand here.
 
 **Parts.** [0 The whole](#0-the-whole) · [1 The seam](#1-the-seam) · [2 Steam](#2-steam) · [3 The stand-in for Steam](#3-the-stand-in-for-steam) · [4 Browsers](#4-browsers) · [5 Plain UDP](#5-plain-udp) · [6 WebTransport](#6-webtransport) · [7 The server program](#7-the-server-program) · [8 Strangers](#8-strangers) · [9 Tests](#9-tests) · [10 Map](#10-map) · [11 Open questions](#11-open-questions)
 
@@ -336,6 +336,8 @@ Too long, cut short, bytes left over, no UTF-8, `start` 0, another version: not 
 
 **Which lines belong together.** Two lines are the same peer if all of this holds: the greetings carry the same `start`; the id proven on the first stands in the second one's greeting; and the id proven on the second stands in the first one's greeting. If one of these is missing they are two peers. A `start` alone proves nothing: anybody who heard it could repeat it.
 
+A machine may get another id while it runs: a player whose Steam is signed in to another account, or a server whose number at Steam changes ([Under another number](#under-another-number)). Then its greeting names the one before as well, and the way proves both on the new line. The last one that it gives is the one by which this side has known the machine, and it counts here.
+
 `Who.ids` holds only what a way has proven, `steam:` first. Ids from a greeting are used for the check above and against bans, and never shown to the room.
 
 **`Came`** is told when a greeting of theirs was taken and ours was confirmed. From then on both sides take packets. It comes again after `Lost`, with the same peer.
@@ -440,10 +442,12 @@ Nothing in this part has met the real Steam. What Valve's pages and headers say 
 | `steam/valve/letters.blood` | fetches Valve's news and copies it |
 | `steam/client.blood` | the services `Client` and `Opener`, with every signature and what it promises |
 | `steam/real.blood` | `steam.Valve`: `Client` by Valve's functions |
+| `steam/aloud.blood` | what Steam says, in lines for a person at a terminal, see [What a person reads at the terminal](#what-a-person-reads-at-the-terminal) |
 | `steam/live.blood` | `steam.Live(app)`: the way for a player, and `steam.Own` |
 | `steam/serve.blood` | `steam.Serve(app, title)`: the way for a server |
+| `steam/tokens.blood` | by what both of them know somebody again, see [Under another number](#under-another-number) |
 | `steam/look.blood` | what the first real session looks at. A test runs it over the stand-in |
-| `steam/session/` | the four calls that open and close a session |
+| `steam/session/` | the four calls that open and close a session, and the terminal |
 | `steam/first/` | the program of the first real session |
 
 `Client` is the only door to Steam: Valve's functions one by one, as far as the library uses them, in Blood's own types. Nothing in it decides anything. In a game `steam.Valve` stands behind it, in a test `pretend.Steam`. Two things that are easy to miss:
@@ -455,7 +459,7 @@ Nothing in this part has met the real Steam. What Valve's pages and headers say 
 
 | | What | It needs |
 |---|---|---|
-| `steam.Live(app: u32)` | `net.Ways` and `steam.Own` for a player, from the start of the `provide` block to its end. No Steam, no relay, Steam closed in mid-match: the door says so and all else goes on | `net.Ways`, `Client`, `std.sys.Clock` |
+| `steam.Live(app: u32)` | `net.Ways` and `steam.Own` for a player, from the start of the `provide` block to its end. No Steam, no relay, Steam closed in mid-match: the door says so and all else goes on | `net.Ways`, `Client`, `std.sys.Clock`, `std.sys.Random` |
 | `steam.Serve(app: u32, title: str)` | `net.Ways` for a server. `title` is what Steam shows as the game's name | `net.Ways`, `Client`, `std.sys.Clock`, `std.sys.Random` |
 | `steam.Own.unlock(achievement)` | all that a game wants of Steam besides other players. A build without Steam, such as the one for browsers, says `steam.Own.None` | |
 | `steam.place_in(text)` | `steam:DIGITS` for a lobby, `steam:DIGITS/WORD` for a server, by the kind of number that Steam gave it. No zeros in front, and nothing else is a place | |
@@ -469,20 +473,23 @@ Nothing in this part has met the real Steam. What Valve's pages and headers say 
 |---|---|---|
 | 1 | `LoadLibraryExA("steam_api64.dll", 0, 0x200)`: looks only beside the program | `NoFile` |
 | 2 | `GetProcAddress` for the ten names that carry a version, `NAMES` in `real.blood` | `WrongFile` |
-| 3 | for a player `SteamAPI_IsSteamRunning()`. It opens nothing *(read: steam-binding)* | `NotRunning` |
-| 4 | `Opener.open(role)`, for a player `SteamAPI_InitFlat` | -1 `ByHand`, 1 `Refused`, 2 `NotRunning`, 3 `TooOld` |
-| 5 | `SteamAPI_ManualDispatch_Init()`, `SteamAPI_GetHSteamPipe()`, for a server `SteamGameServer_GetHSteamPipe()` | |
-| 6 | The accessors, for a player: `SteamAPI_SteamUtils_v010`, `SteamAPI_SteamNetworkingUtils_SteamAPI_v004`, `SteamAPI_SteamNetworkingSockets_SteamAPI_v012`, `SteamAPI_SteamMatchmaking_v009`, `SteamAPI_SteamFriends_v017`, `SteamAPI_SteamUser_v023`, `SteamAPI_SteamUserStats_v013`, `SteamAPI_SteamApps_v008`. For a server: `SteamAPI_SteamGameServerUtils_v010`, the same NetworkingUtils, `SteamAPI_SteamGameServerNetworkingSockets_SteamAPI_v012`, `SteamAPI_SteamGameServer_v015` | one gives nothing: `WrongFile` |
-| 7 | `Utils.GetAppID()` is the game's number | `OtherGame` |
-| 8 | `NetworkingUtils.SetGlobalConfigValueInt32` for `SendRateMin` and `SendRateMax`, both 524,288 | |
-| 9 | `NetworkingUtils.InitRelayNetworkAccess()` | |
-| 10 | `NetworkingSockets.CreateListenSocketP2P(0, 0, none)`, `NetworkingSockets.CreatePollGroup()` | 0: `Refused` |
+| 3 | `Opener.may()`: did Steam start this program, or did a person say yes? | `ByHand`, also if Steam does not run: whoever starts it then reads the same again |
+| 4 | for a player `SteamAPI_IsSteamRunning()`. It opens nothing *(read: steam-binding)* | `NotRunning` |
+| 5 | `Opener.open(role)`, for a player `SteamAPI_InitFlat` | 1 `Refused`, 2 `NotRunning`, 3 `TooOld` |
+| 6 | `SteamAPI_ManualDispatch_Init()`, `SteamAPI_GetHSteamPipe()`, for a server `SteamGameServer_GetHSteamPipe()` | |
+| 7 | The accessors, for a player: `SteamAPI_SteamUtils_v010`, `SteamAPI_SteamNetworkingUtils_SteamAPI_v004`, `SteamAPI_SteamNetworkingSockets_SteamAPI_v012`, `SteamAPI_SteamMatchmaking_v009`, `SteamAPI_SteamFriends_v017`, `SteamAPI_SteamUser_v023`, `SteamAPI_SteamUserStats_v013`, `SteamAPI_SteamApps_v008`. For a server: `SteamAPI_SteamGameServerUtils_v010`, the same NetworkingUtils, `SteamAPI_SteamGameServerNetworkingSockets_SteamAPI_v012`, `SteamAPI_SteamGameServer_v015` | one gives nothing: `TooOld`. The file has them all, step 2 has seen that; it is the Steam behind it that lacks one, and `InitFlat` "does not verify ISteam* interfaces are supported by the user's client" *(read: Valve's header steam_api.h)* |
+| 8 | `Utils.GetAppID()` is the game's number | `OtherGame` |
+| 9 | `NetworkingUtils.SetGlobalConfigValueInt32` for `SendRateMin` and `SendRateMax`, both 524,288 | |
+| 10 | `NetworkingUtils.InitRelayNetworkAccess()` | |
+| 11 | `NetworkingSockets.CreateListenSocketP2P(0, 0, none)`, `NetworkingSockets.CreatePollGroup()` | 0: `Refused` |
 
-From step 5 on a "no" also closes the session again with `Opener.close`.
+From step 6 on a "no" also closes the session again with `Opener.close`.
+
+The door has one sentence for a no, and `Refused` stands for many things: Steam does not know the number of the game, nobody is signed in, other rights, no licence, no ear in step 11. So `Client.why` has what there is to know behind the last no: Valve's own answer and its text, up to 1,024 letters *(read: Valve's header)*, or what steps 7, 8 and 11 found. No player reads that, but whoever runs the program does.
 
 - Without step 1 and 2 the program ends at the first call: exception 0xc06d007e, exit code 101 *(measured: steam-binding)*.
 - `SteamAPI_InitFlat` says no if Steam does not run, if it does not know the game's number, if Steam runs under other rights than the game, or if the account does not own the game *(read: steam-map)*. The number is known when Steam itself starts the game, or from a file `steam_appid.txt` in the working folder. That file never goes to players.
-- How long step 4 takes is open. So it never runs while the desk is locked: `starting` is set, everybody else is answered as without Steam, and `started` puts the result in.
+- How long step 5 takes is open. So it never runs while the desk is locked: `starting` is set, everybody else is answered as without Steam, and `started` puts the result in.
 - `SteamAPI_RestartAppIfNecessary` is not used.
 
 **News.** Each `Desk.next` first empties `Client.word`, then `Client.receive`. So Steam is asked 60 times a second, by whichever thread turns the room; Valve wants more than 10 *(read: steam-map)*. No C code calls into Blood: `ManualDispatch_RunFrame`, `GetNextCallback`, copy, `FreeLastCallback`, and `GetAPICallResult` for the answers to our own calls.
@@ -509,8 +516,8 @@ Nothing pops up and nothing is asked. The game plays, the other ways work, and t
 | `NoFile` | This copy of the game came without Steam. | no |
 | `WrongFile` | The file steam_api64.dll beside the game is of another version. | no |
 | `NotRunning` | Steam is not running. Start it and it will be found. | every 5 s |
-| `Refused` | Steam does not open this game for this account. | no |
-| `TooOld` | Steam is too old for this game. Let it update, then start the game again. | no |
+| `Refused` | Steam does not open this game for this account. | no. After `NotRunning` or `Closed` it does not count: a Steam that has only just been started runs already and says no until somebody is signed in to it *(assumed)*. The row before stays, and 5 s later it is asked again |
+| `TooOld` | Steam is too old for this game. Let it update, then start the game again. Also when Steam opens the game and then lacks an interface | no |
 | `OtherGame` | Steam takes this for another game. | no |
 | `Closed` | Steam was closed. The match goes on without it. | every 5 s |
 
@@ -523,9 +530,10 @@ The first line that fits is the door. `open` is true only in the last three.
 | State | Sentence |
 |---|---|
 | no session | the one above |
-| the session is being opened, or the relay is not ready for the first 30 s | Steam is getting ready. |
-| the relay is still not ready | Steam's network cannot be reached. The game keeps trying. |
+| the session is being opened, or for the first 30 s a server has no number yet | Steam is getting ready. |
 | Steam is not signed in | Steam is offline. Nobody new can join over it until it is back. |
+| the relay is not ready for the first 30 s | Steam is getting ready. |
+| the relay is still not ready | Steam's network cannot be reached. The game keeps trying. |
 | no sign yet, or `guests` is `Nobody` | Nobody can join just now. |
 | Steam refused to make the lobby with result 25 or 84 | Steam wants a short break. The game tries again. |
 | it refused with 15 | Steam does not let this account open a match yet. |
@@ -542,6 +550,8 @@ If Steam's window cannot open, the last three go on with: " Steam's window is of
 ### Waiting for the relay
 
 All lines go over Valve's network. News `SteamRelayNetworkStatus_t` (1281) tells its state: 100 is ready, 1 to 3 on the way, below 0 trouble. It takes a few seconds *(read)*; 1 s in a game and 4 to 6 s in a probe *(theirs: steam-map)*. The lobby is made meanwhile. Calls wait until the relay is ready.
+
+**Nobody looks again for a relay that has failed, unless the program does something that needs it:** asks how it stands, calls or is called *(read: steamnetworkingtypes.h)*. We call nobody without it, so once a second, as long as it is not ready, we ask with `NetworkingUtils.GetRelayNetworkStatus`. After how long Steam gives one up is open.
 
 Whose address may be seen by whom is the players' own setting in Steam. We leave it as it is *(read: `P2P_Transport_ICE_Enable` -1)*.
 
@@ -635,7 +645,7 @@ All of these end in one text that `Net.wish` hands out once. The room then calls
 | 5 trouble, another one, or nothing for 10 s | once more after 2 s, then `NoAnswer` |
 | 15 too often | once more after 5 s, then `Busy` |
 
-3. `GetNumLobbyMembers`, `GetLobbyMemberByIndex`. **Nobody else is in it: leave, `NoSuchRoom`, at once.** Steam sometimes lets somebody in just as the last one leaves *(read)*, and two players who accept each other's invitation in the same moment both leave their own lobby.
+3. `GetNumLobbyMembers`, `GetLobbyMemberByIndex`. **Nobody else is in it a second later: leave, `NoSuchRoom`.** Steam sometimes lets somebody in just as the last one leaves *(read)*, and two players who accept each other's invitation in the same moment both leave their own lobby. The second is there because Steam may name the others a moment after its yes *(open)*; as soon as it does they are called.
 4. Call everybody in it.
 5. The first line that stands is told as `Open`. The greeting decides about game, version and bans, the room about a seat.
 6. All calls were answered with a reason of ours: `Refused` with the first of them. No line after 35 s: leave, `Refused(.NoAnswer)`. The first connection of a pair has taken up to half a minute in real play *(theirs: steam-own)*.
@@ -652,8 +662,8 @@ There is no difference between host and guest, or between two guests. On each ma
 
 > **Wanted** = the members of our lobby, and everybody in `Sign.seated` with a `steam:` id. Without this player, without anybody in `Sign.banned`, and only people (kind 1 of a Steam number, `(id >> 52) & 15`).
 
-- **Calling.** `NetworkingSockets.ConnectP2P(identity of the other, 0, 0, none)`, then `SetConnectionPollGroup`. Whoever comes into a lobby calls everybody in it at once. Everybody else who is wanted and has no line is called after 3 s if they have not called by then.
-- **Answering.** An incoming call is news 1221 with state 1 for a line that we did not make. Steam has proven who calls: the line is encrypted and the id on it is signed by Steam *(read: steam-map)*. Wanted: `AcceptConnection` (1 is taken, 29 is taken before, all else is closed), then `SetConnectionPollGroup`. In `banned`: closed at once with `Banned`. Neither: they have 5 s, because the news that they are in the lobby may come later than their call (up to 2.5 s); then closed with `NotInvited`. At most 16 wait like this; for one more, the one that has waited the longest goes, with `Busy`. Whoever is wanted never waits.
+- **Calling.** `NetworkingSockets.ConnectP2P(identity of the other, 0, 0, none)`, then `SetConnectionPollGroup`. Whoever comes into a lobby calls everybody in it as soon as Steam names them. Everybody else who is wanted and has no line is called after 3 s if they have not called by then.
+- **Answering.** An incoming call is news 1221 with state 1 for a line that we did not make. Steam has proven who calls: the line is encrypted and the id on it is signed by Steam *(read: steam-map)*. Wanted: `AcceptConnection` (1 is taken, 29 is taken before, all else is closed), then `SetConnectionPollGroup`. A server is wanted while this machine belongs to it, and one that calls under a number that nobody here knows may be the same one ([A server with tickets](#a-server-with-tickets)). In `banned`: closed at once with `Banned`. Neither: they have 5 s, because the news that they are in the lobby may come later than their call (up to 2.5 s); then closed with `NotInvited`. At most 16 wait like this; for one more, the one that has waited the longest goes, with `Busy`. Whoever is wanted never waits.
 - Valve wants an answer "within a second or two" *(read)*. A game that is loading still answers, because the room's second thread asks the ways.
 - **Again.** A line that breaks or never came to stand is called again by both, 1, 2, 4 and then always 5 s after the last try has ended. For people with a seat as long as they have it, for others until 35 s are over. One try ends after 10 s by itself *(read: Steam's `TimeoutInitial`)*; we end it after 11.
 - **Two lines are enough.** If both call at the same moment, both lines stand and both carry everything. An older line is closed, with `Silent`, when two newer ones to the same person have stood for a second: by then both sides have greeted on them. So both keep the newest, and between them they cannot end all *(seen in a test: a PC that wakes; branch `steam`)*. A call from somebody who is wanted is always taken, so a player who starts again gets in at once although their dead lines are still there. Of more than eight lines to one person the oldest goes. Nobody else can do that to them: their id is proven.
@@ -685,7 +695,8 @@ Coming in: `ReceiveMessagesOnPollGroup(group, 64 at a time)`. Each message is co
 |---|---|---|
 | 16 | a ticket, please | whoever holds the room, or a server |
 | 17 | a ticket, up to 4,096 bytes | the one who was asked; to a server without being asked |
-| 18 | the 10 letters of a server's word | whoever calls a server |
+| 18 | the 10 letters of a server's word | whoever calls a server, or is called by it |
+| 19 | 16 bytes that this program says to the other one and to nobody else ([Under another number](#under-another-number)) | everybody, once on every line. A server only to somebody whom it has let in or called, a player to no server but their own |
 
 ### What friends see
 
@@ -727,6 +738,18 @@ A match never ends because of any of these.
 
 **Sleep.** `AppResumingFromSuspend_t` (736), or more than 2 s between two calls of `Desk.next`: every line counts as quiet, one call each to everybody wanted, and the lobby is checked as after 101. How the others see it is silence.
 
+### Under another number
+
+Somebody can be back with another number of Steam's: a player whose Steam was signed in to another account meanwhile, or a server after a break ([A server with tickets](#a-server-with-tickets)). To the others they have to stay who they are. Where Steam is the only way, nothing else says it, and with a number that nobody knows they would be somebody new who claims the chair of another: the match would stand still for them for ever.
+
+- On every line a program says 16 bytes (19): the HMAC-SHA-256 of the other one's number, under a secret that it draws when it starts. Each of the others gets different ones, and the same ones on every line. Nobody else can say them, and what somebody was told is of no use to them with any of the others.
+- Whoever hears the bytes of one number from another one knows who it is, and proves both to the ways above ([Which lines belong together](#many-lines-one-peer)). They count for a number only as long as it says them: whoever comes later with the account that somebody had before has a program of their own and says others.
+- In its own greeting a program names the number before beside the present one.
+
+So the match goes on for them once Steam is back and the lobby has let them in again. Where another way carries it too, it never stops. Both numbers stand in their ids from then on, and a ban holds for both. All this ends with the program: whoever starts it again under yet another account is somebody new to us, unless the key of another way says who they are.
+
+**One case is left open.** The room gives a chair to whoever proves any id of it (`room.md`, 5.3). So whoever comes into the same match with the account that somebody had before gets the chair of that person, who is put out *(tried on the stand-in: mend-steam)*. For a chair only the present number would have to count, for a ban both.
+
 ### Kick and ban
 
 Steam has no call that puts somebody out of a lobby *(read)*.
@@ -766,13 +789,21 @@ One search at a time. `Net.rooms()` starts one every 5 s while somebody has aske
 
 `steam.Serve(app, title)` signs in as a game server of its own, without an account.
 
-1. `Opener.open(.Server)` is `SteamInternal_GameServer_Init_V2(0, 0, 65535, 2, "1.0.0.0", names, text)`: no port for Valve's server list, and people are checked by ticket. Then steps 5 to 10 of [Starting](#starting-and-ending). Before it Valve's library has to know the number of the game *(read: Valve's page on servers)*. With `--steam` the parent starts every room with `SteamAppId` and `SteamGameId` around it, both the number of the game: `house.keep(plan, 480)`. No file, so none goes along by mistake.
+1. `Opener.open(.Server)` is `SteamInternal_GameServer_Init_V2(0, 0, 65535, 2, "1.0.0.0", names, text)`: no port for Valve's server list, and people are checked by ticket. Then steps 6 to 11 of [Starting](#starting-and-ending). Before it Valve's library has to know the number of the game *(read: Valve's page on servers)*. With `--steam` the parent starts every room with `SteamAppId` and `SteamGameId` around it, both the number of the game: `house.keep(plan, 480)`. No file, so none goes along by mistake.
 2. `GameServer.SetProduct` and `SetGameDescription` with `title`, `SetDedicatedServer(true)`, then `LogOnAnonymous()`. These three must come before it *(read: Valve's header)*.
 3. 101: the server has a number (`GameServer.GetSteamID`) and the door opens with the link `steam:NUMBER/WORD`. 102 and 103 as for a player. The word is a code from `net.new_code`, drawn at the start.
 
 The server's list in Steam's own window is not used: nothing in the plan needs it. Without `--steam` the door says "This server was started without --steam."
 
 **Who gets in.** Anybody may call. The line is accepted, and within 5 s must bring the word (18) and a ticket (17). `Open` is told only when the word is right and `GameServer.BeginAuthSession` has said 0. The word is not needed if `guests` is `Everybody` or if they are in `seated`. Wrong or no word: `NotInvited`. No good ticket: `NotProven`. At most 32 wait at once. For one more, the one goes, with `Busy`, that has waited the longest without the word: nobody can hold all the places, and whoever has shown the word is not thrown out for somebody who has not. Two lines to one person are enough here as well, and eight are the most. The answer 143 may still end the line later, as in the table above.
+
+**Another number.** A server has no account, and Valve calls its number anonymous *(read: Valve's header)*. Nobody has seen yet whether it keeps the number over a break of its network *(open: [With the real Steam](#with-the-real-steam-by-a-person))*. If not, a guest whose line is gone calls somebody who is not there any more. So then the server calls, and is known by [what it has said](#under-another-number) and not by its number:
+
+- At every 101 it asks for its number. Is that another one, it calls everybody in `seated`, each again and again until they have had a line under the new one. Two tries lie 1, 2, 4 and then always 5 s apart. At no other time does a server call anybody.
+- Whoever belongs to a server and has the 16 bytes (19) from it takes the call of any other server and gives it 11 s to say them. Are they right, this player belongs to the new number from then on, also for "Join Game", and shows the word and a ticket for it as on every line. Are they wrong: `NotInvited`. Of each strange server one line is taken and 16 in all; for one more the oldest goes, with `Busy`. So strangers do not keep the right one out.
+- The room does not notice: the new line belongs to the machine that it knows ([Which lines belong together](#many-lines-one-peer)).
+
+The door has another link from then on, and the server's terminal says so. The old one leads nowhere: `NoSuchRoom`.
 
 **Guests of one server** have no lobby. They find each other through `Sign.seated` and call each other directly. Of two, the one with the smaller number calls at once, the other after 3 s.
 
@@ -782,21 +813,48 @@ A server needs Steam's own library on its PC. Where Steam is not installed, Valv
 
 `steam.Own.unlock(name)`: `UserStats.SetAchievement(name)`, then `UserStats.StoreStats()`. Once per name and start. If Steam says no, because it does not have this player's list yet, again every 5 s, twelve times. The names are made on Valve's site; game 480 has `ACH_WIN_ONE_GAME`. The game calls it only for what the room calls settled, never for a guess. In a page and in a build without Steam `steam.Own.None` stands there and does nothing.
 
+### What a person reads at the terminal
+
+When a first match over the real Steam does not come about, somebody has to find out why, and it is not the one who sits there. So a game that `steam-first` has started writes one line for each answer of Steam's that decided something, with the seconds since its start, and its player hands them on:
+
+```
+Steam 0.4 s  session: open
+Steam 0.4 s  Steam: online
+Steam 1.9 s  relay: 100
+Steam 2.2 s  new lobby: made, ..6840
+Steam 2.2 s  lobby ..6840: in
+Steam 2.3 s  people in lobby ..6840: 1
+Steam 41.7 s  people in lobby ..6840: 2
+Steam 42.0 s  line ..7203: called by ..5730
+Steam 42.4 s  line ..7203: stands, with ..5730
+Steam 97.8 s  line ..7203: broke, 5003, "..."
+```
+
+The numbers are examples, and "..." is where Valve's own words stand.
+
+- **Nothing in it says who somebody is.** No name, no code, no text of a friend, no address, and of every number of Steam's only the last four digits. That holds for Valve's own words too, which may have such a number in them.
+- Valve's numbers for a no have a word or two behind them where they say something about this game or this PC: 2, 3, 15, 16 and 25. An end that one of us gave has the name of its `Why`.
+- What it has just said about the same thing it does not say again: Steam tells much twice.
+- A server's console gets one kind of line only: why its Steam could not be opened. A thousand guests would fill it with the others.
+
+`steam/aloud.blood` makes the lines, `steam.Valve` hands them to `Opener.tell`, and `steam.session.Real` writes them if somebody is there to read them: in a game if the name `STEAM_FIRST` stands around it, which only `steam-first --start` sets, in a server after its yes. A game with a window has no terminal and cannot write into the one of the program that started it *(measured: mend-steam)*. So `steam-first` reads what the game writes, and writes it itself.
+
 ### The first real session
 
 Only a person can do this. Valve does not want automated accounts *(read: steam-facts)*, and friends see that "Spacewar" is played.
 
 1. From Valve's SDK 1.61, `redistributable_bin\win64\steam_api64.dll` goes into the folder `out` of the repository. It is nobody else's to give away.
-2. Steam runs, signed in, best with a second account.
+2. Steam runs, signed in. One account is enough.
 3. The one command: `tools\steam\first.cmd`
 
-It ends with "Put steam_api64.dll from Valve's SDK 1.61 into the folder out, then start this again." if the file is missing. Else it builds `steam.first`, writes `out\steam_appid.txt` with `480`, starts `out\steam-first.exe --steam` in that folder and takes the text file away again. The program asks, and goes on only after a typed `yes`:
+It ends with "Put steam_api64.dll from Valve's SDK 1.61 into the folder out, then start this again." if the file is missing. Else it builds `steam.first`, writes `out\steam_appid.txt` with `480`, starts `out\steam-first.exe --steam` in that folder and takes the text file away again. The program says which of the names stand around it that Steam is said to give a game, asks, and goes on only after a typed `yes`:
 
 ```
+Names around it   SteamAppId no, SteamGameId no, SteamClientLaunch no
 This opens a real session with Steam, under the account that is signed in. Its friends see that it plays.
 Type yes and Enter to go on. Anything else goes on without Steam.
 yes
-A session         open after 412 ms, for Ann
+A session         open after 412 ms, for ..5729, whose name can be read
 The relay         ready after 1893 ms
 20 lobbies        the slowest after 388 ms, all of them left again
                   "you are in" came before "it is there" 20 times
@@ -808,15 +866,27 @@ PASSED. Twice in a row counts: please start it once more, a minute from now.
 
 The numbers are examples. It makes 20 friends-only lobbies one after the other, writes the four keys into each, reads them back, leaves each, and ends. It invites and calls nobody, joins nothing, changes no status and unlocks nothing.
 
-It fails with "NOT PASSED: ..." and exit code 1 if the relay is not ready after 30 s, a lobby takes more than 5 s, a key comes back different, or a record that we read has another size than declared.
+It fails with "NOT PASSED: ..." and exit code 1 if Steam does not open, the relay is not ready after 30 s, a lobby takes more than 5 s, a key comes back different, or a record that we read has another size than declared. Behind that stands all that is known by then and may be the reason: Valve's own words for the no, how the relay stands, which records had another size, and that Steam is offline. Of numbers and names the same holds as in the part before. Three examples:
 
-What it prints replaces the assumed values in `pretend.Habits`. **What the real Steam does differently goes into the stand-in first, then into the code.** Then come two people in two homes. **`tools\steam\first.cmd floe.exe`** starts the game after the same `yes`: it runs `steam-first.exe --steam --start floe.exe`, which starts the game with the names around it that Steam gives a game (`SteamAppId`, `SteamGameId`, `SteamClientLaunch`), because the game itself has no terminal to ask at. Ten minutes over Steam, twice; then an accepted invitation, "Join Game", the host leaving, Steam closed in mid-match. Last, a server: `out\floe-server.exe --rooms 1 --steam` in a terminal, then `yes`. It prints `room 1  Steam: steam:NUMBER/CODE`, and with this link one of the two gets in.
+```
+NOT PASSED: Steam does not open this game for this account. Valve's answer is 1, "..."
+NOT PASSED: the relay was not ready after 30 seconds. It stands at 3, "...". Steam is offline.
+NOT PASSED: lobby 1 took more than 5 seconds. These messages have another size than in steam/valve/structs.blood, so nobody reads them: [513].
+```
+
+What it prints replaces the assumed values in `pretend.Habits`. **What the real Steam does differently goes into the stand-in first, then into the code.** Then come two people in two homes:
+
+1. **`tools\steam\first.cmd floe.exe`** starts the game after the same `yes`; if it is not in `out` yet, that says how to build it. It runs `steam-first.exe --steam --start floe.exe`, which starts the game with the names around it that Steam gives a game (`SteamAppId`, `SteamGameId`, `SteamClientLaunch`), because the game itself has no terminal to ask at. What Steam says to the game stands in that terminal until the game ends.
+2. The second PC needs three files in one folder and nothing else: `steam-first.exe`, `floe.exe` and `steam_api64.dll`. There it is `.\steam-first.exe --steam --start floe.exe` *(measured: mend-steam; both programs name no other file than Windows' own, and `steam-first.exe` runs in such a folder. With Valve's file nobody has tried it)*.
+3. Ten minutes over Steam, twice; then an accepted invitation, "Join Game", the host leaving, Steam closed in mid-match. The network of one of the two away for half a minute: the match has to go on by itself.
+4. A server: `out\floe-server.exe --rooms 1 --steam --folder out\server` in a terminal, then `yes`. The folder keeps the yes, so it should be one that nobody else starts a server in, and none that goes to others. It prints `room 1  Steam: steam:NUMBER/CODE`, and with this link one of the two gets in.
+5. The network of the server away for half a minute. Does it print another number then, and is the player back?
 
 ### No test and no agent opens Steam
 
 1. **One small package has the four calls.** `steam.session` holds `SteamAPI_InitFlat`, `SteamAPI_Shutdown`, `SteamInternal_GameServer_Init_V2` and `SteamGameServer_Shutdown`, and nothing else. The symbols that `steam/package.blood` allows leave them out *(compared: all 480 names that `steam` uses are allowed, none of these four)*. `blood build` and `blood test` refuse a package that names a symbol which it does not allow; `blood check` says ok *(measured: build-standin)*. No test on the stand-in can see a mistake in these four. So they and what they take are called as Valve calls them, each on one line, and `b run records.main` compares them with Valve's headers. The names in `NAMES` and `interfaces()` as well.
-2. **Only programs name that package**, `steam.first`, `floe.pc` and `floe.house`, and they hold no tests. A package that does not list it among its `deps` cannot name it *(tried: `undeclared_dep`)*. The test "only programs can open Steam" reads all manifests and sources.
-3. **The program asks for leave.** `Real` opens only with a `Leave`, and only `leave()` and `leave_in()` can make one *(tried: `privacy_violation`)*. It is given if Steam itself started the program (`SteamGameId` and `SteamClientLaunch` are set *(assumed)*), or if the command line has `--steam`, input and output are a terminal, and somebody types `yes`. An agent and a test have no terminal. Nothing in this repository ever types it. A server has to start again without anybody there: `leave_in(folder)` asks once and keeps the answer in the server's own folder, in the file `steam-yes`. The file counts only with `yes` in it: whoever empties or deletes it has taken it back. No script and no test makes it.
+2. **Only programs name that package**, `steam.first`, `floe.pc`, `floe.house` and `stars.friends`, and they hold no tests. A package that does not list it among its `deps` cannot name it *(tried: `undeclared_dep`)*. The test "only programs can open Steam" reads all manifests and sources.
+3. **The program asks for leave.** `Real` opens only with a `Leave`, and only `leave()` and `leave_in()` can make one *(tried: `privacy_violation`)*. It is given if Steam itself started the program (`SteamGameId` and `SteamClientLaunch` are set *(assumed; `steam-first.exe`, started out of Steam's library, says whether it is so)*), or if the command line has `--steam`, input and output are a terminal, and somebody types `yes`. An agent and a test have no terminal. Nothing in this repository ever types it. A server has to start again without anybody there: `leave_in(folder)` asks once and keeps the answer in the server's own folder, in the file `steam-yes`. The file counts only with `yes` in it: whoever empties or deletes it has taken it back. No script and no test makes it. It is the one road to a session without a person, so it must not get into the repository: git passes it over, and `accept.clean` says no to it.
 4. **Tests replace the whole `Client`.** `pretend.Steam` does not know `Opener`.
 5. Valve's file is not in the repository, so there is nothing to open Steam with in a fresh copy.
 
@@ -844,7 +914,7 @@ The pattern of a test is "two people over Steam hear each other" in `ways/steam_
 
 ### What it imitates
 
-`pretend.Habits` says how it behaves, in milliseconds, each with its usual value: a test changes the one that it is about. `pretend.Valve` has the switches that a test turns while the programs run, such as `closed`, `offline`, `cut`, `choked`, `borrowed` and `no_lobby` (what `create_lobby` answers; with 0 the call itself gives 0), `dice`, from which all chance comes, and what it has seen: `broken`, `unlocked`, `windows`, `let_in`, `sent`. `accept(who, host)` accepts an invitation or presses "Join Game", `launch(who, text)` starts a game with any text, `shows`, `lobbies` and `lobby` tell what others see, and `clean(who)` says whether they have left nothing behind.
+`pretend.Habits` says how it behaves, in milliseconds, each with its usual value: a test changes the one that it is about. `pretend.Valve` has the switches that a test turns while the programs run, such as `closed`, `accounts`, `offline`, `cut`, `choked`, `borrowed` and `no_lobby` (what `create_lobby` answers; with 0 the call itself gives 0), `dice`, from which all chance comes, and what it has seen: `broken`, `unlocked`, `windows`, `let_in`, `sent`. `accept(who, host)` accepts an invitation or presses "Join Game", `launch(who, text)` starts a game with any text, `shows`, `lobbies` and `lobby` tell what others see, and `clean(who)` says whether they have left nothing behind.
 
 Each manner of Steam, where it is from, and the test that needs it. The tests are described in [part 9](#9-tests).
 
@@ -853,9 +923,11 @@ Each manner of Steam, where it is from, and the test that needs it. The tests ar
 | The two answers to `create_lobby` come in either order (`entered_first`) | read: the header promises both, no order | "the door says ready only when the relay is", run with both orders |
 | An answer comes after we no longer want it | theirs: steam-others | "every lobby Steam ever let us into is left, also a late one" |
 | The relay takes its time, or never comes (`relay`) | read | "the door says ready only when the relay is" |
+| A relay that has failed is looked for again only when somebody asks how it stands, calls or is called (`gives_up`) | read: steamnetworkingtypes.h; after how long it fails is open | "a relay that has failed is asked for again" |
 | The window cannot open at first, or never (`window`) | read | "an invitation through Steam's window brings a friend in", "without Steam's window the friends list invites" |
 | `start` holds up its caller (`start`) | open | "the other ways go on while Steam starts" |
 | The member list is up to 2.5 s late (`members`), and not equally late for everybody (`slow`) | theirs: steam-own | "somebody in the lobby is let in although Steam tells of them late" |
+| A lobby names the others a moment after its yes (`alone`) | open | "a lobby that names the others a moment after its yes is a match" |
 | Data is empty at first (`data`); only the lobby's owner may write; everybody else's `set_*` answer `false` | read | "the host leaves and the lobby stays the door" |
 | Another owner is picked without a word when the owner leaves | read: steam-facts 9 | the same |
 | A lobby ends with its last member; somebody may come in just then | read | "a lobby that is left by its last member is no match" |
@@ -868,7 +940,9 @@ Each manner of Steam, where it is from, and the test that needs it. The tests ar
 | "No delay" packets wait up to 512 KB, 1 s at full speed (`room`, `speed`, `choked`), then 25 | measured with the open library | "a full queue leaves packets out and never makes them late" |
 | An invitation, "Join Game" and the start of a program as news 333, 337, 1014 or on one of the two command lines (`accept`, `launch`) | read | the four tests of invitations |
 | Steam closes: news 704, every line and lobby void, `is_running` false (`closed`). Only for players: a server needs no running Steam | read | "Steam closes in mid-match and opens again" |
+| Steam comes back signed in to another account (`accounts`). Name and friends stay the same here | open | "a player whose Steam comes back under another account stays who they are" |
 | Steam offline: 103, nothing new works, lines go on (`offline`) | read; that lines go on is open | "Steam offline for a minute ends nothing" |
+| A server gets another number each time that it is back with Valve's servers, and its lines go on (`renumbers`) | open | "a server with another number after a break finds its guests", run with a server that keeps its number as well |
 | A ticket is good for one asker and once; its answer takes 0.3 s or never comes (`ticket`, `bad`, `borrowed`) | read | "a ban holds for the owner of a borrowed copy", "a bad ticket ends the line, a missing answer does not" |
 | An achievement is refused at first | read | "an achievement is marked once, also when Steam says no at first" |
 | Tickets, lobbies, lines and status stay until somebody takes them back | read | every test, by `Valve.clean` |
@@ -1440,7 +1514,7 @@ In Blood a trap, such as a sum that overflows, ends the whole process. So a room
 - **A child that ends** is started again: after 1 s, then 2, 4 and so on up to 60, and after 1 s again once a room has stood for 10 minutes. The parent writes `room 2 ended with 101, again in 4 s`.
 - **A room that stands still ends itself** (`house/still.blood`). To its parent it looks well. So `hold` starts a second thread, which looks once a second whether `goes_on` was called since its last look. After ten looks in a row without it, it writes `room 2 stands still, so a fresh one takes its place` and ends the process with 102, and the parent does the rest. It counts looks and not the time, so a PC that slept loses no room, and it begins with the first `goes_on`, so a room may start as slowly as it likes. A room that stands still is gone for its players as after a crash of a host: they play on without it.
 - **Ctrl+C** reaches the parent and the rooms. A room says goodbye, the match goes on among its players, and the process ends. The parent waits 5 s for all. The rooms start with `stdout: .Inherit, stderr: .Inherit, own_group: true` and never `detached`: so they are in the parent's console, and Ctrl+C gets there. A child that inherits none of its three streams gets a hidden console of its own *(read: `std/sys/win_process/spawn.blood`)*.
-- **A room lives as long as its process.** One match follows the other in it, and its links stay the same, until somebody is banned: then the meeting server gives it a new code. A new process has a new word, a new code and a new Steam number, and prints them.
+- **A room lives as long as its process.** One match follows the other in it, and its links stay the same. Two things change one: somebody is banned, and the meeting server gives the room a new code; or Steam gives the server another number after a break ([A server with tickets](#a-server-with-tickets)). Then the terminal shows the new link. A new process has a new word, a new code and a new Steam number, and prints them.
 - **The match of a room that fell over** goes on among its players as after any crash of a host. The new process does not go back into it: it opens a new room.
 - **Two folders cannot be one**: each room keeps its key in `FOLDER/room-N`.
 
@@ -1533,6 +1607,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | to copy a start number | the line is joined to a peer only if each proven id stands in the other line's greeting |
 | to push somebody out of the meeting room with a copy of their badge | only their own ticket makes the old connection go, and nobody else is ever sent it. Whoever comes with the copy is somebody new, with another ticket |
 | to use a Steam ticket that they got from somebody | it is made for the one who asked, good once |
+| to come in the place of a server or a player who may have got another number | they would have to say the 16 bytes that this one has said to each of the others and to nobody else |
 | to answer in the place of a server by address | whoever has met that server knows its key, and OK has to open with the secret behind it. At the very first call nobody knows a key: somebody on the way can then answer with a badge of their own. The caller sits in a false match, and the word is not given away |
 | to sign somebody else's start with a key of their own, on the way between two | the secret of the two is made of both whole badges, so nothing opens. "nobody on the way puts their own name on somebody else's line" |
 | to repeat a SHOW or a whole match that they recorded | the seal of that start is still known, and its counts are used up |
@@ -1614,6 +1689,14 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | the start text is read whatever letters stand before it | |
 | a program is asked for Steam wherever that stands on its command line | also as its first words: `Env.arg(0)` is already what stands behind the program's name |
 | no number of Valve's is typed by hand | reads `steam/*.blood` and `pretend/steam.blood`: none of the numbers of a callback stands there |
+| **`steam/tokens_tests.blood`** | |
+| a program says to each of the others what it says to nobody else | Bug: the number is not in it |
+| whoever says what only one can say is that one under another number | there and back. Somebody else who has the number later is not. Bug: what a number said before stays |
+| **`steam/aloud_tests.blood`** | |
+| what Steam says reaches the terminal without a name, a code or a whole number of Steam's | every record that we read, with its line, and Valve's own words with numbers and addresses in them. **Bug: they go through as they are** |
+| Valve's own words are read where they stand in a record | both packings, and nothing out of a record of another size |
+| the terminal hears nothing twice in a row about the same thing | Bug: everything is told |
+| the first session says which of Steam's names stand around it | |
 | **`web/card_tests.blood`, `web/words_tests.blood`, `web/sums_tests.blood`** | |
 | a browser's description becomes a card and comes back | texts of a real Chrome and a real Edge. **Bug: names in `.local` are left out** |
 | cards and descriptions of any bytes are read or refused | |
@@ -1700,7 +1783,8 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | one click is one wish | Steam tells of it in two ways |
 | a lobby that does not let us in says why | all answers from 2 to 15, each with its sentence |
 | a lobby that is left by its last member is no match | also when two accept each other at the same moment |
-| the door says ready only when the relay is | both orders of the two answers. **Bug: the lobby is enough** |
+| a lobby that names the others a moment after its yes is a match | 0.3 and 0.9 s. Bug: nobody waits for the names |
+| the door says ready only when the relay is | both orders of the two answers. **Bug: the lobby is enough**. A Steam that is offline from the start says so. Bug: the relay is looked at first |
 | every lobby Steam ever let us into is left, also a late one | **Bug: an answer that nobody waits for is dropped** |
 | friends see Join Game while the room is open and nothing after | after `Nobody`, `leave`, `shut`, `dial` and the end. **Bug: only the host clears it** |
 | the lobby's places follow the room after every coming and going | the example in part 2. **Bug: they are set once** |
@@ -1716,10 +1800,14 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | the host leaves and the lobby stays the door | another machine writes the data now. Bug: only who holds the room writes |
 | a lobby whose owner does not play is left for a new one | the owner is banned, or has had no seat for 30 s. Everybody is in the new lobby, and a friend comes in through it. **Bug: nobody looks at the owner** |
 | Steam closes in mid-match and opens again | the match goes on over the relayed line, then back over Steam. **Bug: an old number is used after the end** |
+| a player whose Steam comes back under another account stays who they are | the one who holds the match, then a guest, with a second way, with Steam alone and at a server. Both numbers stand in their ids. Banned, a third account does not bring them in, and whoever comes with the first one is somebody else. **Bug: they say nothing by which they are known, and are a second person** |
 | Steam offline for a minute ends nothing | |
+| a relay that has failed is asked for again | a start before the network is there, two in one home whose router starts again, the guest of a server. Bug: nobody asks |
+| a Steam that is only just starting is asked again | it runs and says no for 15 s, to a player and to a server. Bug: the no is the last word |
 | a PC that slept for a minute finds its lines again | |
 | the other ways go on while Steam starts | real time, two threads, a start that takes half a second |
 | a game without Steam plays on and says why | every `NoSteam` with its sentence, and no second look where none helps |
+| a game that was started by hand says so, also while Steam is closed | Bug: it is told to start Steam, and then that this was not it |
 | a full queue leaves packets out and never makes them late | `choked`: nothing older than 50 ms arrives. **Bug: the queue is not looked at** |
 | whoever is removed hears it and may come back, whoever is banned may not | packets still reach them for 3 s after the ban. Bug: the line ends with the sign that brings it |
 | a ban holds for the owner of a borrowed copy | **Bug: the owner is not put into `Who`** |
@@ -1730,6 +1818,8 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a server lets in whoever has its word and a ticket | not without the word, not with a bad or a used ticket. **Bug: the line opens before the ticket** |
 | silent callers do not keep anybody out of a server | 40 of them, without an end. Bug: the newest is turned away |
 | two guests of a server have a line of their own | |
+| a server with another number after a break finds its guests | 8 s without a network, then 20 s, then two new numbers before it reaches anybody. Each guest knows it as one and the same machine, their door has the new link, the old one leads nowhere. **Bug: it calls nobody, and the match stands still for ever** |
+| strange servers get no guest, and do not keep the right one out | 17 of them call at once, on eight lines each. Half say wrong bytes, half say nothing. Bug: whoever calls first is the server |
 | an achievement is marked once, also when Steam says no at first | |
 
 ### The meeting server and pages, made up
@@ -1929,7 +2019,7 @@ The first three need `tools\steam\first.cmd` and one account, the others two acc
 |---|---|---|
 | Do all records have the size that we declare? How long does opening a session hold up its caller? | `first.cmd` prints both | the declarations; `Habits.start` |
 | Which of the two answers to a new lobby comes first, and can its data be read at once? | the same, 20 times | `entered_first`, `data` |
-| Which names does Steam set around a game that it starts? | the game added to Steam's library by hand, started there | `steam.session.leave` |
+| Which names does Steam set around a game that it starts? | `steam-first.exe` added to Steam's library by hand and started there, with nothing behind its name: its first line says it. It opens nothing then | `steam.session.leave`, and with it everybody who starts the finished game from Steam |
 | Does a private lobby let somebody in who only knows its number? | with 480 and with an own number | a sentence in part 2 and one in part 8 |
 | "Join Game" with the game closed, with and without the switch on Valve's site | an own number, one click each; the game shows its two command lines | `launch_text`, `wish_in` |
 | Does Steam's own file, too, let "no delay" packets wait? | 6,000 packets of 100 bytes at one blow on a line held to 10 KB/s: how many come later than 200 ms | only `Habits.choked`; the check in front of a line stays |
@@ -1938,9 +2028,12 @@ The first three need `tools\steam\first.cmd` and one account, the others two acc
 | Do ten minutes between two homes go well, twice? | Floe over Valve's relay | everything |
 | Which files of Valve's does a server need on a PC without Steam? | `floe-server --steam` there | what the README tells people who run one |
 | May a game server open its door for calls before 101? | the last step of the first session | the order in "A server with tickets" |
+| Has a server another number after a break of its network? Do its lines go on, may it call players, and is it reached under the new number at once? | a player on `floe-server --steam`, the server's cable out for half a minute: whether its terminal shows a second link, and whether the player is back | "Another number" in "A server with tickets", `Habits.renumbers` |
 | Can a program start its session a second time after Steam was closed and opened again? | the first session, then end Steam and start it | "a whole new start" at 704 |
-| Are the members of a lobby known at the moment of 504? | `first.cmd` says how often they were | step 3 of "Getting in" |
-| Does Valve's relay carry the 512 KB/s that we ask for? | two PCs in two homes, a newcomer gets the world | the rates of step 8, how long a newcomer waits |
+| Does a game go on when its player signs Steam in to another account? | a match of two PCs over Steam, the other account on the second one | whether [Under another number](#under-another-number) ever happens to a player |
+| Does a lobby name the others at the moment of 504, or a moment later? | the first match of two people: how long after "in" the game's terminal says that there are 2 | step 3 of "Getting in", `Habits.alone` |
+| Does the memory grow that Valve keeps for each thread? `SteamAPI_RunCallbacks` frees it, and whoever fetches the news by hand never calls that *(read: steam_api.h)* | ten minutes over Steam with the page Steam friends open, the game's memory in the task manager before and after | one call of `SteamAPI_ReleaseCurrentThreadMemory` after each round of news |
+| Does Valve's relay carry the 512 KB/s that we ask for? | two PCs in two homes, a newcomer gets the world | the rates of step 9 of the start, how long a newcomer waits |
 
 ### On this PC, in the first builds
 

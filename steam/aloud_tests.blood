@@ -1,0 +1,112 @@
+namespace steam
+
+/// Every letter that `letters` makes up, and what the terminal shows of it. The lobby is 109775241000000001, the two people are 76561197960265729 and 76561197960265730.
+const SHOWN: [(i32, str); 21] = [
+    (steam.valve.SteamServersConnected.NUMBER, "Steam: online")
+    (steam.valve.SteamServerConnectFailure.NUMBER, "Steam: offline, 3 (this Steam has no connection to Valve)")
+    (steam.valve.SteamServersDisconnected.NUMBER, "Steam: offline, 6")
+    (steam.valve.IPCFailure.NUMBER, "Steam: gone")
+    (steam.valve.SteamShutdown.NUMBER, "Steam: gone")
+    (steam.valve.AppResumingFromSuspend.NUMBER, "this PC: has slept")
+    (steam.valve.NewUrlLaunchParameters.NUMBER, "invitation: the game was started once more")
+    (steam.valve.ValidateAuthTicketResponse.NUMBER, "ticket of ..5730: not good, answer 3")
+    (steam.valve.GetAuthSessionTicketResponse.NUMBER, "own ticket: yes")
+    (steam.valve.GameLobbyJoinRequested.NUMBER, "invitation: into lobby ..0001 by ..5730")
+    (steam.valve.GameRichPresenceJoinRequested.NUMBER, "invitation: with a text")
+    (steam.valve.LobbyCreated.NUMBER, "new lobby: none, 25 (this account has made too many)")
+    (steam.valve.LobbyCreated.NUMBER, "new lobby: none, 25 (this account has made too many)")
+    (steam.valve.LobbyEnter.NUMBER, "lobby ..0001: not in, answer 4")
+    (steam.valve.LobbyEnter.NUMBER, "lobby ..0001: not in, answer 4")
+    (steam.valve.LobbyMatchList.NUMBER, "search: 50 lobbies")
+    (steam.valve.LobbyChatUpdate.NUMBER, "")
+    (steam.valve.LobbyKicked.NUMBER, "lobby ..0001: put out")
+    (steam.valve.SteamNetConnectionStatusChanged.NUMBER, "line 77: ended by ..5730, 1006 (Banned)")
+    (steam.valve.SteamNetConnectionStatusChanged.NUMBER, "line 78: calls somebody")
+    (steam.valve.SteamRelayNetworkStatus.NUMBER, "relay: -1")
+]
+fn shown(word: Word, more: str) -> str { let (about, what) = aloud(word, more); if about == "" { "" } else { "$about: $what" } }
+
+test "what Steam says reaches the terminal without a name, a code or a whole number of Steam's" {
+    provide { std.sys.Host } {
+        let valves = std.sys.Fs.read_text("tools/steam/positions.cpp")?
+        let all = letters(valves, .Large)
+        assert all.len() == SHOWN.len()
+        for i in 0..all.len() { assert "${all[i].0.number} ${shown(all[i].1, "")}" == "${SHOWN[i].0} ${SHOWN[i].1}" }
+        for number in KNOWN { assert number == steam.valve.SteamAPICallCompleted.NUMBER || SHOWN.any({ s => s.0 == number }) }
+    }
+    // The other outcomes, with words of Valve's and without.
+    for (word, more, line) in [
+        (Word.Created { call: 1, result: steam.valve.k_EResultOK, lobby: LOBBY }, "", "new lobby: made, ..0001")
+        (.Entered { call: 0, lobby: LOBBY, answer: 1 }, "", "lobby ..0001: in")
+        (.Ticket { ticket: 1, result: steam.valve.k_EResultFail }, "", "own ticket: 2 (something went wrong at Valve)")
+        (.Checked { who: ANN, answer: 0, owner: BEN }, "", "ticket of ..5729: good")
+        (.Failed { call: 7 }, "", "question to Valve's servers: no answer")
+        (.Line { line: 1_234_567_890, who: ANN, state: CONNECTING, reason: 0, ours: false }, "", "line ..7890: called by ..5729")
+        (.Line { line: 1_234_567_890, who: ANN, state: STANDS, reason: 0, ours: false }, "", "line ..7890: stands, with ..5729")
+        (.Line { line: 1_234_567_890, who: ANN, state: BROKEN, reason: 5_003, ours: true }, "Timed out attempting to connect\n", "line ..7890: broke, 5003, \"Timed out attempting to connect\"")
+        (.Line { line: 1_234_567_890, who: ANN, state: CLOSED_THERE, reason: 1_004, ours: true }, "", "line ..7890: ended by ..5729, 1004 (NotInvited)")
+        (.Relay { state: 3 }, "measuring", "relay: 3, \"measuring\"")
+        (.Other { number: steam.valve.LobbyCreated.NUMBER }, "", "record 513: has another size than in steam/valve/structs.blood, so nobody reads it")
+        (.Other { number: 304 }, "", "")
+    ] {
+        let is = shown(word, more)
+        assert is == line
+    }
+    // Whatever Valve writes: no whole number by which somebody finds an account or a PC.
+    for (text, line) in [
+        ("", ""), ("No session.", "No session."), ("P2P to steamid:76561197960265730 failed (4 tries)", "P2P to ..5730 failed (4 tries)")
+        ("no answer from 203.0.113.77:27015, or (8.8.8.8)", "no answer from .. or .."), ("two\nlines", "two lines"), ("version 1.6.1 in 1500 ms, 100000 bytes...", "version 1.6.1 in 1500 ms, 100000 bytes...")
+    ] { assert passed_on(text) == line }
+}
+
+test "Valve's own words are read where they stand in a record" {
+    provide { std.sys.Host } {
+        let valves = std.sys.Fs.read_text("tools/steam/positions.cpp")?
+        for p in [steam.valve.Pack.Large, steam.valve.Pack.Small] {
+            let (line, relay) = ("SteamNetConnectionStatusChangedCallback_t", "SteamRelayNetworkStatus_t")
+            for (number, record, field, text) in [
+                (steam.valve.SteamNetConnectionStatusChanged.NUMBER, line, "$line.m_info SteamNetConnectionInfo_t.m_szEndDebug", "They closed it")
+                (steam.valve.SteamRelayNetworkStatus.NUMBER, relay, "$relay.m_debugMsg", "No way to a relay")
+            ] {
+                let bytes = page(valves, record, p, [])
+                let letters = std.bytes.of_str("$text\u{0}")
+                for i in 0..letters.len() { put(mut bytes, way_to(valves, field, p) + i, letters[i].to_u64(), 1) }
+                assert words_in(steam.valve.Letter { number, bytes: bytes.clone() }, p) == text
+                bytes.push(0)
+                assert words_in(steam.valve.Letter { number, bytes }, p) == ""
+            }
+            assert words_in(steam.valve.Letter { number: steam.valve.IPCFailure.NUMBER, bytes: page(valves, "IPCFailure_t", p, []) }, p) == ""
+        }
+    }
+}
+
+/// A terminal that keeps what it hears.
+layer Terminal(move heard: Shared<Mutex<Vec<str>>>): Opener {
+    fn may() -> bool { false }
+    fn open(_role: Role) -> (i32, str) { (-1, "") }
+    fn close(_role: Role) {}
+    fn tell(line: str) { heard.with_mutex { mut h => h.push(line.clone()) } }
+}
+test "the terminal hears nothing twice in a row about the same thing" {
+    let (heard, told) = (Shared.new_mutex(Vec<str>.new()), Mutex<Vec<(str, str)>>.new([]))
+    provide { Terminal(heard.share()) } {
+        // Steam's two answers to one question, a lobby that is left and entered again, and what decides nothing.
+        for line in [("new lobby", "made, ..0001"), ("lobby ..0001", "in"), ("new lobby", "made, ..0001"), ("lobby ..0001", "in"), ("", ""), ("lobby ..0001", "left"), ("lobby ..0001", "in")] { tell(told, line) }
+        // However long somebody plays, it does not remember more than it needs.
+        for i in 0..200u64 { tell(told, ("line $i", "stands")) }
+    }
+    let lines = heard.with_mutex { mut h => h.clone() }
+    assert lines[..4].to_vec() == ["new lobby: made, ..0001", "lobby ..0001: in", "lobby ..0001: left", "lobby ..0001: in"]
+    let last = (move told).into_inner()
+    assert (lines.len(), last.len()) == (204, 64)
+    assert after(0, "a") == "Steam 0.0 s  a" && after(83_456_000_000, "relay: 100") == "Steam 83.4 s  relay: 100"
+    Shared.release_mutex(move heard)
+}
+
+test "the first session says which of Steam's names stand around it" {
+    provide { std.sys.Env.Test } {
+        assert names_around() == "Names around it   SteamAppId no, SteamGameId no, SteamClientLaunch no"
+        std.sys.Env.Test.set("SteamGameId", "480"); std.sys.Env.Test.set("SteamClientLaunch", "")
+        assert names_around() == "Names around it   SteamAppId no, SteamGameId yes, SteamClientLaunch no"
+    }
+}
