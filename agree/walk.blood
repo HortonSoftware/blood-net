@@ -14,10 +14,10 @@ fn Agree.first(m: Agree) -> Vec<State> {
     let out: Vec<State> = []
     for others: u8 in 0..1 << (m.players - 1) {
         let rule = others << 1 | 1
-        if rule.popcount() < m.say { continue }
+        if rule.popcount() < m.say || rule.popcount() > m.up_to { continue }
         let first = Term { phase: 2, rule, before: rule, ..UNUSED }
         let p = Player { agreed: 0, from: 0, term: 0, tick: 0, heir: 0, held: 0 }
-        out.push(State { who: [p, p, p, p], terms: [first, UNUSED, UNUSED, UNUSED, UNUSED, UNUSED] })
+        out.push(State { who: [p, p, p, p, p], terms: [first, UNUSED, UNUSED, UNUSED, UNUSED, UNUSED] })
     }
     out
 }
@@ -39,9 +39,19 @@ fn Agree.starts(m: Agree) -> Vec<State> {
     out
 }
 
-impl verify.Model<State, Act> for Agree {
-    fn init(m: Self, mut out: Vec<State>) { out.append_move(m.starts()) }
-    fn actions(m: Self, s: State, mut out: Vec<Act>) {
+/// What a walk keeps of a state: only the players and the numbers that a small match can have. So one takes two thirds of the memory.
+@derive(Eq, Ord, Hash, Show)
+struct Small { who: [Player; 4], terms: [Term; 4] }
+fn State.small(s: State) -> Small { Small { who: [s.who[0], s.who[1], s.who[2], s.who[3]], terms: [s.terms[0], s.terms[1], s.terms[2], s.terms[3]] } }
+fn Small.whole(k: Small) -> State {
+    let nobody = Player { agreed: 0, from: 0, term: 0, tick: 0, heir: 0, held: 0 }
+    State { who: [k.who[0], k.who[1], k.who[2], k.who[3], nobody], terms: [k.terms[0], k.terms[1], k.terms[2], k.terms[3], UNUSED, UNUSED] }
+}
+
+impl verify.Model<Small, Act> for Agree {
+    fn init(m: Self, mut out: Vec<Small>) { for s in m.starts() { out.push(s.small()) } }
+    fn actions(m: Self, k: Small, mut out: Vec<Act>) {
+        let s = k.whole()
         for term: u8 in 0..m.numbers + 1 {
             for who: u8 in 0..m.players {
                 for owner: u8 in 0..m.players { out.push(.Name { who, owner, term }) }
@@ -57,15 +67,16 @@ impl verify.Model<State, Act> for Agree {
         }
         out.retain { a => m.next(s, a).is_some() }
     }
-    fn step(m: Self, s: State, a: Act) -> Option<State> { m.next(s, a) }
-    fn check(m: Self, s: State, mut broken: Vec<verify.FailureId>) {
-        if s.broken() is .Some(why) { broken.push(verify.FailureId.invariant("agree", .Custom(why))) }
+    fn step(m: Self, k: Small, a: Act) -> Option<Small> { if m.next(k.whole(), a) is .Some(s) { .Some(s.small()) } else { .None } }
+    fn check(m: Self, k: Small, mut broken: Vec<verify.FailureId>) {
+        if k.whole().broken() is .Some(why) { broken.push(verify.FailureId.invariant("agree", .Custom(why))) }
     }
 }
 
 /// How many states there are, once each of them was looked at and none is wrong. One takes about 600 bytes, so there is a limit, `most`.
 fn Agree.every_case(m: Agree, most: u64) -> u64 fails { Wrong } {
-    let found = verify.spec<Agree, State, Act>(m).try_explore(.{ name: "agree", max_states: .Some(most) })
+    if m.players > 4 || m.numbers > 3 { fail Wrong { what: "a walk has room for four players and three numbers" } }
+    let found = verify.spec<Agree, Small, Act>(m).try_explore(.{ name: "agree", max_states: .Some(most) })
     match found.verdict {
         .Proved { stats: .Graph { states, .. } } => states
         .Bounded { states, .. } => fail Wrong { what: "there are more than $states states" }
