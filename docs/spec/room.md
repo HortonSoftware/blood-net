@@ -1467,8 +1467,8 @@ The price is that the usual loops do not work on marked things. `game/forms.bloo
 | An enum with more than 256 forms, a `Set`, an `OrderedMap` | derive | its own sentence each |
 | A struct with nothing but a mark | derive | OnlyMark: there is nothing in it: a world has at least one byte for everything |
 | A function or a handle in the world | Blood | no impl of `net.World` for `fn(u64) -> u64` |
-| `cells: [u8; 9]` | derive | cells: a world keeps lists, not arrays: write `Vec<u8>` with `@net.World(value: true)` before it |
-| `home: (i32, i32)` | derive | home: give the two numbers names: a small struct with `@net.World(value: true)` |
+| `cells: [u8; 9]`, also inside of a list or an `Option` | derive | cells: a world keeps lists, not arrays: write a `Vec` with `@net.World(value: true)` before it |
+| `home: (i32, i32)`, also inside of a list or an `Option` | derive | home: give what is in it names: a small struct with `@net.World(value: true)` above it |
 | A fraction, a text or an enum in a pad | derive | x: a pad holds whole numbers and `bool`s: a stick is two `i8`, an angle a `u16`, a choice a `u8` |
 | A pad of more than 128 bits | derive | WidePad: what a player holds down has at most 128 bits: it travels 60 times a second |
 | Anything but `bool`, `u8` and `u16` in a cue, such as a place | derive | x: a cue says what happened and to whom, with `bool`, `u8` or `u16`: a tick that runs again would give another place, and the sound would come twice |
@@ -1927,7 +1927,7 @@ A changed number means that Blood computes differently or that somebody changed 
       2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on. A picture stood still for A steps in the middle and B at most after a crash, for C and D after a goodbye. The room's word was missing for E and F, and for G and H
 
   It ends with 0 only if every match went on, A is at most 15 (a quarter of a second, line 3 of the plan), C is 0, B is at most 60 and D at most 2: a guest that slows down a little leaves out one tick now and then. Expected are 0 for A to D, and 43 to 55 steps for E (4.5, 6.7). It also plays 5 to 8 players and writes their numbers before that line.
-- **What the compiler refuses**: the folder `refused` of the stub goes to `tools/refused`, outside of `workspace.blood`. `accept.refused.main` copies it beside `net` into `out/refused`, runs `blood check` there, and passes if every line of `messages.txt` that begins with `[` comes out word for word: 22 of 22 (run; the 18 of part 9.6 and four that came while building). The folder has a `package.blood` of its own, and `accept.clean` knows that it lies outside of the workspace on purpose. A new version of Blood may word them differently; then part 9.6 has to follow.
+- **What the compiler refuses**: the folder `refused` of the stub goes to `tools/refused`, outside of `workspace.blood`. `accept.refused.main` copies it beside `net` into `out/refused`, runs `blood check` there, and passes if every line of `messages.txt` that begins with `[` comes out word for word: 26 of 26 (run; the 18 of part 9.6 and four that came while building). The folder has a `package.blood` of its own, and `accept.clean` knows that it lies outside of the workspace on purpose. A new version of Blood may word them differently; then part 9.6 has to follow.
 - **The guard for rules**: `blood test --engine vm --tag rules`. Every game tags that one test with `rules`. For what it does not see, `accept.refused.main` looks into Floe's rules too: the words `target_os` and `to_bits` must not stand there.
 - **A page.** `net` has none of its own, so these belong to the game (`game.md`), with `tools/browser`. (a) A page holds the room and is hidden for 60 s: the others get 60 ticks a second all the time; and when a program is in the match, the room moves there. (b) A page that holds the room is closed: the others go on without 24 silent steps, so its last words arrived. (c) No call into the page takes longer than 100 ms, from its start to the end of a match. (d) The match with 1,000 things: the middle value of a step below 3 ms.
 
@@ -1958,7 +1958,7 @@ fn room_checks() -> Vec<Check> {
         blood(2, ["The known match gives the same result in the release build, the dev build, Chrome and Edge"], .Play, "the known match, four times", "run accept.known.main", .Ends("release build 14074086621384593480, dev build 14074086621384593480, Chrome 14074086621384593480, Edge 14074086621384593480"))
         program(3, ["From three players on the match goes on: after a crash with a freeze of at most 0.25 s (middle value at 120 ms round trip), after a goodbye with none"], .Think, "how long a picture stands still", "rooms still 1000", .Ends("2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on"))
         program(3, ["There are never two matches"], .Think, "matches cut in two", "rooms cut 0 20000", .Ends("20000 matches cut in two"))
-        blood(11, [], .Think, "what the compiler refuses", "run accept.refused.main", .Ends("22 of 22 mistakes are refused, word for word; neither target_os nor to_bits in the "))
+        blood(11, [], .Think, "what the compiler refuses", "run accept.refused.main", .Ends("26 of 26 mistakes are refused, word for word; neither target_os nor to_bits in the "))
         blood(11, [], .Think, "rules take nothing from outside", "test --engine vm --tag rules", .Passes(3)) // the known match, Floe, the small game of the guide
     ]
 }
@@ -2102,6 +2102,6 @@ What is moved keeps its order of lines: the model and 38,000 matches speak for t
 | B | `core.blood`, `agree.blood`, `desk.blood`. One pair of hands: they share one state | nothing; A may mend files under it | the scenes and matches of 11.2 pass, and each row of 11.4 is found |
 | C | `storm.blood`, `referee.blood`, `lab/main.blood` | the names of 6.2 | the referee finds the bugs that random matches found before; then 1,000 matches without a wrong one, for the lead 100,000 |
 | D | The package `agree` | - | is there (11.5) |
-| E | `tools/refused` with `accept.refused`, `tools/rooms` with `accept.known` | nothing | 22 of 22; four equal numbers |
+| E | `tools/refused` with `accept.refused`, `tools/rooms` with `accept.known` | nothing | 26 of 26; four equal numbers |
 
 In B this order shows something early: two machines and no trouble ("guess: ..."), the door, a late one, then the scenes of 6.3 one by one, then goodbye, then 6.8.
