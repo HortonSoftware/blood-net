@@ -18,7 +18,7 @@ One command does everything: `.\b` in PowerShell (`b.cmd`), `./b` in Git Bash (`
 | the rules of the games in Blood's own machine, which refuses clocks and files | `.\b test --engine vm --tag rules` |
 | the linter for one package | `.\b lint net` |
 | to write `package.lock` anew after a change of what depends on what | `.\b pkg lock` |
-| to know whether the tests of a file would find a bug | `.\b run accept.bugs.main -- net/late.blood`: plants only the bugs in files whose path begins so |
+| to know whether the tests of a file would find a bug | `.\b run accept.bugs.main -- net/agree.blood`: plants only the bugs in files whose path begins so |
 | to look at one random match | `.\b build rooms.main -o out/rooms.exe`, then `out\rooms tale 17` |
 | to know whether everything holds | the acceptance run, part 3 |
 
@@ -28,7 +28,7 @@ Read the last line of a test run: `passed=1 failed=0 skipped=0 refused=0`. `refu
 
 | Tests | need in `out` |
 |---|---|
-| `trial/browsers`, `ways/browser_tests` | `trial.exe`, `meeting.exe`, `trial/trial.wasm`, `trial/wrong.wasm`, `page/floe.wasm` |
+| `ways/browser_tests` | `trial.exe`, `meeting.exe`, `trial/trial.wasm`, `trial/wrong.wasm`, `page/floe.wasm` |
 | `ways/program_tests` | `trial-server.exe` |
 | `meeting/server/browser_tests` | `meeting.exe` |
 | `floe/whole/pages_tests` | `page`, `stars`, `meeting.exe`, `whole.exe` |
@@ -109,7 +109,7 @@ Some need more words:
 
 - **`accept.known.main`** holds the number itself, 14074086621384593480. It depends on nothing but the rules of that match and on how Blood computes. So another number means that a build computes differently, and nobody writes the new one into the check. See [room.md, 11.6](room.md#116-the-known-match).
 - **`accept.thousand.main`** measures two things side by side: a `floe-server` with eight rooms, to which 1,000 players come one after the other, half by address and half through the meeting server, and one process that plays 1,000 whole matches. It looks at their private memory ten times, after every hundred. The last look may be at most 256 KB above the second. Every five minutes Windows gives each program threads of its own for a minute or two, with their memory. So a last look that finds too much is repeated once a second, 150 times at most. Both run with `BLOOD_RT_NOCACHE=1`: else Blood takes memory in pieces of 1 MB, and a small leak stays unseen.
-- **`accept.stranger.main`** does not make the game. Somebody who had nothing but the README and the guide has made it, in `games/stranger` and `games/stranger_pc`, and `NOTES.md` there names the SHA-256 of both texts. So whoever changes one of the two texts needs a new stranger. How that goes: [game.md, 8.6](game.md#86-the-stranger).
+- **`accept.stranger.main`** does not make the game. Somebody who has nothing but the README and the guide makes it, in `games/stranger` and `games/stranger_pc`, and `NOTES.md` there names the SHA-256 of both texts. So after a change of one of them another stranger has to do it again. How that goes: [game.md, 8.6](game.md#86-the-stranger).
 - **`accept.clean.main`** compares the licence, the notices in `THIRD_PARTY.md`, the copies in `vendor` by their Git hash and the homes of all packages in `package.lock`. It refuses files that must not be here (DLLs, programs, Valve's headers, `steam_appid.txt`) and Blood files that belong to no member of the workspace. The last review is `docs/REVIEW.md`: two reviews or more, each under a heading `## ` of its own, with a line `Commit: ` and the whole hash, the same in all, and a line `Serious findings open: 0`. After that commit only `docs/REVIEW.md`, `PLAN.md` and `NEEDS-STEPHEN.md` may change.
 - **`agree`** walks through every case of five small matches, 7,340,000 at most, and through 10,000,000 random stories of larger ones. What it assumes: [room.md, 11.5](room.md#115-the-model-of-the-agreement).
 - **`trial/wrong.wasm`** is built past `b` on purpose, without `BLOOD_CPU`: a page has to notice that it was built wrongly.
