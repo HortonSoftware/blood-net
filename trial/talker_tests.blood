@@ -1,0 +1,49 @@
+namespace trial
+
+const ANN: net.Peer = net.Peer { id: 7 }
+
+test "a talker counts each packet once, however often and late it comes, and sees a changed byte" {
+    provide { std.sys.Clock.Test, net.Net.Alone } {
+        let t = Talker {}
+        t.hear(.Came(ANN), [])
+        for number in [1u64, 2, 2, 5, 3, 2, 5, 400, 3] { std.sys.Clock.sleep(std.time.millis(if number == 400 { 40 } else { 16 })); t.hear(.Packet(ANN), packet(number)) }
+        assert (t.others[0].got, t.others[0].twice, t.others[0].gap) == (5, 4, 40)
+        for i in 0..SIZE {
+            let bad = packet(401)
+            bad[i] = bad[i] ^ 16
+            t.hear(.Packet(ANN), bad)
+        }
+        assert t.others[0].got == 5 && t.news.len() == 1 + SIZE
+        t.hear(.Packet(ANN), packet(401))
+        assert t.others[0].got == 6
+    }
+}
+test "a talker takes the first who comes after a dial for the host, until they leave" {
+    provide { std.sys.Clock.Test, net.Net.Alone } {
+        let t = Talker { on_the_way: true }
+        t.hear(.Refused(.Full), [])
+        assert !t.on_the_way && t.sign.host == .None
+        t.on_the_way = true
+        t.hear(.Came(ANN), [])
+        t.hear(.Came(net.Peer { id: 8 }), [])
+        assert !t.on_the_way && t.sign.host == .Some(ANN)
+        t.turn()
+        assert t.sign.taken == 3
+        t.hear(.Left(ANN, .Goodbye), [])
+        t.turn()
+        assert t.sign.host == .None && t.sign.taken == 2
+        assert t.news == ["refused: Full", " came", " came", " left: Goodbye"]
+    }
+}
+test "a talker says sixty packets a second, however many turns it gets" {
+    for (turns, said) in [(10_000u64, 600u64), (605, 600), (600, 600), (100, 100)] {
+        let (t, n): (Talker, u64) = (Talker {}, 0)
+        for i in 0..turns { if t.speaks(5_000_000_000 + 10_000_000_000 / turns * i) { n += 1 } }
+        assert (turns, n + 1 >= said && n <= said + 1) == (turns, true)
+    }
+    // After a pause it does not make up for what it has not said.
+    let t = Talker {}
+    let _ = t.speaks(1)
+    let n = [i for i: u64 in 0..100 if t.speaks(1_000_000_000 + i * 1_000_000)].len()
+    assert n >= 6 && n <= 8
+}

@@ -1,9 +1,7 @@
 /// Two and more players find each other, on made-up time.
 namespace floe.whole
 
-/// The menu, one row down is "Invite": from then on friends can come in. Back and back close it again.
-const OPEN_THE_DOOR: str = "mdybb"
-
+@timeout(ms: 120_000)
 test "a friend who accepts the invitation is in the match" {
     let (town, valve, kim, robin) = (pretend.Town.new(2), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Robin"])), Place.new(), Place.new())
     defer { (move town).end(); Shared.release_mutex(move valve); (move kim).end(); (move robin).end() }
@@ -28,7 +26,7 @@ test "a friend who accepts the invitation is in the match" {
     assert valve.with_mutex({ mut v => v.broken.clone() }) == []
 }
 
-/// Kim holds the match, then their PC stands still without a goodbye. Five seconds later the menu has come by itself with "Wait" marked, and Robin does `keys`.
+/// Kim holds the match, then their PC stands still without a goodbye. Six seconds later the menu has come by itself with "Wait" marked, and Robin does `keys`.
 fn left_alone(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, kim: Place, robin: Place, keys: str) {
     kim.keys(OPEN_THE_DOOR)
     town.wait(3_000)
@@ -37,10 +35,11 @@ fn left_alone(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, kim:
     kim.keys("y")
     town.wait(4_000)
     assert robin.phase() is .Play
-    for _ in 0..300 { robin.keys("-") }
+    for _ in 0..360 { robin.keys("-") }
     robin.keys(keys)
     town.sleep(1, 8_000)
 }
+@timeout(ms: 120_000)
 test "when the line is down for good one press plays on without the others" {
     let (town, valve, kim, robin) = (pretend.Town.new(2), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Robin"])), Place.new(), Place.new())
     defer { (move town).end(); Shared.release_mutex(move valve); (move kim).end(); (move robin).end() }
@@ -51,8 +50,12 @@ test "when the line is down for good one press plays on without the others" {
             let two = fork { with_steam(town, valve, 2, robin) }
             town.enter(2)
             left_alone(town, valve, kim, robin, "dy")
-            assert robin.people() == 1 && !(robin.phase() is .Lobby)
-            assert robin.status() is (.Alone | .Open)
+            // It is still their match, so Kim's seat waits for Kim. The round goes on, and the menu is gone.
+            assert robin.people() == 1 && robin.status() is .Joined && !(robin.phase() is .Lobby)
+            let (tick, x) = (robin.tick(), robin.now().x)
+            for _ in 0..30 { robin.does(screen.Hands { x: 127 }) }
+            town.wait(1_000)
+            assert robin.tick() > tick + 50 && (robin.now().x != x || !(robin.phase() is .Play))
             town.close(1)
             town.close(2)
             (move one).join_ok()
@@ -60,6 +63,7 @@ test "when the line is down for good one press plays on without the others" {
         }
     }
 }
+@timeout(ms: 120_000)
 test "whoever leaves while the line is down is alone in the lobby" {
     let (town, valve, kim, robin) = (pretend.Town.new(2), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Robin"])), Place.new(), Place.new())
     defer { (move town).end(); Shared.release_mutex(move valve); (move kim).end(); (move robin).end() }
@@ -70,7 +74,7 @@ test "whoever leaves while the line is down is alone in the lobby" {
             let two = fork { with_steam(town, valve, 2, robin) }
             town.enter(2)
             left_alone(town, valve, kim, robin, "ddy")
-            assert robin.people() == 1 && robin.phase() is .Lobby
+            assert robin.people() == 1 && robin.status() is .Alone && robin.phase() is .Lobby && robin.now().players.len() == 1
             town.close(1)
             town.close(2)
             (move one).join_ok()
@@ -79,6 +83,7 @@ test "whoever leaves while the line is down is alone in the lobby" {
     }
 }
 
+@timeout(ms: 120_000)
 test "a link that is pasted brings its player into the match" {
     let (town, internet, kim, robin) = (pretend.Town.new(2), Shared.new_mutex(pretend.Web.new([7; 32])), Place.new(), Place.new())
     defer { (move town).end(); Shared.release_mutex(move internet); (move kim).end(); (move robin).end() }
@@ -97,6 +102,8 @@ test "a link that is pasted brings its player into the match" {
             robin.does(screen.Hands { text: "  ${kim.link()}\n" })
             town.wait(5_000)
             assert robin.people() == 2
+            kim.keys("bb")
+            play_it_out(town, kim, robin)
             town.close(1)
             town.close(2)
             (move one).join_ok()

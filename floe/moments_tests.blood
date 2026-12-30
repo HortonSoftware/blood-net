@@ -1,0 +1,197 @@
+/// The picture. It is made of whole numbers alone, so what it comes to is the same on every machine, and one number stands for each moment.
+namespace floe
+
+/// The worlds of all moments, each with its moment, played once.
+fn worlds() -> Vec<rules.World> { [play_until(m.when) for m in moments()] }
+
+test "the known pictures" {
+    let known: Vec<(str, u64)> = [
+        ("lobby", 13556025998287882161)
+        ("lobby-phone", 6415650933632307882)
+        ("count", 6455476983632699477)
+        ("early", 14089166264598623149)
+        ("cracks", 8447799434889030067)
+        ("cracks-phone", 10593613419681499562)
+        ("splash", 13452540847119785184)
+        ("fish", 16554555835284429399)
+        ("won", 9940696171979966628)
+        ("invite", 6638549812219828666)
+        ("invite-phone", 1225639751803040834)
+        ("join", 10281184317744159797)
+        ("settings", 16360063885311681132)
+        ("line-down", 18210930406689496318)
+        ("animals", 10215837554499357264)
+    ]
+    let (names, wrong) = (moment_names(), "")
+    assert names.len() == known.len()
+    for i in 0..names.len() {
+        let sum = paint_moment(i).sum()
+        if known[i].0 != names[i] || known[i].1 != sum { wrong.push("\n        (\"${names[i]}\", $sum)") }
+    }
+    std.test.assert_msg(wrong == "", "Other pictures than before. Look at them first, with .\\b run floe.tools.main -- pictures. If they are meant to be so, these stand in the list from now on:$wrong")
+}
+
+@timeout(ms: 120_000)
+test "the known match comes to its number" {
+    // After a change of the rules or of the picture that was meant: the first number stands here, the second one in floe/moments.blood.
+    assert known_match(3_600) == 6976054650381026731
+    assert known_match(36_000) == KNOWN
+}
+
+@timeout(ms: 120_000)
+test "every size of the picture can be painted" {
+    // Glasses of every shape between 480 by 320 and 7,680 by 4,320, two strips, and one that is smaller than anything is made for.
+    let glasses: Vec<(u64, u64)> = [(480 + n % 8 * 7_200 / 7, 320 + n / 8 * 1_000) for n in 0..40u64]
+    for one in [(2_000u64, 200u64), (200, 2_000), (200, 100)] { glasses.push(one) }
+    assert glasses.len() == 43
+    let (all, worlds, g) = (moments(), worlds(), Game.of(Taste {}, true))
+    // The menus lie over another world each time: the lobby, a round, a match that is won.
+    let turn: u64 = 0
+    for (wide, high) in glasses {
+        let (view, _) = screen.fit(wide, high)
+        for touch in [false, true] {
+            view.touch = touch
+            for i in 0..all.len() { g.paint_at(all[i], worlds[i], view, all[i].by) }
+            for by in [screen.By.Keys, .Gamepad, .Fingers] {
+                // Nobody has shown yet that they can walk, then nobody that they can dash.
+                for knows in 0..3u8 { g.taste.knows = knows; g.paint_at(all[3], worlds[3], view, by) }
+                for page in [Page.Home, .Invite, .Friends, .Join, .Settings, .Person { seat: 1 }] {
+                    turn += 1
+                    g.paint_at(Moment { name: "", when: .Lobby, view, by, page: .Some(page) }, worlds[[0u64, 3, 8][turn / 2 % 3]], view, by)
+                }
+            }
+            assert g.picture.wide == view.wide && g.picture.dots.len() == view.wide * view.high
+        }
+    }
+}
+
+test "the same world paints the same picture, whatever was painted before" {
+    let (all, worlds, g) = (moments(), worlds(), Game.of(Taste {}, true))
+    let alone: Vec<u64> = []
+    for i in 0..all.len() {
+        let fresh = Game.of(Taste {}, true)
+        fresh.paint_at(all[i], worlds[i], all[i].view, all[i].by)
+        alone.push(fresh.picture.sum())
+    }
+    for i in 0..all.len() {
+        for k in 0..all.len() {
+            g.paint_at(all[i], worlds[i], all[i].view, all[i].by)
+            g.paint_at(all[k], worlds[k], all[k].view, all[k].by)
+            std.test.assert_eq("${all[k].name} after ${all[i].name}", g.picture.sum(), alone[k])
+        }
+    }
+}
+
+test "a name stays in the picture, wherever the animal is and however long it is" {
+    let (p, long) = (screen.Picture.new(), "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW")
+    for view in [WIDE, TALL] {
+        p.begin(view, screen.ink(SEA))
+        for text in ["Al", "Alexandra", long.clone(), "$long ..."] {
+            let name = cut(p, text, NAME)
+            assert p.width(name) <= NAME && name.ends_with(" ...") == text.ends_with(" ...")
+            for way in 0..32u8 { for (far, swims) in [(82i32, true), (78, false), (40, false)] { for low in [false, true] {
+                let at = (middle(p).0 + rules.way_x(way) * far / 256, middle(p).1 + rules.way_y(way) * far / 256)
+                let (x, y) = name_place(p, name, at, swims, low)
+                let left = x - p.width(name) / 2
+                assert left >= 1 && left + p.width(name) < view.wide.to_i32() && y >= 1 && y + 9 < view.high.to_i32()
+                // Nor does it lie on the head, by more than a pixel.
+                assert y + 7 <= at.1 - if swims { 11 } else { 18 } || y > at.1 + 5
+            } } }
+        }
+    }
+    assert cut(p, long, NAME).len() >= 5
+}
+
+test "a message that needs two lines breaks where a sentence ends" {
+    let (p, down) = (screen.Picture.new(), "The line is down. Trying to get back in ...")
+    let two: Vec<str> = ["The line is down.", "Trying to get back in ..."]
+    assert wrap(p, down, 158) == two && wrap(p, down, 1_000).len() == 1 && wrap(p, "", 158).len() == 0
+    // Also when two lines of the same length would break elsewhere. One sentence alone gets those.
+    let (short, long) = ("Kim left.", "The others play on without them.")
+    assert wrap(p, "$short $long", p.width(long) + 4) == [short, long]
+    assert wrap(p, "This match is full and nobody else can come in.", 158).len() == 2
+    // Whatever the width, no word is lost, no line is too wide, and it takes no more lines than it has to.
+    for text in [down.clone(), "${net.Why.OlderGame}", "${net.Why.Differs}", "Alex left.", "One. Two. Three words more. Four"] {
+        for wide in 80..400i32 {
+            let lines = wrap(p, text, wide)
+            assert std.text.join(lines, " ") == text && lines.len() == filled(p, text, wide).len()
+            for line in lines { assert p.width(line) <= wide }
+        }
+    }
+}
+
+/// How bright a dot is, 0 to 255.
+fn bright(dot: u32) -> i32 { (((dot & 255) * 77 + ((dot >> 8) & 255) * 150 + ((dot >> 16) & 255) * 29) >> 8).to_i32() }
+
+test "in grey no two animals are alike" {
+    let (p, kinds, faces) = (screen.Picture.new(), kinds(), faces())
+    p.begin(screen.View { wide: 24 * 4, high: 24 * 32 }, screen.ink(ICE[1]))
+    for turn in 0..32i32 { for kind in 0..4i32 { paint_animal(mut p, kinds[kind.to_u64()], faces, Pose { hat: HATS[kind.to_u64()], x: kind * 24 + 12, y: turn * 24 + 21, face: turn.to_u8() }) } }
+    let grey = [bright(dot) for dot in p.dots]
+    let (least, who): (u64, str) = (576, "")
+    for turn in 0..32u64 { for one in 0..3u64 { for other in one + 1..4 {
+        let differ: u64 = 0
+        for y in 0..24u64 { for x in 0..24u64 { if (grey[(turn * 24 + y) * 96 + one * 24 + x] - grey[(turn * 24 + y) * 96 + other * 24 + x]).abs() >= 30 { differ += 1 } } }
+        if differ < least { least = differ; who = "$one and $other, both looking to $turn" }
+    } } }
+    // The hats alone make 62 dots.
+    std.test.assert_msg(least >= 100, "only $least dots differ between $who")
+}
+
+/// Whether a dot can be the top of ice to which nothing happens yet but cracks.
+fn is_top(dot: u32) -> bool {
+    for colour in [ICE[0], ICE[1], ICE[2], SEAM, SNOW, RIM, SHADE, CLEFT] { if dot == screen.ink(colour) { return true } }
+    false
+}
+
+@timeout(ms: 120_000)
+test "the painted floe is the floe of the rules" {
+    let (p, wrong, edges): (screen.Picture, str, u64) = (screen.Picture.new(), "", 0)
+    for n in 0..20u64 {
+        let ground = rules.stir(n)
+        let f = Floor.new(ground)
+        let (under, ends): (Vec<u64>, Vec<u32>) = ([], [rules.breaks_at(ground, piece) for piece in 0..rules.PIECES])
+        for y in -HALF..HALF { for x in -HALF..HALF {
+            let piece = rules.piece_under(ground, x * rules.PIXEL, y * rules.PIXEL)
+            let i = under.len()
+            under.push(piece)
+            if f.pieces[i].to_u64() != if ends[piece] == rules.NEVER_THERE { 255 } else { piece } { wrong = "ground $ground at $x, $y: the rules say $piece, the picture ${f.pieces[i]}" }
+        } }
+        // So it is painted, at every age: ice where the rules have ice, and nowhere else. Only the pieces that go in the next second tremble and
+        // sink, by 3 pixels at most, so around them nobody looks.
+        for age in [0u32, 500, 800, 1_100, 1_400, 1_700, 2_000, 2_300, 2_600, 2_900, 3_200, 3_500, 3_800] {
+            p.begin(screen.View { wide: 180, high: 180 }, screen.ink(NOTHING))
+            f.paint(mut p, 90, 90, age + n.to_u32() * 7, age)
+            let now = age + n.to_u32() * 7
+            let (seen, other): (u64, u64) = (0, 0)
+            for y in 4..ACROSS - 1 { for x in 1..ACROSS - 1 {
+                let near_end = false
+                for dy in -3..=1i32 { for dx in -1..=1i32 {
+                    let end = ends[under[((y + dy) * ACROSS + x + dx).to_u64()]]
+                    if end > now && end - now <= 60 { near_end = true }
+                } }
+                if near_end { continue }
+                seen += 1
+                let there = ends[under[(y * ACROSS + x).to_u64()]] > now
+                if is_top(p.dots[((y + 10) * 180 + x + 10).to_u64()]) != there { other += 1 }
+            } }
+            if other > 0 || seen < 20_000 { wrong = "ground $ground, $now ticks old: $other of $seen dots are not what the rules say" }
+        }
+        // To the tick: in the last one before a piece goes it is still painted, in the next one there is nothing. Only dots that no neighbour reaches count.
+        for piece in 0..rules.PIECES { if ends[piece] != rules.NEVER_THERE && (piece + n) % 8 == 0 { for gone in 0..2u32 {
+            let now = ends[piece] - 1 + gone
+            assert rules.carries(ground, now, f.middles[piece].0 * rules.PIXEL, f.middles[piece].1 * rules.PIXEL) == (gone == 0)
+            p.begin(screen.View { wide: 180, high: 180 }, screen.ink(NOTHING))
+            f.paint(mut p, 90, 90, now, now)
+            for y in 9..ACROSS - 1 { for x in 1..ACROSS - 1 {
+                if under[(y * ACROSS + x).to_u64()] != piece { continue }
+                let own = true
+                for dy in -9..=1i32 { for dx in -1..=1i32 { if under[((y + dy) * ACROSS + x + dx).to_u64()] != piece { own = false } } }
+                if !own { continue }
+                edges += 1
+                if (p.dots[((y + 10) * 180 + x + 10).to_u64()] == screen.ink(NOTHING)) != (gone == 1) { wrong = "ground $ground: piece $piece goes when the ice is ${ends[piece]} ticks old, and after $now the picture says something else" }
+            } }
+        } } }
+    }
+    assert wrong == "" && edges > 5_000
+}
