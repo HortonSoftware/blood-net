@@ -8,8 +8,9 @@ pub struct Desk {
     keys: Vec<net.Keys> = [], own: str = "", right: Option<bool> = .None
     /// The rooms there that this machine is in or on the way to.
     visits: Vec<Visit> = []
-    /// Everybody who was in one of them, by the start of their program. Places are filled again and never taken out, so an index stays good.
-    met: Vec<Met> = []
+    /// Everybody who is in one of them or was there lately, by the start of their program, and in `past` those before them. Places are filled again and never taken out, so an index stays
+    /// good.
+    met: Vec<Met> = [], past: Vec<Past> = []
     directs: Vec<Direct> = []
     /// The last numbers given out: to a line, to a direct line of the pipes, to a socket.
     given: u64 = 0, direct: u32 = 0, sockets: u32 = 0
@@ -46,14 +47,13 @@ struct Visit {
     me: u16 = 0, heard: u64 = 0, asked: u64 = 0
     /// Who else is there, and who has just gone: their numbers and keys.
     members: Vec<Member> = [], gone: Vec<(u16, str)> = []
-    /// What the server was told over this socket: the last DOOR and when, and whom to throw out. `anew`: somebody has come or gone since. The server listens to one member only, and
-    /// that may be another one now.
+    /// What the server was told over this socket: the last DOOR and when, and whom to throw out. `anew`: somebody has come or gone since.
     door: Vec<u8> = [], said: u64 = 0, outs: Vec<u16> = [], anew: bool = false
 }
 /// Somebody else in that room. `line`: the relayed line to them, 0: it does not stand. `since`: when they came or a line may stand again, `said`: when the last HERE went out,
 /// `known`: they have shown that they are who their badge says, and have not just copied it. `heard`: something of theirs has opened since then. `deaf`: until then nothing is taken from
-/// them.
-@derive(Copy) struct Member { number: u16, met: u64, line: u64 = 0, since: u64, said: u64 = 0, known: bool = false, heard: bool = false, deaf: u64 = 0 }
+/// them. `named`: the server says that they have a seat in the match of this room, or have made the room.
+@derive(Copy) struct Member { number: u16, met: u64, named: bool, line: u64 = 0, since: u64, said: u64 = 0, known: bool = false, heard: bool = false, deaf: u64 = 0 }
 /// Somebody who was in a room with this machine.
 struct Met {
     badge: net.Badge, key: str, seal: net.Seal, used: u64
@@ -64,6 +64,9 @@ struct Met {
     /// and when the next link goes to them, 0: at once.
     link: str = "", linked: u64 = 0, calls: u64 = 0, passes: Vec<Pass> = [], reach: u64 = 0
 }
+/// What is kept of a start whose place somebody else has taken: the SHA-256 of its badge, and the count of the newest packet that has opened. If it comes back it gets a new seal, under
+/// which nothing opens that came before.
+@derive(Copy) struct Past { who: [u8; 32], last: u64 }
 /// What stood behind the `?` of a link: it names this member for 3 minutes, and nobody else.
 struct Pass { text: str, until: u64 }
 /// Over WebRTC one of the two offers and the other answers. Over WebTransport a page calls and a program is called.
@@ -96,8 +99,10 @@ const PATIENCE: u64 = 8 * SECOND
 /// up sooner, and calls more often, gets in later and later.
 const LINK: u64 = 100 * SECOND
 const PASS: u64 = 180 * SECOND
-/// How many starts of programs are remembered.
+/// How many starts of programs are remembered. Of those that nobody needs any more only the last few whole, of the others 40 bytes: a server that runs for weeks shall not grow with each
+/// player who was there once.
 const STARTS: u64 = 1_024
+const WHOLE: u64 = 16
 /// So much of what tells nothing is looked at in one go.
 const ROUND: u64 = 1_024
 
@@ -484,13 +489,13 @@ fn Desk.told(mut d: Desk, i: u64, answer: Answer) needs { net.Shelf, Pipes, std.
             if d.visits[i].aim == .Match { d.state = .None; d.keeps(i); Pipes.show(code) }
         }
         .No { why } => { Pipes.hang_up(d.visits[i].n); d.cut(i); d.refused(i, why) }
-        .Member { who, badge } => {
+        .Member { who, badge, named } => {
             if d.visits[i].me == 0 || who == d.visits[i].me || d.visits[i].members.len() >= 64 { return }
             let .Some(shown) = net.Badge.read(badge) else { return }
             if shown.start == d.keys[0].badge.start { return }
             let .Some(met) = d.meet(shown) else { return }
             d.goes(i, who)
-            d.visits[i].members.push(Member { number: who, met, since: d.age })
+            d.visits[i].members.push(Member { number: who, met, named, since: d.age })
             d.visits[i].anew = true
             d.due = 0
         }
@@ -534,8 +539,8 @@ fn Desk.refused(mut d: Desk, i: u64, why: net.Why) needs { Pipes, std.sys.Random
         }
     }
 }
-/// Every machine of the match says whether the door is open and who has a seat, and whom to throw out, and all of it once more when somebody has come or gone. The server listens to
-/// one of them.
+/// Every machine of the match says whether the door is open and who has a seat, and whom to throw out. The server listens to one of them, and nobody hears who that is: it may be another
+/// one as soon as somebody has gone or fallen asleep. So all of it is said once more when somebody has come or gone, and every two seconds while others are there.
 fn Desk.speaks(mut d: Desk, i: u64) needs { Pipes } {
     // Whoever leaves a match is alone in their sign a moment before they are gone. That is no news of the match.
     if d.owns_room() && d.sign.guests is .Nobody && d.age - d.signed < SECOND { return }
@@ -547,7 +552,8 @@ fn Desk.speaks(mut d: Desk, i: u64) needs { Pipes } {
     let lacks = d.sign.seated.any({ id => id != d.own && id.starts_with("key:") && !there.contains(id) })
     d.visits[i].there = there
     let door = Ask.Door { open: lacks || !(d.sign.guests is .Nobody), seated }.write()
-    if d.visits[i].anew && d.age - d.visits[i].said >= SECOND { d.visits[i].anew = false; d.visits[i].door = []; d.visits[i].outs = [] }
+    let again = if d.visits[i].anew { SECOND } else if d.visits[i].members.is_empty() { EVER } else { 2 * SECOND }
+    if d.age - d.visits[i].said >= again { d.visits[i].anew = false; d.visits[i].door = []; d.visits[i].outs = [] }
     if door != d.visits[i].door && d.age - d.visits[i].said >= SECOND / 10 && Pipes.tell(d.visits[i].n, door) { d.visits[i].door = door; d.visits[i].said = d.age }
     // The room tells them first, and 3 s are enough for that.
     for (key, since) in d.bans.clone() {
@@ -560,24 +566,35 @@ fn Desk.speaks(mut d: Desk, i: u64) needs { Pipes } {
 
 // ---- The relayed line ----
 
-/// What this program shares with the holder of a badge that was checked.
+/// What this program shares with the holder of a badge that was checked. If they were here before, it goes on where it stood.
 fn Desk.meet(mut d: Desk, badge: net.Badge) -> Option<u64> {
     let found = d.met.find_index({ m => m.badge.start == badge.start && m.badge.key == badge.key && m.badge.sign == badge.sign })
     if found is .Some(i) { d.met[i].used = d.now; return found }
     let at = d.free_place()?
-    let fresh = Met { badge, key: badge.id(), seal: d.keys[0].seal(badge)?, used: d.now }
-    if at == d.met.len() { d.met.push(move fresh) } else { d.met[at] = move fresh }
+    let (seal, who) = (d.keys[0].seal(badge)?, std.crypto.sha256(badge.write()))
+    if d.past.find_index({ p => p.who == who }) is .Some(i) {
+        seal.go_on_after(d.past[i].last)
+        let _ = d.past.try_remove(i)
+    }
+    let fresh = Met { badge, key: badge.id(), seal: move seal, used: d.now }
+    if at == d.met.len() { d.met.push(move fresh); return .Some(at) }
+    if d.past.len() >= STARTS { let _ = d.past.try_remove(0) } // the oldest first
+    d.past.push(Past { who: std.crypto.sha256(d.met[at].badge.write()), last: d.met[at].seal.last() })
+    d.met[at] = move fresh
     .Some(at)
 }
-/// Behind the others, or in the place of the one that was not needed for the longest time and has neither a seat nor a line.
+/// In the place of the one that was not needed for the longest time, or behind the others if they are few or all are needed: in a room, for a line, with a seat, or by a link that is still
+/// good. Links count only while there is room for more, otherwise a crowd that takes one after the other would keep everybody else out.
 fn Desk.free_place(d: Desk) -> Option<u64> {
-    if d.met.len() < STARTS { return .Some(d.met.len()) }
+    let count = d.met.len()
+    if count < WHOLE { return .Some(count) }
     let oldest: Option<u64> = .None
-    for i in 0..d.met.len() {
+    for i in 0..count {
         if oldest is .Some(o) && d.met[o].used <= d.met[i].used { continue }
-        if !d.visits.any({ v => v.members.any({ m => m.met == i }) }) && !d.directs.any({ x => x.met == i }) && !d.sign.seated.contains(d.met[i].key) { oldest = .Some(i) }
+        if d.visits.any({ v => v.members.any({ m => m.met == i }) }) || d.directs.any({ x => x.met == i }) || d.sign.seated.contains(d.met[i].key) { continue }
+        if count >= STARTS || !d.met[i].passes.any({ p => p.until > d.now }) { oldest = .Some(i) }
     }
-    oldest
+    if oldest is .None && count < STARTS { .Some(count) } else { oldest }
 }
 fn Desk.relayed(d: Desk, id: u64) -> Option<(u64, u64)> {
     for i in 0..d.visits.len() { for k in 0..d.visits[i].members.len() { if id != 0 && d.visits[i].members[k].line == id { return .Some((i, k)) } } }
@@ -616,6 +633,9 @@ fn Desk.says_here(mut d: Desk, i: u64, k: u64) needs { Pipes } {
 fn Desk.takes(mut d: Desk, i: u64, k: u64, bytes: Vec<u8>) needs { Pipes } {
     let (m, aim) = (d.visits[i].members[k], d.visits[i].aim)
     if m.deaf > d.age || aim == .Leaving && m.line == 0 { return }
+    // Anybody there can say that the room is that of their match. So whoever is on the way listens for a second only to those whom the server names, if it names one of them. No longer: it
+    // never names a server without a player whose guest was back first, nor a host who came to a room that two friends had made anew with their old tickets.
+    if m.line == 0 && !m.named && aim != .Match && d.age < m.since + SECOND && d.visits[i].members.any({ x => x.named }) { return }
     let plain: Vec<u8> = []
     if !d.met[m.met].seal.unwrap(bytes, mut plain) || plain.is_empty() { return }
     // Somebody could show two of them a copy of each other's badges, and pass on between them what they seal. The number inside is that of whoever has really said it.
