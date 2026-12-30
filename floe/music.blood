@@ -1,0 +1,57 @@
+/// A quiet waltz of 16 bars for a music box and a soft bass, worked out as it goes: what sounds at a moment depends only on
+/// that moment. 72 beats a minute, so it begins again after 40 seconds.
+namespace floe
+
+const EIGHTH: u64 = 20_000 // half a beat, in pairs of sound
+const BARS: u64 = 16
+const RINGS: u64 = 72_000 // a note is heard for so long
+/// Six eighths for each bar: the number of a piano key, 0 for nothing. 72 is the C in the middle of the treble.
+const TUNE: [u8; 96] = [
+    76, 0, 79, 0, 84, 0, 81, 0, 0, 79, 76, 0, 81, 0, 84, 0, 81, 0, 79, 0, 0, 0, 0, 0
+    76, 0, 79, 0, 84, 0, 88, 0, 86, 0, 84, 0, 81, 0, 0, 84, 81, 0, 79, 0, 74, 0, 0, 0
+    72, 0, 76, 0, 81, 0, 84, 0, 0, 81, 76, 0, 79, 0, 76, 0, 72, 0, 74, 0, 0, 0, 79, 0
+    81, 0, 84, 0, 88, 0, 86, 0, 0, 84, 81, 0, 79, 0, 76, 0, 74, 0, 72, 0, 0, 0, 0, 0
+]
+/// One for each bar: the bass on the first beat, and a pair of keys on the second and the third.
+const BASS: [u8; 16] = [48, 45, 41, 43, 48, 40, 41, 43, 45, 41, 48, 43, 41, 43, 48, 48]
+const CHORD: [[u8; 2]; 16] = [[64, 67], [60, 64], [60, 65], [59, 65], [64, 67], [59, 64], [60, 65], [59, 65], [60, 64], [60, 65], [64, 67], [59, 65], [60, 65], [59, 65], [64, 67], [64, 67]]
+
+/// `pairs` of sound from the moment `at` on. `loud`: 0 to 4, as set by this player.
+fn music(at: u64, pairs: u64, loud: i32) -> Vec<i16> {
+    let sum: Vec<f64> = Vec.filled(pairs, 0.0)
+    if loud > 0 {
+        // Every eighth whose notes still ring now.
+        let first = if at < RINGS { 0 } else { (at - RINGS) / EIGHTH }
+        for eighth in first..=(at + pairs) / EIGHTH {
+            let (slot, bar) = (eighth % (BARS * 6), eighth / 6 % BARS)
+            let start = eighth * EIGHTH
+            if TUNE[slot] > 0 { ring(mut sum, at, start, TUNE[slot], 0.055, 0.45) }
+            if slot % 6 == 0 { ring(mut sum, at, start, BASS[bar], 0.07, 0.8) }
+            if slot % 6 == 2 || slot % 6 == 4 { ring(mut sum, at, start, CHORD[bar][0], 0.018, 0.3); ring(mut sum, at, start, CHORD[bar][1], 0.018, 0.3) }
+        }
+    }
+    let out: Vec<i16> = []
+    for x in sum { let n = (std.num.clamp(x, -1.0, 1.0) * 32_767.0 * loud.to_f64() / 4.0).to_i16(); out.push(n); out.push(n) }
+    out
+}
+/// One note that began at `start`: a tone, a fainter one two octaves higher that dies first, and `long` seconds until a third
+/// is left. A swing that fades is worked out from its last two numbers, so there is a sine only where a piece begins.
+fn ring(mut sum: Vec<f64>, at: u64, start: u64, key: u8, loud: f64, long: f64) {
+    let (from, to) = (std.num.max(at, start), std.num.min(at + sum.len(), start + RINGS))
+    if from >= to { return }
+    let hz = 440.0 * std.f64.exp((key.to_f64() - 69.0) / 12.0 * 0.693_147_180_559_945_3)
+    for (times, part, fades) in [(1.0f64, 1.0f64, 1.0f64), (4.0, 0.25, 6.0)] {
+        let (step, keep, t) = (hz * times * std.f64.TAU / 48_000.0, fades / long / 48_000.0, (from - start).to_f64())
+        let now = std.f64.sin(step * t) * std.f64.exp(-keep * t) * part * loud
+        let last = std.f64.sin(step * (t - 1.0)) * std.f64.exp(-keep * (t - 1.0)) * part * loud
+        let (a, b) = (2.0 * std.f64.cos(step) * std.f64.exp(-keep), std.f64.exp(-2.0 * keep))
+        for n in from..to {
+            let begin = std.num.min(n - start, 96).to_f64() / 96.0
+            let end = std.num.min(start + RINGS - n, 4_800).to_f64() / 4_800.0
+            sum[n - at] += now * begin * end
+            let next = now * a - last * b
+            last = now
+            now = next
+        }
+    }
+}

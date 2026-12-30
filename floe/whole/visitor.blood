@@ -1,0 +1,41 @@
+/// A real browser as one more player, with a program of its own: so several browsers can be in one match, and none of them vouches for another one.
+namespace floe.whole
+
+/// Runs before the page's own scripts, behind FIRST. It counts what comes and goes over each kind of line, and how many lines over WebTransport stand.
+const COUNT: str = """
+    window.ways = { WebRTC: [0, 0], WebSocket: [0, 0] }
+    for (const [name, kind] of [['WebRTC', window.RTCDataChannel], ['WebSocket', window.WebSocket]]) {
+      const its = kind.prototype, send = its.send, on = Object.getOwnPropertyDescriptor(its, 'onmessage')
+      its.send = function (data) { ways[name][1]++; return send.call(this, data) }
+      Object.defineProperty(its, 'onmessage', { ...on, set(tell) { on.set.call(this, ev => { ways[name][0]++; tell(ev) }) } })
+    }
+    window.direct = 0
+    if (window.WebTransport) window.WebTransport = class extends window.WebTransport {
+      constructor (...all) {
+        super(...all)
+        const end = () => { direct-- }
+        this.ready.then(() => { direct++; this.closed.then(end, end) }, () => {})
+      }
+    }
+    """
+/// Runs behind them: a browser that has only the relayed line, as behind a strict firewall.
+const SOCKET_ONLY: str = "delete window.RTCPeerConnection; delete window.WebTransport"
+
+/// Opens the link and nothing else, plays with keys for `p.seconds` and 20 more, in which another tab may cover the page, and writes two lines like those of a
+/// program: "Chrome here 3 phase - tick 36012 trouble - seen 64:1234 ..", "Ways WebRTC came 70991 went 71020, WebSocket came ..".
+fn in_browser(p: Plan) needs { browser.Browser, std.sys.Clock, std.sys.Stdio } fails { browser.Trouble } {
+    let page = browser.open(p.join, "$FIRST\n$COUNT\n${if p.socket_only { SOCKET_ONLY } else { "" }}")?
+    page.size(640, 360, false)?
+    page.until("!!globalThis.floe", 20_000)?
+    page.until("floe.tell(0) === '4'", 60_000)?
+    play_along(page, p.seconds / 2)?
+    if p.hides { page.hide()?; std.sys.Clock.sleep(std.time.millis(20_000)); page.show()? } else { play_along(page, 20)? }
+    play_along(page, p.seconds / 2)?
+    all_well(page, 6)?
+    let r = report_of(page)?
+    std.sys.Stdio.eprintln("${p.browser} here ${r.people} phase - tick ${tell(page, 3)?} trouble ${r.trouble} seen ${r.seen.written()}")
+    std.sys.Stdio.eprintln("Ways ${page.run("Object.entries(ways).map(([name, [came, went]]) => name + ' came ' + came + ' went ' + went).join(', ')")?}")
+    // Whoever writes a little later still finds everybody here.
+    std.sys.Clock.sleep(std.time.millis(10_000))
+    (move page).close()?
+}

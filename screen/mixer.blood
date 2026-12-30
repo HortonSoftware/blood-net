@@ -1,0 +1,50 @@
+/// Short sounds and what lies under them, mixed into pairs for two ears.
+namespace screen
+
+pub const RATE: u64 = 48_000 // a second
+
+/// A sound is a row of numbers from -32767 to 32767, 48,000 a second, for one ear.
+priv struct Voice { sound: u64, at: u64, pace: u64, left: i32, right: i32 } // `at` in 256ths of a number
+
+/// At most twelve sounds at once; a thirteenth takes the place of the one that is nearest to its end.
+pub struct Mixer { priv sounds: Vec<Vec<i16>>, priv voices: Vec<Voice> }
+
+pub fn Mixer.new(move sounds: Vec<Vec<i16>>) -> Mixer { Mixer { sounds, voices: [] } }
+
+/// Begins the sound with the number `sound`. `loud`: 256 as it was made. `side`: -256 left, 256 right. `pace`: 256 as it was
+/// made, 512 twice as fast and an octave higher.
+pub fn Mixer.play(mut m: Mixer, sound: u64, loud: i32 = 256, side: i32 = 0, pace: u64 = 256) {
+    if sound >= m.sounds.len() || loud <= 0 { return }
+    if m.voices.len() == 12 {
+        let (first, least): (u64, u64) = (0, std.u64.MAX)
+        for i in 0..12u64 {
+            let left = m.sounds[m.voices[i].sound].len() - std.num.min(m.voices[i].at >> 8, m.sounds[m.voices[i].sound].len())
+            if left < least { first = i; least = left }
+        }
+        let _ = try m.voices.swap_remove(first)
+    }
+    let (s, l) = (std.num.clamp(side, -256, 256), std.num.min(loud, 1024))
+    m.voices.push(Voice { sound, at: 0, pace: std.num.clamp(pace, 64, 1024), left: l * std.num.min(256 - s, 256) / 256, right: l * std.num.min(256 + s, 256) / 256 })
+}
+
+/// The next pairs, as many as `under` has: `under` is the music, or silence, with each number for the left ear first.
+pub fn Mixer.mix(mut m: Mixer, under: [i16]) -> Vec<i16> {
+    let out: Vec<i16> = []
+    for pair in 0..under.len() / 2 {
+        let (left, right) = (under[pair * 2].to_i32(), under[pair * 2 + 1].to_i32())
+        for v in mut m.voices {
+            let i = v.at >> 8
+            if i < m.sounds[v.sound].len() {
+                let now = m.sounds[v.sound][i].to_i32()
+                left += now * v.left >> 8
+                right += now * v.right >> 8
+                v.at += v.pace
+            }
+        }
+        out.push(std.num.clamp(left, -32_767, 32_767).to_i16())
+        out.push(std.num.clamp(right, -32_767, 32_767).to_i16())
+    }
+    let sounds = m.sounds
+    m.voices.retain({ v => (v.at >> 8) < sounds[v.sound].len() })
+    out
+}
