@@ -500,6 +500,71 @@ test "door: a stranger's words change nothing" {
     for i in 0..3 { assert ends[i] == ends[i + 3] }
 }
 
+// ---- what the author reads
+
+/// As much as a pad may hold, and a world that a press makes too large to be sent, or small again.
+@derive(Copy, Default, Eq, Show, net.Pad)
+struct Wide { a: u32, b: u16, c: u16, d: u32, e: u32 }
+@derive(net.World)
+struct Bag { sum: u64, @net.World(value: true) much: Vec<u64>, mark: net.Mark }
+impl net.Rules<Wide, Heard> for Bag {
+    fn tick(mut w: Bag, seats: [net.Seat<Wide>], mut _cues: Vec<Heard>) {
+        for i in 0..seats.len() { if seats[i] is .Here(p) { w.sum = w.sum * 31 % 1_000_003 + p.a.to_u64() } }
+        if seats[0] is .Here(p) {
+            if p.a == 1 { w.much = Vec.filled(70_000, 5) }
+            if p.a == 2 { w.much = [] }
+        }
+    }
+}
+fn bags(n: u64, way: u64) -> Lab<Bag, Wide, Heard> {
+    let l: Lab<Bag, Wide, Heard> = Lab.new(Bag { sum: 0, much: [], mark: net.Mark.new() }, n, net.Setup { seats: 8 }, Line { way }, 1)
+    l.machines[0].core.admit(.Everybody)
+    l
+}
+fn Lab.hold(mut l: Lab<Bag, Wide, Heard>, steps: u64, a: u32) { for _ in 0..steps { l.turn([Wide { a, ..Wide.default() } for _ in 0..l.n]) } }
+
+// A and B play when the world grows. C is not let in and gets no chair when it asks again, and B sleeps until it would need a world. Then the world is small
+// again. After that eight play. Their pads change in every tick, all of them or 48 bits, and the way is short or a tenth of a second. Only when all changes
+// for longer than a moment do the rows not fit any more.
+test "trouble: a world that is too large, and pads that are too large" {
+    let l = bags(3, 2)
+    l.join(1, 0)
+    l.hold(100, 0)
+    let life = l.machines[1].core.life
+    assert l.machines[1].core.status is .Joined && l.machines[0].core.trouble == ""
+    l.hold(10, 1)
+    l.join(2, 0)
+    l.hold(30, 0)
+    let changes = l.machines[0].core.list.changes
+    for wait in [30u64, 100] {
+        assert l.machines[2].core.status is .Out(.Closed)
+        l.join(2, 0)
+        l.hold(wait, 0)
+        assert wait > 30 || l.machines[0].core.list.changes == changes
+        l.hold(70, 0)
+        assert l.machines[2].core.status is .Out(.Closed) && !l.machines[0].core.list.chairs[2].taken
+        assert l.machines[0].core.trouble == "the world has 560012 bytes, and at most 524288 can be sent: nobody can join"
+    }
+    l.machines[1].asleep = l.step + 700
+    let tick = l.machines[0].core.tick
+    l.hold(1_000, 0)
+    assert l.machines[0].core.tick > tick + 600 && l.machines[1].core.status is .Retrying
+    l.hold(100, 2)
+    l.join(2, 0)
+    l.hold(100, 0)
+    assert l.machines[1].core.status is .Joined && l.machines[1].core.life == life && l.machines[2].core.status is .Joined && l.whole()
+
+    for kind in 0..4 {
+        let (l, moves): (Lab<Bag, Wide, Heard>, u32) = (bags(8, if kind == 0 { 1 } else { 6 }), if kind == 1 { 0 } else if kind == 2 { 40 } else { 225 })
+        for i in 1..8 { l.join(i, 0); l.hold(60, 0) }
+        for k in 0..900u32 {
+            let much: u32 = if k % 225 < moves { k } else { 0 }
+            l.turn([Wide { a: k * 7 + 3, b: k.to_u16() + i, c: much.to_u16(), d: much * 3, e: much + i.to_u32() } for i: u16 in 0..8])
+        }
+        assert l.machines[0].core.trouble == (if kind == 3 { "what the players hold down changes too fast for one packet: the match falls behind" } else { "" })
+    }
+}
+
 // ---- two whole rooms
 
 /// Two rooms in one program and a wire between them: what one sends lies in the mail of the other at once. `found` is what the ways find for the second
