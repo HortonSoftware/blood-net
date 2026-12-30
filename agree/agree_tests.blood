@@ -1,14 +1,33 @@
 namespace agree
 
+// So many and no others: a rule that forbids too much breaks nothing, but then there are fewer. Whoever changes a rule on purpose writes the new
+// number down.
 test "agree: every case of a small match" {
-    let states = Agree { players: 3, numbers: 1, ticks: 1, leaves: 2, fold: true }.every_case(2_000_000) catch { w => { assert w.what == ""; 0 } }
-    assert states > 39_000
+    let cases = Agree { players: 3, numbers: 1, ticks: 1, leaves: 2, fold: true }.every_case(2_000_000) catch { w => { assert w.what == ""; 0 } }
+    assert cases == 39_319
 }
 
 // These thousand and no others: each of the mistakes that `tools/accept/agree.blood` gives to this test shows in one of them at least.
 test "agree: a thousand stories, in many of which the match moves" {
     let told = Agree { players: 4, numbers: 5, ticks: 4, leaves: 3, fold: false }.stories(64_000, 1_000) catch { w => { assert w.what == ""; Told {} } }
-    assert told.moved > 500 && told.by_heir > 200 && told.by_other > 300 && told.forgot > 50
+    let what = told.lacks() ?? ""
+    assert what == ""
+}
+
+// The numbers with which it is just enough, and each of them one less.
+test "agree: a proof that has seen too little is none" {
+    let cases: Vec<u64> = [least for (_, least) in WALKS]
+    assert (try proven(cases, LEAST)) is .Ok(_)
+    for i in 0..cases.len() {
+        let few = cases.clone()
+        few[i] -= 1
+        assert (try proven(few, LEAST)) is .Err(_)
+    }
+    let few: Vec<Told> = [
+        Told {}, Told { moved: LEAST.moved - 1, ..LEAST }, Told { by_heir: LEAST.by_heir - 1, ..LEAST }, Told { by_guest: LEAST.by_guest - 1, ..LEAST }, Told { guest_tick: LEAST.guest_tick - 1, ..LEAST },
+        Told { by_other: LEAST.by_other - 1, ..LEAST }, Told { forgot: LEAST.forgot - 1, ..LEAST }, Told { old_yes: LEAST.old_yes - 1, ..LEAST },
+    ]
+    for told in few { assert (try proven(cases, told)) is .Err(_) }
 }
 
 // The scenes: 0 has the room. In most of them all have a say and its first tick.
@@ -29,9 +48,7 @@ fn Agree.plays(m: Agree, from: State, acts: [Act]) -> (State, str) {
 /// All have the first tick of the first room.
 fn Agree.runs(m: Agree) -> State {
     let starts = m.starts()
-    let acts: Vec<Act> = [.Close { term: 0 }]
-    for who: u8 in 1..m.players { acts.push(.Hear { who, term: 0 }) }
-    m.plays(starts[starts.len() - 1], acts).0
+    m.under_way(starts[starts.len() - 1])
 }
 
 // 1 says yes to 0, which has its room and asks again. It hears nothing more and names itself. By then 0 may have begun with its yes. So 1 may
@@ -119,6 +136,45 @@ test "agree: a word that is hidden behind another one of the same chair is for n
     s.who[2].held = 8
     let (_, then) = FOUR.plays(s, [.Name { who: 2, owner: 2, term: 2 }, .Begin { term: 2, rule: 4 }])
     assert then == "two halves go on"
+}
+
+// 1 leaves and gives its word to 0. Somebody new, 3, comes to its chair. 0 names 3, gives it both words and leaves, and 3 goes on with them. 2 was
+// cut off meanwhile. There 1 still has that chair, and 1 has left without the word of 0.
+test "agree: a word for somebody new is for nobody else" {
+    let (s, why) = FOUR.plays(FOUR.under_way(FOUR.starts()[3]), [
+        .Give { who: 1, to: 0 }, .Take { who: 0, of: 1 }, .Name { who: 0, owner: 3, term: 1 }, .Give { who: 0, to: 3 },
+        .Yes { who: 3, term: 1 }, .Take { who: 3, of: 0 }, .Begin { term: 1, rule: 8 }, .Close { term: 1 }, .Yes { who: 2, term: 1 },
+    ])
+    assert why == ""
+    assert FOUR.next(s, .Take { who: 2, of: 0 }) is .None
+    // With those words 2 would have enough to go on without that tick.
+    s.who[2].held = 3
+    let (_, then) = FOUR.plays(s, [.Name { who: 2, owner: 2, term: 2 }, .Begin { term: 2, rule: 4 }])
+    assert then == "two halves go on"
+    // Nor does somebody new take the word that was for the one before them. Both could use it.
+    let (other, so) = FOUR.plays(FOUR.starts()[3], [.Give { who: 0, to: 1 }])
+    assert so == ""
+    assert FOUR.next(other, .Take { who: 3, of: 0 }) is .None && FOUR.next(other, .Take { who: 1, of: 0 }) is .Some(_)
+}
+
+// 1 leaves and gives its word to 0. That is enough for the first tick. Somebody new, 3, has its chair by now and says yes to 2, who was cut off and
+// still knows 1 there.
+test "agree: somebody new says yes for nobody else" {
+    let (s, why) = FOUR.plays(FOUR.starts()[3], [
+        .Give { who: 1, to: 0 }, .Take { who: 0, of: 1 }, .Close { term: 0 }, .Name { who: 2, owner: 2, term: 1 }, .Yes { who: 3, term: 1 },
+    ])
+    assert why == ""
+    assert FOUR.next(s, .Begin { term: 1, rule: 0 }) is .None
+    // As the yes of 1 it would be enough to go on without that tick.
+    s.terms[1].yes = 6
+    let (_, then) = FOUR.plays(s, [.Begin { term: 1, rule: 0 }])
+    assert then == "two halves go on"
+    // It is the same with ticks. Here 2 has the word of 1 and begins. That 3 has the first tick of 0 settles nothing.
+    let (after, so) = FOUR.plays(FOUR.starts()[3], [
+        .Give { who: 1, to: 2 }, .Take { who: 2, of: 1 }, .Close { term: 0 }, .Hear { who: 3, term: 0 }, .Name { who: 2, owner: 2, term: 1 }, .Begin { term: 1, rule: 0 },
+    ])
+    assert so == ""
+    assert !after.terms[0].in_force()
 }
 
 // As long as the rule of the room before has that life, whoever has the word keeps it.
