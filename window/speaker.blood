@@ -13,26 +13,49 @@ const HEAD: u32 = 48 // bytes of a WAVEHDR; its flags stand at 24, and the first
 /// 48,000 pairs a second of two bytes for each ear, as a WAVEFORMATEX: plain numbers, 2 ears, 48,000, 192,000 bytes a second, 4 bytes a pair, 16 bits, nothing more.
 const FORMAT: [u8; 18] = [1, 0, 2, 0, 0x80, 0xBB, 0, 0, 0, 0xEE, 2, 0, 4, 0, 16, 0, 0, 0]
 
+/// The device that sounds. Nothing foreign can be replaced in a test, a service of our own can: there a made-up device plays, and nobody hears it.
+pub service Device {
+    /// The one that Windows uses now. `.None`: there is none, or it takes no sound.
+    fn open() -> Option<u64>;
+    /// Gives it a block, which it plays after those that it has. `false`: it is gone.
+    fn play(device: u64, head: u64) -> bool;
+    /// Takes a block back. `false`: the device still has it.
+    fn take_back(device: u64, head: u64) -> bool;
+    /// It plays nothing more, and what it has counts as played.
+    fn stop(device: u64);
+    fn close(device: u64);
+}
+pub layer Loudspeaker: Device needs { WinMm } {
+    fn open() -> Option<u64> { let device: u64 = 0; if WinMm.open(mut device, 0xFFFF_FFFF, FORMAT, 0, 0, 0) == 0 { .Some(device) } else { .None } }
+    fn play(device: u64, head: u64) -> bool { WinMm.prepare(device, head, HEAD) == 0 && WinMm.write(device, head, HEAD) == 0 }
+    fn take_back(device: u64, head: u64) -> bool { WinMm.unprepare(device, head, HEAD) == 0 }
+    fn stop(device: u64) { let _ = WinMm.reset(device) }
+    fn close(device: u64) { let _ = WinMm.close(device) }
+}
+
 struct Speaker { device: u64, heads: Vec<u64>, pairs: Vec<u64>, turn: u64 = 0, supply: Supply }
-/// How much sound lies ready. `waiting`: at the last look. `since`: when that number was another one. `given`: something came since it ran out.
+/// How much sound lies ready. `waiting`: at the last look, and what was given since. `since`: when the device had last played something, or had nothing to
+/// play. `given`: something came since it ran out.
 @derive(Copy)
 struct Supply { stock: u64 = STOCK, waiting: u64 = 0, since: u64 = 0, given: bool = false }
 
 /// How many more pairs are wanted while `waiting` still lie there. `.None`: the device has played nothing for a second. Some do that when they are pulled out.
 fn Supply.wants(mut s: Supply, waiting: u64, now: u64) -> Option<u64> {
-    if waiting != s.waiting { s.waiting = waiting; s.since = now }
-    if waiting > 0 && now >= s.since + 1_000_000_000 { return .None }
+    if waiting == 0 || waiting != s.waiting { s.waiting = waiting; s.since = now }
+    if now >= s.since + 1_000_000_000 { return .None }
     if waiting == 0 && s.given { s.given = false; s.stock = std.num.min(s.stock + MORE, MOST) }
     .Some(if waiting + LEAST > s.stock { 0 } else { s.stock - waiting })
 }
 
-fn open_speaker(now: u64) -> Option<Speaker> needs { WinMm, Kernel32 } {
-    let device: u64 = 0
-    if WinMm.open(mut device, 0xFFFF_FFFF, FORMAT, 0, 0, 0) != 0 { return .None }
+/// So many pairs were given to the device. When fewer wait at the next look, it has played something.
+fn Supply.gave(mut s: Supply, many: u64) { s.given = true; s.waiting += many }
+
+fn open_speaker(now: u64) -> Option<Speaker> needs { Device, Kernel32 } {
+    let .Some(device) = Device.open() else { return .None }
     let size = std.ffi.CSize.from_u64(HEAD.to_u64() + PAIRS * 4)
     .Some(Speaker { device, heads: [Kernel32.alloc(0x40, size) for _ in 0..BLOCKS], pairs: Vec.filled(BLOCKS, 0), supply: Supply { since: now } })
 }
-fn Desk.hungry(mut d: Desk) -> u64 needs { WinMm, Kernel32, Memory } {
+fn Desk.hungry(mut d: Desk) -> u64 needs { Device, Kernel32, Memory } {
     if d.hidden { return 0 }
     if d.speaker is .None && d.last >= d.speak_again { d.speak_again = d.last + 2_000_000_000; d.speaker = open_speaker(d.last) }
     let .Some(s) = std.mem.take(mut d.speaker) else { return 0 }
@@ -49,19 +72,19 @@ fn played(head: u64) -> bool needs { Memory } {
     flags[0] & 1 != 0
 }
 /// Gives sound to the device, a block at a time. When the device says no, somebody has pulled it out.
-fn Desk.sound(mut d: Desk, pairs: [i16]) needs { WinMm, Kernel32, Memory } {
+fn Desk.sound(mut d: Desk, pairs: [i16]) needs { Device, Kernel32, Memory } {
     let .Some(s) = std.mem.take(mut d.speaker) else { return }
     let (at, well) = (0u64, true)
     while well && at < pairs.len() / 2 {
         let (head, many) = (s.heads[s.turn], std.num.min(pairs.len() / 2 - at, PAIRS))
         if head == 0 || (s.pairs[s.turn] > 0 && !played(head)) { break }
-        if s.pairs[s.turn] > 0 { let _ = WinMm.unprepare(s.device, head, HEAD) }
+        if s.pairs[s.turn] > 0 { let _ = Device.take_back(s.device, head) }
         let block = block(head, pairs[at * 2..(at + many) * 2])
         let _ = Memory.put(head, block, std.ffi.CSize.from_u64(block.len()))
-        well = WinMm.prepare(s.device, head, HEAD) == 0 && WinMm.write(s.device, head, HEAD) == 0
+        well = Device.play(s.device, head)
         s.pairs[s.turn] = many
         s.turn = (s.turn + 1) % BLOCKS
-        s.supply.given = true
+        s.supply.gave(many)
         at += many
     }
     d.speaker = .Some(s)
@@ -77,11 +100,12 @@ fn block(head: u64, numbers: [i16]) -> Vec<u8> {
     bytes
 }
 /// Two seconds later `hungry` tries for another device.
-fn Desk.give_up(mut d: Desk) needs { WinMm, Kernel32 } { d.shut_speaker(); d.speak_again = d.last + 2_000_000_000 }
-fn Desk.shut_speaker(mut d: Desk) needs { WinMm, Kernel32 } {
+fn Desk.give_up(mut d: Desk) needs { Device, Kernel32 } { d.shut_speaker(); d.speak_again = d.last + 2_000_000_000 }
+fn Desk.shut_speaker(mut d: Desk) needs { Device, Kernel32 } {
     if std.mem.take(mut d.speaker) is .Some(s) {
-        let _ = WinMm.reset(s.device)
-        for head in s.heads { let _ = WinMm.unprepare(s.device, head, HEAD); let _ = Kernel32.free(head) }
-        let _ = WinMm.close(s.device)
+        Device.stop(s.device)
+        // A block that it does not give back stays where it is: it may still read in there.
+        for head in s.heads { if Device.take_back(s.device, head) { let _ = Kernel32.free(head) } }
+        Device.close(s.device)
     }
 }
