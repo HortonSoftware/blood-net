@@ -27,6 +27,17 @@ match p.state { .Waiting | .Trying => {}, .Open => {}, .Closed(why) => show(why)
 - `route`, `mirror` (your address as they see it), `rtt`, `silence`, `pending`, `skipped` tell how it goes. `close(why)` hands over what was told, then says goodbye; flush until `gone()`.
 - It asks for no `caps`, so nobody above it has to grant any.
 
+## Changed in blood-net
+All else is as its author has it. The author's version is commit 451a482 of this repository. The tests of these changes stand at the end of `sctp_tests.blood` and `dtls_tests.blood`, the planted bugs in
+[`tools/accept/rtc.blood`](../../tools/accept/rtc.blood).
+- **A message ends where another begins** (`Sctp.span`). Before, 510 beginnings of messages that never end had each of them looked at 510 times.
+- **Of one packet one FORWARD-TSN and one SACK count, and of the list in a FORWARD-TSN the last turn of each channel** (`Sctp.take`, `Sctp.skip`). An honest end sends no more, and says again what was lost. Before, one packet of
+  1,156 bytes had the pieces looked at 18.7 million times, which took 65 to 143 ms. Now it is at most six times each.
+- **A message that is not whole is passed over when another has the same turn** (`Sctp.in_turn`). Before, two such messages and one FORWARD-TSN held the program for ever.
+- **Answers to a cookie wait only as long as they fit into one packet** (`Sctp.cookie_back`).
+- **A message of the handshake whose parts lie in 16 stretches apart from each other is begun anew** (`Dtls.gather`). Before, there could be 4,096, and every further part had all of them looked at.
+- `Sctp.looked` counts, for the tests.
+
 ## Limits
 | | |
 |---|---|

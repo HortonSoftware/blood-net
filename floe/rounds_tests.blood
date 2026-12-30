@@ -12,6 +12,54 @@ test "hard bots beat normal ones, and normal ones easy ones" {
     assert play_strengths(200, 3, 0, 1) >= 60
 }
 
+/// A model of somebody who plays for the first time. They aim up to 22 degrees beside and see late: the others as they were 13
+/// ticks ago, only that they foresee most of a slide, and themselves as they were 7 ticks ago.
+const BEGINNER: rules.Skill = rules.Skill { every: 12, off: 2, lead: 0, greed: 0, holds: true, dashes: 4, asks: 1, saves: 1, throws: 6, daze: 0 }
+/// How many of `count` rounds they win against three bots.
+priv fn beginner_wins(count: u64, seed: u64, bots: u8) -> u64 {
+    let (w, cues, won): (rules.World, Vec<rules.Cue>, u64) = (rules.World.new(seed), [], 0)
+    w.turn([.Here(rules.Pad.default()), .Empty, .Empty, .Empty], mut cues)
+    for _ in 0..count {
+        w.bots = bots
+        again(mut w, mut cues)
+        let (past, plan, press): (Vec<Vec<u8>>, u8, u8) = ([], 0, 0)
+        while !(w.phase is .Over) {
+            let now: Vec<u8> = []
+            net.World.write(w, mut now)
+            past.push(now)
+            let pad = rules.Pad.default()
+            if past.len() > 13 {
+                let (seen, others) = (as_it_was(past[past.len() - 8]), as_it_was(past[past.len() - 14]))
+                for i in 1..rules.SEATS {
+                    seen.animals[i].state = others.animals[i].state
+                    seen.animals[i].x = others.animals[i].x + others.animals[i].vx * 10
+                    seen.animals[i].y = others.animals[i].y + others.animals[i].vy * 10
+                }
+                seen.age = w.age
+                seen.animals[0].plan = plan
+                seen.animals[0].press = press
+                pad = seen.bot_with(BEGINNER, 0)
+                plan = seen.animals[0].plan
+                press = seen.animals[0].press
+            }
+            cues.clear()
+            w.turn([.Here(pad), .Empty, .Empty, .Empty], mut cues)
+        }
+        if w.winner == 0 { won += 1 }
+    }
+    won
+}
+priv fn as_it_was(bytes: [u8]) -> rules.World {
+    let at = 0u64
+    (try net.World.read<rules.World>(bytes, mut at)).ok() ?? rules.World.new(0)
+}
+test "somebody who plays for the first time wins about every fourth round against normal bots" {
+    // A first game that one always loses is the last one. In the long run it is 26 of 100, against easy ones 40 and against hard
+    // ones 8; in 400 rounds chance alone goes up to 8 of 100 beside that.
+    let won = beginner_wins(400, 1, 0)
+    assert won >= 72 && won <= 136
+}
+
 /// The same rounds again, written down one by one and then counted from what is written.
 priv fn by_hand(count: u64, seed: u64, bots: u8) -> Rounds {
     let (r, w, cues): (Rounds, rules.World, Vec<rules.Cue>) = (Rounds { played: count }, rules.World.new(seed), [])
@@ -46,8 +94,8 @@ priv fn by_hand(count: u64, seed: u64, bots: u8) -> Rounds {
     r
 }
 test "rounds are counted as they were played" {
-    // With seed 2 there is a draw among those of the easy ones, and draws are rare. If the rules change, it may take another seed.
-    for (count, seed, bots) in [(80u64, 2u64, 1u8), (40, 1, 2)] {
+    // With seed 4 there is a draw among those of the easy ones, and draws are rare. If the rules change, it may take another seed.
+    for (count, seed, bots) in [(80u64, 4u64, 1u8), (40, 1, 2)] {
         let (r, mine) = (play_rounds(count, seed, bots), by_hand(count, seed, bots))
         assert r.played == mine.played && r.draws == mine.draws && r.seats == mine.seats && r.corners == mine.corners && r.lengths == mine.lengths
         assert r.pieces == mine.pieces && r.busy == mine.busy && r.throws == mine.throws && r.hits == mine.hits

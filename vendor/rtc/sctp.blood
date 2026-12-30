@@ -163,6 +163,8 @@ struct Sctp {
     told: u64 = 0
     skipped: u64 = 0
     refused: u64 = 0
+    /// How many pieces and chunks were looked at for what came. A test holds it down.
+    looked: u64 = 0
 }
 fn Sctp.new(mut well: Well, t: u64) -> Sctp {
     let r = well.draw()
@@ -295,6 +297,8 @@ fn Sctp.take(mut s: Sctp, t: u64, p: [u8], l: Limits, mut mail: Vec<Mail>) {
         return
     }
     let at = TOP
+    // Of news, and of what was given up, an honest end puts one into a packet. More of them would have us go through all that waits each time.
+    let (news, skips) = (false, false)
     while at + 4 <= p.len() && s.stage != .Gone {
         let (kind, flags) = (p[at], p[at + 1])
         let n = std.bytes.load_u16_be(p, at + 2).to_u64()
@@ -304,7 +308,13 @@ fn Sctp.take(mut s: Sctp, t: u64, p: [u8], l: Limits, mut mail: Vec<Mail>) {
         }
         let b = p[at + 4..at + n]
         at += (n + 3) / 4 * 4
-        if kind == C_DATA { if s.stage == .Up || s.stage == .Leaving { s.data(t, flags, b, l, mut mail) } } else if kind == C_SACK { s.sack(t, b) } else if kind == C_FORWARD { s.skip(t, b, l, mut mail) } else if kind == C_INIT {
+        if kind == C_DATA { if s.stage == .Up || s.stage == .Leaving { s.data(t, flags, b, l, mut mail) } } else if kind == C_SACK {
+            if !news { s.sack(t, b) }
+            news = true
+        } else if kind == C_FORWARD {
+            if !skips { s.skip(t, b, l, mut mail) }
+            skips = true
+        } else if kind == C_INIT {
             // Alone in its packet, always.
             s.greeted(b, l)
             return
@@ -356,7 +366,7 @@ fn Sctp.cookie_back(mut s: Sctp, t: u64, b: [u8]) {
         s.know(i)
         s.up(t)
     } else if i.tag != s.their_tag { return }
-    chunk(mut s.notes, C_COOKIE_ACK, 0, b"")
+    if s.notes.len() < PAGE / 2 { chunk(mut s.notes, C_COOKIE_ACK, 0, b"") }
 }
 
 fn Sctp.data(mut s: Sctp, t: u64, flags: u8, b: [u8], l: Limits, mut mail: Vec<Mail>) {
@@ -409,16 +419,19 @@ fn Sctp.post(mut s: Sctp, channel: u16, kind: u32, move data: Vec<u8>, mut mail:
     s.unread += data.len() + COST
     mail.push(Mail { channel: channel.to_u32(), data })
 }
-/// The message that piece `i` belongs to: its first piece and the one after its last, when all are there.
-fn Sctp.span(s: Sctp, i: u64) -> Option<(u64, u64)> {
+/// The message that piece `i` belongs to: its first piece and the one after its last, when all are there. It ends where another begins, so
+/// going through all pieces message by message looks at each of them only a few times.
+fn Sctp.span(mut s: Sctp, i: u64) -> Option<(u64, u64)> {
     let b = i
     while s.pieces[b].flags & 1 == 0 {
-        if b + 1 >= s.pieces.len() || s.pieces[b + 1].n != s.pieces[b].n + 1 { return .None }
+        s.looked += 1
+        if b + 1 >= s.pieces.len() || s.pieces[b + 1].n != s.pieces[b].n + 1 || s.pieces[b + 1].flags & 2 != 0 { return .None }
         b += 1
     }
     let a = i
     while s.pieces[a].flags & 2 == 0 {
-        if a == 0 || s.pieces[a - 1].n + 1 != s.pieces[a].n { return .None }
+        s.looked += 1
+        if a == 0 || s.pieces[a - 1].n + 1 != s.pieces[a].n || s.pieces[a - 1].flags & 1 != 0 { return .None }
         a -= 1
     }
     .Some((a, b + 1))
@@ -443,16 +456,17 @@ fn Sctp.cut(mut s: Sctp, a: u64, b: u64) {
         i <= a || i > b
     }
 }
-/// Hands over the ordered messages whose turn it is.
+/// Hands over the ordered messages whose turn it is. One that is not whole is passed over: another may have the same turn, and `hurry` would
+/// wait for that one for ever.
 fn Sctp.in_turn(mut s: Sctp, channel: u16, l: Limits, mut mail: Vec<Mail>) {
     let i: u64 = 0
     while i < s.pieces.len() {
+        s.looked += 1
         let p = s.pieces[i]
-        if p.flags & 6 != 2 || p.channel != channel || p.order != s.turn[channel] {
+        if p.flags & 6 != 2 || p.channel != channel || p.order != s.turn[channel] || !s.build(i, l, mut mail) {
             i += 1
             continue
         }
-        if !s.build(i, l, mut mail) { return }
         s.turn[channel] = after(s.turn[channel])
         i = 0
     }
@@ -478,6 +492,7 @@ fn Sctp.skip(mut s: Sctp, t: u64, b: [u8], l: Limits, mut mail: Vec<Mail>) {
     let keep: Vec<bool> = Vec.filled(s.pieces.len(), false)
     let i: u64 = 0
     while i < s.pieces.len() {
+        s.looked += 1
         let first = s.pieces[i].flags & 2 != 0
         if first { if s.span(i) is .Some(m) {
             for k in i..m.1 { keep[k] = true }
@@ -497,9 +512,14 @@ fn Sctp.skip(mut s: Sctp, t: u64, b: [u8], l: Limits, mut mail: Vec<Mail>) {
         stays
     }
     s.held = held
-    for j in 0..(b.len() - 4) / 4 {
-        let (channel, order) = (std.bytes.load_u16_be(b, 4 + j * 4), std.bytes.load_u16_be(b, 6 + j * 4))
-        if channel <= 1 && !beyond(s.turn[channel], order) { s.hurry(channel, order, l, mut mail) }
+    // Of each channel only the last turn that is over counts, or every line of the list would have us go through all pieces.
+    for channel in 0..2u16 {
+        let last: Option<u16> = .None
+        for j in 0..(b.len() - 4) / 4 {
+            let order = std.bytes.load_u16_be(b, 6 + j * 4)
+            if std.bytes.load_u16_be(b, 4 + j * 4) == channel && !beyond(last ?? s.turn[channel], order) { last = .Some(order) }
+        }
+        if last is .Some(order) { s.hurry(channel, order, l, mut mail) }
     }
 }
 /// The turns up to `order` are over: hands over what is whole of them, in order.
@@ -507,6 +527,7 @@ fn Sctp.hurry(mut s: Sctp, channel: u16, order: u16, l: Limits, mut mail: Vec<Ma
     while !beyond(s.turn[channel], order) {
         let next = after(order)
         for i in 0..s.pieces.len() {
+            s.looked += 1
             let p = s.pieces[i]
             if p.flags & 6 == 2 && p.channel == channel && !beyond(s.turn[channel], p.order) && beyond(next, p.order) && s.span(i) is .Some(_) { next = p.order }
         }
@@ -569,6 +590,7 @@ fn Sctp.sack(mut s: Sctp, t: u64, b: [u8]) {
 }
 /// Chunk `k` arrived. True: that is new.
 fn Sctp.here(mut s: Sctp, k: u64, mut came: u64) -> bool {
+    s.looked += 1
     let f = s.air[k].fate
     if f == .Here { return false }
     s.air[k].fate = .Here

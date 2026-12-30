@@ -27,6 +27,8 @@ const SILENCE: u64 = 45 * SECOND
 /// Who has said something within LATELY is looked at in every round, everybody else every SELDOM.
 const LATELY: u64 = SECOND
 const SELDOM: u64 = SECOND / 20
+/// Whoever has said nothing for so long is passed over when a room asks whose word counts. An answer to a ping is no word: a browser gives it also for a page that sleeps.
+const ASLEEP: u64 = 8 * SECOND
 /// So many barred keys, dead codes and people who have just gone a room remembers, each. Then the oldest makes room, as with the bans of a match.
 const KEPT: u64 = 32
 
@@ -57,6 +59,8 @@ struct Room {
 /// it. So whoever comes back with it is the same person: their old self goes, and a seat stays theirs.
 @derive(Copy)
 struct Member { guest: u64, number: u16, badge: net.Badge, mark: [u8; 16] }
+/// Whether the match of this room knows them, for whoever looks for that match here and could ask anybody.
+fn Room.names(r: Room, m: Member) -> bool { r.seated.contains(m.mark) || m.mark == r.maker }
 
 /// `secret`: 32 bytes that the server keeps in a file, so that the tickets it gave out are good after a restart, too.
 pub fn Hall.new(secret: [u8], stun: Vec<str>) -> Hall { Hall { secret: secret.to_vec(), stun: stun.clone() } }
@@ -81,10 +85,10 @@ pub fn Hall.heard(mut h: Hall, from: u64, bytes: [u8], now: u64, mut out: Vec<Po
     if g.room == 0 { return h.enter(from, bytes, now, mut out) }
     match web.Ask.read(bytes) {
         .Some(.Pass { to, bytes: said }) => h.pass(g.room, from, to, said, mut out)
-        .Some(.Door { open, seated }) => {
-            let _ = h.rooms.modify(g.room) { mut r => if r.keeper().guest == from { r.open = open; r.seated = [m.mark for m in r.members if seated.contains(m.number)] } }
+        .Some(.Door { open, seated }) => if h.keeper(g.room, now) is .Some(own) && own.guest == from {
+            let _ = h.rooms.modify(g.room) { mut r => r.open = open; r.seated = [m.mark for m in r.members if seated.contains(m.number)] }
         }
-        .Some(.Out { who }) => h.throw_out(g.room, from, who, mut out)
+        .Some(.Out { who }) => h.throw_out(g.room, from, who, now, mut out)
         _ => h.end(from, [], now, mut out)
     }
 }
@@ -170,12 +174,16 @@ fn Room.goes_for(r: Room, key: [u8; 32], mark: [u8; 16], back: bool) -> Result<V
     for m in r.members { if m.mark != mark && m.mark != r.maker && !r.seated.contains(m.mark) { goes.push(m); return .Ok(goes) } }
     .Err(.Full)
 }
-/// The one whose word about the door counts, and about who has to go: of those with a seat whoever has been there the longest. While none of them is there, whoever has made the room,
-/// and without them whoever has been there the longest.
-fn Room.keeper(r: Room) -> Member {
-    for m in r.members { if r.seated.contains(m.mark) { return m } }
-    for m in r.members { if m.mark == r.maker { return m } }
-    r.members[0]
+/// The one whose word about the door counts, and about who has to go: of those with a seat whoever has been there the longest, and passed over are those who are silent, as long as one of
+/// them is not. While none of them is there, whoever has made the room, and without them whoever has been there the longest: these two also when they are silent, else a stranger at the
+/// door had the word as soon as the only player looks into the chat.
+fn Hall.keeper(h: Hall, room: u64, now: u64) -> Option<Member> {
+    let r = h.rooms.get_view(room)?
+    let seated = [m for m in r.members if r.seated.contains(m.mark)]
+    for m in seated { if h.guests.get_view(m.guest) is .Some(g) && since(g.said, now) < ASLEEP { return .Some(m) } }
+    if !seated.is_empty() { return .Some(seated[0]) }
+    for m in r.members { if m.mark == r.maker { return .Some(m) } }
+    .Some(r.members[0])
 }
 /// Good for this room and this key, and only this server can make it. In front stands the mark.
 fn Hall.ticket(h: Hall, code: str, key: [u8; 32], mark: [u8; 16]) -> Vec<u8> {
@@ -200,15 +208,17 @@ fn Hall.new_room(mut h: Hall, code: str, maker: [u8; 16]) -> u64 {
 }
 fn Hall.let_in(mut h: Hall, room: u64, who: u64, badge: net.Badge, mark: [u8; 16], mut out: Vec<Post>) {
     let _ = h.guests.modify(who) { mut g => g.room = room }
-    let (me, there): (Member, Vec<Member>) = (Member { guest: who, number: 0, badge, mark }, [])
+    let me = Member { guest: who, number: 0, badge, mark }
+    let (there, named): (Vec<(Member, bool)>, bool) = ([], false)
     let _ = h.rooms.modify(room) { mut r =>
         me.number = r.next_number()
-        there = r.members.clone()
+        there = [(m, r.names(m)) for m in r.members]
+        named = r.names(me)
         r.members.push(me)
     }
     h.show_room(room, me, mut out)
-    for m in there { out.push(Post { to: who, bytes: web.Answer.write(.Member { who: m.number, badge: m.badge.write() }) }) }
-    for m in there { out.push(Post { to: m.guest, bytes: web.Answer.write(.Member { who: me.number, badge: badge.write() }) }) }
+    for (m, of_theirs) in there { out.push(Post { to: who, bytes: web.Answer.write(.Member { who: m.number, badge: m.badge.write(), named: of_theirs }) }) }
+    for (m, _) in there { out.push(Post { to: m.guest, bytes: web.Answer.write(.Member { who: me.number, badge: badge.write(), named }) }) }
 }
 fn Room.next_number(mut r: Room) -> u16 {
     loop {
@@ -226,11 +236,12 @@ fn Hall.pass(h: Hall, room: u64, from: u64, to: u16, bytes: Vec<u8>, mut out: Ve
     for m in r.members { if m.number == to { out.push(Post { to: m.guest, bytes: web.Answer.write(.From { who: me[0], bytes: bytes.clone() }), packet: true }) } }
 }
 /// Only the keeper can. Whoever has just gone is barred as well, because they know the old code.
-fn Hall.throw_out(mut h: Hall, room: u64, keeper: u64, who: u16, mut out: Vec<Post>) needs { std.sys.Random } {
+fn Hall.throw_out(mut h: Hall, room: u64, by: u64, who: u16, now: u64, mut out: Vec<Post>) needs { std.sys.Random } {
+    let .Some(own) = h.keeper(room, now) else { return }
     let .Some(r) = h.rooms.get_view(room) else { return }
-    let (own, named) = (r.keeper(), [m.badge.key for m in r.members if m.number == who])
+    let named = [m.badge.key for m in r.members if m.number == who]
     named.append_move([m.badge.key for m in r.gone if m.number == who])
-    if own.guest != keeper || named.is_empty() || named[0] == own.badge.key || r.barred.contains(named[0]) { return }
+    if own.guest != by || named.is_empty() || named[0] == own.badge.key || r.barred.contains(named[0]) { return }
     h.throw(room, [m.guest for m in r.members if m.badge.key == named[0]], .Banned, mut out)
     let (fresh, forgotten, there): (str, Option<str>, Vec<Member>) = (h.new_code(), .None, [])
     let _ = h.rooms.modify(room) { mut r =>
