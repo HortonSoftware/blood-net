@@ -64,6 +64,21 @@ test "storm: whoever is stuck late in the quiet end is asked too, and the end wa
     assert (try t.presses_late()) is .Err(w) && sentence(w.what) == "goes on too late"
 }
 
+// B leaves and wants to be back at once, but nobody hears it for a second. So it closes its lines, and the others still have their ends.
+test "storm: over a closed line nothing comes, and two at one place get another one" {
+    let s = calm(3)
+    for k in [0u64, 2] { s.cut(1, k, 60) }
+    s.leave(1)
+    while s.l.machines[1].core.parting.len() == 0 { assert s.until(1) == "" }
+    s.join(1, 0)
+    while s.l.machines[1].core.parting.len() > 0 { assert s.until(1) == "" }
+    let from = Flight { from: 2, to: 1, start: s.l.machines[1].start, due: 0, bytes: [], by: s.l.machines[1].known[2].1 }
+    assert s.l.machines[1].reach & 5 == 0 && (s.l.machines[2].reach >> 1) & 1 == 1 && s.l.over(from) is .None
+    assert s.until(400) == "" && s.l.machines[1].reach & 5 == 5 && s.l.machines[1].core.game == s.l.machines[0].core.game && s.l.over(from) is .None
+    from.by = s.l.machines[1].known[2].1
+    assert s.l.over(from) == .Some(net.Peer { id: from.by })
+}
+
 test "referee: a match on a good network has nothing wrong" {
     for n in [2u64, 3, 5, 8] {
         let s = calm(n)
@@ -118,6 +133,13 @@ test "referee: a yes from somebody who has more" {
     let (s, i) = heir()
     s.l.machines[3 - i].core.confirmed += 1
     assert s.until(1) == "a player who agreed had to go back"
+    // Whoever has said yes to somebody else since takes no tick of this room.
+    let (t, j) = heir()
+    assert t.until(1) == "" && t.l.machines[j].core.room
+    t.l.machines[3 - j].core.confirmed += 1
+    assert (try t.r.agreed(t.l, j)) is .Err(_)
+    t.l.machines[3 - j].core.agreed = net.number_above(t.l.machines[j].core.agreed, 3 - j, t.l.machines[3 - j].core.life)
+    assert (try t.r.agreed(t.l, j)) is .Ok(_)
 }
 test "referee: a room that begins from guesses" {
     let (s, i) = heir()
@@ -130,6 +152,19 @@ test "referee: a room that goes on alone" {
     assert s.until(100) == ""
     s.l.machines[0].core.confirmed += 1
     assert s.until(3) == "a room went on alone"
+}
+// B holds the room of A, who has left, and wants to go as well. A slow machine has two turns in one step: in the first it closes the first tick of its room, for
+// which its own word is enough, and in the second it goes. C has that tick from it.
+test "referee: ticks that a room closed in the step in which it left are those of the others too" {
+    for i in 1..3 {
+        for long in 0..30 {
+            let s = calm(3)
+            s.leave(0)
+            s.slow[i] = (2, NEVER)
+            s.soon(long, "leave", i, 0)
+            assert s.until(100) == ""
+        }
+    }
 }
 test "referee: somebody who speaks on after a goodbye" {
     let s = calm(3)
@@ -339,9 +374,13 @@ test "referee: somebody who is refused at an open door although a seat is free" 
         if how != 3 { continue }
         s.leave(3)
         assert s.until(100) == ""
-        let (clock, peer) = (s.l.machines[0].core.clock, net.Peer { id: s.l.machines[0].known[1].1 })
-        s.l.machines[0].core.porter.answers = [net.Answer { peer, why: .Some(.Full), since: clock, last: clock }]
-        assert s.until(1) == "somebody was refused at an open door"
+        // The third seat is free. Or somebody has just taken the second one, which was the only one, and only then the third one got free.
+        for seat: u64 in 1..3 {
+            let (clock, peer) = (s.l.machines[0].core.clock, net.Peer { id: s.l.machines[0].known[1].1 })
+            s.l.machines[0].core.porter.answers = [net.Answer { peer, why: .Some(.Full), since: clock, last: clock }]
+            s.r.open[0].1 = 1 << seat
+            assert s.until(1) == (if seat == 2 { "somebody was refused at an open door" } else { "" })
+        }
     }
 }
 

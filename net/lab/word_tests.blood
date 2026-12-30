@@ -99,6 +99,20 @@ test "list: somebody with another life than in the room's list comes anew" {
     assert l.whole() && l.taken(0) == 3 && l.machines[1].core.me == 1 && l.machines[1].core.life == l.machines[0].core.list.chairs[1].life.to_u64() && l.machines[1].core.life != old
 }
 
+// B has given up its knock, because no answer came, and speaks again as the one that it was. But A has given it a chair with another life. B may hear no word of A that counts, so
+// it does not know that it misses A's list, and says that it has the right one. Whoever says goodbye needs no list.
+test "list: whoever speaks with the life that they had before gets it, also when they do not say that they miss it" {
+    let s = scene(3, 0)
+    let (m, t, old) = (s.num(), s.first(), s.life(1))
+    s.lab.machines[0].core.list.chairs[1].life = (old % 127 + 1).to_u8()
+    s.lab.machines[0].core.changed()
+    let (before, one) = (s.sent(net.PIECE), s.core().list_pieces().len())
+    for _ in 0..41 { s.says(1, net.Said { life: old, ..voice(m, m, t) }); s.says(2, voice(m, m, t)); s.steps(1) }
+    assert s.sent(net.PIECE) == before + 3 * one
+    for _ in 0..41 { s.says(1, net.Said { life: old, heir: .Some(0), ..farewell(m, m, t) }); s.says(2, voice(m, m, t)); s.steps(1) }
+    assert s.sent(net.PIECE) == before + 3 * one
+}
+
 // B's player sits down at another PC and gets B's chair there, with a new life. Or B itself has left and is back at once. Only then B's last words come.
 // The rule still has the old life, so the word counts. But nobody else says it for B: they gave B's start for their own, and have another key.
 test "goodbye: the last words of whoever had the chair before still count" {
@@ -331,6 +345,26 @@ test "goodbye: an heir who has just come gets every tick since its world" {
     }
 }
 
+// B held the room and sent C its world. Then it followed D, whose room had parted from its own two ticks before that world. Now B leaves.
+test "goodbye: nobody tells ticks that they have no more" {
+    let s = scene(4, 1)
+    let (m, t) = (s.num(), s.first())
+    let (now, rule) = (s.names(m, 3), s.rule([0, 1, 2, 3], 3))
+    let next = s.names(now, 2)
+    s.lab.machines[1].core.others[2].pack = t
+    s.rules(3, net.Word { term: .Some(net.Term { num: now, line: now, from: s.core().term.line, cut: t - 2, start: t - 2, rule, before: rule }), ..s.word(now, t - 2, 1) })
+    s.steps(1)
+    assert s.num() == now && s.first() == t - 1
+    // D is silent, and B says yes to C.
+    for _ in 0..60 { s.says(2, lost(next, now, t - 1)); s.steps(1) }
+    assert s.core().agreed == next && s.first() == t - 1
+    s.lab.machines[1].core.leave()
+    s.says(2, lost(next, now, t - 1))
+    s.steps(1)
+    assert s.core().turns.len() > 0 && heir_of(s.said(2)?) == .Some(2)
+    for bytes in s.core().turns { let (_, first, count) = net.reach(bytes)?; assert first + count == t - 1 }
+}
+
 // B has just come over, and in that moment A closes its page. All that B ever hears of A in this match are three packets, and all are last words.
 test "goodbye: the first words of a stay may be its last" {
     for way in 1..4 {
@@ -507,7 +541,42 @@ test "list: the first life of a chair comes from whoever sits down" {
     let l = started(4, Line {}, 1)
     let lives = [l.machines[0].core.list.chairs[i].life.to_u64() for i: u64 in 0..4]
     assert lives[0] == 1
-    for i in 1..4 { assert lives[i] == 1 + net.mixed(l.machines[i].start, 1) % 127 }
+    for i in 1..4 { assert lives[i] == next_of(0, net.mixed(l.machines[i].start, 1) % 127) }
+}
+
+// A has gone, B or C holds the room, and A comes back. Another room with the same list would give that chair another life.
+test "list: the next life of a chair is that of the room that gives it" {
+    let l = started(3, Line {}, 1)
+    l.crash(0)
+    l.play(100)
+    let room = l.holder() ?? 0
+    assert room > 0 && l.machines[room].core.list.chairs[0].life == 1
+    l.again(0)
+    l.join(0, room)
+    l.play(100)
+    assert l.machines[0].core.game == l.machines[room].core.game && l.machines[0].core.life == next_of(room, 1)
+}
+// C has been in the match before and has forgotten what it said there. A gives it the same life once more, as a room would that has not heard of that stay. B and D
+// do not hear C.
+test "list: nobody takes a life that they have had before" {
+    let l = started(4, Line {}, 1)
+    let (game, old) = (l.machines[0].core.game, l.machines[2].core.life)
+    for i in [3u64, 2] { l.machines[i].core.leave(); l.play(150) }
+    // D comes back, so that the rule before does not count C any more either.
+    l.join(3, 0)
+    l.play(150)
+    assert l.machines[2].core.game != game && !l.machines[0].core.counts(net.one(2, old))
+    for k in [1u64, 3] { l.lines[2 * 4 + k].dead = 10_000; l.lines[k * 4 + 2].dead = 10_000 }
+    l.machines[0].core.others[2] = net.Other.new((old + 125) % 127 + 1)
+    l.machines[0].core.list.chairs[2].life = ((old + 125) % 127 + 1).to_u8()
+    l.join(2, 0)
+    let given = false
+    for _ in 0..100 {
+        l.play(1)
+        given = given || l.machines[0].core.list.chairs[2].life.to_u64() == old
+        assert l.machines[2].core.game != game || l.machines[2].core.life != old
+    }
+    assert given && l.machines[2].core.game == game && l.machines[2].core.life == next_of(0, old)
 }
 
 /// D says goodbye and gives C its word. Then B's new room is there, with this list, and C goes over. The number of that room.
