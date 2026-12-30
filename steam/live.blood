@@ -194,7 +194,7 @@ fn Desk.is_closed(mut d: Desk) needs { Client } {
     Client.stop()
     d.trouble = .Some(.Closed)
     d.look_at = d.now + 5 * SECOND
-    for w in d.wires { if w.told { d.tidings.push(.Shut(w.line(), .WayDown)) } }
+    for w in d.wires { if w.told { tells_end(mut d.tidings, w.line(), .WayDown) } }
     d.wires = []; d.tries = []; d.checks = []; d.tickets = []
     d.relay = 0; d.online = false; d.making = .None; d.search = .None; d.shown = []; d.listed = []; d.found = []; d.asked = []
     d.is_out(d.now)
@@ -205,7 +205,7 @@ fn Desk.next(mut d: Desk, mut into: Vec<u8>, now: u64) -> Option<net.Tiding> nee
     d.now = std.num.max(d.now, now)
     let slept = d.is_there() && d.now > d.heard + 2 * SECOND
     d.heard = d.now
-    while d.is_there() && Client.word() is .Some(word) { d.hear(move word) }
+    for _ in 0..MOST_LOOKS { if d.is_there() && Client.word() is .Some(word) { d.hear(move word) } else { break } }
     if slept { d.wakes() }
     if d.now >= d.run_at { d.run_at = d.now + 5 * MS; d.run() }
     let tiding = d.tidings.try_remove(0)
@@ -314,7 +314,11 @@ fn Desk.leave(mut d: Desk, place: Place) needs { Client } {
 }
 /// Forgets where this machine was going. If it never got as far as leaving its lobby, that is where it is.
 fn Desk.give_up_aim(mut d: Desk) {
-    if d.aim is .Some(a) && a.place is .Lobby(lobby) && lobby != d.lobby { d.never_again(lobby) }
+    if d.aim is .Some(a) {
+        if a.place is .Lobby(lobby) && lobby != d.lobby { d.never_again(lobby) }
+        // Whoever wants to go there once more means it, unless it is still the same click, told in Steam's other way.
+        if place_in(d.wished) == .Some(a.place) { d.wished_at = d.wished_at.saturating_sub(4 * SECOND) }
+    }
     d.aim = if d.lobby != 0 { .Some(Aim { place: .Lobby(d.lobby), since: d.now }) } else { .None }
 }
 fn Desk.never_again(mut d: Desk, lobby: u64) {
@@ -391,7 +395,6 @@ fn Desk.refuse(mut d: Desk, why: net.Why) needs { Client } {
         d.refused.push((lobby, d.now))
         if d.lobby == lobby { d.go_out() }
     }
-    d.wished_at = std.num.min(d.wished_at, d.now.saturating_sub(4 * SECOND)) // whoever clicks on it once more a second later means it
     d.give_up_aim()
     d.tidings.push(.Refused(WAY, why))
 }
@@ -711,7 +714,7 @@ fn Desk.is_over(mut d: Desk, i: u64, why: net.Why, by_them: bool) needs { Client
     let w = d.wires[i]
     Client.close(w.handle, 0, false)
     let _ = d.wires.try_remove(i)
-    if w.told { d.tidings.push(.Shut(w.line(), why)) }
+    if w.told { tells_end(mut d.tidings, w.line(), why) }
     d.try_again(w.who, by_them && is_a_no(w.who, why))
     // The first no is what the player hears. That everybody there is busy is said only if nobody has more to say.
     if by_them && (is_a_no(w.who, why) || why is .Busy) && d.aim is .Some(a) && a.fresh && a.no is (.None | .Some(.Busy)) && d.others_there().contains(w.who) { d.aim = .Some(Aim { no: .Some(why), ..a }) }
@@ -721,14 +724,22 @@ fn Desk.end(mut d: Desk, i: u64, why: net.Why) needs { Client } {
     let w = d.wires[i]
     Client.close(w.handle, OURS + why.number().to_i32(), true)
     let _ = d.wires.try_remove(i)
-    if w.told { d.tidings.push(.Shut(w.line(), why)) }
+    if w.told { tells_end(mut d.tidings, w.line(), why) }
     if w.counts() { d.try_again(w.who, false) }
+}
+/// What the ways above hear when a line ends. Nothing, if they have not heard yet that it stood: after a sleep Steam tells of both at once, and nobody can greet on it any more.
+fn tells_end(mut tidings: Vec<net.Tiding>, line: net.Line, why: net.Why) { if !forgets(mut tidings, line) { tidings.push(.Shut(line, why)) } }
+/// Nothing that still waits to be told of this line is told. Whether that was all there ever was to tell of it.
+fn forgets(mut tidings: Vec<net.Tiding>, line: net.Line) -> bool {
+    let unheard = tidings.any({ t => t is .Open(l) && l == line })
+    tidings.retain({ t => match t { .Open(l) | .Packet(l) | .Shut(l, _) => l != line, _ => true } })
+    unheard
 }
 /// The ways above have closed it, so nothing more is told of it.
 fn Desk.close(mut d: Desk, id: u64, why: net.Why) needs { Client } {
+    let _ = forgets(mut d.tidings, net.Line { way: WAY, id }) // first: the others may have ended it already
     let .Some(i) = d.wires.find_index({ w => w.id == id }) else { return () }
     d.wires[i].told = false
-    d.tidings.retain({ t => match t { .Open(l) | .Packet(l) | .Shut(l, _) => l.way != WAY || l.id != id, _ => true } })
     d.end(i, why)
 }
 /// A line to them has ended. If it was the last one, so have their tickets, and they are called again after 1, 2, 4 and then always 5 s.
@@ -771,13 +782,14 @@ fn Desk.take(mut d: Desk, i: u64) needs { Client } {
 }
 /// Somebody who starts again and again gets in each time, although their dead lines are still here. But nobody can heap up more than so many.
 const MOST_LINES: u64 = 8
-/// Calls everybody who is wanted and has no line. Whoever is new has 3 s to call first; where there is no lobby the smaller number does not wait.
+/// Calls everybody who is wanted and has no line. Whoever is new has 3 s to call first; where there is no lobby the smaller number does not wait. A call that nobody wants any more
+/// ends without a reason that is about this player: it may stand at the other end already.
 fn Desk.call(mut d: Desk) needs { Client } {
     for id in [w.id for w in d.wires if !w.told && w.counts()] {
         let .Some(i) = d.wires.find_index({ w => w.id == id }) else { continue }
         let w = d.wires[i]
         let alone = !d.wires.any({ o => o.who == w.who && o.told }) // else it is one that takes the place of another
-        if w.ours && alone && !d.wants(w.who) { d.end(i, .Goodbye) } else if d.now >= w.since + 11 * SECOND { d.end(i, .Silent) }
+        if w.ours && alone && !d.wants(w.who) || d.now >= w.since + 11 * SECOND { d.end(i, .Silent) }
     }
     let wanted = d.wanted()
     d.tries.retain({ t => wanted.contains(t.who) })
@@ -817,9 +829,12 @@ fn Desk.send(d: Desk, id: u64, bytes: [u8]) -> bool needs { Client } {
     let .Some(i) = d.wires.find_index({ w => w.id == id && w.told }) else { return false }
     Client.waiting(d.wires[i].handle) <= QUEUE && Client.send(d.wires[i].handle, bytes, false) == steam.valve.k_EResultOK
 }
+/// So much news of Steam's and so many messages are looked at in one go. Then the ways below have their turn, however much is still waiting here.
+const MOST_LOOKS: u64 = 512
 /// The next packet for the ways above. Words of the ways themselves are answered here.
 fn Desk.receive(mut d: Desk, mut into: Vec<u8>) -> Option<net.Tiding> needs { Client } {
-    while Client.receive(mut into) is .Some(handle) {
+    for _ in 0..MOST_LOOKS {
+        let .Some(handle) = Client.receive(mut into) else { break }
         let .Some(i) = d.wires.find_index({ w => w.handle == handle }) else { continue }
         if into.is_empty() || !d.wires[i].counts() { continue }
         let w = d.wires[i]
@@ -858,15 +873,15 @@ fn Desk.ticket_is_ready(mut d: Desk, number: u32, result: i32) needs { Client } 
     let .Some(i) = d.tickets.find_index({ t => t.number == number }) else { return () }
     if result == steam.valve.k_EResultOK { d.tickets[i].ready = true } else { Client.cancel_ticket(number); let _ = d.tickets.try_remove(i) }
 }
-/// A server gets its word as well, on every line. A line whose queue is full takes them a moment later.
+/// A server gets its word as well, on every line. A line whose queue is full takes them a moment later. The ticket goes over the newest one: an older one may be dead already.
 fn Desk.send_tickets(mut d: Desk) needs { Client } {
     if d.aim is .Some(a) && a.place is .Server { id, word } {
         for w in mut d.wires { if w.who == id && w.state == STANDS && !w.said { w.said = says(w.handle, WORD, word) } }
     }
     for i in 0..d.tickets.len() {
         if !d.tickets[i].ready || d.tickets[i].sent { continue }
-        let whom = d.tickets[i].whom
-        if d.wires.find_index({ w => w.who == whom && w.state == STANDS }) is .Some(n) && says(d.wires[n].handle, TICKET, d.tickets[i].bytes) { d.tickets[i].sent = true; d.tickets[i].bytes = [] }
+        let lines = [w.handle for w in d.wires if w.who == d.tickets[i].whom && w.state == STANDS]
+        if !lines.is_empty() && says(lines[lines.len() - 1], TICKET, d.tickets[i].bytes) { d.tickets[i].sent = true; d.tickets[i].bytes = [] }
     }
 }
 /// Whoever holds the room wants a ticket of everybody who comes over Steam: only that tells whose copy of the game they play. If there is no answer, or one that says nothing, it
