@@ -42,6 +42,8 @@ struct Desk {
     slow: Vec<str> = []
     did: Vec<str> = []
     asked: Vec<u64> = []
+    /// What the ways bring of this player's wishes.
+    wishes: Vec<str> = []
 }
 fn held_up(desk: Shared<Mutex<Desk>>, call: str) needs { std.sys.Clock } {
     let slow = Shared.with_mutex(desk) { mut d =>
@@ -55,7 +57,7 @@ layer Net.OnDesk(move desk: Shared<Mutex<Desk>>): Net needs { std.sys.Clock } {
     fn now() -> u64 { std.sys.Clock.now() }
     fn open(sign: Sign) { held_up(desk, "open"); Shared.with_mutex(desk) { mut d => d.did.push("open ${sign.guests}") } }
     fn dial(place: str) -> bool { held_up(desk, "dial"); Shared.with_mutex(desk) { mut d => d.did.push("dial $place") }; true }
-    fn wish() -> Option<str> { .None }
+    fn wish() -> Option<str> { Shared.with_mutex(desk) { mut d => d.wishes.try_remove(0) } }
     fn shut(_why: Why) {}
     fn send(to: Peer, bytes: [u8]) -> bool { Shared.with_mutex(desk) { mut d => d.did.push("send ${bytes.len()} to ${to.id}") }; true }
     fn next(mut into: Vec<u8>) -> Option<News> {
@@ -210,6 +212,21 @@ test "busy: a refusal is not lost while the ways are still being told where to g
         assert room.status() is .Out(.Full)
     } } }
     Shared.release_mutex(move desk)
+}
+test "wish: an empty one opens the door again, and leads nowhere" {
+    let desk = Shared.new_mutex(Desk { wishes: [""] })
+    let (stays, did): (bool, Vec<str>) = (false, [])
+    provide { std.tasks.SimClock, std.tasks.Tasks.Deterministic } { provide { Net.OnDesk(desk.share()) } { play(net.lab.Toy.new(4)) { mut room =>
+        room.step(net.lab.Press.default())
+        stays = !(room.status() is .Joining | .Out(_))
+        // A door that lets in more people than those who were invited stays as it is.
+        room.admit(.Everybody)
+        Shared.with_mutex(desk) { mut d => d.wishes = ["", "web:ABC"] }
+        for _ in 0..2 { room.step(net.lab.Press.default()) }
+        did = Shared.with_mutex(desk) { mut d => d.did.clone() }
+    } } }
+    Shared.release_mutex(move desk)
+    assert stays && did == ["open Guests.Invited", "open Guests.Everybody", "dial web:ABC"]
 }
 test "busy: the stand-in comes after 50 ms and then every 8" {
     let desk = Shared.new_mutex(Desk {})
