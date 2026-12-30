@@ -38,9 +38,21 @@ struct Facts {
 }
 
 /// `open`: the menu has the stick and the button. In the lobby the first page is always to be seen, open or not. `at`: the row that is marked, and `mark` what stands
-/// in it, as in `mark_of`. `deaf`: until then no row is taken. `top`: the first row that was to be seen in the last picture. `pointed`: where the mouse was.
-struct Menu { open: bool, page: Page, at: u64, mark: str, deaf: u64, top: u64, pointed: Option<(i32, i32)>, text: str, told: str, told_till: u64, leant: u32, again: u64, clicked: bool }
-fn Menu.new() -> Menu { Menu { open: false, page: .Home, at: 0, mark: "", deaf: 0, top: 0, pointed: .None, text: "", told: "", told_till: 0, leant: 0, again: 0, clicked: false } }
+/// in it, as in `mark_of`. `deaf`: until then no row is taken. `top`: the first row that was to be seen in the last picture. `seen`: all that were, by their names.
+/// `was`: those that stood there before others did it to them, and `moved`: until then a finger may still mean these. `pointed`: where the mouse was. `rests`: the
+/// stick has been let go since the menu is open.
+struct Menu {
+    open: bool, page: Page, at: u64, mark: str, deaf: u64, top: u64, seen: Vec<(str, Box)>, was: Vec<(str, Box)>, moved: u64, last: (Page, bool), pointed: Option<(i32, i32)>
+    text: str, told: str, told_till: u64, leant: u32, again: u64, rests: bool, clicked: bool
+}
+fn Menu.new() -> Menu {
+    Menu {
+        open: false, page: .Home, at: 0, mark: "", deaf: 0, top: 0, seen: [], was: [], moved: 0, last: (.Settings, false), pointed: .None
+        text: "", told: "", told_till: 0, leant: 0, again: 0, rests: true, clicked: false
+    }
+}
+/// For half a second no row is taken: whoever presses now meant what stood there before.
+fn Menu.hush(mut m: Menu, now: u64) { m.deaf = now + 500_000_000 }
 
 fn Menu.rows(m: Menu, f: Facts) -> Vec<Row> {
     let out: Vec<Row> = []
@@ -89,20 +101,26 @@ fn Menu.step(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (
     m.take(p, f, h, stick, view, now, mut out)
     m.mark = if m.page == page { m.mark_of(f) } else { "" }
     // Whoever taps a name twice must not send its person away with the second one, and whoever taps "Remove" twice takes nothing on the page behind it.
-    if m.page != page && (m.page is .Person { .. } || page is .Person { .. }) { m.deaf = now + 500_000_000 }
+    if m.page != page && (m.page is .Person { .. } || page is .Person { .. }) { m.hush(now) }
     out
 }
 /// People come and go, and the rows with them. The mark stays with its own row. If that one is gone, the mark stands on another one, and for half a second that is
 /// not taken: whoever presses now meant the one that they saw.
 fn Menu.keep_up(mut m: Menu, f: Facts, now: u64) {
-    if m.page is .Person { seat } && !f.people.any({ x => x.0 == seat }) { m.turn_to(.Invite); m.deaf = now + 500_000_000 }
+    if m.page is .Person { seat } && !f.people.any({ x => x.0 == seat }) { m.turn_to(.Invite); m.hush(now) }
     if m.mark == "" || m.mark_of(f) == m.mark { return }
     let (rows, mark) = (m.rows(f), m.mark.clone())
-    if rows.find_index({ row => key_of(row, f) == mark }) is .Some(i) { m.at = i } else { m.deaf = now + 500_000_000 }
+    if rows.find_index({ row => key_of(row, f) == mark }) is .Some(i) { m.at = i } else { m.hush(now) }
 }
 fn Menu.mark_of(m: Menu, f: Facts) -> str { let rows = m.rows(f); key_of(rows[std.num.min(m.at, rows.len() - 1)], f) }
-/// A row by its own name, wherever it stands: a friend's by their id.
-fn key_of(row: Row, f: Facts) -> str { if row is .Friend { at } && at < f.friends.len() { f.friends[at].id.clone() } else { "$row" } }
+/// A row by its own name, wherever it stands: a friend's by their id, and one about a seat with the name of whoever sits there now.
+fn key_of(row: Row, f: Facts) -> str {
+    match row {
+        .Friend { at } => if at < f.friends.len() { f.friends[at].id.clone() } else { "" }
+        .Person { seat } | .Remove { seat } | .Ban { seat } => "$row ${word(.Person { seat }, f, false)}"
+        _ => "$row"
+    }
+}
 
 fn Menu.take(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (i32, i32), view: screen.View, now: u64, mut out: Vec<Deed>) {
     if m.open && h.back { m.go_back() } else if m.open && h.menu {
@@ -116,6 +134,7 @@ fn Menu.take(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (
     if m.page is .Join { for sign in h.text.chars() { m.type_in(sign) } }
     m.top = m.first(m.sheet(p, f, view).fit, m.rows(f).len())
     let spots = m.spots(p, f, view)
+    m.look(spots, f, now)
     // The mouse marks a row when it moves. One that lies still leaves the mark to the keys.
     if h.mouse is .Some(at) && h.mouse != m.pointed {
         m.pointed = h.mouse
@@ -123,15 +142,13 @@ fn Menu.take(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (
     }
     for tap in h.taps {
         if view.touch && f.playing && in_corner(view, tap.0, tap.1) { if m.open { m.close() } else { m.turn_to(.Home) }; m.clicked = true; return }
-        for s in spots { if s.holds(tap) { m.at = s.at; if now >= m.deaf { m.press(s.row, 1, f, mut out) }; return } }
+        for s in spots { if s.holds(tap) { m.at = s.at; if m.means(s, tap, f, now) { m.press(s.row, 1, f, mut out) }; return } }
     }
     let rows = m.rows(f)
     if !m.open {
-        // A stick that already leans when the menu opens walks with the animal. In the menu it is one that is held.
-        let _ = m.lean(h, stick, now)
-        m.again = now + 400_000_000
+        m.rests = !(h.by is .Gamepad) || screen.lean(stick.0, stick.1) == 0
         // Enter begins from the lobby. The button does not: it belongs to the animal, although it also means yes.
-        if h.yes && !h.button && !f.playing && rows[0] == .Play { m.press(.Play, 1, f, mut out) }
+        if h.yes && !h.button && !f.playing && rows[0] == .Play && now >= m.deaf { m.press(.Play, 1, f, mut out) }
         return
     }
     let moved = m.lean(h, stick, now)
@@ -142,10 +159,27 @@ fn Menu.take(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (
     if (moved == screen.LEFT || moved == screen.RIGHT) && (rows[m.at] is .Sound || rows[m.at] is .Music || rows[m.at] is .Goal || rows[m.at] is .Bots) { m.press(rows[m.at], if moved == screen.LEFT { -1 } else { 1 }, f, mut out) }
     if h.yes && now >= m.deaf { m.press(if rows[m.at] is .Place { .Go } else { rows[m.at] }, 1, f, mut out) }
 }
+/// People come and go, a line breaks, a match ends, and the rows change under a finger that is already on its way.
+fn Menu.look(mut m: Menu, spots: [Box], f: Facts, now: u64) {
+    let seen = [(key_of(s.row, f), s) for s in spots]
+    if m.last == (m.page, m.open) && seen != m.seen { m.was = std.mem.take(mut m.seen); m.moved = now + 500_000_000 }
+    m.last = (m.page, m.open)
+    m.seen = seen
+}
+/// Whether a tap is meant for this row. What cannot be taken back is not taken in the half second after it came to stand where something else was, or nothing: a
+/// thumb that plays hits "Leave" when the match has just ended, and one on its way to "Settings" hits it when the line has just come back.
+fn Menu.means(m: Menu, s: Box, tap: (i32, i32), f: Facts, now: u64) -> bool {
+    if now < m.deaf { return false }
+    if now >= m.moved || !(s.row is (.Play | .PlayOn | .EndMatch | .Leave | .Quit | .Remove { .. } | .Ban { .. })) { return true }
+    m.was.any({ w => w.1.holds(tap) && w.0 == key_of(s.row, f) })
+}
 /// Keys move one row for each press, and so does a stick that leans over. One that is held moves on after 0.4 s, then every 0.12 s.
 fn Menu.lean(mut m: Menu, h: screen.Hands, stick: (i32, i32), now: u64) -> u32 {
     let key = if h.up { screen.UP } else if h.down { screen.DOWN } else if h.left { screen.LEFT } else if h.right { screen.RIGHT } else { 0 }
     let leans = if h.by is .Gamepad { screen.lean(stick.0, stick.1) } else { 0 }
+    // Whoever walks while the menu opens has pushed nothing in it: their stick has to rest first.
+    if leans == 0 { m.rests = true }
+    if !m.rests && (key == 0 || key == leans) { return 0 }
     let fresh = leans != m.leant
     m.leant = leans
     // A window tells of a stick that leans over as of a key, too. That is one press and not two.
@@ -224,7 +258,7 @@ fn value(row: Row, f: Facts) -> str {
 }
 
 /// Where a row stands in the picture. `at`: which row of its page it is.
-@derive(Copy)
+@derive(Copy, Eq)
 struct Box { row: Row, at: u64, x: i32, y: i32, wide: i32, high: i32 }
 fn Box.holds(b: Box, at: (i32, i32)) -> bool { at.0 >= b.x && at.0 < b.x + b.wide && at.1 >= b.y && at.1 < b.y + b.high }
 
