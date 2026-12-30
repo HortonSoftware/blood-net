@@ -1,12 +1,38 @@
 # Fetches what this repository is built with into .tools: Blood 0.0.26, and Zig 0.17.0 for the C compiler and the linkers
-# inside it. Installs nothing and changes nothing outside that folder. Run it as often as you like: what is there stays.
-param([string]$Into = (Join-Path (Split-Path $PSScriptRoot -Parent) '.tools'))
+# inside it. Installs nothing and changes nothing outside that folder but the library below. Run it as often as you like: what
+# is there stays. With -SteamOnly it makes that library with the Zig that is in the folder already, and fetches nothing.
+param([string]$Into = (Join-Path (Split-Path $PSScriptRoot -Parent) '.tools'), [switch]$SteamOnly)
 $ErrorActionPreference = 'Stop'
 # PowerShell 7 hands its own module folders down to this older one, which cannot use them.
 $env:PSModulePath = "$PSHOME\Modules"
+
+# What a program with Steam links against: no file of Valve's, only the names of its functions, out of the list that
+# tools\steam\gen.ts writes. The list it was made of lies beside it, and b looks there whether it is still the same one.
+function New-SteamLibrary([string]$Tools) {
+    $list = Join-Path $PSScriptRoot 'steam\steam_api64.def'
+    $folder = Join-Path (Split-Path $PSScriptRoot -Parent) 'steam\session\vendor'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $isThere = { (Test-Path steam_api64.lib) -and (Test-Path steam_api64.def) -and (Get-FileHash steam_api64.def).Hash -eq (Get-FileHash $list).Hash }
+    Push-Location $folder # so that Zig need not understand every letter in the path
+    try {
+        if (& $isThere) { return }
+        # Several starts of b may be here at once: each makes its own, and whoever is late throws it away.
+        $own = "$PID"
+        Copy-Item $list "$own.def"
+        $env:ZIG_GLOBAL_CACHE_DIR = $env:ZIG_LOCAL_CACHE_DIR = Join-Path $Tools 'zig-cache'
+        & (Join-Path $Tools 'zig-0.17.0\zig.exe') dlltool -m i386:x86-64 -d "$own.def" -l "$own.lib"
+        if ($LASTEXITCODE -ne 0) { throw 'steam_api64.lib could not be made.' }
+        if (& $isThere) { return }
+        Move-Item -Force "$own.lib" steam_api64.lib
+        Move-Item -Force "$own.def" steam_api64.def
+    } finally { Remove-Item "$own.def", "$own.lib" -ErrorAction SilentlyContinue; Pop-Location }
+}
+if ($SteamOnly) { New-SteamLibrary (Resolve-Path $Into).Path; exit 0 }
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+# Blood's version is in the names that the starters look for, so a new one fetches itself. Zig's is not: for a new Zig alone, give the
+# env files and the folder shim other names here and in b and b.cmd, and change forward.c. Else nobody who has the old one gets it.
 $pins = @(
     @{ Name = 'blood-0.0.26'; Skip = 0; Sum = '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb'
        From = 'https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip' }
@@ -61,6 +87,8 @@ if (-not (Test-Path (Join-Path $shim 'wasm-ld.exe'))) {
     if ($LASTEXITCODE -ne 0) { throw 'The stand-in for clang.exe could not be built.' }
     foreach ($name in 'lld-link.exe', 'wasm-ld.exe') { Copy-Item (Join-Path $shim 'clang.exe') (Join-Path $shim $name) }
 }
+
+New-SteamLibrary $Into
 
 # What the two starters, b and b.cmd, read before they start Blood. The names carry the version, so a new one fetches itself. The
 # folder may be moved, and Visual Studio may update itself: both are looked up at every start. Blood's cache stays where Blood

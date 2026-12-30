@@ -1,0 +1,176 @@
+// A host on a real UDP socket, and pages in a real browser that visit it. For the other tests.
+//
+// One thread does everything in turn. So nobody may wait for a page that waits for the network: a test lets the host work for a moment and asks
+// again.
+namespace webtransport.visits
+
+linear struct Table {
+    host: webtransport.Host
+    socket: std.os.Fd
+    /// Here a browser gets the page. Only one that came from this machine may open a WebTransport to this machine.
+    door: std.os.Fd
+    callers: Vec<std.os.Fd>
+    handed: u64 = 0
+    /// The page's address, and what it needs to come in.
+    home: str
+    link: str
+    /// A bad road: of a hundred packets so many get lost in each direction, and the others take so many nanoseconds.
+    loses: u64 = 0
+    late: u64 = 0
+    dice: std.rand.Rng = std.rand.seeded(1)
+    coming: Vec<(u64, std.sys.SocketAddr, Vec<u8>)> = []
+    going: Vec<(u64, webtransport.Packet)> = []
+    /// Who came and left, as lines.
+    story: Vec<str> = []
+    /// What came from each player. All of it goes back.
+    came: Vec<(u64, Vec<u8>)> = []
+}
+
+fn new_table(most: u64) -> Table needs { std.sys.Clock, std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno, webtransport.BadHost } {
+    let socket = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
+    errdefer std.sys.Net.close_quiet(move socket)
+    std.sys.Net.set_nonblocking(socket, true)?
+    let door = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    errdefer std.sys.Net.close_quiet(move door)
+    std.sys.Net.set_nonblocking(door, true)?
+    let home = "http://127.0.0.1:${std.sys.Net.local_port(door)?}/"
+    let place = "127.0.0.1:${std.sys.Net.local_port(socket)?}"
+    let entropy: [u8; 32] = [0; 32]
+    let _ = std.slice.copy_bytes(mut entropy, std.sys.Random.bytes(32)?)
+    let host = webtransport.Host.new(entropy, std.sys.Clock.wall(), "kiwi", most)?
+    let link = host.link(place)
+    Table { host: move host, socket: move socket, door: move door, callers: Vec.new_linear(), home, link }
+}
+
+fn Table.close(move t: Table) needs { std.sys.Net } {
+    let Table { host, socket, door, callers, .. } = move t
+    host.wipe()
+    Vec.drain_with(move callers) { move caller => std.sys.Net.close_quiet(move caller) }
+    std.sys.Net.close_quiet(move door)
+    std.sys.Net.close_quiet(move socket)
+}
+
+/// Everybody works for so long, about a thousand steps in a second.
+fn Table.run(mut t: Table, ms: u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Net } {
+    let end = std.sys.Clock.now() + ms * 1_000_000
+    while std.sys.Clock.now() < end {
+        t.answer()
+        t.take()
+        for m in move std.mem.take(mut t.host.mail) {
+            match move m {
+                .Came { who, pass } => t.story.push("$who came: $pass")
+                .Left { who } => t.story.push("$who left")
+                .Packet { who, data } => {
+                    t.host.send(who, data)
+                    t.flush()
+                    t.came.push((who, data))
+                }
+            }
+        }
+        t.flush()
+        std.time.sleep(std.time.millis(1))
+    }
+}
+
+/// Hands the page to whoever asks for it. A browser also opens lines on which it asks for nothing.
+fn Table.answer(mut t: Table) needs { std.sys.Fs, std.sys.Net } {
+    loop {
+        let caller: Option<std.os.Fd> = try std.sys.Net.accept_nonblocking(t.door)
+        if move caller is .Some(c) { t.callers.push_linear(move c) } else { break }
+    }
+    let callers: Vec<std.os.Fd> = Vec.new_linear()
+    std.mem.swap(mut callers, mut t.callers)
+    Vec.drain_with(move callers) { move caller =>
+        if (std.sys.Net.readable(caller) ?? 0) == 0 { t.callers.push_linear(move caller) } else {
+            let asked = std.bytes.Bytes.with_capacity(4096)
+            let _ = try std.sys.Net.recv_upto(caller, mut asked, 4096)
+            // The tests run at the top of the workspace.
+            let page = std.sys.Fs.read_text("webtransport/visits/page.html") ?? ""
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nConnection: close\r\n\r\n"
+            let _ = try std.sys.Net.send(caller, std.bytes.of_str("$head$page"))
+            std.sys.Net.close_quiet(move caller)
+            t.handed += 1
+        }
+    }
+}
+
+/// Hands the host everything that came.
+fn Table.take(mut t: Table) needs { std.sys.Clock, std.sys.Net } {
+    let data = std.bytes.Bytes.with_capacity(2048)
+    // Windows tells with an error for each packet that its receiver has gone. More may wait behind it.
+    for _ in 0..10_000 {
+        data.clear()
+        match try std.sys.Net.recv_from(t.socket, mut data, 2048) {
+            .Ok(from) => if t.dice.below(100) >= t.loses { t.coming.push((std.sys.Clock.now() + t.late, from.addr, data.view_of()[..].to_vec())) }
+            .Err(e) => if e.kind is .WouldBlock { break }
+        }
+    }
+    while !t.coming.is_empty() && t.coming[0].0 <= std.sys.Clock.now() {
+        let (_, from, packet) = t.coming.remove(0) ?? break
+        t.host.take(now(), from, packet)
+    }
+}
+
+/// Sends what is due.
+fn Table.flush(mut t: Table) needs { std.sys.Clock, std.sys.Net } {
+    let out: Vec<webtransport.Packet> = []
+    t.host.flush(now(), mut out)
+    for p in move out { if t.dice.below(100) >= t.loses { t.going.push((std.sys.Clock.now() + t.late, p)) } }
+    while !t.going.is_empty() && t.going[0].0 <= std.sys.Clock.now() {
+        let (_, p) = t.going.remove(0) ?? break
+        let _ = try std.sys.Net.send_to(t.socket, p.to, p.data)
+    }
+}
+
+fn now() -> std.time.Instant needs { std.sys.Clock } { std.time.Instant { ns: std.sys.Clock.now() } }
+
+/// Our page in a new window.
+fn Table.page(mut t: Table) -> browser.Page needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Net } fails { browser.Trouble } {
+    let page = browser.open("about:blank", "")?
+    // While a page is on its way the browser answers nothing, and it is this thread that hands the page out. So first that, then ask.
+    let before = t.handed
+    page.run("setTimeout(() => { location.href = ${browser.quoted(t.home)} }, 0), 0")?
+    for _ in 0..500 { if t.handed == before { t.run(10) } }
+    t.until(page, "typeof back === 'function'", 5000)?
+    page
+}
+
+/// The page calls, with this in its link, and comes in.
+fn Table.call(mut t: Table, page: browser.Page, pass: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Net } fails { browser.Trouble } {
+    page.run("void join(${browser.quoted(t.link.replace("#", "$pass#"))})")?
+    t.until(page, "isIn", 5000)?
+}
+
+/// Lets everybody work until `script` is true in the page.
+fn Table.until(mut t: Table, page: browser.Page, script: str, ms: u64) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Net } fails { browser.Trouble } {
+    let late = std.sys.Clock.now() + ms * 1_000_000
+    while page.run("!!($script)")? != "true" {
+        if std.sys.Clock.now() > late { fail browser.Trouble { what: "not within $ms ms: $script; complaints: ${browser.Browser.complaints()}" } }
+        t.run(10)
+    }
+}
+
+/// Who came and left, as soon as so many lines of it are there. Somebody who says that they go is heard at once, somebody who falls silent only after 8 s.
+fn Table.told(mut t: Table, lines: u64) -> Vec<str> needs { std.sys.Clock, std.sys.Fs, std.sys.Net } {
+    let late = std.sys.Clock.now() + 3_000_000_000
+    while t.story.len() < lines && std.sys.Clock.now() < late { t.run(10) }
+    t.story.clone()
+}
+
+/// Lets the page play to its end, and says how many packets came back. All of them are its own, whole, and none came twice.
+fn Table.back(mut t: Table, page: browser.Page, from: u64) -> u64 needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Net } fails { browser.Trouble } {
+    t.until(page, "!playing", 20_000)?
+    let back = page.run("back($from)")?
+    assert page.run("got.length")? == back
+    std.num.parse_u64(back) ?? 0
+}
+
+/// Sends the first player a packet as large as fits now, and says how large.
+fn Table.largest(mut t: Table) -> u64 {
+    let size: u64 = 1500
+    while !t.host.send(1, Vec.filled<u8>(size, 9)) { size -= 1 }
+    size
+}
+
+/// Blood names only the kind of an error that ends a test. This is what it says.
+fn why(visited: Result<(), browser.Trouble>) -> str { match visited { .Ok(_) => "", .Err(trouble) => trouble.what.clone() } }
