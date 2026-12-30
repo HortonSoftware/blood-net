@@ -1,49 +1,75 @@
-/// A thousand whole matches in one process: eight rooms without a player side by side, each in a town of its own on made-up time, and in each a guest who comes, plays a
-/// match to its winner, leaves and comes again. Whoever measures the memory of this program from outside learns from "100", "200", .. on standard error how far it is.
+/// A thousand whole matches in one process: eight rooms without a player side by side, each in a town of its own on made-up time, and in each a guest who comes, plays a match to its winner, leaves and comes
+/// again. Whoever measures the memory of this program from outside learns from "200", "400", .. on standard error how far it is, and everything stands still until they have looked: customers.blood.
 namespace floe.whole
 
-const TOWNS: u64 = 8
-const MATCHES: u64 = 1_000
+struct Inn { town: pretend.Town, valve: Shared<Mutex<pretend.Valve>>, board: Shared<Mutex<Board>> }
+/// `link`: the way in. `begun`: the matches that began, as the room saw them. `won`: those that the guest has seen from the lobby to the winner.
+struct Board { link: str = "", begun: u64 = 0, won: u64 = 0 }
 
-fn thousand() needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
-    let won = Shared.new_mutex(0u64)
-    let _ = std.tasks.for_n_bounded(TOWNS, TOWNS) { k => one_town(k + 1, won) }
-    Shared.release_mutex(move won)
-}
-priv fn one_town(seed: u64, won: view Shared<Mutex<u64>>) needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
-    let (town, valve, house) = (pretend.Town.new(2), Shared.new_mutex(pretend.Valve.new(["", "", "Kim"])), Place.new())
-    defer { (move town).end(); Shared.release_mutex(move valve); (move house).end() }
-    scope {
-        let room = fork { on_a_server(town, valve, seed, house) }
-        town.enter(1)
-        let guest = fork { with_a_guest(town, valve, seed, house, won) }
-        town.enter(2)
-        while won.with_mutex({ mut n => n }) < MATCHES { town.wait(10_000) }
-        town.close(2)
-        town.close(1)
-        (move guest).join_ok()
-        (move room).join_ok()
+fn Inn.new() -> Inn { Inn { town: pretend.Town.new(2), valve: Shared.new_mutex(pretend.Valve.new(["", "", "Kim"])), board: Shared.new_mutex(Board {}) } }
+fn Inn.end(move i: Inn) { let Inn { town, valve, board } = move i; (move town).end(); Shared.release_mutex(move valve); Shared.release_mutex(move board) }
+
+/// The exit code: 1 if a match did not come to its end. Why stands on standard error.
+fn thousand() -> u8 needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
+    let inns: Vec<Inn> = [Inn.new() for _ in 0..ROOMS]
+    defer { for i in move inns { (move i).end() } }
+    let held = scope {
+        let rooms = [fork { keeps_a_room(inns[k], 2 * k + 1) } for k in 0..ROOMS]
+        for i in inns { i.town.enter(1) }
+        let guests = [fork { comes_again_and_again(inns[k], 2 * k + 2) } for k in 0..ROOMS]
+        for i in inns { i.town.enter(2) }
+        let held = true
+        for look in 1..=LOOKS {
+            held = held && matches_until(inns, look * EACH) && looked()
+        }
+        for i in inns { i.town.close(2) }
+        for g in move guests { (move g).join_ok() }
+        for i in inns { i.town.close(1) }
+        for r in move rooms { (move r).join_ok() }
+        held
     }
+    if held { 0 } else { 1 }
 }
-priv fn on_a_server(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, seed: u64, at: Place) needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random } {
-    provide { pretend.Clock(town.clock()), pretend.Dice(seed * 2), net.Shelf.Forget, net.Ways.None, pretend.Steam(valve.share(), 1), steam.Serve(480, "Floe"), net.Lines(net.game("floe", floe.RULES)) } { serve(town, 1, seed, at.seen) }
+/// Half an hour of made-up time for a match is far more than one ever takes.
+const LONGEST: u64 = 1_800_000
+/// Lets all towns go on until each guest has seen so many matches to their end. Whether it came to that.
+priv fn matches_until(inns: Vec<Inn>, count: u64) -> bool needs { std.sys.Stdio, std.tasks.Tasks } {
+    std.tasks.for_n_bounded(ROOMS, ROOMS) { k => let _ = until(inns[k].town, LONGEST * EACH) { => inns[k].board.with_mutex { mut b => b.won >= count } } }
+    for i in inns {
+        let (begun, won) = i.board.with_mutex { mut b => (b.begun, b.won) }
+        if won < count || begun < count { std.sys.Stdio.eprintln("a guest saw $won matches to their end, the room saw $begun begin, and it should be $count"); return false }
+    }
+    std.sys.Stdio.eprintln("${count * ROOMS}")
+    true
 }
-priv fn with_a_guest(town: pretend.Town, valve: view Shared<Mutex<pretend.Valve>>, seed: u64, house: Place, won: view Shared<Mutex<u64>>) needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
-    provide { pretend.Clock(town.clock()), pretend.Dice(seed * 2 + 1), net.Shelf.Forget, net.Ways.None, pretend.Steam(valve.share(), 2), steam.Live(480), net.Lines(net.game("floe", floe.RULES)) } { comes_again_and_again(town, seed, house, won) }
+priv fn keeps_a_room(i: Inn, seed: u64) needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random } {
+    provide { pretend.Clock(i.town.clock()), pretend.Dice(seed), net.Shelf.Forget, net.Ways.None, pretend.Steam(i.valve.share(), 1), steam.Serve(480, "Floe"), net.Lines(net.game("floe", floe.RULES)) } { keeps(i, seed) }
 }
-/// Comes in, begins, plays until somebody has won, leaves, and comes again.
-priv fn comes_again_and_again(town: pretend.Town, seed: u64, house: Place, won: view Shared<Mutex<u64>>) needs { net.Net, std.sys.Stdio } {
-    let (room, turn) = (net.open(floe.rules.World.new(seed)), 0u64)
-    while town.turn(2) {
-        turn += 1
-        let h = blind(turn, seed)
-        room.step(floe.rules.Pad { stick: floe.rules.way_of(h.x, h.y) + 1, button: h.button, start: true, ..floe.rules.Pad.default() })
-        // In the room of a program without a player nobody with a seat has the say.
-        if !room.players().any({ p => p.host }) {
-            if room.sure().phase is .Won { won.with_mutex { mut n => n += 1; if n % 100 == 0 { std.sys.Stdio.eprintln("$n") } }; room.leave() }
+priv fn keeps(i: Inn, seed: u64) needs { net.Net } {
+    let room: net.Room<floe.rules.World, floe.rules.Pad, floe.rules.Cue> = net.open(floe.rules.World.new(seed), seats: floe.SEATS, player: false)
+    room.admit(.Everybody)
+    let before = room.sure().phase
+    while i.town.turn(1) {
+        room.step(floe.rules.Pad.default())
+        let (sure, link) = (room.sure(), std.text.join([d.link.clone() for d in room.doors() if d.way == "Steam"], ""))
+        let begins = sure.phase is .Ready && before is .Lobby
+        before = sure.phase
+        i.board.with_mutex { mut b => b.link = link; if begins { b.begun += 1 } }
+    }
+    room.close()
+}
+priv fn comes_again_and_again(i: Inn, seed: u64) needs { steam.Client, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random } {
+    provide { pretend.Clock(i.town.clock()), pretend.Dice(seed), net.Shelf.Forget, net.Ways.None, pretend.Steam(i.valve.share(), 2), steam.Live(480), net.Lines(net.game("floe", floe.RULES)) } { comes_and_goes(i, seed) }
+}
+priv fn comes_and_goes(i: Inn, seed: u64) needs { net.Net } {
+    let (room, g) = (net.open(floe.rules.World.new(seed), seats: floe.SEATS), Guest { seed })
+    while i.town.turn(2) {
+        room.step(g.pad(room))
+        if on_a_server(room) {
+            if g.plays(room) && room.sure().phase is .Won { i.board.with_mutex { mut b => b.won += 1 }; g = Guest { seed: g.seed + 1 }; room.leave() }
         } else if !(room.status() is .Joining) {
-            let place = house.steam_link()
-            if place != "" { room.join(place) }
+            let link = i.board.with_mutex { mut b => b.link.clone() }
+            if link != "" { room.join(link) }
         }
     }
     room.close()
