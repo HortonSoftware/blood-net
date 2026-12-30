@@ -355,7 +355,7 @@ and "the small game of the guide meets itself in two pages of Chrome" once `out/
 | 3 | on after a crash and a goodbye | `rooms still 1000` | "2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on" | `room-storm` |
 | 3 | never two matches | `rooms cut 0 20000`, and beside it `agree` | "20000 matches cut in two", "and in 10000000 random stories" | `room-storm`, `model` |
 | 4 | all that Steam does | `whole --tour` | `game.md` 7.4 | `tour` |
-| 4 | Valve's records | `records.main` | "agree with Valve's SDK 1.61, on Windows, Linux and macOS; 186 calls of 65 kinds went in and came back as its headers want them" | `standin` |
+| 4 | Valve's records | `records.main` | "agree with Valve's SDK 1.61, on Windows, Linux and macOS; 185 calls of 65 kinds went in and came back as its headers want them" | `standin` |
 | 5 | ten minutes in browsers | `whole --prove minutes` | `game.md` 7.4 | `proofs` |
 | 6 | ten minutes with everybody | `whole --prove everybody` | `game.md` 7.4 | `proofs` |
 | 7 | a room as a program | `whole --prove server` | `game.md` 7.4 | `proofs` |

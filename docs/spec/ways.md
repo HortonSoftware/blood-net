@@ -462,20 +462,21 @@ Nothing in this part has met the real Steam. What Valve's pages and headers say 
 |---|---|---|
 | 1 | `LoadLibraryExA("steam_api64.dll", 0, 0x200)`: looks only beside the program | `NoFile` |
 | 2 | `GetProcAddress` for the ten names that carry a version, `NAMES` in `real.blood` | `WrongFile` |
-| 3 | for a player `SteamAPI_IsSteamRunning()`. It opens nothing *(read: steam-binding)* | `NotRunning` |
-| 4 | `Opener.open(role)`, for a player `SteamAPI_InitFlat` | -1 `ByHand`, 1 `Refused`, 2 `NotRunning`, 3 `TooOld` |
-| 5 | `SteamAPI_ManualDispatch_Init()`, `SteamAPI_GetHSteamPipe()`, for a server `SteamGameServer_GetHSteamPipe()` | |
-| 6 | The accessors, for a player: `SteamAPI_SteamUtils_v010`, `SteamAPI_SteamNetworkingUtils_SteamAPI_v004`, `SteamAPI_SteamNetworkingSockets_SteamAPI_v012`, `SteamAPI_SteamMatchmaking_v009`, `SteamAPI_SteamFriends_v017`, `SteamAPI_SteamUser_v023`, `SteamAPI_SteamUserStats_v013`, `SteamAPI_SteamApps_v008`. For a server: `SteamAPI_SteamGameServerUtils_v010`, the same NetworkingUtils, `SteamAPI_SteamGameServerNetworkingSockets_SteamAPI_v012`, `SteamAPI_SteamGameServer_v015` | one gives nothing: `WrongFile` |
-| 7 | `Utils.GetAppID()` is the game's number | `OtherGame` |
-| 8 | `NetworkingUtils.SetGlobalConfigValueInt32` for `SendRateMin` and `SendRateMax`, both 524,288 | |
-| 9 | `NetworkingUtils.InitRelayNetworkAccess()` | |
-| 10 | `NetworkingSockets.CreateListenSocketP2P(0, 0, none)`, `NetworkingSockets.CreatePollGroup()` | 0: `Refused` |
+| 3 | `Opener.may()`: did Steam start this program, or did a person say yes? | `ByHand`, also if Steam does not run: whoever starts it then reads the same again |
+| 4 | for a player `SteamAPI_IsSteamRunning()`. It opens nothing *(read: steam-binding)* | `NotRunning` |
+| 5 | `Opener.open(role)`, for a player `SteamAPI_InitFlat` | 1 `Refused`, 2 `NotRunning`, 3 `TooOld` |
+| 6 | `SteamAPI_ManualDispatch_Init()`, `SteamAPI_GetHSteamPipe()`, for a server `SteamGameServer_GetHSteamPipe()` | |
+| 7 | The accessors, for a player: `SteamAPI_SteamUtils_v010`, `SteamAPI_SteamNetworkingUtils_SteamAPI_v004`, `SteamAPI_SteamNetworkingSockets_SteamAPI_v012`, `SteamAPI_SteamMatchmaking_v009`, `SteamAPI_SteamFriends_v017`, `SteamAPI_SteamUser_v023`, `SteamAPI_SteamUserStats_v013`, `SteamAPI_SteamApps_v008`. For a server: `SteamAPI_SteamGameServerUtils_v010`, the same NetworkingUtils, `SteamAPI_SteamGameServerNetworkingSockets_SteamAPI_v012`, `SteamAPI_SteamGameServer_v015` | one gives nothing: `TooOld`. The file has them all, step 2 has seen that; it is the Steam behind it that lacks one, and `InitFlat` "does not verify ISteam* interfaces are supported by the user's client" *(read: Valve's header steam_api.h)* |
+| 8 | `Utils.GetAppID()` is the game's number | `OtherGame` |
+| 9 | `NetworkingUtils.SetGlobalConfigValueInt32` for `SendRateMin` and `SendRateMax`, both 524,288 | |
+| 10 | `NetworkingUtils.InitRelayNetworkAccess()` | |
+| 11 | `NetworkingSockets.CreateListenSocketP2P(0, 0, none)`, `NetworkingSockets.CreatePollGroup()` | 0: `Refused` |
 
-From step 5 on a "no" also closes the session again with `Opener.close`.
+From step 6 on a "no" also closes the session again with `Opener.close`.
 
 - Without step 1 and 2 the program ends at the first call: exception 0xc06d007e, exit code 101 *(measured: steam-binding)*.
 - `SteamAPI_InitFlat` says no if Steam does not run, if it does not know the game's number, if Steam runs under other rights than the game, or if the account does not own the game *(read: steam-map)*. The number is known when Steam itself starts the game, or from a file `steam_appid.txt` in the working folder. That file never goes to players.
-- How long step 4 takes is open. So it never runs while the desk is locked: `starting` is set, everybody else is answered as without Steam, and `started` puts the result in.
+- How long step 5 takes is open. So it never runs while the desk is locked: `starting` is set, everybody else is answered as without Steam, and `started` puts the result in.
 - `SteamAPI_RestartAppIfNecessary` is not used.
 
 **News.** Each `Desk.next` first empties `Client.word`, then `Client.receive`. So Steam is asked 60 times a second, by whichever thread turns the room; Valve wants more than 10 *(read: steam-map)*. No C code calls into Blood: `ManualDispatch_RunFrame`, `GetNextCallback`, copy, `FreeLastCallback`, and `GetAPICallResult` for the answers to our own calls.
@@ -503,7 +504,7 @@ Nothing pops up and nothing is asked. The game plays, the other ways work, and t
 | `WrongFile` | The file steam_api64.dll beside the game is of another version. | no |
 | `NotRunning` | Steam is not running. Start it and it will be found. | every 5 s |
 | `Refused` | Steam does not open this game for this account. | no. After `NotRunning` or `Closed` it does not count: a Steam that has only just been started runs already and says no until somebody is signed in to it *(assumed)*. The row before stays, and 5 s later it is asked again |
-| `TooOld` | Steam is too old for this game. Let it update, then start the game again. | no |
+| `TooOld` | Steam is too old for this game. Let it update, then start the game again. Also when Steam opens the game and then lacks an interface | no |
 | `OtherGame` | Steam takes this for another game. | no |
 | `Closed` | Steam was closed. The match goes on without it. | every 5 s |
 
@@ -1699,6 +1700,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a PC that slept for a minute finds its lines again | |
 | the other ways go on while Steam starts | real time, two threads, a start that takes half a second |
 | a game without Steam plays on and says why | every `NoSteam` with its sentence, and no second look where none helps |
+| a game that was started by hand says so, also while Steam is closed | Bug: it is told to start Steam, and then that this was not it |
 | a full queue leaves packets out and never makes them late | `choked`: nothing older than 50 ms arrives. **Bug: the queue is not looked at** |
 | whoever is removed hears it and may come back, whoever is banned may not | packets still reach them for 3 s after the ban. Bug: the line ends with the sign that brings it |
 | a ban holds for the owner of a borrowed copy | **Bug: the owner is not put into `Who`** |
@@ -1908,7 +1910,7 @@ The first three need `tools\steam\first.cmd` and one account, the others two acc
 | May a game server open its door for calls before 101? | the last step of the first session | the order in "A server with tickets" |
 | Can a program start its session a second time after Steam was closed and opened again? | the first session, then end Steam and start it | "a whole new start" at 704 |
 | Does a lobby name the others at the moment of 504, or a moment later? | the first match of two people: how long after "in" the game's terminal says that there are 2 | step 3 of "Getting in", `Habits.alone` |
-| Does Valve's relay carry the 512 KB/s that we ask for? | two PCs in two homes, a newcomer gets the world | the rates of step 8, how long a newcomer waits |
+| Does Valve's relay carry the 512 KB/s that we ask for? | two PCs in two homes, a newcomer gets the world | the rates of step 9 of the start, how long a newcomer waits |
 
 ### On this PC, in the first builds
 
