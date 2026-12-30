@@ -945,11 +945,13 @@ At 120 ms round trip a guest is 7 ticks for the way and 2 to 5 for the margin ah
 
     tries      how often this machine has said yes since a tick was last settled
     patience   24 << min(tries - 1, 3) steps, from the last yes; 24 while tries is 0
-    gone       24 steps while tries is 0, else min(2 * patience, 192)
+    gone       24 steps while tries is 0, else min(2 * patience, 192); in both cases at least 8 steps more than the longest pause of the room lately
 
 The `min` stands inside of the shift, because `<<` loses bits without a word and a shift by 64 ends the program (read, `traps.md` of Blood's guide): with it outside, 65 yes in a row would end it.
 
 `gone` is larger after a yes because a new number settles its first tick only when the farthest one it needs has answered. `tries` goes back to 0 when `settled` goes forward in the present term. At 120 ms nothing changes: the first patience is still 24. With five players all 500 ms apart 12 of 12 matches went on after a crash, and 0 of 12 when the patience stayed 24 (measured, core).
+
+**A pause that the room made lately does not say that it is gone** (new). The holder closes at most 32 ticks beyond those that enough others have (4.5). When the way there and back takes longer than that, it closes them and waits, in every round trip: about 10 steps if each way takes 20. When it closes many ticks at once, because it has just begun or because it heard nobody for a third of a second, their answers come all at once too. From then on it waits longer than 24 steps in every round trip. Everybody took it for gone each time and asked for the same machine again under a new number, for as long as they played *(measured: random matches, seeds 5459 and 12642; in the scene of the test six times in ten seconds)*. So each machine remembers how long the room paused when it was more than 24 steps and the same holder then went on; a longer pause than 60 counts as 60, because no wait of that kind takes longer. It forgets that when there was no such pause for 240 steps, and at once when somebody else holds the room. The time in which its own program stood still is no pause of the room. When such a holder crashes that is known up to 44 steps later than with near ones.
 
 **Whoever would be named again keeps the number** (new). When the patience is over and the choice (6.5) falls on the same machine, nobody asks for another number, unless somebody has spoken of a higher one. That machine hears the last yes in every packet and may have begun with it already, and its first word needs as long as the way is. Under another number that word would count no more (6.3, rule 4); if the new room leaves meanwhile, nobody can use its word *(measured: random matches, seeds 668, 1112, 2171, 8588)*.
 
@@ -985,6 +987,7 @@ A machine that is more than 250 ms behind does not make up for it: the next tick
 | `EARLY_LEAST`, `EARLY_MOST`, `PACE` | 2, 5 ticks, 16 steps | Proven with them |
 | `REPEAT` | 60 ticks | One second. Shorter, and a bad line makes a figure stutter; longer, and somebody who is gone runs on. Assumed |
 | `GONE` | 24 steps | 4.6, measured |
+| `PAUSES` | 240 steps | 4.6, new: so long a pause of the room is remembered. A pause that belongs to the way comes again after one round trip, 60 steps at most |
 | `PATIENCE`, `PATIENCE_MOST` | 24, 192 steps | 4.6, new. 192 steps are 3.2 s, more than four round trips of 700 ms |
 | `WELCOME`, `CATCH_UP` | 12, 30 steps | 4.7. 30 is proven, 12 is new: a round trip of 200 ms |
 | `LATELY` | 8 steps | Proven with it |
@@ -1803,6 +1806,9 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | wrong: whoever was wrong twice is not named while there is somebody else | 5.6 |
 | rule: a slow member does not set off new numbers | 6.4: the two matches of the trial, 4 players with one at 400 ms and 6 with one at 333 ms, and 7 players with ordinary ways of 5 steps and one of 9. One goodbye, two minutes: at most 6 new numbers, and none in the second minute |
 | patience: a match over 400 ms goes on after a crash | 4.6: three and four players 400 ms apart, and four of whom one is 400 or 500 ms away |
+| gone: a far room that waits is not taken for gone in each round trip | 4.6. The holder is 20 steps away from everybody and once heard nobody for 22 steps. Also when a packet needs up to 8 steps more |
+| gone: how long a far room waits is forgotten when that is over | 4.6: when all are near each other for a while, and when somebody else holds the room |
+| gone: only a pause of the room counts, and never more than a second of it | 4.6: not the time in which this machine slept |
 | gone: a silence of a third of a second changes nothing | 4.6. All lines are dead, and in a second round only those of the holder: with all of them dead nobody could be named anyway |
 | still: a crash of the holder stops nobody's picture | 3 and 4 players at 120 ms: never more than 2 steps without a tick |
 | still: a goodbye of the holder stops nobody's picture | The same with 2, 3 and 4 |
@@ -2131,6 +2137,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Only the room says why somebody is out; or a guest says it without the present list, or to somebody who is not adrift; while it is adrift to nobody, or also to somebody whom it never knew | 3.3 | random matches, seeds 402, 455, 1806, 3752 | stranger: a guest tells somebody who is out why, like the room; stranger: whoever was banned and did not hear it learns it ... |
 | The room sends its list only to somebody with another life who says that they miss it; or also after last words; or whoever is stuck leaves the list of a holder whose number they passed over; or takes it before they are stuck | 3.1, 3.3 | the match goes on, and one of them stands still for good (random matches, seed 12414) | list: whoever speaks with the life that they had before gets it, also when they do not say that they miss it; stranger: a list under a number that counts no more tells whoever is stuck that they have another life |
 | Whoever is stuck believes a late `STRANGER` of somebody who has said yes to them since then; or none of theirs any more, however long they are silent | 3.3 | random matches, seed 16932 | stranger: a late one of somebody who has said yes to this machine changes nothing |
+| A far room that pauses in every round trip is taken for gone each time | 4.6 | random matches, seeds 5459 and 12642 | gone: a far room that waits is not taken for gone in each round trip |
 | A guest greets nobody at seven of the nine places who was last heard in another match | 4.2 | random matches, seed 19241 | stranger: whoever has just come from another match is greeted like everybody else |
 | Whoever is stuck believes only those on their list that they are out | 3.3 | random matches, seeds 9856, 13459, 17961 | stranger: whoever is stuck believes anybody in the match that they are out |
 | A room that is adrift carries out an order, says it in its packets, or keeps it when somebody else holds the room | 5.7 | random matches, seeds 492, 1899 | the three tests host: whoever is cut off carries out no order ..., a room that is adrift keeps the order ..., whoever turns to somebody else ... |

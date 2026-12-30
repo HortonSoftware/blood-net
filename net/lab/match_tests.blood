@@ -68,6 +68,82 @@ test "patience: a match over 400 ms goes on after a crash" {
     }
 }
 
+/// A holds the room, 20 steps away from B and C, who are near each other. A round trip takes longer than the lease, so in each of them A closes 32 ticks and then waits. Once A
+/// hears nobody for a third of a second. After that it closes many of them at once, and the wait is longer than 24 steps, in every round trip from then on.
+fn far_away(more: u64) -> Lab<Toy, Press, Heard> {
+    let l = started(3, Line { way: 2 }, 1)
+    for k in [1u64, 2, 3, 6] { l.lines[k].way = 20; l.lines[k].more = more }
+    l.play(416)
+    for k in [3u64, 6] { l.lines[k].dead = l.step + 22 }
+    l.play(400)
+    l
+}
+/// How long it takes from now on until C counts the room as gone.
+fn Lab.misses(mut l: Lab<Toy, Press, Heard>) -> u64 {
+    let steps: u64 = 0
+    while !l.machines[2].core.adrift && steps < 200 { l.play(1); steps += 1 }
+    steps
+}
+test "gone: a far room that waits is not taken for gone in each round trip" {
+    // Also when a packet needs up to eight steps more by chance.
+    for more in [0u64, 4, 6, 8] {
+        let l = far_away(more)
+        let (num, tick) = (l.machines[0].core.term.num, l.machines[2].core.confirmed)
+        let (pause, longest, last): (u64, u64, u64) = (0, 0, tick)
+        for k in 0..600 {
+            l.play(1)
+            for i in 0..3 { assert "$more $k $i ${l.machines[i].core.adrift}" == "$more $k $i false" }
+            if l.machines[2].core.confirmed > last { last = l.machines[2].core.confirmed; pause = 0 } else { pause += 1; longest = std.num.max(longest, pause) }
+        }
+        assert longest > 24 && last >= tick + 440
+        assert l.machines[0].core.room
+        for i in 0..3 { assert l.machines[i].core.term.num == num }
+        // When it has crashed that is known only a little later than such a pause lasts.
+        l.crash(0)
+        let long = l.misses()
+        assert long > 24 && long <= 20 + more + longest + 8 + 1
+    }
+}
+test "gone: how long a far room waits is forgotten when that is over" {
+    for how in 0..3 {
+        let l = far_away(0)
+        // All are near each other again.
+        l.lines = Vec.filled(9, Line { way: 2 })
+        l.play(if how == 0 { 60 } else { 300 })
+        if how < 2 { l.crash(0) } else {
+            // A leaves in the middle of its pauses, and B holds the room.
+            let l = far_away(0)
+            l.machines[0].core.leave()
+            l.play(60)
+            assert l.machines[1].core.room
+            l.crash(1)
+            assert l.misses() <= 2 + 24 + 1
+            continue
+        }
+        let long = l.misses()
+        assert "$how ${long <= 2 + 24 + 1}" == "$how ${how > 0}"
+    }
+}
+test "gone: only a pause of the room counts, and never more than a second of it" {
+    // C's own program stood still for two seconds.
+    let l = started(3, Line { way: 2 }, 1)
+    l.play(200)
+    l.machines[2].asleep = l.step + 120
+    l.play(150)
+    l.crash(0)
+    assert l.misses() <= 2 + 24 + 1
+    // A has the say alone and goes on. B hears nothing of it for two seconds, and then it crashes.
+    let l = started(2, Line { way: 2 }, 1)
+    l.play(200)
+    for k in [1u64, 2] { l.lines[k].dead = l.step + 120 }
+    l.play(150)
+    assert l.machines[0].core.room && !l.machines[1].core.adrift
+    l.crash(0)
+    let steps: u64 = 0
+    while !l.machines[1].core.adrift && steps < 200 { l.play(1); steps += 1 }
+    assert steps > 24 && steps <= 2 + 60 + 8 + 1
+}
+
 test "goodbye: no press is lost" (seed: u64) {
     let l = started(4, Line { way: 3, more: 1 }, seed)
     // What each player pressed for each tick, by their own machine, from the first tick that all of them have still to run.
