@@ -101,4 +101,105 @@ test "pick: a word that was given away counts for whoever holds it" {
     let heir = Voice { speaks: one(0, 1), ..voice(1, 9) }
     assert pick(rule_of(3), [voice(1, 9)], true, 5, 0) is .None
     assert pick(rule_of(3), [heir], true, 5, 0) == .Some(1)
+    // Also for one who hears nobody, not even itself: no packet comes from there.
+    assert pick(rule_of(3), [Voice { hears: 0, ..heir }], true, 5, 0) == .Some(1)
+}
+
+test "rule: at a place that there is not is nobody" {
+    for place in 9..200u64 { assert one(place, 127) == 0 && life_of(0xffff_ffff_ffff_ffff, place) == 0 }
+    for place in 0..9u64 { assert life_of(0x7fff_ffff_ffff_ffff, place) == 127 && life_of(one(place, 5), place) == 5 }
+    assert one(8, 127) == 0x7f00_0000_0000_0000
+}
+
+/// For each place nobody, the life that counts, or another one.
+fn a_group(r: Rule, mut t: std.Tape) -> u64 {
+    let g: u64 = 0
+    for p in 0..PLACES { g |= match t.pick(4) { 0 => 0, 1 => one(p, a_life(mut t)), _ => one(p, life_of(r.members, p)) } }
+    g
+}
+test "rule: two groups that both have enough share a machine" (seed: u64, mut t: std.Tape) {
+    for _ in 0..20 {
+        let r = a_rule(mut t)
+        let (a, b) = (a_group(r, mut t), a_group(r, mut t))
+        let both = [p for p: u64 in 0..PLACES if life_of(r.members, p) > 0 && life_of(a, p) == life_of(r.members, p) && life_of(b, p) == life_of(r.members, p)]
+        assert !(r.enough(a) && r.enough(b)) || both.len() > 0
+        // What has no say changes nothing, whoever is put together with it, and one more never makes it less.
+        assert r.enough(r.of(a)) == r.enough(a) && r.of(r.of(a)) == r.of(a) && (!r.enough(a) || r.enough(r.of(a) | r.of(b)))
+        // With the chief exactly one half of any split has enough.
+        let mine = r.of(a)
+        let theirs: u64 = 0
+        for p in 0..PLACES { if life_of(mine, p) == 0 { theirs |= one(p, life_of(r.members, p)) } }
+        assert r.enough(mine) != r.enough(theirs)
+    }
+}
+
+test "life: whoever sits down gets one that nobody counts any more" (seed: u64, mut t: std.Tape) {
+    let l = a_list(mut t)
+    let i = t.pick(l.chairs.len())
+    let (old, place) = (l.chairs[i].life.to_u64(), if i == l.chairs.len() - 1 { 8 } else { i })
+    // Some of the next ones are still counted, in groups that also have others in them.
+    let taken: Vec<u64> = [(old + k) % 127 + 1 for k: u64 in 0..up_to(5, mut t)]
+    let groups: Vec<u64> = [one(place, life) | (any_of(63, mut t) & ~(127u64 << (place * 7))) for life in taken]
+    assert l.next_life(i, groups) == (old + taken.len()) % 127 + 1
+}
+
+test "number: the next one is above every other, and after the last there is none" (seed: u64, mut t: std.Tape) {
+    let (top, place, life) = (a_number(mut t), up_to(8, mut t), a_life(mut t))
+    let next = number_above(top, place, life)
+    assert next > top && owner(next) == place && owner_life(next) == life && next < 1 << 32
+    // 2,097,000 changes is the last count.
+    assert is_number(next) == (top >> 11 < 2_097_000)
+    assert is_number(top) && !is_number(top & ~15 | 9) && !is_number(top & ~(127u64 << 4)) && !is_number(0)
+    // Who knows more: any newer term, however few ticks.
+    assert rank(next, 0) > rank(top, low(32)) && rank(top, 5) > rank(top, 4)
+}
+
+test "term: one that nobody can have is none" (seed: u64, mut t: std.Tape) {
+    let x = a_term(a_number(mut t), mut t)
+    assert x.possible()
+    let (above, w, at): (u64, Bits, u64) = (number_above(x.num, 1, 1), Bits.new(), 0)
+    x.write(mut w)
+    let bytes = w.finish()
+    // 294 bits, and not one more.
+    assert Term.read(bytes, mut at)? == x && at == 294 && bytes.len() == 37
+    let wrong = [
+        Term { num: 0, ..x }, Term { line: 0, ..x }, Term { line: above, ..x }, Term { from: x.line, ..x }, Term { from: 1 << 11, ..x }, Term { cut: x.start + 1, ..x }
+        Term { rule: Rule { members: 0, chief: 0 }, ..x }, Term { rule: Rule { chief: 9, ..x.rule }, ..x }, Term { before: Rule { chief: 9, ..x.before }, ..x }
+        Term { rule: Rule { members: x.rule.members & ~(127u64 << (x.rule.chief * 7)), ..x.rule }, ..x }
+    ]
+    for y in wrong { assert !y.possible() }
+}
+
+fn counts(r: Rule, v: Voice, lost: bool, num: u64) -> bool { v.life > 0 && life_of(r.members, v.place) == v.life && (if lost { v.adrift } else { v.state == num }) }
+/// Where a voice can hold the match: it has the say, enough hear it and are heard by it, and it fits.
+fn can_hold(r: Rule, voices: [Voice], c: Voice, lost: bool, num: u64) -> bool {
+    if !counts(r, c, lost, num) || c.fit == 0 { return false }
+    let with: u64 = 0
+    for p in 0..PLACES {
+        let life = life_of(r.members, p)
+        // This place speaks for itself or through somebody else whom the candidate reaches, or is the candidate.
+        let there = voices.any({ v => counts(r, v, lost, num) && (v.place == c.place || ((v.hears >> c.place) & 1 == 1 && (c.hears >> v.place) & 1 == 1)) && (v.place == p || life_of(v.speaks, p) == life) })
+        if life > 0 && there { with |= one(p, life) }
+    }
+    r.enough(with)
+}
+test "pick: whoever is named can hold the match, and somebody is named whenever anybody can" (seed: u64, mut t: std.Tape) {
+    for _ in 0..20 {
+        let (r, num, lost) = (a_rule(mut t), a_number(mut t), t.bool())
+        let voices: Vec<Voice> = []
+        for p in 0..PLACES {
+            if t.pick(4) == 0 { continue }
+            let life = if t.pick(8) == 0 { any_of(7, mut t) } else { life_of(r.members, p) }
+            voices.push(Voice { place: p, life, state: if t.pick(4) == 0 { a_number(mut t) } else { num }, first: t.pick(3), hears: if t.bool() { 511 } else { any_of(9, mut t) }, speaks: if t.bool() { 0 } else { a_group(r, mut t) }, adrift: t.pick(4) > 0, fit: t.pick(4) })
+        }
+        let able = [v.place for v in voices if can_hold(r, voices, v, lost, num)]
+        let back: Vec<Voice> = [voices[voices.len() - 1 - i] for i: u64 in 0..voices.len()]
+        for turn in 0..4u64 {
+            let named = pick(r, voices, lost, num, turn)
+            assert named == pick(r, back, lost, num, turn)
+            match named { .Some(p) => { assert able.contains(p) }, .None => { assert able.len() == 0 } }
+        }
+        // From the third attempt on everybody who can has a turn.
+        for p in able { assert [pick(r, voices, lost, num, turn) for turn: u64 in 2..2 + able.len()].contains(.Some(p)) }
+    }
 }
