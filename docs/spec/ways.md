@@ -168,7 +168,8 @@ pub enum News {
     Packet(Peer)
     /// No line to them stands any more. The ways are at it; `Came` tells when they are back.
     Lost(Peer)
-    /// They are gone for good. This number does not come again.
+    /// They are gone for good. This number does not come again. `Peer { id: 0 }` is nobody who came: somebody of this match to whom no line stands has said for ten seconds
+    /// that they do not let this player in.
     Left(Peer, Why)
     /// The place of the last `dial` did not let this player in.
     Refused(Why)
@@ -1296,6 +1297,7 @@ After 5 s and four packets in a row without an answer: `Refused(.NoAnswer)`. Tha
 - **A line belongs to one address.** Whoever moves to another network calls again.
 - **Quiet** is a line on which nothing has come for 2.5 s, by the clock at the moment of the question. `net.Lines` calls `renew` after 3 s, and before it calls `next`: with the time of the turn before, the way found the line good and was asked again only 5 s later. So every change of network cost 8 s of silence, and costs 3.2 now *(measured: review-udp)*.
 - **Again.** When a line to somebody with a seat is quiet or gone, both sides call at the address where the other one was last, after 1, 2, 4 and then every 5 s, as long as they have the seat. Neither needs the word. Both have to call, because a router lets in only answers.
+- **A no to such a call** ends nothing: the other one may not have heard yet who belongs there. But if for ten seconds every answer of somebody in `Sign.seated` or `Sign.house` was a no, the way says so (`Tiding.Barred`), and once more after every ten seconds. `net.Lines` hands it up as `Left` of nobody, unless a `dial` is under way. The room believes it only while nothing comes forward, and only `Banned`, `Removed` and `Elsewhere`. So whoever was banned while their network was away reads "You cannot join this match.", and not for ever that the line is down.
 - **The way's own words on a line**, sealed like everything: 16 MEET (below), and 17 CLOSE with one byte, a `Why`: this line ends now.
 - **Two lines at most** between two starts: if both called, both carry everything; a third one takes the place of the quieter one.
 - **Seals are kept** for every start that has a line or is called, and for the last sixteen others. Of up to 1,024 starts before those, 40 bytes: the SHA-256 of the badge and the count of the newest packet. So a SHOW from before opens nothing, and a server does not grow by 500 bytes with each player who was there once *(measured: build-proofs)*.
@@ -1663,6 +1665,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a server whose match a player holds is still in it | a player's machine holds the room for 40 s, and all three hear each other all the time. **Bug: only whoever has a seat belongs to the match** |
 | whoever leaves and can tell nobody leaves the lobby and the room as well | also if it held the room, if somebody else had left before, and if only the server was there. Bugs: whoever left before still counts; the server does not |
 | whoever was refused and stays at the line is let go after 30 s | |
+| a no that a way was given for ten seconds goes to the room, but not while this player is on the way elsewhere | in `net/lines_tests.blood` |
 | nothing is written to the shelf while the lines are locked | a match, a minute in it, a goodbye of a guest and the end of a program. Bug: it is written inside the lock; the end writes nothing |
 | a program that ended without a goodbye goes back by itself | with its shelf kept, within 5 minutes. Not after a goodbye, not in a server, and an invitation comes first. If their match has gone, the player reads no refusal: they only started the game. Bug: a goodbye does not empty the entry |
 | sixteen silent lines at the door, and the next one still gets in | also a player with a seat who comes back |
@@ -1759,6 +1762,8 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a port that is taken is told at the door on 127.0.0.1 | |
 | the port on the command line | `--port` as the first word and as the last. **Bug: it counts from 1** |
 | a new address of the router costs three seconds, not eight | `udp.Live` under the real `net.Lines`, as in a program, over a made-up router. **Bug: `renew` takes the time of the turn before** |
+| a server without a player belongs to its match also after five minutes, and also while a guest holds it | the guest's network is away for 400 s; then a guest introduces the server and another guest to each other. Bugs: only `seated` is asked, by whoever calls and by whoever introduces |
+| whoever was banned while their network was away hears it after ten seconds in which nothing else came | 75 s. And one whom the other machine does not know yet for 9 s: nothing is told. Bugs: the first no counts; none is ever told |
 | a goodbye to the old start of a server leaves the new one its place | then the guest's network is away for 70 s. **Bug: only the key is compared** |
 | whoever got in only with the second try is back after 90 s too | refused by the room, and once more within 2 s, over a line that stands |
 | one person who makes line after line holds nobody up | the same start with ever new sessions: 4 new lines a second. **Bug: a start that is known needs no share for them** |
