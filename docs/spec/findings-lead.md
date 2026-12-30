@@ -174,3 +174,11 @@ What that means for the critics and the editor:
 - The rules of part 6 in `room.md` were proven and played. Whoever wants to change one of them needs a story that breaks it, not a taste.
 - The interfaces that several parts share (`net/ways.blood`, `net/why.blood`, `net/below.blood`, `web/pipes.blood`, `steam/client.blood`, `udp/socket.blood`, `webtransport/host.blood`, and what `room.md` calls the public interface) are what everybody builds on from now on. A change there costs every part. It needs a reason that a player would feel.
 - `parts.md` cuts only what is left: `wires`, `page` with `trial`, `house`, the game with its programs, the tour, the matches with real browsers, the server's thousand matches, the mixed match, the guide. For each: files, exact names of the tests, the piece of the plan that it proves, and what it has to wait for.
+
+29. **What a check has to say, it says word for word.** A second reviewer got `PASS` for "does not grow over 1,000 matches" out of a program that had played ten, and `PASS` for a page that had only been built. Since then (`tools/accept` in `main`):
+- `.Ends` carries words that the last line has to hold, for example `.Ends("20000 matches cut in two")`. They are words that the program writes only when all of it is done, with the number that the plan asks for. Without them the check fails, whatever it ended with. So the last line of each program of an acceptance check is part of its interface: the text of the specification, the words in `tools/accept/*.blood` and the program say the same.
+- A build proves nothing: `page(line, name, args)` has no pieces any more, and a check whose turn is `.Build` counts for none.
+- `accept.clean.main` names every file of Blood's that belongs to no member of the workspace. `tools/refused` is such a folder on purpose; it gets its exception when it comes.
+- `lint --dead accept` is a check: a file of checks or of planted bugs that is in no list is named.
+- `records.main` names every number and every record of Valve's outside of the generated files. Who needs another one adds it to the lists in `tools/steam/gen.ts`.
+- The three code blocks of the specification that show such files (`room.md` 11.8, `game.md` 7.7, and what `ways.md` says in part 9) take the new form.

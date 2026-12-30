@@ -1,0 +1,244 @@
+/// The menus: what stands in them, how one gets through them, and what a press does. Nothing in here touches the room or the
+/// machine: a press comes out as a `Deed`, so tests walk through every page.
+namespace floe
+
+@derive(Copy, Eq, Show)
+enum Page { Home, Invite, Friends, Join, Settings, Person { seat: u64 } }
+@derive(Copy, Eq, Show)
+enum Row { Play, Continue, PlayOn, Invite, Join, Settings, EndMatch, Leave, Quit, Steam, Friend { at: u64 }, Send, Place, Go, Anybody, Sound, Music, Goal, Bots, Person { seat: u64 }, Remove { seat: u64 }, Ban { seat: u64 }, Back }
+/// What the game has to do. The settings carry their new value.
+@derive(Eq, Show)
+enum Deed { Play, PlayOn, End, Leave, Stop, Quit, Open, Window, Ask { friend: str }, Send, Join { place: str }, Anybody, Sound { to: i32 }, Music { to: i32 }, Goal { to: u8 }, Bots { to: u8 }, Remove { seat: u64 }, Ban { seat: u64 } }
+
+struct Friend { id: str, name: str, place: str }
+/// All that the menus know of what is outside.
+struct Facts {
+    playing: bool = false // a match has begun
+    first: bool = true // this player is the first at the table and decides about the match
+    hosts: bool = true // this player opened the match, so they can send somebody away
+    away: bool = false // they are looking for another match, or their line is down
+    broken: bool = false // the second of the two: the match stands still
+    alone: bool = true
+    people: Vec<(u64, str)> = [] // the others: seat and name
+    steam: bool = false // there is a way over Steam
+    friends: Vec<Friend> = [] // who is online; `place` is "" if they cannot be joined
+    link: str = "" // what to send to somebody
+    code: str = "" // the same, short enough to be read out
+    state: str = "" // why there is no link
+    trouble: str = "" // what goes wrong now, as a sentence
+    waits: str = "" // on whom everybody waits
+    again: bool = false // the match is over and this player has not yet asked for another one
+    goal: u8 = 0
+    bots: u8 = 0
+    taste: Taste = Taste {}
+    quits: bool = true // a page cannot close itself
+}
+
+/// `open`: the menu has the stick and the button. In the lobby the first page is always to be seen, open or not. `at`: the row that is marked. `top`: the
+/// first one that was to be seen in the last picture. `pointed`: where the mouse was.
+struct Menu { open: bool, page: Page, at: u64, top: u64, pointed: Option<(i32, i32)>, text: str, told: str, told_till: u64, leant: u32, again: u64, clicked: bool }
+fn Menu.new() -> Menu { Menu { open: false, page: .Home, at: 0, top: 0, pointed: .None, text: "", told: "", told_till: 0, leant: 0, again: 0, clicked: false } }
+
+fn Menu.rows(m: Menu, f: Facts) -> Vec<Row> {
+    let out: Vec<Row> = []
+    match m.page {
+        .Home => {
+            // The match stands still: wait, go on without those who are missing, or give it up.
+            if f.broken { if f.playing { out.push(.Continue); out.push(.PlayOn) }; out.push(.Leave); out.push(.Settings); return out }
+            if f.playing { out.push(.Continue) } else if f.first { out.push(.Play) }
+            if f.away { out.push(.Leave); out.push(.Settings); return out }
+            out.push(.Invite)
+            if f.alone && !f.playing { out.push(.Join) }
+            out.push(.Settings)
+            if f.playing && f.first && !f.alone { out.push(.EndMatch) }
+            if !f.alone || f.playing { out.push(.Leave) } else if f.quits { out.push(.Quit) }
+        }
+        .Invite => {
+            if f.steam { out.push(.Steam) }
+            if f.link != "" { out.push(.Send) }
+            for person in f.people { out.push(.Person { seat: person.0 }) }
+            out.push(.Back)
+        }
+        .Friends => { for i in 0..f.friends.len() { out.push(.Friend { at: i }) }; out.push(.Back) }
+        .Join => {
+            out.push(.Place)
+            if m.text != "" { out.push(.Go) }
+            for i in 0..f.friends.len() { if f.friends[i].place != "" { out.push(.Friend { at: i }) } }
+            out.push(.Anybody)
+            out.push(.Back)
+        }
+        .Settings => { for row in [Row.Sound, .Music, .Goal, .Bots, .Back] { out.push(row) } }
+        .Person { seat } => { if f.hosts { out.push(.Remove { seat }); out.push(.Ban { seat }) }; out.push(.Back) }
+    }
+    out
+}
+
+/// Shows `text` for a while.
+fn Menu.tell(mut m: Menu, text: str, now: u64) { m.told = text.clone(); m.told_till = now + 4_000_000_000 }
+
+/// Takes what the player did since the last frame. `stick`: keys, gamepad or thumb.
+fn Menu.step(mut m: Menu, p: screen.Picture, f: Facts, h: screen.Hands, stick: (i32, i32), view: screen.View, now: u64) -> Vec<Deed> {
+    let out: Vec<Deed> = []
+    m.clicked = false
+    if now >= m.told_till { m.told = "" }
+    if m.open && h.back { m.go_back() } else if m.open && h.menu {
+        // On a gamepad the button that opened the menu on "Play" also takes it: Start, Start.
+        if m.page is .Home && m.at == 0 && m.rows(f)[0] == .Play { m.press(.Play, 1, f, mut out); return out }
+        m.open = false
+    } else if h.menu { m.open = true; m.page = .Home; m.at = 0; m.clicked = true }
+    // A link that is pasted anywhere is where this player wants to go. Letters that somebody types come one by one.
+    let pasted = tidy_place(h.text)
+    if pasted.len() >= 6 { m.open = false; m.page = .Home; out.push(.Join { place: pasted }); return out }
+    if m.page is .Join { for sign in h.text.chars() { m.type_in(sign) } }
+    m.top = m.first(m.sheet(p, f, view).fit, m.rows(f).len())
+    let spots = m.spots(p, f, view)
+    // The mouse marks a row when it moves. One that lies still leaves the mark to the keys.
+    if h.mouse != m.pointed {
+        m.pointed = h.mouse
+        if h.mouse is .Some(at) { for s in spots { if s.holds(at) { m.at = s.at } } }
+    }
+    for tap in h.taps {
+        if view.touch && in_corner(view, tap.0, tap.1) { m.open = !m.open; m.page = .Home; m.clicked = true; return out }
+        for s in spots { if s.holds(tap) { m.at = s.at; m.press(s.row, 1, f, mut out); return out } }
+    }
+    let rows = m.rows(f)
+    if !m.open {
+        // Enter begins from the lobby. The button does not: it belongs to the animal, although it also means yes.
+        if h.yes && !h.button && !f.playing && rows[0] == .Play { m.press(.Play, 1, f, mut out) }
+        return out
+    }
+    let moved = m.lean(h, stick, now)
+    let last = rows.len() - 1
+    m.at = std.num.min(m.at, last)
+    if moved == screen.DOWN { m.at = if m.at == last { 0 } else { m.at + 1 }; m.clicked = true }
+    if moved == screen.UP { m.at = if m.at == 0 { last } else { m.at - 1 }; m.clicked = true }
+    if (moved == screen.LEFT || moved == screen.RIGHT) && (rows[m.at] is .Sound || rows[m.at] is .Music || rows[m.at] is .Goal || rows[m.at] is .Bots) { m.press(rows[m.at], if moved == screen.LEFT { -1 } else { 1 }, f, mut out) }
+    if h.yes { m.press(if rows[m.at] is .Place { .Go } else { rows[m.at] }, 1, f, mut out) }
+    out
+}
+/// Keys move one row for each press; a stick moves one row when it leans over, and again after 0.4 s and then every 0.12 s.
+fn Menu.lean(mut m: Menu, h: screen.Hands, stick: (i32, i32), now: u64) -> u32 {
+    let key = if h.up { screen.UP } else if h.down { screen.DOWN } else if h.left { screen.LEFT } else if h.right { screen.RIGHT } else { 0 }
+    let leans = if h.by is .Gamepad { screen.lean(stick.0, stick.1) } else { 0 }
+    let fresh = leans != m.leant
+    m.leant = leans
+    if key != 0 { return key }
+    if leans == 0 || (!fresh && now < m.again) { return 0 }
+    m.again = now + if fresh { 400_000_000 } else { 120_000_000 }
+    leans
+}
+fn Menu.go_back(mut m: Menu) {
+    m.clicked = true
+    m.at = 0
+    match m.page { .Home => m.open = false, .Friends | .Person { .. } => m.page = .Invite, _ => m.page = .Home }
+}
+fn Menu.turn_to(mut m: Menu, page: Page) { m.open = true; m.page = page; m.at = 0; m.text = "" }
+fn Menu.type_in(mut m: Menu, sign: u32) {
+    if sign == 8 && m.text.len() > 0 { let shorter = m.text[0..m.text.len() - 1].clone(); m.text = shorter }
+    if sign > 32 && sign < 127 && m.text.len() < 200 { m.text = "${m.text}${std.text.from_scalar(sign)}" }
+}
+/// Where somebody wants to go: a code, however it was written down, or a link without the blanks around it. "" if a blank or a sign like backspace is in the
+/// middle: then it is neither.
+fn tidy_place(text: str) -> str {
+    if net.code_in(text) is .Some(code) { return code }
+    let place = text.trim()
+    for sign in place.chars() { if sign <= 32 { return "" } }
+    place
+}
+
+/// `by`: 1, or -1 for the way back in a setting.
+fn Menu.press(mut m: Menu, row: Row, by: i32, f: Facts, mut out: Vec<Deed>) {
+    m.clicked = true
+    match row {
+        .Play => { m.open = false; out.push(.Play) }
+        .Continue => m.open = false
+        .PlayOn => { m.open = false; out.push(.PlayOn) }
+        .Invite => { m.turn_to(.Invite); out.push(.Open) }
+        .Join => m.turn_to(.Join)
+        .Settings => m.turn_to(.Settings)
+        .EndMatch => { m.open = false; out.push(.End) }
+        .Leave => { m.open = false; m.page = .Home; out.push(if f.away && !f.broken { .Stop } else { .Leave }) }
+        .Quit => out.push(.Quit)
+        .Steam => { m.turn_to(.Friends); out.push(.Window) }
+        .Friend { at } => if at < f.friends.len() { if m.page is .Join { m.open = false; m.page = .Home; out.push(.Join { place: f.friends[at].place.clone() }) } else { out.push(.Ask { friend: f.friends[at].id.clone() }) } }
+        .Send => out.push(.Send)
+        .Place => {}
+        .Go => { let place = tidy_place(m.text); if place != "" { m.open = false; m.page = .Home; out.push(.Join { place }) } }
+        .Anybody => { m.open = false; m.page = .Home; out.push(.Anybody) }
+        .Sound => out.push(.Sound { to: (f.taste.sound + by + 5) % 5 })
+        .Music => out.push(.Music { to: (f.taste.music + by + 5) % 5 })
+        .Goal => if f.first { out.push(.Goal { to: ((f.goal.to_i32() + by + 3) % 3).to_u8() }) }
+        .Bots => if f.first { out.push(.Bots { to: ((f.bots.to_i32() + by + 4) % 4).to_u8() }) }
+        .Person { seat } => m.turn_to(.Person { seat })
+        .Remove { seat } => { m.turn_to(.Invite); out.push(.Remove { seat }) }
+        .Ban { seat } => { m.turn_to(.Invite); out.push(.Ban { seat }) }
+        .Back => m.go_back()
+    }
+}
+
+fn word(row: Row, f: Facts, touch: bool) -> str {
+    match row {
+        .Play => "Play", .Continue => if f.broken { "Wait" } else { "Continue" }, .PlayOn => "Play on without them", .Invite => "Invite", .Join => "Join", .Settings => "Settings", .EndMatch => "End match"
+        .Leave => if f.away && !f.broken { "Stop" } else { "Leave" }
+        .Quit => "Quit", .Steam => "Steam friends", .Send => if touch { "Send link" } else { "Copy link" }, .Place => "Link or code", .Go => "Go"
+        .Anybody => "Anybody", .Sound => "Sound", .Music => "Music", .Goal => "First to", .Bots => "Bots", .Remove { .. } => "Remove", .Ban { .. } => "Ban", .Back => "Back"
+        .Friend { at } => if at < f.friends.len() { f.friends[at].name.clone() } else { "" }
+        .Person { seat } => { for person in f.people { if person.0 == seat { return person.1.clone() } }; "" }
+    }
+}
+
+/// Where a row stands in the picture. `at`: which row of its page it is.
+@derive(Copy)
+struct Box { row: Row, at: u64, x: i32, y: i32, wide: i32, high: i32 }
+fn Box.holds(b: Box, at: (i32, i32)) -> bool { at.0 >= b.x && at.0 < b.x + b.wide && at.1 >= b.y && at.1 < b.y + b.high }
+
+/// More rows than fit scroll with the marked one, and only when it would leave the sheet: the first row that is to be seen now.
+fn Menu.first(m: Menu, fit: u64, count: u64) -> u64 {
+    let at = std.num.min(m.at, count - 1)
+    let top = std.num.min(m.top, count - std.num.min(fit, count))
+    if at < top { at } else if at >= top + fit { at + 1 - fit } else { top }
+}
+
+/// The rows that can be seen now. On a touch screen a row is 22 pixels high, else 15.
+fn Menu.spots(m: Menu, p: screen.Picture, f: Facts, view: screen.View) -> Vec<Box> {
+    let out: Vec<Box> = []
+    if !m.open && f.playing { return out }
+    let rows = m.rows(f)
+    let (wide, high, tall) = (view.wide.to_i32(), view.high.to_i32(), row_height(view))
+    if m.page is .Home && !f.playing {
+        if wide >= high {
+            // The lobby: a column to the left of the floe.
+            for i in 0..rows.len() { out.push(Box { row: rows[i], at: i, x: 8, y: high - 8 - (rows.len() - i).to_i32() * (tall + 3), wide: 66, high: tall }) }
+        } else {
+            // Upright under the floe: the first across, the others in pairs.
+            let lines = (rows.len() / 2 + 1).to_i32()
+            for i in 0..rows.len() {
+                let (line, half) = ((i + 1) / 2, (wide - 20) / 2)
+                let y = high - 6 - (lines - line.to_i32()) * (tall + 4)
+                out.push(if i == 0 { Box { row: rows[0], at: 0, x: 8, y, wide: wide - 16, high: tall } } else { Box { row: rows[i], at: i, x: 8 + ((i + 1) % 2).to_i32() * (half + 4), y, wide: half, high: tall } })
+            }
+        }
+        return out
+    }
+    let s = m.sheet(p, f, view)
+    let first = m.first(s.fit, rows.len())
+    for i in first..std.num.min(first + s.fit, rows.len()) { out.push(Box { row: rows[i], at: i, x: s.x + 4, y: s.rows + (i - first).to_i32() * (tall + 2), wide: s.wide - 8, high: tall }) }
+    out
+}
+fn row_height(view: screen.View) -> i32 { if view.touch { 22 } else { 15 } }
+
+/// The sheet of a page: its left edge, its top and its width, where its rows begin and how many fit. It stands to the left of
+/// the floe. Upright it stands at the bottom, where the thumbs are; only the page for joining stands at the top, because the
+/// keyboard of a phone covers the bottom.
+@derive(Copy)
+struct Sheet { x: i32, top: i32, wide: i32, rows: i32, fit: u64 }
+fn Menu.sheet(m: Menu, p: screen.Picture, f: Facts, view: screen.View) -> Sheet {
+    let (wide, high, tall) = (view.wide.to_i32(), view.high.to_i32(), row_height(view))
+    let across = if wide >= high { 140 } else { wide - 12 }
+    // The page for inviting shows the code there, or why there is none.
+    let head = 16 + if !(m.page is .Invite) { 0 } else if f.code != "" { 26 } else { wrap(p, f.state, across - 12).len().to_i32() * screen.LINE + 6 }
+    let fit = std.num.max((if wide >= high { high - 14 } else { high - 46 } - head) / (tall + 2), 1).to_u64()
+    let shown = std.num.min(m.rows(f).len(), fit).to_i32()
+    let top = if wide >= high { 6 } else if m.page is .Join { 38 } else { high - 9 - head - shown * (tall + 2) }
+    Sheet { x: 6, top, wide: across, rows: top + head, fit }
+}
