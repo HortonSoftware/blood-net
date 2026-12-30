@@ -1,0 +1,244 @@
+/// Pages that come in by themselves, over WebTransport.
+namespace web.wires
+
+/// A page without a browser: the engine's own client, on a socket of its own. `told`: "in", "refused STATUS", "packet TEXT", "out" and "over", as they come.
+linear struct Page { socket: udp.Socket, to: std.sys.SocketAddr, line: bquic.Connection, talk: bquic.wt.Transport, path: str, session: Option<bquic.wt.SessionId> = .None, told: Vec<str> = [] }
+
+fn call_to(to: std.sys.SocketAddr, fingerprint: str, now: u64, wall: std.time.Timestamp) -> bquic.Connection needs { std.sys.Random } fails { std.Malformed, bquic.BadClientConfig, tls.BadServerName } {
+    let print: [u8; 32] = [0; 32]
+    let _ = std.enc.hex_decode(fingerprint, mut print)?
+    let config = bquic.ClientConfig { server_name: tls.ServerName.parse("127.0.0.1")?, trust: .CertificateHashes([print]), alpn: [bquic.h3.ALPN], limits: bquic.Limits { message_buffer: 65_536 } }
+    bquic.Connection.client(config, to, entropy(), std.time.Instant { ns: now }, wall, .None)?
+}
+/// `link` as `reachable` gives it: "https://127.0.0.1:PORT/WORD#FINGERPRINT".
+fn open_page(link: str, pass: str, now: u64, wall: std.time.Timestamp) -> Option<Page> needs { std.sys.Net, std.sys.Random } {
+    let parts = link.replace("#", "/").split("/")
+    let place: Option<std.sys.SocketAddr> = try std.sys.SocketAddr.parse(parts[2])
+    let to = place?
+    let made: Option<bquic.wt.Transport> = try bquic.wt.Transport.client(bquic.wt.Config {}, [9; 16])
+    let talk = (move made)?
+    let called: Option<bquic.Connection> = try call_to(to, parts[4], now, wall)
+    let line = (move called)?
+    let .Some(socket) = udp.open_socket(0, "127.0.0.1") else { (move line).wipe(); return .None }
+    .Some(Page { socket, to, line, talk, path: "/${parts[3]}?$pass" })
+}
+fn Page.close(move p: Page) needs { std.sys.Net } {
+    let Page { socket, line, .. } = move p
+    (move line).wipe()
+    (move socket).close()
+}
+fn Page.turn(mut p: Page, now: u64) needs { std.sys.Net } {
+    let t = std.time.Instant { ns: now }
+    while p.socket.receive() is .Some(_) {
+        let batch = bquic.Batch.new()
+        batch.push(p.socket.came, p.to)
+        p.line.receive(mut batch, t)
+    }
+    p.line.expire(t)
+    while p.line.event() is .Some(e) {
+        if e is .Closed(_) { p.told.push("over") }
+        p.talk.handle(mut p.line, e)
+        while p.talk.event() is .Some(news) {
+            match news {
+                .PeerReady { .. } => p.session = try p.talk.connect(mut p.line, "127.0.0.1:${p.to.port()}", p.path, .Some("http://127.0.0.1"), [])
+                .SessionReady { .. } => p.told.push("in")
+                .SessionRejected { status, .. } => p.told.push("refused $status")
+                .SessionClosed { .. } => p.told.push("out")
+                .DatagramsReadable => {
+                    let data = std.bytes.Bytes.new()
+                    while p.talk.read_datagram(mut p.line, mut data) is .Some(_) { p.told.push("packet ${std.text.from_utf8_lossy(data)}"); data.clear() }
+                }
+                _ => {}
+            }
+        }
+    }
+    let batch = bquic.Batch.new()
+    while p.line.transmit(mut batch, t) {
+        let count = batch.items.len()
+        for d in batch.items { let _ = p.socket.send(d.peer, batch.bytes.view_of()[d.at..d.at + d.len]) }
+        p.line.sent(mut batch, count, t)
+    }
+}
+fn Page.send(mut p: Page, words: str) -> bool {
+    let .Some(session) = p.session else { return false }
+    p.talk.send_datagram(mut p.line, session, std.bytes.of_str(words)) ?? false
+}
+/// As a page does with `close`.
+fn Page.leave(mut p: Page) { if p.session is .Some(session) { p.talk.close_session(mut p.line, session, 0, "") ?? () } }
+
+fn all_on_one() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    let wrong: Vec<str> = []
+    let link = p.a.reachable()
+    if !link.starts_with("https://127.0.0.1:${p.a.direct[0].socket.port()}/") { wrong.push("the link $link") }
+    // A page with a pass, a line over WebRTC on the same socket, another page, and one with a word that somebody has guessed.
+    p.visit(link, "FIRST")
+    p.join(1)
+    p.visit(link, "")
+    p.visit(link.replace("#", "X#"), "THIRD")
+    p.run(500)
+    if p.pages.len() != 3 || p.pages[0].told != ["in"] || p.pages[1].told != ["in"] || p.pages[2].told != ["refused 403"] { wrong.push("the pages: ${[page.told.clone() for page in p.pages]}") }
+    p.to_a.all.sort()
+    if p.to_a.all != ["card 1", "guest 2147483648 FIRST", "guest 2147483649 ", "open 1"] { wrong.push("who came: ${p.to_a.all}") }
+    let sent = p.a.send(0x8000_0000, std.bytes.of_str("to the first"), p.now) && p.a.send(0x8000_0001, std.bytes.of_str("to the second"), p.now) && p.a.send(1, std.bytes.of_str("to the other program"), p.now)
+    // It has gone out at once: whoever sent it does nothing more for now.
+    for _ in 0..100 { p.to_b.turn(mut p.b, p.now, p.wall); for i in 0..2 { p.pages[i].turn(p.now) } }
+    if p.pages[0].told[1..] != ["packet to the first"] || p.pages[1].told[1..] != ["packet to the second"] || !p.to_b.all.contains("packet 1 to the other program") { wrong.push("what they got: ${p.pages[0].told} ${p.pages[1].told} ${p.to_b.all}") }
+    let back = p.pages[0].send("from the first") && p.pages[1].send("from the second") && p.b.send(1, std.bytes.of_str("from the other program"), p.now)
+    p.to_a.all = []
+    p.run(200)
+    p.to_a.all.sort()
+    if !sent || !back || p.to_a.all != ["packet 1 from the other program", "packet 2147483648 from the first", "packet 2147483649 from the second"] { wrong.push("what came: ${p.to_a.all}") }
+    // One leaves, and the other one is seen off.
+    p.to_a.all = []
+    p.pages[0].leave()
+    let _ = p.pages[1].send("one more")
+    p.a.drop(0x8000_0001, p.now)
+    if p.a.send(0x8000_0001, b"", p.now) { wrong.push("sent after the end") }
+    p.run(200)
+    if p.to_a.all != ["shut 2147483648"] || p.a.send(0x8000_0000, b"", p.now) { wrong.push("after they left: ${p.to_a.all}") }
+    if p.pages[1].told[2..] != ["over"] { wrong.push("whom we saw off: ${p.pages[1].told}") }
+    // The next one has a number that nobody had, and hears it when the program ends. So does the line over WebRTC, which nothing of this has touched.
+    p.visit(link, "again")
+    p.run(500)
+    if p.to_a.all != ["shut 2147483648", "guest 2147483650 again"] { wrong.push("the next one: ${p.to_a.all}") }
+    let Pair { a, b, pages, to_b, now, wall, .. } = move p
+    (move a).close()
+    for i in 1..100 { to_b.turn(mut b, now + i * 5_000_000, wall); for k in 0..pages.len() { pages[k].turn(now + i * 5_000_000) } }
+    if pages[pages.len() - 1].told != ["in", "over"] || !to_b.all.contains("shut 1") { wrong.push("at the end: ${pages[pages.len() - 1].told} ${to_b.all}") }
+    (move pages).drain_with { move page => (move page).close() }
+    (move b).close()
+    "$wrong"
+}
+test "pages over WebTransport and a line over WebRTC share one socket on 127.0.0.1" {
+    provide { std.sys.Host } { assert all_on_one() == "[]" }
+}
+
+/// Forty pages come, eight at a time. How many are in, how many of them this side knows, and how many were turned away.
+fn crowd() -> (u64, u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    let link = p.a.reachable()
+    for _ in 0..5 { for _ in 0..8 { p.visit(link, "") }; p.run(500) }
+    let (within, away): (u64, u64) = (0, 0)
+    for i in 0..p.pages.len() { if p.pages[i].told == ["in"] { within += 1 }; if p.pages[i].told == ["refused 403"] { away += 1 } }
+    let guests = p.a.guests.len()
+    (move p).close()
+    (within, guests, away)
+}
+test "thirty-two pages are in at once, and no more, on 127.0.0.1" {
+    provide { std.sys.Host } { assert crowd() == (32, 32, 8) }
+}
+
+/// The program before this one still has the port. What is told until then, and the link before and after.
+fn port_taken() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let .Some(old) = udp.open_socket(0, "127.0.0.1") else { return "no socket" }
+    let (d, told, now): (Desk, Told, u64) = (new_desk(old.port(), "127.0.0.1", TODAY), Told {}, 5_000_000_000)
+    d.begin(1, true, [], now, TODAY)
+    told.turn(mut d, now, TODAY)
+    let first = d.reachable()
+    (move old).close()
+    told.turn(mut d, now + 61_000_000_000, TODAY)
+    let then = d.reachable()
+    (move d).close()
+    if first == "" && then.starts_with("https://127.0.0.1:") && told.all == ["shut 1"] { "" } else { "first $first, then $then: ${told.all}" }
+}
+test "a server whose port is still taken is found a minute later on 127.0.0.1" {
+    provide { std.sys.Host } { assert port_taken() == "" }
+}
+
+/// Sets the date, and gives the program the minute in which it looks at it.
+fn Pair.on_day(mut p: Pair, ns: i64) needs { std.sys.Net, std.sys.Poll, std.sys.Random } { p.wall = std.time.Timestamp { ns }; p.run(61_000) }
+fn twelve_days() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    p.pace = 50
+    let (wrong, second): (Vec<str>, i64) = ([], 1_000_000_000)
+    let (made, first) = (p.wall.ns, p.a.reachable())
+    // Nobody is in: a new link after ten days, and the old one leads nowhere.
+    p.on_day(made + 10 * DAY - second)
+    if p.a.reachable() != first { wrong.push("a new link before ten days") }
+    p.on_day(made + 10 * DAY + second)
+    let next = p.a.reachable()
+    if next == first { wrong.push("no new link after ten days") }
+    p.visit(first, "OLD")
+    p.visit(next, "NEW")
+    p.run(2_000)
+    if p.pages[0].told != ["over"] || p.pages[1].told != ["in"] || p.to_a.all != ["guest 2147483648 NEW"] { wrong.push("the old link and the new one: ${p.pages[0].told} ${p.pages[1].told} ${p.to_a.all}") }
+    // With a page in, only after eleven.
+    made += 10 * DAY + second
+    p.on_day(made + 10 * DAY + second)
+    p.on_day(made + 11 * DAY - second)
+    if p.a.reachable() != next || p.pages[1].told != ["in"] || !p.a.send(0x8000_0000, b"still here", p.now) { wrong.push("seen off before eleven days: ${p.pages[1].told}") }
+    p.wall = std.time.Timestamp { ns: made + 11 * DAY + second }
+    p.pages[1].told = []
+    for _ in 0..1_300 { if p.to_a.all.contains("shut 2147483648") { break }; p.run(50) }
+    p.run(500)
+    let last = p.a.reachable()
+    if last == next || p.pages[1].told != ["packet still here", "over"] { wrong.push("after eleven days with a page in: ${p.pages[1].told}") }
+    // Whoever was in comes back over the new link.
+    p.visit(last, "AGAIN")
+    p.run(2_000)
+    if p.to_a.all != ["guest 2147483648 NEW", "shut 2147483648", "guest 2147483649 AGAIN"] { wrong.push("over the new link: ${p.to_a.all}") }
+    // The clock went ahead, and is set right: a browser takes no certificate that begins tomorrow.
+    p.on_day(p.wall.ns - DAY / 2)
+    if p.a.reachable() != last { wrong.push("a new link for half a day") }
+    p.on_day(p.wall.ns - 2 * DAY)
+    p.visit(p.a.reachable(), "TODAY")
+    p.run(2_000)
+    if p.to_a.all[3..] != ["shut 2147483649", "guest 2147483650 TODAY"] { wrong.push("after the clock was set back: ${p.to_a.all}") }
+    (move p).close()
+    "$wrong"
+}
+test "a program that runs for twelve days has a new link in time on 127.0.0.1" {
+    provide { std.sys.Host } { assert twelve_days() == "[]" }
+}
+
+/// The PC of the first program sleeps for an hour, while the other program and the page go on. What each of the two programs is told from then on, until both have come back.
+fn an_hour() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    p.visit(p.a.reachable(), "PAGE")
+    p.join(1)
+    p.run(500)
+    p.to_a.all = []
+    p.to_b.all = []
+    for _ in 0..3_600 { p.now += 1_000_000_000; p.to_b.turn(mut p.b, p.now, p.wall); p.pages[0].turn(p.now) }
+    p.wall = std.time.Timestamp { ns: p.wall.ns + 3_600_000_000_000 }
+    // `rtc` counts one second for the hour, and gives the other end 15 more to answer.
+    for _ in 0..400 { if p.to_a.all.len() == 2 { break }; p.run(50) }
+    p.visit(p.a.reachable(), "AGAIN")
+    p.join(2)
+    p.run(500)
+    p.to_a.all.sort()
+    let told = "${p.to_a.all} ${p.to_b.all}"
+    (move p).close()
+    told
+}
+test "after an hour of sleep the old lines have ended, and new ones stand, on 127.0.0.1" {
+    provide { std.sys.Host } { assert an_hour() == "[card 2, guest 2147483649 AGAIN, open 2, shut 1, shut 2147483648] [shut 1, card 2, open 2]" }
+}
+
+/// What a server with this address in the open internet says of itself, if it has twenty more in its own networks: its link, and its card for a direct line.
+fn says_of_itself(shown: str) -> (str, str) needs { std.sys.Net, std.sys.Random } {
+    let .Some(socket) = udp.open_socket(0, "127.0.0.1") else { return ("no socket", "") }
+    let s = Direct { socket, shown: shown.clone(), host: Vec.new_linear(), made: TODAY }
+    if move new_host(TODAY) is .Some(h) { s.host.push(move h) }
+    let p = rtc.Peer.new(rtc.Identity.new(entropy()), true, entropy())
+    homes(s, [std.sys.Ipv4Addr { addr: 0xC0A8_0101 + i } for i in 0u32..20], mut p)
+    for n in 0u32..SERVERS.to_u32() { p.place(.Seen, 0xCB00_7164 + n, 65_535) }
+    let port = "${s.socket.port()}"
+    let (link, card) = (s.link().replace(port, "PORT"), std.text.from_utf8_lossy(p.card().pack()).replace(" $port", " PORT"))
+    (move s).close()
+    (link, card)
+}
+test "a server names its public address in its link and its card on 127.0.0.1" {
+    provide { std.sys.Host } {
+        let (link, card) = says_of_itself("203.0.113.7")
+        assert link.starts_with("https://203.0.113.7:PORT/")
+        // Whoever is in the same house reaches it at one of the first eight. More would leave no room for how three others have seen it.
+        let places: Vec<str> = [l.clone() for l in card.lines() if l.starts_with("s ") || l.starts_with("h ")]
+        assert places[..1] == ["s 203.0.113.7 PORT"]
+        assert places[1..9] == ["h 192.168.1.${n} PORT" for n in 1..9]
+        assert places[9..] == ["s 203.0.113.${n} 65535" for n in 100..103]
+        assert card.len() <= rtc.MAX_CARD
+        assert says_of_itself("2001:db8::7").0.starts_with("https://[2001:db8::7]:PORT/")
+    }
+}

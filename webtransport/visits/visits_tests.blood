@@ -1,0 +1,195 @@
+// Real Chrome, and once real Edge, on this PC. Other tests may keep the PC busy meanwhile, so where packets are counted, a quarter may be missing.
+namespace webtransport.visits
+
+bundle Real = { std.sys.Host, http.LiteralLookup }
+
+@timeout(ms: 60_000) @tag("browser") test "a page joins, sends and receives in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let t = new_table(8)?
+        defer (move t).close()
+        assert why(try visit(mut t)) == ""
+    }
+}
+
+@timeout(ms: 60_000) @tag("browser") test "a page joins, sends and receives in Edge" {
+    provide { Real, browser.Browser.Live(.Edge) } {
+        let t = new_table(8)?
+        defer (move t).close()
+        assert why(try visit(mut t)) == ""
+    }
+}
+
+fn visit(mut t: Table) needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Net } fails { browser.Trouble } {
+    let page = t.page()?
+    t.call(page, "?me=7")?
+    page.run("play(1, 120)")?
+    assert t.back(page, 1)? > 90 && t.came.len() > 90
+    (move page).close()?
+    assert t.told(2) == ["1 came: me=7", "1 left"]
+    assert browser.Browser.complaints() == []
+}
+
+@timeout(ms: 60_000) @tag("browser") test "a packet of 1,100 bytes goes both ways in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let t = new_table(8)?
+        defer (move t).close()
+        assert why(try {
+            let page = t.page()?
+            t.call(page, "")?
+            page.run("longest = new Uint8Array(1100).map((_, i) => i), void out.write(longest)")?
+            t.until(page, "got.length && same(got[0], longest)", 3000)?
+            let longest: Vec<u8> = [i.to_u8() for i in 0..1100]
+            assert t.came == [(1, longest)] && browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 60_000) @tag("browser") test "the largest packet the browser says it takes arrives, and so does the server's largest in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let t = new_table(8)?
+        defer (move t).close()
+        assert why(try {
+            let page = t.page()?
+            t.call(page, "")?
+            let first = t.largest()
+            page.run("void out.write(new Uint8Array(most + 1).fill(6)), void out.write(new Uint8Array(most).fill(7))")?
+            t.until(page, "got.length", 3000)?
+            // Meanwhile the host finds out that this road takes longer ones. In Chrome 159 the page's largest has 1,211 bytes, and the host's has 1,177
+            // at first and 1,429 later.
+            t.run(1000)
+            let later = t.largest()
+            t.until(page, "got.filter(data => data[0] === 9).length === 2", 3000)?
+            assert page.run("got.filter(data => data[0] === 9).map(data => data.length)")? == "[$first,$later]"
+            let most = std.num.parse_u64(page.run("most")?) ?? 0
+            assert most >= 1100 && first >= 1100 && t.came == [(1, Vec.filled(most, 7))] && browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 60_000) @tag("browser") test "a page that is dropped sees its line end in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let t = new_table(8)?
+        defer (move t).close()
+        assert why(try {
+            let page = t.page()?
+            t.call(page, "")?
+            t.host.drop(1)
+            t.until(page, "isOver", 1500)?
+            t.run(300)
+            assert t.story == ["1 came: "] && t.host.count() == 0 && browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 60_000) @tag("browser") test "a page with a wrong word is refused in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let t = new_table(8)?
+        defer (move t).close()
+        assert why(try {
+            let page = t.page()?
+            page.run("void join(${browser.quoted(t.link.replace("/kiwi", "/plum"))})")?
+            t.until(page, "isOver", 5000)?
+            assert page.run("most === undefined")? == "true" && t.story.is_empty()
+            // Chrome itself complains about every refusal, maybe a moment later.
+            let told: Vec<str> = []
+            for _ in 0..30 { if told.is_empty() { t.run(100); told = browser.Browser.complaints() } }
+            assert told.len() == 1 && told[0].contains("Failed to establish a connection to https://127.0.0.1")
+        }) == ""
+    }
+}
+
+@timeout(ms: 60_000) @tag("browser") test "a tab that is closed or loaded again has left at once in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let t = new_table(8)?
+        defer (move t).close()
+        assert why(try {
+            let closed = t.page()?
+            t.call(closed, "")?
+            (move closed).close()?
+            assert t.told(2) == ["1 came: ", "1 left"]
+            let again = t.page()?
+            t.call(again, "")?
+            again.run("setTimeout(() => location.reload(), 0), 0")?
+            assert t.told(4)[2..] == ["2 came: ", "2 left"] && browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 60_000) @tag("browser") test "the page goes away without a word and has left within ten seconds in Chrome" {
+    provide { Real } {
+        let t = new_table(8)?
+        defer (move t).close()
+        let there = 0
+        // At its end this block kills the browser.
+        provide { browser.Browser.Live(.Chrome) } {
+            assert why(try {
+                let page = t.page()?
+                t.call(page, "")?
+            }) == ""
+            there = std.sys.Clock.now()
+        }
+        let gone = std.sys.Clock.now()
+        while t.story.len() == 1 && std.sys.Clock.now() < gone + 12_000_000_000 { t.run(10) }
+        let left = std.sys.Clock.now()
+        assert t.story == ["1 came: ", "1 left"] && left - there > 5_000_000_000 && left - gone < 10_500_000_000
+    }
+}
+
+@timeout(ms: 60_000) @tag("browser") test "who comes back is in before the old line is given up in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let t = new_table(2)?
+        defer (move t).close()
+        assert why(try {
+            let page = t.page()?
+            t.call(page, "?me=7")?
+            // The road is cut until Chrome has given up the line, which it does about a second before the host. It says goodbye then, and that gets lost
+            // as well.
+            t.loses = 100
+            t.until(page, "isOver", 12_000)?
+            t.run(100)
+            t.loses = 0
+            t.call(page, "?me=7")?
+            assert t.story == ["1 came: me=7", "2 came: me=7"]
+            assert t.host.count() == 2
+            t.host.drop(1)
+            page.run("play(2, 60)")?
+            assert t.back(page, 2)? > 45 && t.story.len() == 2 && t.host.count() == 1 && browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 90_000) @tag("browser") test "eight pages at once in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let t = new_table(8)?
+        defer (move t).close()
+        assert why(try {
+            let pages = [t.page()? for _ in 0..8]
+            // All of them call from one address at the same moment.
+            for page in pages { page.run("void join(${browser.quoted(t.link)})")? }
+            for page in pages { t.until(page, "isIn", 5000)? }
+            assert t.host.count() == 8
+            for i in 0..8 { pages[i].run("play(${i + 1}, 300)")? }
+            for i in 0..8 { assert t.back(pages[i], i + 1)? > 225 }
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 120_000) @tag("browser") test "packets on a road that loses some in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        // Where twenty of a hundred get lost, the line itself holds more back: it takes that for a road that is full. Alone on this PC, in four runs, 567 to
+        // 573, 540 to 545 and 455 to 486 of 600 came, and 514 to 528, 430 to 466 and 178 to 341 came back.
+        for (loses, came, back) in [(5u64, 450u64, 400u64), (10, 400, 300), (20, 300, 50)] {
+            let t = new_table(8)?
+            defer (move t).close()
+            assert why(try {
+                t.late = 25_000_000
+                let page = t.page()?
+                t.call(page, "")?
+                t.loses = loses
+                page.run("play(1, 600)")?
+                assert t.back(page, 1)? > back && t.came.len() > came && browser.Browser.complaints() == []
+            }) == ""
+        }
+    }
+}

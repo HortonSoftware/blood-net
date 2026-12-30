@@ -5,7 +5,10 @@ namespace web
 pub const MEETING: u8 = 1
 /// No message is larger.
 pub const MESSAGE: u64 = 1_200
+/// A ticket is a HMAC-SHA-256.
+pub const TICKET: u64 = 32
 
+@derive(Eq, Show)
 pub enum Ask {
     /// 1, `MEETING`, badge (128), code (10 letters, or 10 zeros for a new room), ticket (32, or zeros). 172 bytes. The first message of a connection, and only
     /// the first: whoever leaves a room closes the socket.
@@ -17,6 +20,7 @@ pub enum Ask {
     /// 4, member (2). Only the keeper's counts.
     Out { who: u16 }
 }
+@derive(Eq, Show)
 pub enum Answer {
     /// 1, `MEETING`, your number (2), code (10), your ticket (32), then the STUN servers as text with a space between: "stun:203.0.113.5:3478". Comes again when
     /// the code has changed.
@@ -31,10 +35,85 @@ pub enum Answer {
     /// 5, member (2), what they passed.
     From { who: u16, bytes: Vec<u8> }
 }
-pub fn Ask.write(_a: Ask) -> Vec<u8> { [] } // STUB
-pub fn Ask.read(_bytes: [u8]) -> Option<Ask> { .None } // STUB
-pub fn Answer.write(_a: Answer) -> Vec<u8> { [] } // STUB
-pub fn Answer.read(_bytes: [u8]) -> Option<Answer> { .None } // STUB
+
+pub fn Ask.write(a: Ask) -> Vec<u8> {
+    let out: Vec<u8> = []
+    match a {
+        .Enter { badge, code, ticket } => { out.push_byte(1); out.push_byte(MEETING); put(mut out, badge, net.BADGE); put(mut out, std.bytes.of_str(code), net.CODE); put(mut out, ticket, TICKET) }
+        .Pass { to, bytes } => { out.push_byte(2); out.push_u16_le(to); out.push_bytes(bytes) }
+        .Door { open } => { out.push_byte(3); out.push_byte(if open { 1 } else { 0 }) }
+        .Out { who } => { out.push_byte(4); out.push_u16_le(who) }
+    }
+    out
+}
+/// `.None`: no message of this version.
+pub fn Ask.read(bytes: [u8]) -> Option<Ask> {
+    if bytes.len() > MESSAGE { return .None }
+    let r = std.bytes.Reader.new(bytes)
+    let ask: Ask = match r.u8()? {
+        1 => {
+            if r.u8()? != MEETING { return .None }
+            let (badge, code, ticket) = (r.take(net.BADGE)?.to_vec(), r.take(net.CODE)?.to_vec(), r.take(TICKET)?.to_vec())
+            .Enter { badge, code: if is_nothing(code) { "" } else { code_of(code)? }, ticket: if is_nothing(ticket) { [] } else { ticket } }
+        }
+        2 => .Pass { to: r.u16_le()?, bytes: rest(mut r)? }
+        3 => .Door { open: match r.u8()? { 0 => false, 1 => true, _ => return .None } }
+        4 => .Out { who: r.u16_le()? }
+        _ => return .None
+    }
+    if r.is_empty() { .Some(ask) } else { .None }
+}
+/// The version that an ENTER names, also when nothing behind it can be read. `.None`: it is no ENTER.
+pub fn version_of(bytes: [u8]) -> Option<u8> { if bytes.len() >= 2 && bytes[0] == 1 { .Some(bytes[1]) } else { .None } }
+
+pub fn Answer.write(a: Answer) -> Vec<u8> {
+    let out: Vec<u8> = []
+    match a {
+        .Room { me, code, ticket, stun } => {
+            out.push_byte(1)
+            out.push_byte(MEETING)
+            out.push_u16_le(me)
+            put(mut out, std.bytes.of_str(code), net.CODE)
+            put(mut out, ticket, TICKET)
+            for i in 0..stun.len() { if out.len() + stun[i].len() < MESSAGE { if i > 0 { out.push_byte(' ') }; out.push_str(stun[i]) } }
+        }
+        .No { why } => { out.push_byte(2); out.push_byte(why.number()) }
+        .Member { who, badge } => { out.push_byte(3); out.push_u16_le(who); put(mut out, badge, net.BADGE) }
+        .Gone { who } => { out.push_byte(4); out.push_u16_le(who) }
+        .From { who, bytes } => { out.push_byte(5); out.push_u16_le(who); out.push_bytes(bytes) }
+    }
+    out
+}
+/// `.None`: no message of this version.
+pub fn Answer.read(bytes: [u8]) -> Option<Answer> {
+    if bytes.len() > MESSAGE { return .None }
+    let r = std.bytes.Reader.new(bytes)
+    let answer: Answer = match r.u8()? {
+        1 => {
+            if r.u8()? != MEETING { return .None }
+            let (me, code, ticket) = (r.u16_le()?, code_of(r.take(net.CODE)?)?, r.take(TICKET)?.to_vec())
+            let text: Option<str> = try std.text.from_utf8_slice(r.take(r.remaining())?)
+            .Room { me, code, ticket, stun: [s.clone() for s in (text?).split(" ") if s != ""] }
+        }
+        2 => .No { why: net.Why.from(r.u8()?) }
+        3 => .Member { who: r.u16_le()?, badge: r.take(net.BADGE)?.to_vec() }
+        4 => .Gone { who: r.u16_le()? }
+        5 => .From { who: r.u16_le()?, bytes: rest(mut r)? }
+        _ => return .None
+    }
+    if r.is_empty() { .Some(answer) } else { .None }
+}
+
+/// Exactly `n` bytes. What is missing becomes zeros.
+priv fn put(mut out: Vec<u8>, bytes: [u8], n: u64) { for i in 0..n { out.push_byte(if i < bytes.len() { bytes[i] } else { 0 }) } }
+priv fn is_nothing(bytes: [u8]) -> bool { bytes.all { b => b == 0 } }
+priv fn code_of(bytes: [u8]) -> Option<str> {
+    if !bytes.all({ b => std.bytes.of_str(net.LETTERS).contains(b) }) { return .None }
+    let code: Option<str> = try std.text.from_utf8_slice(bytes)
+    code
+}
+/// Everything that is left, at least one byte.
+priv fn rest(mut r: std.bytes.Reader) -> Option<Vec<u8>> { if r.is_empty() { .None } else { .Some(r.take(r.remaining())?.to_vec()) } }
 
 /// Whether a page may call this link, which another player has told it: "https://203.0.113.7:4434/WORD?PASS#FINGERPRINT", an address and no name, and 64 hex digits.
 /// For an address in a home the browser would ask this player for leave, and knock at their own router. Only a page that came from this PC, as in tests, may call
