@@ -527,10 +527,11 @@ fn manners() -> Vec<pretend.Habits> {
 }
 
 /// The same evening with each of Steam's manners.
-fn evenings<S: Story>(kinds: Vec<Kind>) -> str needs { Night, steam.Client } {
-    let (wrong, all): (Vec<str>, Vec<pretend.Habits>) = ([], manners())
-    for i in 0..all.len() { let what = evening<S>(kinds, all[i]); if what != "" { wrong.push("manners $i:\n$what") } }
-    std.text.join(wrong, "\n")
+fn evenings<S: Story>(kinds: Vec<Kind>) -> str needs { Night, steam.Client } { evenings_with<S>(kinds, manners()) }
+/// The same evening with each of these habits, all at the same time: a program mostly waits for its turn.
+fn evenings_with<S: Story>(kinds: Vec<Kind>, all: Vec<pretend.Habits>) -> str needs { Night, steam.Client } {
+    let wrong = std.tasks.for_n_bounded(all.len(), all.len()) { i => let what = evening<S>(kinds, all[i]); if what == "" { what } else { "habits $i:\n$what" } }
+    std.text.join([move w for w in move wrong if w != ""], "\n")
 }
 
 // ---- Getting in ----
@@ -589,7 +590,7 @@ impl Story for TheWindowWithAText {
     }
 }
 
-test "without Steam's window the friends list invites" { provide { Night, pretend.Steam(nobody(), 0) } { for h in manners() { assert evening<NoWindow>([.Steam, .Steam, .Steam, .Steam], pretend.Habits { window: pretend.NEVER, ..h }) == "" } } }
+test "without Steam's window the friends list invites" { provide { Night, pretend.Steam(nobody(), 0) } { assert evenings_with<NoWindow>([.Steam, .Steam, .Steam, .Steam], [pretend.Habits { window: pretend.NEVER, ..h } for h in manners()]) == "" } }
 struct NoWindow {}
 impl Story for NoWindow {
     fn goes(e: Evening) {
@@ -660,7 +661,7 @@ impl Story for JoinGameWithAText {
 
 test "Join Game starts the game and brings a friend in" {
     provide { Night, pretend.Steam(nobody(), 0) } {
-        for h in manners() { for typed in [false, true] { assert evening<GameWasClosed>([.Steam, .Steam], pretend.Habits { relay: 5_000, typed, ..h }) == "" } }
+        for typed in [false, true] { assert evenings_with<GameWasClosed>([.Steam, .Steam], [pretend.Habits { relay: 5_000, typed, ..h } for h in manners()]) == "" }
     }
 }
 struct GameWasClosed {}
@@ -749,7 +750,7 @@ impl Story for TurnedAway {
 
 test "a lobby that is left by its last member is no match" {
     provide { Night, pretend.Steam(nobody(), 0) } {
-        for h in manners() { assert evening<TheLastOneLeaves>([.Steam, .Steam], pretend.Habits { join: 150, members: 2_500, ..h }) == "" }
+        assert evenings_with<TheLastOneLeaves>([.Steam, .Steam], [pretend.Habits { join: 150, members: 2_500, ..h } for h in manners()]) == ""
         assert evenings<BothAccept>([.Steam, .Steam]) == ""
         assert evening<ChangeTheirMinds>([.Steam, .Steam, .Steam], pretend.Habits { travel: 1_000, lost: 0 }) == ""
     }
@@ -810,7 +811,7 @@ impl Story for ChangeTheirMinds {
 test "the door says ready only when the relay is" {
     provide { Night, pretend.Steam(nobody(), 0) } {
         for entered_first in [true, false] {
-            for (relay, create) in [(8_000u64, 200u64), (100, 3_000), (3_000, 3_000), (3_000, 2_990)] { assert evening<TheDoor>([.Steam, .Steam], pretend.Habits { relay, create, entered_first }) == "" }
+            assert evenings_with<TheDoor>([.Steam, .Steam], [pretend.Habits { relay: t.0, create: t.1, entered_first } for t in [(8_000u64, 200u64), (100, 3_000), (3_000, 3_000), (3_000, 2_990)]]) == ""
         }
         assert evening<NoRelay>([.Steam], pretend.Habits { relay: pretend.NEVER }) == ""
     }
@@ -1110,7 +1111,7 @@ impl Story for Claim {
 }
 
 test "somebody in the lobby is let in although Steam tells of them late" {
-    provide { Night, pretend.Steam(nobody(), 0) } { for h in manners() { for members in [2_500u64, 4_500] { assert evening<LateNews>([.Steam, .Steam], pretend.Habits { members, ..h }) == "" } } }
+    provide { Night, pretend.Steam(nobody(), 0) } { for members in [2_500u64, 4_500] { assert evenings_with<LateNews>([.Steam, .Steam], [pretend.Habits { members, ..h } for h in manners()]) == "" } }
 }
 struct LateNews {}
 impl Story for LateNews {
@@ -1486,7 +1487,7 @@ impl Story for WithoutSteam {
 }
 
 test "a full queue leaves packets out and never makes them late" {
-    provide { Night, pretend.Steam(nobody(), 0) } { for h in manners() { assert evening<FullQueue>([.Steam, .Steam], pretend.Habits { late: 0, twice: 0, ..h }) == "" } }
+    provide { Night, pretend.Steam(nobody(), 0) } { assert evenings_with<FullQueue>([.Steam, .Steam], [pretend.Habits { late: 0, twice: 0, ..h } for h in manners()]) == "" }
 }
 struct FullQueue {}
 impl Story for FullQueue {
@@ -1991,9 +1992,8 @@ impl Story for Chance {
         e.is(e.has_settled(host), true, "whether the match of $host has settled: ${e.door(host).state}")
         e.wait(1_000)
         for who in 1..count + 1 {
-            // `net.Lines` takes a place that the host of this match has just named for one's own, also if they have gone there alone. So nobody clicks while theirs is on the way.
             let since = e.now()
-            while e.world.with_mutex({ mut w => let h = w.matches[w.players[who].at].host; h != who && (w.players[h].out is .Some(_) || w.players[h].bye is .Some(_)) }) && e.now() < since + 45_000 { e.wait(17) }
+            while !e.may_click(who) && e.now() < since + 45_000 { e.wait(17) }
             if who != host && !e.is_together([who, host]) { e.accepts_soon(who, host) }
             if dice.below(2) == 0 { e.wait(dice.below(2_001)) }
         }
@@ -2002,6 +2002,18 @@ impl Story for Chance {
         e.wait(20_000)
         e.is(e.is_together(all), true, "whether they stay together")
         for who in 1..count + 1 { e.is((e.lobbies(who).len(), e.lobbies(who)), (1, e.lobbies(host)), "the lobbies of $who"); e.is(e.door(who).link, e.link(host), "the link at the door of $who, at which stands: ${e.door(who).state}") }
+    }
+}
+/// Whether a click of `who` can lead only where it shall. Two things about it are for `net.Lines` to settle. It takes a place that the host of the own match has just named for this
+/// match's place, also if they have gone there alone. And whoever was refused here stays at the line for 30 s: if they are in no lobby, the room knocks at them as well, and takes
+/// their no for the answer.
+fn Evening.may_click(e: Evening, who: u64) -> bool {
+    let somewhere = [x for x in e.knows(who) if !e.lobbies(x).is_empty() || !e.web_link(x).is_empty()]
+    e.world.with_mutex { mut w =>
+        let at = w.players[who].at
+        let host = w.matches[at].host
+        (host == who || w.players[host].out is .None && w.players[host].bye is .None)
+            && w.players[who].met.all({ k => !k.stands || somewhere.contains(k.program) || w.players[k.program].at == at || w.players[k.program].out is .Some(_) })
     }
 }
 /// Whether a friend can come in by `who`: nobody in that match is on the way somewhere else or still taking leave of another one, and all are in its one lobby.
