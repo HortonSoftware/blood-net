@@ -54,10 +54,10 @@ struct Desk {
     /// From the first `open` or `dial` until `shut`. `away`: from a `dial` until the next `open`. The sign is that of another match then.
     up: bool = false, away: bool = false
     tag: str = "", sign: net.Sign = net.Sign {}, seated: Vec<u64> = [], banned: Vec<u64> = []
-    /// Where this machine belongs, or wants to be. And the lobby that it really is in, 0 for none, who is in it as far as Steam has said, and whether it is ours to write to.
-    aim: Option<Aim> = .None, lobby: u64 = 0, members: Vec<u64> = [], owns: bool = false
-    /// What was written into it last.
-    written: Vec<Written> = []
+    /// Where this machine belongs, or wants to be. And the lobby that it really is in, 0 for none, and who is in it as far as Steam has said.
+    aim: Option<Aim> = .None, lobby: u64 = 0, members: Vec<u64> = []
+    /// Whose it is by Steam's word, 0 if it does not say, and when that was last somebody who plays. Only they may write into it: what we wrote last.
+    keeper: u64 = 0, fine_at: u64 = 0, written: Vec<Written> = []
     /// A lobby of our own that Steam is asked for. When to ask next, after how long the time after that, and what Steam said that the door has to say.
     making: Option<Making> = .None, make_at: u64 = 0, make_wait: u64 = SECOND, no_lobby: Option<i32> = .None
     /// Lobbies in which nobody here wants to be any more. Steam can still let us into them: an answer comes late, and each comes twice.
@@ -71,8 +71,8 @@ struct Desk {
     /// Where this player wants to go, and the last thing that was one, and when. The start text counts once.
     wishes: Vec<str> = [], wished: str = "", wished_at: u64 = 0, has_read: bool = false
     asked: Vec<Asked> = [], no_window: bool = false
-    /// What friends see. `hushed`: nothing until the next `open`. `web`: the place of the way for browsers, or "".
-    shown: Vec<(str, str)> = [], show_at: u64 = 0, hushed: bool = false, web: str = ""
+    /// What friends see. `web`: the place of the way for browsers, or "".
+    shown: Vec<(str, str)> = [], show_at: u64 = 0, web: str = ""
     listed: Vec<net.Friend> = [], list_at: u64 = 0
 
     /// The one search that is under way, when the next one may start for the list and for the quick match, and until when somebody looks at the list.
@@ -250,7 +250,7 @@ fn Desk.run(mut d: Desk) needs { net.Ways, Client } {
     }
     d.go()
     if !d.is_there() { return () }
-    if again && d.lobby != 0 { d.look_inside() }
+    if again && d.lobby != 0 { d.look_inside(); d.mind_keeper() }
     if again && d.no_window { d.no_window = !Client.overlay() }
     d.make_lobby()
     d.write_lobby()
@@ -281,7 +281,7 @@ fn Desk.wakes(mut d: Desk) needs { Client } {
 
 /// What stands at the door from now on. The first one after a `dial` is that of the match to which it has led, or of the old one.
 fn Desk.open(mut d: Desk, tag: str, sign: net.Sign) {
-    d.up = true; d.away = false; d.hushed = false
+    d.up = true; d.away = false
     d.tag = tag.clone()
     d.sign = sign.clone()
     d.seated = people_in(sign.seated)
@@ -312,6 +312,7 @@ fn Desk.leave(mut d: Desk, place: Place) needs { Client } {
     d.hush()
     if d.is_in(place) { d.go_out() }
     if aims { d.give_up_aim() }
+    d.look_again = 0 // the way for browsers may leave with us
 }
 /// Forgets where this machine was going. If it never got as far as leaving its lobby, that is where it is.
 fn Desk.give_up_aim(mut d: Desk) {
@@ -328,11 +329,11 @@ fn Desk.go_out(mut d: Desk) needs { Client } {
     if d.lobby == 0 { return () }
     if d.is_there() { Client.leave_lobby(d.lobby) }
     d.never_again(d.lobby)
-    d.lobby = 0; d.members = []; d.owns = false; d.written = []
+    d.lobby = 0; d.members = []; d.keeper = 0; d.written = []
 }
 /// Steam says that this player is not in the lobby any more, or has lost it with everything else. This machine still belongs there and asks again at `next`.
 fn Desk.is_out(mut d: Desk, next: u64) {
-    d.lobby = 0; d.members = []; d.owns = false; d.written = []
+    d.lobby = 0; d.members = []; d.keeper = 0; d.written = []
     if d.aim is .Some(a) { d.aim = .Some(Aim { call: 0, next, wait: 2 * SECOND, ..a }) }
 }
 /// Leaves everything and says why. See "Ending".
@@ -424,6 +425,7 @@ fn Desk.is_let_into(mut d: Desk, lobby: u64) needs { Client } {
     if !goes && !makes { Client.leave_lobby(lobby); return () }
     d.go_out()
     d.lobby = lobby
+    d.fine_at = d.now
     if goes {
         if d.aim is .Some(a) { d.aim = .Some(Aim { call: 0, wait: SECOND, trouble: false, ..a }) }
         d.look_inside()
@@ -439,9 +441,17 @@ fn Desk.is_let_into(mut d: Desk, lobby: u64) needs { Client } {
 /// Who is in the lobby, and whose it is. Steam tells of a new member, and not always of a new owner.
 fn Desk.look_inside(mut d: Desk) needs { Client } {
     d.members = Client.members(d.lobby)
-    let owns = Client.lobby_owner(d.lobby) == d.me
-    if owns && !d.owns { d.written = [] } // until now somebody else has written there
-    d.owns = owns
+    let keeper = Client.lobby_owner(d.lobby)
+    if keeper == d.me && d.keeper != d.me { d.written = [] } // until now somebody else has written there
+    d.keeper = keeper
+}
+fn Desk.owns(d: Desk) -> bool { d.lobby != 0 && d.keeper == d.me }
+/// Steam makes anybody in it the owner, also somebody who only sits there. They could shut its door, or leave old data standing. So whoever holds the room leaves it for a new
+/// one, and the others follow their greeting.
+fn Desk.mind_keeper(mut d: Desk) needs { Client } {
+    let banned = d.banned.contains(d.keeper)
+    if d.lobby == 0 || d.away || d.keeper == 0 || d.keeper == d.me || d.seated.contains(d.keeper) && !banned { d.fine_at = d.now; return () }
+    if d.sign.host is .None && !(d.sign.guests is .Nobody) && d.online && (banned || d.now >= d.fine_at + 30 * SECOND) { d.go_out(); d.aim = .None }
 }
 
 // ---- A lobby of our own ----
@@ -478,7 +488,7 @@ fn Desk.room_for(d: Desk) -> u64 {
 }
 /// Whoever is the owner now writes what differs from what they last wrote, each thing at most once a second. All machines have the same sign, so it does not matter who it is.
 fn Desk.write_lobby(mut d: Desk) needs { Client } {
-    if d.lobby == 0 || !d.owns || !d.up || d.away || !d.online { return () }
+    if !d.owns() || !d.up || d.away || !d.online { return () }
     let (kind, places, open) = (kind_for(d.sign.guests), d.room_for().to_u32(), !(d.sign.guests is .Nobody))
     for (key, value) in [
         ("kind", "$kind"), ("places", "$places"), ("open", "$open")
@@ -498,7 +508,7 @@ fn Desk.write_lobby(mut d: Desk) needs { Client } {
     }
 }
 /// Whether the search and the greeting of friends find in it what they look for. What somebody else has to write is taken as written.
-fn Desk.is_written(d: Desk) -> bool { !d.owns || ["tag", "seats", "taken", "name"].all({ key => d.written.any({ w => w.key == key && w.done }) }) }
+fn Desk.is_written(d: Desk) -> bool { !d.owns() || ["tag", "seats", "taken", "name"].all({ key => d.written.any({ w => w.key == key && w.done }) }) }
 
 // ---- The door ----
 
@@ -541,7 +551,7 @@ fn Desk.way_in(d: Desk) -> str {
 }
 /// The status beside this player's name, and the text behind "Join Game". Every member has them, not only the host.
 fn Desk.show(mut d: Desk) needs { Client } {
-    if !d.up || d.away || d.hushed || d.now < d.show_at { return () }
+    if !d.up || d.away || d.now < d.show_at { return () }
     let words = d.sign.words[..d.sign.words.floor_char_boundary(std.num.min(d.sign.words.len(), 255))].clone()
     let connect = if d.sign.guests is (.Friends | .Everybody) { d.way_in() } else { "" }
     for (key, value) in [("status", words.clone()), ("steam_display", if words.is_empty() { "" } else { "#words" }), ("connect", connect)] {
@@ -552,11 +562,10 @@ fn Desk.show(mut d: Desk) needs { Client } {
         d.shown.push((key.clone(), value.clone()))
     }
 }
-/// Nobody shall press "Join Game" on somebody who is leaving. It comes back with the next `open`.
+/// Nobody shall press "Join Game" on somebody who is leaving. On the way to another match and after `shut` nothing comes back until the next `open`.
 fn Desk.hush(mut d: Desk) needs { Client } {
     if d.is_there() && !d.shown.is_empty() { Client.clear_presence() }
     d.shown = []
-    d.hushed = true
 }
 
 // ---- Inviting ----
@@ -737,7 +746,7 @@ fn Desk.answer(mut d: Desk) needs { Client } {
     for id in [w.id for w in d.wires if !w.counts()] {
         let .Some(i) = d.wires.find_index({ w => w.id == id }) else { continue }
         let w = d.wires[i]
-        if !d.up { d.end(i, .Closed) }
+        if !d.up { d.end(i, .Goodbye) }
         else if d.is_banned(w.who) { d.end(i, .Banned) }
         else if d.is_unproven(w.who) { d.end(i, .NotProven) }
         else if d.wants(w.who) { d.take(i) }
