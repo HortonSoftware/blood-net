@@ -18,7 +18,7 @@ If something is missing, it stops and says what to type. It may ask for [Git](ht
 
 ## 2. The game
 
-Make the folder `games\mine` and put three files into it. Every folder in `games` that has a `package.blood` belongs to the repository by itself.
+Make the folder `games\mine` and put three files into it. Every folder in `games` that has a `package.blood` belongs to the repository by itself. If you want another name, write it wherever `mine` and `Mine` stand on this page.
 
 **`games\mine\package.blood`** says what the package is called and which others it uses:
 
@@ -116,7 +116,7 @@ From the top:
 /// What the PC can try by itself: two players in one program, over real sockets, whom nobody sees or hears, and two tests that every game has about its rules.
 namespace mine
 
-fn player(stage: view Shared<Mutex<screen.Stage>>, port: u16) needs { net.Net, net.Ways, net.Shelf, screen.Screen, std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll } {
+fn player(stage: view Shared<Mutex<screen.Stage>>, port: u16) needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Net } {
     provide { net.Shelf.Forget, net.Ways.None, udp.Live(port, "127.0.0.1"), net.Lines(net.game("mine", RULES)), screen.Acted(stage.share()) } { play() }
 }
 /// The next thing that this player does.
@@ -147,7 +147,7 @@ fn free_port() -> u16 needs { std.sys.Net } {
 test "two players meet, and both see the same" {
     let (one, two) = (Shared.new_mutex(screen.Stage {}), Shared.new_mutex(screen.Stage {}))
     defer { Shared.release_mutex(move one); Shared.release_mutex(move two) }
-    provide { std.sys.Host, std.tasks.PoolTasks, net.Net.Alone, net.Ways.None, net.Shelf.Forget, screen.Screen.Closed } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let port = free_port()
         scope {
             let first = fork { player(one, port) }
@@ -157,13 +157,12 @@ test "two players meet, and both see the same" {
             does(two, screen.Hands { text: link(one) }) // Ctrl+V: join
             let met = soon { => blue(one) > 50 && blue(two) > 50 }
             let before = sum(one)
-            does(two, screen.Hands { x: 127 }) // the arrow to the right, for half a second
-            std.sys.Clock.sleep(std.time.millis(500))
+            does(two, screen.Hands { x: 127 }) // the arrow to the right, until the other one sees it
+            let moved = met && soon { => sum(one) != before }
             does(two, screen.Hands {})
             // Where something always moves, two programs never show the same at one moment. So it counts what each of them has shown.
             let (ones, twos): (Vec<u64>, Vec<u64>) = ([], [])
             let same = met && soon { => ones.push(sum(one)); twos.push(sum(two)); twos.contains(ones[ones.len() - 1]) || ones.contains(twos[twos.len() - 1]) }
-            let moved = sum(one) != before
             one.with_mutex { mut s => s.open = false }
             two.with_mutex { mut s => s.open = false }
             (move first).join_ok()
@@ -194,6 +193,7 @@ test "rules: no world and no press ends a tick" (seed: u64, mut t: std.Tape) {
     for _ in 0..200 {
         let (bytes, at): (Vec<u8>, u64) = ([], 0)
         net.World.write(w, mut bytes)
+        assert bytes.len() <= 524_288 // the room takes no larger world
         let (inner, last): (u8, u8) = match t.pick(4) { 0 => (0, 128), 1 => (255, 127), 2 => (0, 0), _ => (255, 255) } // the smallest and the largest number of a type, 0 and -1
         let (from, many): (u64, u64) = (t.pick(bytes.len()), 1 << t.pick(4))
         for i in from..std.num.min(from + many, bytes.len()) { bytes[i] = if i + 1 == from + many { last } else { inner } }
@@ -237,6 +237,8 @@ pub fn main() needs { std.sys.Env } {
 ```
 
 `udp.Live(4433, "127.0.0.1")` is the way for other programs on this PC. `net.game("mine", mine.RULES)` is the name of your game and the number of its rules.
+
+`.\b build` wants the full name of `main`, `mine.pc.main`; `.\b test` wants the folder, `games/mine`.
 
 ## 4. Two players
 
@@ -320,7 +322,7 @@ That is a button that is held down. For what happens once with each press, such 
 if w.runners[i].points >= 10 { for r in mut w.runners { r.points = 0 } }
 ```
 
-To show first who has won, keep a number of ticks in the world that counts down, and let `tick` do nothing else until it is 0.
+To show first who has won, keep a number of ticks in the world that counts down, and let `tick` do nothing else until it is 0. To begin all of it anew write `w = World { rng: w.rng.clone(), ..World.new() }`: with `World.new()` alone every round would have the same chance.
 
 **Eight players.** Write 8 for 4 at `SEATS`. Everything else goes by it.
 
@@ -388,7 +390,7 @@ A name such as "save" is made of lower-case letters and `-`; what begins with `n
 | **Its size** | This game paints 320 by 180 dots for every screen. To fill each one, give `begin` what `Screen.view()` says, and paint by `g.picture.wide` and `high`: at least 320 by 180, on a phone held upright 180 by 320 |
 | **A stick for phones**, `screen/touch.blood` | `read` makes `x`, `y` and a button out of `fingers`, `paint` shows both |
 | **The sound**, `screen/mixer.blood` | `Mixer.new([one, two])`, `play(0, loud, side, pace)`: 256 is as it was made, `side` goes from -256 to 256. `send()` once in every picture |
-| **The room**, `net/room.blood` | `world()`, `cues()`, and `sure()` for what must not be a guess. `me()`, the own seat; `players()`, each with `seat`, `here`, `host` for the one who opened the match, and `name`, which only Steam knows. `status()`: `.Alone`, `.Open`, `.Seeking`, `.Joining`, `.Joined`, `.Retrying` or `.Out(why)`, and in a text a sentence for the player. `trouble()`. `invite()`, `join(link)`, `leave()`, `play_on()`. `admit(.Friends)`, `admit(.Everybody)` and `admit(.Nobody)` say who may come without an invitation; `seek()` goes to any open match; `kick(seat)`, `ban(seat)`. `doors()`, each with `way`, `open`, `state` and `link`; `friends()` and `matches()`, each with a `place` for `join` |
+| **The room**, `net/room.blood` | `world()`, `cues()`, and `sure()` for what must not be a guess. `me()`, the own seat; `players()`, each with `seat`, `here`, `host` for the one who opened the match, and `name`, which only Steam knows. `status()`: `.Alone`, `.Open`, `.Seeking`, `.Joining`, `.Joined`, `.Retrying` or `.Out(why)`, and in a text a sentence for the player. `trouble()`. `invite()`, `join(link)`, `leave()`, `play_on()`. `seek()` goes to any open match, or opens this one to everybody. Only the host can say who may come without an invitation, `admit(.Friends)`, `admit(.Everybody)` or `admit(.Nobody)`, and send somebody out, `kick(seat)` or, for good, `ban(seat)`. `doors()`, each with `way`, `open`, `state` and `link`. `friends()` and `matches()`, each with a `place` for `join`: ask in every picture while you show them |
 | **A larger example**, [`floe`](../floe) | bots, menus, music, a shaking picture |
 
 ## Blood in short
@@ -405,6 +407,7 @@ enum Kind { Gold, Bomb { size: u32 } }
 match kind { .Gold => 1, .Bomb { size } => size }
 if seats[i] is .Here(pad) { }        // only if it is that, and pad is what is in it
 let .Here(pad) = seats[i] else { continue }
+while a > 0 { a -= 1 }               // also loop { }, break, continue, return
 "$points points, ${points + 1} next" // a text with values in it
 std.num.min(a, b)                    // also max, clamp(n, least, most)
 let _ = dbg(points)                  // prints it, in a test that fails and in a program built with --dev

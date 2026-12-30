@@ -7,35 +7,47 @@ namespace trial.server
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let args = std.os.args()
-    if args.len() == 2 && args[0] == "--ctrl-c" { return provide { std.sys.Host, Console } { if press(std.num.parse_u64(args[1]) ?? 0) { 0 } else { 1 } } }
+    if args.len() == 2 && args[0] == "--ctrl-c" { return provide { std.sys.Host, Windows } { if press(std.num.parse_u64(args[1]) ?? 0) { 0 } else { 1 } } }
     let plan = match house.plan(args) { .Ok(p) => p, .Err(why) => { std.sys.Stdio.eprintln(why); return 2 } }
-    provide { std.sys.Host } {
-        if plan.room == 0 { return house.keep(plan) }
-        provide { net.Shelf.Folder(plan.own_folder()), net.Ways.None, udp.Live(plan.own_port(), "127.0.0.1"), net.Lines(net.game("trial", 1)) } { house.hold(plan) { mut life => talk(plan.room, mut life) } }
+    provide { std.sys.Host, std.sys.Threads.Live, house.Console.Live, house.Windows } {
+        if plan.room == 0 { return house.keep(plan, 0) }
+        provide { net.Shelf.Folder(plan.own_folder()), Slow(plan.room), udp.Live(plan.own_port(), "127.0.0.1"), net.Lines(net.game("trial", 1)) } { house.hold(plan) { mut life => talk(plan.room, mut life) } }
     }
     0
 }
-fn talk(room: u32, mut life: house.Life) needs { net.Net, std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
-    let _ = try std.sys.Stdio.write_out("room $room  Process: ${std.sys.Process.pid()}\n")
+fn talk(room: u32, mut life: house.Life) needs { house.Console, net.Net, std.sys.Clock, std.sys.Process } {
+    house.Console.say("room $room  Process: ${std.sys.Process.pid()}")
     let t = trial.Talker {}
     while life.goes_on(t.others.len()) { t.turn(); life.tell(net.Net.doors()) }
-    std.sys.Clock.sleep(std.time.millis(200)) // a goodbye that takes its time: the parent has to wait for it
     net.Net.shut(.Goodbye)
 }
 
-extern service Console {
+/// Stands for the ways of Steam and of browsers: it leads nowhere, but at its end it needs a moment for its last words, as they do.
+layer Slow(room: u32): net.Ways needs { std.sys.Clock, std.sys.Stdio } { defer last_words(room) }
+fn last_words(room: u32) needs { std.sys.Clock, std.sys.Stdio } {
+    std.sys.Clock.sleep(std.time.millis(400))
+    let _ = try std.sys.Stdio.write_out("room $room  Last words: said\n")
+}
+
+extern service Windows {
     fn leave() -> i32 = "FreeConsole"
     fn enter(pid: u32) -> i32 = "AttachConsole"
     fn press(key: u32, group: u32) -> i32 = "GenerateConsoleCtrlEvent"
 }
-/// A console tells Ctrl+C to every process that uses it and to nobody else. So this one uses the same for a moment, presses, and waits until it hears it itself.
-fn press(pid: u64) -> bool needs { Console, std.sys.Signals } {
+/// Twice, as somebody does who cannot wait. A console tells Ctrl+C to every process that uses it and to nobody else. So this one uses the same for a moment, presses, and
+/// waits until it hears it itself.
+fn press(pid: u64) -> bool needs { Windows, std.sys.Clock, std.sys.Signals } {
     if pid == 0 || pid > 0xFFFF_FFFE { return false } // 0 and the largest number mean other things than a process
-    let _ = Console.leave()
-    if Console.enter(pid.to_u32()) == 0 { return false }
+    let _ = Windows.leave()
+    if Windows.enter(pid.to_u32()) == 0 { return false }
     let ears: Option<std.sys.SignalWatcher> = try std.sys.Signals.open([.Int])
     let .Some(own) = move ears else { return false }
-    let heard: Option<Option<std.sys.Signal>> = if Console.press(0, 0) == 0 { .None } else { try std.sys.Signals.wait(own, .Some(5_000_000_000)) }
+    let heard: u64 = 0
+    for _ in 0..2 {
+        let told: Option<Option<std.sys.Signal>> = if Windows.press(0, 0) == 0 { .None } else { try std.sys.Signals.wait(own, .Some(5_000_000_000)) }
+        if told is .Some(.Some(_)) { heard += 1 }
+        std.sys.Clock.sleep(std.time.millis(150))
+    }
     let _ = try (move own).close()
-    heard is .Some(.Some(_))
+    heard == 2
 }

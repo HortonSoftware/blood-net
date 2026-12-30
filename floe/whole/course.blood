@@ -3,9 +3,8 @@
 namespace floe.whole
 
 /// One look at a match that goes on. `ms`: thousandths of a second on the clock of whoever looks. `tick`: the last one that is sure. `seats`: how many people have a seat.
-/// `here`: how many of them were heard within the last second. `host`: the seat of whoever holds the room; nothing if a program without a player holds it, and a page does not tell. `did`: for each of them the ticks in which their own hands made their animal
-/// dash and throw last.
-struct Glance { ms: u64 = 0, tick: u32 = 0, seats: u64 = 0, here: u64 = 0, host: Option<u64> = .None, phase: floe.rules.Phase = .Lobby, did: Vec<(u32, u32)> = [] }
+/// `here`: how many of them were heard within the last second. `did`: for each of them the ticks in which their own hands made their animal dash and throw last.
+struct Glance { ms: u64 = 0, tick: u32 = 0, seats: u64 = 0, here: u64 = 0, phase: floe.rules.Phase = .Lobby, did: Vec<(u32, u32)> = [] }
 
 /// What came out of all these looks, from the moment when everybody was there.
 struct Course {
@@ -14,18 +13,17 @@ struct Course {
     stood: u64 = 0 // the longest time without a new one, in ms
     gone: u64 = 0 // how often somebody lost their seat or gave it up
     away: u64 = 0 // how often somebody was not heard for a second
-    moved: u64 = 0 // how often the room went to somebody else. Nothing is wrong with that: a PC that holds up whoever has it for half a second is enough
-    held: u64 = 0 // the ticks in which one of the players held it, and no program without a player
     begun: u64 = 0, won: u64 = 0 // how many matches began, and how many found their winner
     rounds: u64 = 0, played: u64 = 0 // how many rounds began, and the ticks in which one ran
+    round: u64 = 0 // the longest one, in ticks
     idle: u64 = 0 // the longest time without one, in ticks
     late: u64 = 0 // how many calls into a page's module took longer than a tenth of a second: so long everything else in that page waits
     did: Vec<u64> = [] // how often each of them has dashed or thrown. Nothing: whoever looked could not see that
 }
-/// `ran`: the last tick in which a round ran.
-struct Watch { course: Course, since: u64, moved: u64, ran: u32, last: Glance }
+/// `ran`: the last tick in which a round ran. `rested`: the last one in which none did.
+struct Watch { course: Course, since: u64, moved: u64, ran: u32, rested: u32, last: Glance }
 
-fn Watch.new(g: Glance) -> Watch { Watch { course: Course { from: g.tick, till: g.tick, did: [0 for _ in g.did], ..Course {} }, since: g.ms, moved: g.ms, ran: g.tick, last: g.clone() } }
+fn Watch.new(g: Glance) -> Watch { Watch { course: Course { from: g.tick, till: g.tick, did: [0 for _ in g.did], ..Course {} }, since: g.ms, moved: g.ms, ran: g.tick, rested: g.tick, last: g.clone() } }
 fn Watch.look(mut w: Watch, g: Glance) {
     let (was, now) = (w.last.clone(), g.clone())
     w.course.ms = g.ms - w.since
@@ -34,19 +32,17 @@ fn Watch.look(mut w: Watch, g: Glance) {
         w.moved = g.ms
         w.course.till = g.tick
         // Another world: this player is not in that match any more.
-        if g.tick < was.tick { w.course.gone += 1 } else {
-            if was.phase is .Play { w.course.played += (g.tick - was.tick).to_u64() }
-            if was.host is .Some(_) { w.course.held += (g.tick - was.tick).to_u64() }
-        }
+        if g.tick < was.tick { w.course.gone += 1 } else if was.phase is .Play { w.course.played += (g.tick - was.tick).to_u64() }
     }
     w.course.gone += was.seats.saturating_sub(g.seats)
     w.course.away += was.here.saturating_sub(g.here)
-    if g.host != was.host { w.course.moved += 1 }
     if g.phase is .Ready && was.phase is (.Lobby | .Won) { w.course.begun += 1 }
     if g.phase is .Won && !(was.phase is .Won) { w.course.won += 1 }
     if g.phase is .Play && !(was.phase is .Play) { w.course.rounds += 1 }
     if g.phase is .Play || g.tick < w.ran { w.ran = g.tick }
     w.course.idle = std.num.max(w.course.idle, (g.tick - w.ran).to_u64())
+    if !(g.phase is .Play) || g.tick < w.rested { w.rested = g.tick }
+    w.course.round = std.num.max(w.course.round, (g.tick - w.rested).to_u64())
     for i in 0..std.num.min(w.course.did.len(), g.did.len()) {
         for (then, last) in [(was.did[i].0, g.did[i].0), (was.did[i].1, g.did[i].1)] { if last != 0 && last != then { w.course.did[i] += 1 } }
         // For a moment a bot had the animal: what this person did before that is no news afterwards.
@@ -56,9 +52,9 @@ fn Watch.look(mut w: Watch, g: Glance) {
     w.last = now
 }
 
-/// As text and back: "ms 600012 from 600 till 36611 stood 180 gone 0 away 0 moved 1 held 36011 begun 5 won 5 rounds 21 played 29000 idle 780 late 0 did 120 98 101 77".
+/// As text and back: "ms 600012 from 600 till 36611 stood 180 gone 0 away 0 begun 5 won 5 rounds 21 played 29000 round 2100 idle 780 late 0 did 120 98 101 77".
 fn Course.written(c: Course) -> str {
-    "ms ${c.ms} from ${c.from} till ${c.till} stood ${c.stood} gone ${c.gone} away ${c.away} moved ${c.moved} held ${c.held} begun ${c.begun} won ${c.won} rounds ${c.rounds} played ${c.played} idle ${c.idle} late ${c.late} did ${std.text.join([("$n") for n in c.did], " ")}"
+    "ms ${c.ms} from ${c.from} till ${c.till} stood ${c.stood} gone ${c.gone} away ${c.away} begun ${c.begun} won ${c.won} rounds ${c.rounds} played ${c.played} round ${c.round} idle ${c.idle} late ${c.late} did ${std.text.join([("$n") for n in c.did], " ")}"
 }
 /// What does not stand there is 0, and a course of nothing is never a good one.
 fn Course.read(text: str) -> Course {
@@ -73,12 +69,11 @@ fn Course.read(text: str) -> Course {
             "stood" => c.stood = n
             "gone" => c.gone = n
             "away" => c.away = n
-            "moved" => c.moved = n
-            "held" => c.held = n
             "begun" => c.begun = n
             "won" => c.won = n
             "rounds" => c.rounds = n
             "played" => c.played = n
+            "round" => c.round = n
             "idle" => c.idle = n
             "late" => c.late = n
             "did" => c.did.push(n)
@@ -98,6 +93,7 @@ fn Course.wrong(c: Course, seconds: u64) -> str {
     if c.ticks() < seconds * 55 { return "saw ${c.ticks()} ticks only, and the match stood still for up to ${c.stood} ms" }
     // Whoever presses something without looking is soon in the water. So a round lasts five seconds on average, and only for a quarter of the time one runs. But the match has to go on and on.
     if c.idle > PAUSE { return "saw no round for ${c.idle} ticks" }
+    if c.round > ROUND { return "saw a round that ran for ${c.round} ticks" }
     if c.rounds < seconds / 60 { return "saw ${c.rounds} rounds begin only" }
     if c.won < seconds / 300 { return "saw ${c.won} matches come to their winner only" }
     if c.late > LATE { return "had ${c.late} calls into the page's module that took longer than a tenth of a second" }
@@ -111,9 +107,12 @@ fn Course.wrong(c: Course, seconds: u64) -> str {
 const STOOD: u64 = 5_000
 /// So many in ten minutes. That a full PC takes the processor away in the middle of a call happens.
 const LATE: u64 = 6
-/// The longest that the rules allow between two rounds, in ticks: a round has just been won and with it the match, somebody wants another one and somebody else does not ask for it, 3, 2, 1. And what may happen
-/// between two looks.
-const PAUSE: u64 = (floe.rules.OVER + floe.rules.WON + floe.rules.HURRY + floe.rules.READY).to_u64() + STOOD * 60 / 1_000
+/// The longest between two rounds, in ticks: a round has just been won and with it the match, somebody wants another one and somebody else does not ask for it, 3, 2, 1. And ten seconds for whoever is the first to
+/// want another one: until then the rules wait without end, and hands that press without looking may need a while.
+const PAUSE: u64 = (floe.rules.OVER + floe.rules.WON + floe.rules.HURRY + floe.rules.READY).to_u64() + 600
+
+/// No round lasts so long, in ticks: the longest of 10,000 between bots took 45 seconds, and hands that press without looking are in the water sooner. One that never ends is found within a minute.
+const ROUND: u64 = 3_000
 
 /// What one of them wrote down in the end. `ways`: "WebRTC came 35990 went 36000, WebSocket came ..".
 struct Told { who: str, report: Report, course: Course, ways: str = "" }

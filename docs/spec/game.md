@@ -818,16 +818,16 @@ The names below are the names in the code, word for word. No name stands twice i
 | a hit is heard and felt from 100 units a tick on, and whoever parts does not bounce | as its name says. The hardest hit there is: `hit` 255, and nobody flies off faster than 2,048 |
 | two that touch are moved apart by their weight, and in the same spot the lower seat goes left | as its name says |
 | no seat has an advantage in a collision | 8 seeds, 500 heaps of four that touch, never two in the very same spot: `bump` for all 24 orders of the seats gives the same four places and speeds in that order, to the last unit. **Bug:** the last hit counts, not the harder one |
-| an animal falls in the seventh tick without ice, not before | At (100, 0) px there is never ice. Six ticks it stands, in the seventh it swims and there is one `Splash`. A tick on ice in between starts the count anew. **Bug:** the sixth |
-| whoever fell is at the ring after 30 ticks, and climbs back after 60 only when nothing is at stake | as its name says |
+| an animal falls in the seventh tick without ice, not before | At (100, 0) px there is never ice. Six ticks it stands, in the seventh it swims and there is one `Splash`. A tick on ice in between starts the count anew. The steps of 1.5 follow each other within one tick: whoever is pushed off the ice hangs over the water at once, and whoever falls is on the way to the ring at once. **Bugs:** the sixth; falling comes before the collisions |
+| whoever fell is at the ring after 30 ticks, and climbs back after 60 only when nothing is at stake | as its name says. On the way there nobody steers or throws |
 | whoever swims goes the shorter way round and throws once in a second and a half | On the ring at direction 0 with the stick to 24 it goes over 28, not over 8, and is there within 90 ticks. The button goes down and up in turn: two throws are exactly 90 ticks apart. In Lobby, Over and Won there is none. **Bug:** the round is over and they still throw |
-| a snowball hits whoever stands in its way and nobody who swims | One `Snow`, speed changed by 320 units along its way, the ball is gone. A second swimmer on the same line gets nothing |
+| a snowball hits whoever stands in its way and nobody who swims | One `Snow`, speed changed by 320 units along its way, the ball is gone. A second swimmer on the same line gets nothing. So for every seat that throws and every other one that is hit |
 | what holds to the right holds to every side | 20 scenes for each of 8 seeds and in four phases, two who push each other about and two who swim and throw: the same scene turned by one, two and three quarters comes to the same, turned back, to the last unit. Most other tests look only to the right. **Bug:** to the left and up the ice slows less |
 | the countdown says 3, 2, 1, and nobody moves before it is over | as its name says |
 | the moment of the start decides about the ice | 1.7 |
 | a start that is held down begins one match | `start` held for 300 ticks: `round` is 1 and there was one `Count` with 3 |
 | every seat gets every corner | 200 new rounds: each seat stood in each corner at least 30 times (50 expected), and nothing is left of what it did before: no speed, puff, rest or ball. **Bug:** always the own one |
-| the last one who stands gets the fish, and a draw gives none | Three in the water: one `Fish`, one fish more, winner. The last two fall in the same tick: one `Draw`, no fish, no winner, and the next round comes, on other ice. **Bug:** a fish for a draw |
+| the last one who stands gets the fish, and a draw gives none | Three in the water: one `Fish`, one fish more, winner. The last two fall in the same tick: one `Draw`, no fish, no winner, and the next round comes, on other ice. A ball that arrives in the tick that decides still hits. **Bug:** a fish for a draw |
 | a match ends when somebody has enough fish | With `goal` 0, 1, 2 at 3, 5 and 7 fish: phase Won, one `Won`, `age` 0, and everybody climbs back and plays about |
 | another match needs everybody, or eight seconds | Two people in Won. Nobody asks: 2,000 ticks and the clock stands at 240. Both ask in tick 151: it begins at 240. One of the two asks: it begins at 720. A button that has been down since before tick 151 does not ask. Nobody waits for somebody who is `Away`. **Bug:** they do |
 | stop leads back to the lobby, with new ice and without fish | as its name says |
@@ -869,7 +869,7 @@ The names below are the names in the code, word for word. No name stands twice i
 | what a bot thinks on one side it thinks on every side | 100 scenes for each of 8 seeds and three strengths, four who stand or swim anywhere, turned by one, two and three quarters: the bot goes the same way, turned back. **Bug:** it goes behind the other one only across |
 | a bot thinks nothing for 14 ticks after a hard hit | as its name says |
 | a bot with nobody to push goes to the middle and stays there | as its name says |
-| a bot in the water lines its ball up and throws at one thought in six, a hard one in three | as its name says |
+| a bot in the water lines its ball up and throws at one thought in six, a hard one in three | as its name says. Hard ones go for the nearest as well, and with nobody to throw at it lies still |
 | no bot walks into the water, stands pressed against another one for long, or trembles | **Bug:** it does not look where it slides |
 
 `floe/rounds_tests.blood`. A few hundred rounds, because a test is a dev build:

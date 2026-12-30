@@ -78,10 +78,9 @@ pub fn Plan.page_port(p: Plan) -> u16 { if p.own_port() == 0 || p.address == "" 
 /// The parent. `app` is the number of the game on Steam: a server with `--steam` needs it around its rooms before Valve's library starts.
 /// Starts this same program once for each room with `--room N` behind its own arguments, each in a job (`own_group`) that ends with it, and
 /// starts one again that has ended: after 1 second, then 2, 4 and so on up to 60, and after 1 second again once a room has stood for 10 minutes. On Ctrl+C, which
-/// the rooms get as well, it waits 5 seconds for their goodbyes and returns. If it ends in any other way, the system ends the rooms with it.
-pub fn keep(p: Plan, app: u32 = 0) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
-    let around = p.around(app)
-    provide { Rooms.Real(p, around) } { watch(p.rooms) }
+/// the rooms get as well, it waits 5 seconds for their goodbyes and returns. If it ends in any other way, Windows ends the rooms with it. Elsewhere nobody does.
+pub fn keep(p: Plan, app: u32) -> u8 needs { Console, std.sys.Clock, std.sys.Env, std.sys.Process } {
+    provide { Rooms.Real(p, app) } { watch(p.rooms) }
     0
 }
 /// What a room finds around itself. `.None`: the same as its parent.
@@ -98,18 +97,18 @@ service Rooms {
     /// What has become of a room that was started: "ended with 101", "could not be started". `None`: it runs.
     fn gone(room: u32) -> Option<str>
 }
-layer Rooms.Real(p: Plan, around: Option<Vec<str>>): Rooms needs { std.sys.Process } {
+layer Rooms.Real(p: Plan, app: u32): Rooms needs { std.sys.Env, std.sys.Process } {
     let all: Mutex<Vec<Child>> = Mutex.new([])
     defer end_all(move all)
-    fn start(room: u32) { if move launch(command_for(p, around, room)) is .Some(own) { all.with { mut a => a.push(Child { room, own: move own }) } } }
+    fn start(room: u32) { if move launch(command_for(p, app, room)) is .Some(own) { all.with { mut a => a.push(Child { room, own: move own }) } } }
     fn gone(room: u32) -> Option<str> { all.with { mut a => end_of(mut a, room) } }
 }
 linear struct Child { room: u32, own: std.sys.IoChild }
 
 /// This same program again, for one room.
-fn command_for(p: Plan, around: Option<Vec<str>>, room: u32) -> std.sys.Command needs { std.sys.Process } {
+fn command_for(p: Plan, app: u32, room: u32) -> std.sys.Command needs { std.sys.Env, std.sys.Process } {
     let run = std.sys.command((try std.sys.Process.self_path()).ok() ?? "")
-    run.env = around.clone()
+    run.env = p.around(app)
     for a in p.args_for(room) { std.sys.arg(mut run, a) }
     run
 }
@@ -141,10 +140,9 @@ const GOODBYES: u64 = 5 * SECOND
 struct Room { number: u32, stands: bool = false, since: u64 = 0, pause: u64 = 0 }
 
 /// Until Ctrl+C. Then no room is started any more, and whoever has not ended after `GOODBYES` is not waited for.
-fn watch(rooms: u32) needs { Rooms, std.sys.Clock, std.sys.Signals, std.sys.Stdio } {
-    let stop: Option<std.sys.SignalWatcher> = try std.sys.Signals.open([.Int, .Term])
+fn watch(rooms: u32) needs { Console, Rooms, std.sys.Clock } {
     let all = [Room { number } for number in 1..rooms + 1]
-    while !is_told_to_end(stop) {
+    while !Console.is_over() {
         for r in mut all { r.look_after() }
         std.sys.Clock.sleep(std.time.nanos(LOOK))
     }
@@ -154,13 +152,13 @@ fn watch(rooms: u32) needs { Rooms, std.sys.Clock, std.sys.Signals, std.sys.Stdi
         if !all.any({ r => r.stands }) { break }
         std.sys.Clock.sleep(std.time.nanos(LOOK))
     }
-    if move stop is .Some(s) { let _ = try (move s).close() }
 }
 /// Starts it when it is due, and tells when it has ended.
-fn Room.look_after(mut r: Room) needs { Rooms, std.sys.Clock, std.sys.Stdio } {
+fn Room.look_after(mut r: Room) needs { Console, Rooms, std.sys.Clock } {
     let now = std.sys.Clock.now()
     if !r.stands {
-        if now < r.since + r.pause * SECOND { return () }
+        // To start all of 64 rooms takes a second. Whoever presses Ctrl+C in it does not wait for the rest.
+        if now < r.since + r.pause * SECOND || Console.is_over() { return () }
         Rooms.start(r.number)
         r.stands = true
         r.since = now
@@ -169,52 +167,46 @@ fn Room.look_after(mut r: Room) needs { Rooms, std.sys.Clock, std.sys.Stdio } {
     r.pause = next_pause(r.pause, now - r.since)
     r.stands = false
     r.since = now
-    let _ = try std.sys.Stdio.write_out("room ${r.number} $how, again in ${r.pause} s\n")
+    Console.say("room ${r.number} $how, again in ${r.pause} s")
 }
 /// In seconds. `last`: the pause before, 0 if there was none. `stood`: how long the room stood after it.
 fn next_pause(last: u64, stood: u64) -> u64 { if last == 0 || stood >= WELL { 1 } else { std.num.min(last * 2, 60) } }
-/// Ctrl+C, or the window of the console was closed.
-fn is_told_to_end(stop: Option<std.sys.SignalWatcher>) -> bool needs { std.sys.Signals } {
-    let .Some(s) = stop else { return false }
-    let told: Option<Option<std.sys.Signal>> = try std.sys.Signals.try_recv(s)
-    told is .Some(.Some(_))
-}
 
 /// What a child does: it holds one room as long as it lives.
 ///
 ///     house.hold(plan) { mut life => play(mut life) }
 ///
-///     fn play(mut life: house.Life) needs { net.Net, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+///     fn play(mut life: house.Life) needs { house.Console, net.Net, std.sys.Clock, std.tasks.Tasks } {
 ///         net.play(World.new(), seats: SEATS, player: false) { mut room =>
 ///             room.admit(.Everybody)
 ///             while life.goes_on(room.players().len()) { life.tell(room.doors()); room.step(Pad.default()) }
 ///         }
 ///     }
 /// `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold`.
-pub fn hold<R>(p: Plan, work: (mut Life) -> R from { work }) -> R needs { std.sys.Signals } {
-    let stop: Option<std.sys.SignalWatcher> = try std.sys.Signals.open([.Int, .Term])
-    let life = Life { room: p.room, stop: move stop }
-    let out = work(mut life)
-    let Life { stop, .. } = move life
-    if move stop is .Some(s) { let _ = try (move s).close() }
-    out
+pub fn hold<R>(p: Plan, work: (mut Life) -> R from { work }) -> R {
+    let life = Life { room: p.room }
+    work(mut life)
 }
-pub linear struct Life { room: u32, stop: Option<std.sys.SignalWatcher>, told: Vec<str> = [], due: u64 = 0 }
+pub struct Life { room: u32, told: Vec<str> = [], due: u64 = 0, over: bool = false }
+/// So much an empty room may hold.
+const MEMORY: u64 = 512 * 1024 * 1024
 /// Half a tick. The room is asked twice in each of the 60 ticks of a second, so nothing that is due waits for longer than that.
 const TURN: u64 = 8_333_333
-const MEMORY: u64 = 512 * 1024 * 1024
-/// Waits until the next tick is due. `false`: Ctrl+C was pressed; or nobody is here and this process holds more than 512 MB, which it never should: then a fresh
-/// one takes over. `players`: how many have a seat.
-pub fn Life.goes_on(mut l: Life, players: u64) -> bool needs { std.sys.Clock, std.sys.Signals } {
+/// Waits until the next tick is due. `false`, and from then on always: Ctrl+C was pressed; or nobody is here and this process holds more than 512 MB, which it never
+/// should: then a fresh one takes over. `players`: how many have a seat.
+pub fn Life.goes_on(mut l: Life, players: u64) -> bool needs { Console, std.sys.Clock } {
     let now = std.sys.Clock.now()
     l.due = std.num.max(l.due + TURN, now)
     std.sys.Clock.sleep(std.time.nanos(l.due - now))
-    !is_told_to_end(l.stop) && !is_too_large(players, std.perf.rss_bytes() ?? 0)
+    if players == 0 && !l.over && Console.held() > MEMORY {
+        Console.say("room ${l.room} holds more than 512 MB with nobody in it, so a fresh one takes its place")
+        l.over = true
+    }
+    !l.over && !Console.is_over()
 }
-fn is_too_large(players: u64, holds: u64) -> bool { players == 0 && holds > MEMORY }
 /// Writes down how others get in, whenever that has changed: "room 2  Steam: steam:90071992547409921/ABCDEFGHJK".
-pub fn Life.tell(mut l: Life, doors: Vec<net.Door>) needs { std.sys.Stdio } {
+pub fn Life.tell(mut l: Life, doors: Vec<net.Door>) needs { Console } {
     let now = ["${d.way}: ${if d.open && d.link != "" { d.link } else { d.state }}" for d in doors]
-    for line in now { if !l.told.contains(line) { let _ = try std.sys.Stdio.write_out("room ${l.room}  $line\n") } }
+    for line in now { if !l.told.contains(line) { Console.say("room ${l.room}  $line") } }
     l.told = now
 }

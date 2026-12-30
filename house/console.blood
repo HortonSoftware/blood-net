@@ -1,0 +1,59 @@
+/// What a server has from the system: Ctrl+C comes in, what the parent and its rooms have to say goes out, and how much memory it holds.
+namespace house
+
+/// In `main` the real one stands in the outer `provide`, around the ways, and so it ends after them. Until then Windows ends nobody in the middle of a goodbye, however
+/// often Ctrl+C is pressed. If the window is closed it still waits for 3.5 seconds.
+pub service Console {
+    /// Somebody has pressed Ctrl+C or closed the window. From then on it is always so.
+    fn is_over() -> bool
+    /// Writes a line, and waits for nothing: while somebody marks text in the old console window of Windows 10 no program gets a word out there, and no match shall stand
+    /// still for that.
+    fn say(line: str)
+    /// How much memory this process has taken for itself, in bytes.
+    fn held() -> u64
+}
+pub layer Console.Live: Console needs { Windows, std.sys.Signals, std.sys.Stdio, std.sys.Threads } {
+    let own: Mutex<Own> = open()
+    defer close(move own)
+    fn is_over() -> bool { own.with { mut o => o.look() } }
+    fn say(line: str) { own.with { mut o => { let _ = o.lines.try_send("$line\n") } } }
+    fn held() -> u64 { held() }
+}
+/// So many lines wait for the console at most. What comes after them is lost.
+const WAITING: u64 = 1_024
+
+/// `over`: a signal tells of itself only once. `writer`: the thread that waits for the console, so that nobody else has to.
+linear struct Own { stop: Option<std.sys.SignalWatcher>, over: bool = false, lines: std.sync.Sink<str>, writer: Option<std.sys.Thread<()>> }
+
+fn open() -> Mutex<Own> needs { std.sys.Signals, std.sys.Stdio, std.sys.Threads } {
+    let lines: std.sync.Channel<str> = std.sync.Channel.new(WAITING)
+    let into = lines.sink()
+    let writer: Option<std.sys.Thread<()>> = match move std.sys.Thread.spawn(move lines, std.sys.Thread.Options { name: .Some("console") }, { move l => write(move l) }) {
+        .Ok(thread) => .Some(move thread)
+        .Err(e) => { let std.sys.Thread.SpawnError { arg, .. } = move e; (move arg).release(); .None }
+    }
+    Mutex.new(Own { stop: try std.sys.Signals.open([.Int, .Term]), lines: move into, writer: move writer })
+}
+/// All that the thread does, until nothing more can come.
+fn write(move lines: std.sync.Channel<str>) needs { std.sys.Stdio } {
+    while true {
+        let next: Option<str> = try lines.recv()
+        let .Some(line) = next else { break }
+        let _ = try std.sys.Stdio.write_out(line)
+    }
+    (move lines).release()
+}
+fn Own.look(mut o: Own) -> bool needs { std.sys.Signals } {
+    if o.stop is .Some(s) {
+        let told: Option<Option<std.sys.Signal>> = try std.sys.Signals.try_recv(s)
+        if told is .Some(.Some(_)) { o.over = true }
+    }
+    o.over
+}
+/// The last lines still go out, and only then is Ctrl+C in the hands of Windows again.
+fn close(move all: Mutex<Own>) needs { std.sys.Signals } {
+    let Own { stop, lines, writer, .. } = (move all).into_inner()
+    (move lines).release()
+    if move writer is .Some(w) { std.sys.Thread.join(move w) }
+    if move stop is .Some(s) { let _ = try (move s).close() }
+}

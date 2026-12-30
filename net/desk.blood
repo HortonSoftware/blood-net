@@ -2,8 +2,7 @@
 /// part 5 and part 6.6 of docs/spec/room.md.
 ///
 /// Not here yet, each marked with "TO COME" where it belongs: two who knock at each other, the orders of a host who does not hold the room
-/// (5.8), quick match (5.9), a room that moves to a better home (6.5), a program without a player, and a new match out of one that cannot
-/// go on (6.8).
+/// (5.8), quick match (5.9), a room that moves to a better home (6.5), and a program without a player.
 namespace net
 
 /// Something that comes in pieces: which one, when the last new piece came, and what is here of it.
@@ -55,8 +54,14 @@ struct Porter {
     wants: Vec<Order>
     /// Others can come in over one of the ways.
     open: bool
+    /// For each place the last step in which it was not heard well.
+    gaps: Vec<u64>
+    /// So many steps in a row nobody with a seat was heard. A sleep is one step.
+    quiet: u64
+    /// The first tick that was closed after the last change of the list: whoever has it knows of that change.
+    changed: u64
 }
-fn Porter.new(chairs: u64) -> Porter { Porter { answers: [], chairs: Vec.filled(chairs, (0, 0)), wants: [], open: false } }
+fn Porter.new(chairs: u64) -> Porter { Porter { answers: [], chairs: Vec.filled(chairs, (0, 0)), wants: [], open: false, gaps: Vec.filled(PLACES, 0), quiet: 0, changed: 0 } }
 
 // Who has a line.
 
@@ -156,7 +161,8 @@ fn Core.knocked<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     if !c.followed() { return () }
     if c.list.chair_of(who, k.house) is .Some(i) { c.comes_back(i, who, k.visit, from); return () }
     // The last chair is no seat. It belongs to the program without a player that opened the match, and nobody can check whether somebody is one.
-    if c.list.guests == 0 || k.house { c.answer(from, .Some(.Closed)); return () }
+    // Nor does anybody new come in when no number is left: they could never get a say.
+    if c.list.guests == 0 || k.house || !is_number(number_above(c.top, c.place(), c.life)) { c.answer(from, .Some(.Closed)); return () }
     let free = c.list.chairs.find_index({ x => !x.taken }) ?? seats
     if free < seats { c.sit(free, who, k.visit, from) }
     else if c.longest_away() is .Some(i) { c.sit(i, who, k.visit, from) }
@@ -190,8 +196,8 @@ fn Core.holds_back<W, P, C>(c: Core<W, P, C>, k: u64) -> bool {
 fn Core.comes_back<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, visit: u64, from: Peer) {
     // This player's own chair is given by whoever holds the room next. They answer the next knock.
     if i == c.me { if !c.hand_over(false) { c.answer(from, .Some(.Elsewhere)) }; return () }
-    // With another start of their game. Nobody will speak with the word of the old one any more.
-    if c.list.chairs[i].start != who.start { c.trail.ended.push(one(c.list.place(i), c.list.chairs[i].life.to_u64())) }
+    // Started again on the same PC: nobody will speak with the word of the old one any more.
+    if started_again(c.list.chairs[i].start, who.start) { c.trail.ended.push(one(c.list.place(i), c.list.chairs[i].life.to_u64())) }
     c.sit(i, who, visit, from)
     c.others[c.list.place(i)].anew = false
 }
@@ -257,6 +263,8 @@ fn Core.sit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, vis
     let lives: Vec<u64> = [c.term.rule.members, c.term.before.members]
     lives.append_copy(c.given)
     for k in 0..PLACES { lives.push(c.others[k].said.speaks) }
+    // Two histories seldom give the same life to different people.
+    if c.list.chairs[i].life == 0 { c.list.chairs[i].life = (mixed(who.start, visit) % 127).to_u8() }
     let life = c.list.next_life(i, lives)
     c.list.sit(i, who, life, visit)
     c.changed()
@@ -272,18 +280,21 @@ fn Core.sit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, vis
 }
 /// The room has changed its list. Every word tells its mark, and whoever does not have it yet says so.
 fn Core.changed<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
+    c.porter.changed = c.confirmed
     c.list.changes = ((c.list.changes.to_u64() + 1) & 255).to_u8()
     c.take_list()
 }
-/// A list is new here: whoever has another life than before is somebody of whom nothing is known.
+/// A list is new here: whoever has another life than before is somebody of whom nothing is known. In a list of another history somebody else can
+/// have the same life.
 fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
     c.listed = c.list.mark()
     if c.room { c.spoken = c.listed }
     if c.listed == c.spoken { c.strange = false }
     for i in 0..c.list.chairs.len() {
-        let (p, life) = (c.list.place(i), c.list.chairs[i].life.to_u64())
-        if i == c.me || c.others[p].life == life { continue }
+        let (p, life, start) = (c.list.place(i), c.list.chairs[i].life.to_u64(), c.list.chairs[i].start)
+        if i == c.me || (c.others[p].life == life && c.others[p].start == start) { continue }
         c.others[p] = Other.new(life)
+        c.others[p].start = start
         if c.list.chairs[i].taken { c.out = .None }
     }
 }
@@ -328,7 +339,7 @@ fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     c.obey()
     let last = c.row(c.confirmed + KEPT - 1)
     c.watch(last)
-    if !c.room || !c.followed() { return () }
+    if c.begins_again() || !c.room || !c.followed() { return () }
     let new = false
     for i in 0..c.list.chairs.len() {
         let o = c.others[c.list.place(i)]
@@ -345,9 +356,11 @@ fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     let host = c.next_host(last)
     if c.list.host.to_u64() != host { c.list.host = host.to_u8(); new = true }
     if new { c.changed() }
+    let _ = c.hand_over(true)
 }
 /// Since when each chair stands as it does. `last` is what each seat did in the newest tick that is closed.
 fn Core.watch<W, P, C>(mut c: Core<W, P, C>, last: [Seat<P>]) {
+    for p in 0..PLACES { if c.others[p].heard + LATELY < c.clock { c.porter.gaps[p] = c.clock } }
     for i in 0..c.list.chairs.len() {
         let taken = c.list.chairs[i].taken
         let away = taken && i != c.me && (if i < last.len() { last[i] is .Away } else { c.others[HOUSE].heard + REACH < c.clock })
@@ -446,9 +459,10 @@ fn Core.adopt<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C:
     // Never back into an older number, except into a tick of the same history.
     let term = if got.term.num >= c.term.num { got.term } else { c.term }
     if got.term.line != term.line || term.start > got.tick { return () }
-    let (at, was) = (got.tick, c.tick)
+    let (at, was, same) = (got.tick, c.tick, term.line == c.term.line)
     if c.compare(at, got.world) { c.quit(); c.turn_away(.Differs); return () }
     c.term = term
+    c.goes_over(same)
     for t in was..std.num.min(at, was + RING) { c.heard[t % RING].clear() }
     c.put_row(at + KEPT - 1, got.last)
     World.become(mut c.world, got.world)
@@ -456,7 +470,6 @@ fn Core.adopt<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C:
     c.confirmed = at
     c.floor = at
     c.sums = Vec.filled(KEPT, NO_SUM)
-    c.strange = c.spoken != c.listed
     c.lacks = false
     if got.settled > c.settled {
         c.settled = got.settled
@@ -474,8 +487,7 @@ fn Core.compare<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     let words = ""
     if t != at { words = ".the world here is not the one in the room" } else if !World.differs(c.copy, there, mut words) { return false }
     let now = c.clock
-    c.wrongs.retain { x => x + 36_000 > now }
-    let hopeless = c.wrongs.len() >= 3 || (c.wrongs.len() > 0 && t <= c.floor + TOLD)
+    let hopeless = c.wrongs.count({ x => x + 36_000 > now }) >= 3 || (c.wrongs.len() > 0 && t <= c.floor + TOLD)
     c.wrongs.push(now)
     if c.wrongs.len() > 1 { c.trouble = "tick $t: ${words[1..words.len()]}" }
     hopeless
@@ -623,6 +635,15 @@ fn Core.move_in<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, 
     c.ear = Ear { told: [], done: got.tick }
     c.eye.fresh = true
 }
+/// A match of its own at tick `at`, with nobody else in it.
+fn Core.begin_alone<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, guests: u8, at: u64) {
+    let (list, me) = (List.new(c.setup.seats), c.me)
+    list.guests = guests
+    list.host = list.place(me).to_u8()
+    list.sit(me, c.mine, 1, 0)
+    c.opened += 1
+    c.begin_anew(match_number(c.mine.start, c.opened), list, me, number_above(0, c.place(), 1), at)
+}
 /// Another match, at tick `at`: nothing that was said in the one before counts any more.
 fn Core.begin_anew<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, game: u64, move list: List, me: u64, num: u64, at: u64) {
     c.game = game
@@ -646,7 +667,7 @@ fn Core.begin_anew<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, game: u6
     c.newest = (0, 0)
     c.lean = 0
     c.strange = false
-    c.porter.wants = []
+    c.porter.wants = []; c.porter.quiet = 0; c.porter.changed = 0
     c.take_list()
     c.mark = c.forward()
     c.since = c.clock; c.moved = c.clock
@@ -689,14 +710,10 @@ fn Core.stay<W, P, C>(mut c: Core<W, P, C>) {
 fn Core.quit<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     if c.list.chairs.count({ x => x.taken }) > 1 {
         c.part_with()
-        c.opened += 1
-        let (list, me) = (List.new(c.setup.seats), c.me)
-        list.host = list.place(me).to_u8()
-        list.sit(me, c.mine, 1, 0)
-        // Nobody can take back anything of a match for one.
         let last = c.row(c.tick + KEPT - 1)
-        c.begin_anew(match_number(c.mine.start, c.opened), list, me, number_above(0, c.place(), 1), c.tick)
+        c.begin_alone(0, c.tick)
         c.put_row(c.tick + KEPT - 1, last)
+        // Nobody can take back anything of a match for one.
         World.become(mut c.sure, c.world)
     } else {
         c.leaving = (0, 0)
@@ -775,19 +792,48 @@ fn Core.hear_no<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
 
 // The room moves without anybody leaving.
 
-/// Names somebody else for the room and stays in the match as a guest (part 6.5). `better`: only somebody who is a better home for it. `false`: there is
-/// nobody. `true` also while a new number is on its way: whoever comes out of that decides.
+/// Names somebody else for the room and stays in the match as a guest (part 6.5). `better`: only a better home than this one, at once if this page is
+/// hidden, and otherwise if it was heard without a gap for five seconds. `false`: there is nobody. `true` also while it is under way.
 fn Core.hand_over<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, better: bool) -> bool {
     if !c.room || c.agreed != c.term.num { return true }
     let voices = c.voices()
     let mine = voices[0].home()
-    for v in mut voices { if v.place == c.place() || (better && v.home() <= mine) { v.fit = 0 } }
+    for k in 0..voices.len() {
+        let p = voices[k].place
+        let steady = c.hidden || c.clock > c.porter.gaps[p] + STEADY
+        // Whoever has no line to it would stand still there, and is well here.
+        let cut = voices.any({ v => v.place != p && (v.hears >> p & voices[k].hears >> v.place) & 1 == 0 })
+        if k == 0 || (better && (voices[k].home() <= mine || !steady || cut)) { voices[k].fit = 0 }
+    }
     let .Some(p) = pick(c.term.rule, voices, false, c.term.num, 0) else { return false }
+    // It may not have heard yet that somebody has come or gone. Whoever has just sat down would have no chair any more.
+    if !c.others[p].said.listed || c.others[p].said.first <= c.porter.changed { return true }
     c.promise(number_above(c.top, p, c.others[p].life))
     true
 }
 /// A program without a player, a program, a page, and last whatever may be stopped at any moment.
 fn Voice.home(v: Voice) -> u64 { if v.place == HOUSE && v.fit > 1 { 4 } else { v.fit } }
+
+/// A program without a player begins again with the first world when the last seat is free, or when nobody with a seat was heard for ten seconds (part
+/// 6.8): with an empty list, and the door as it was. Whoever comes back after that is a stranger, and comes in like anybody else.
+fn Core.begins_again<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) -> bool {
+    if c.setup.player { return false }
+    let (used, taken, heard) = (false, false, false)
+    for i in 0..c.setup.seats {
+        if c.list.chairs[i].life > 0 { used = true }
+        if c.list.chairs[i].taken { taken = true; if c.others[i].heard + LATELY >= c.clock { heard = true } }
+    }
+    c.porter.quiet = if heard { 0 } else { c.porter.quiet + 1 }
+    if !used || (taken && c.porter.quiet <= GIVE_UP) { return false }
+    c.visit.on = false
+    c.begin_alone(c.list.guests, 0)
+    World.become(mut c.world, c.first[0])
+    World.become(mut c.sure, c.world)
+    c.ear = Ear { told: [], done: 0 }
+    c.eye.fresh = true
+    c.trouble = ""
+    true
+}
 
 // The sign, and what the host decides.
 

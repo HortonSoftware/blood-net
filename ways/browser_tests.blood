@@ -350,6 +350,21 @@ priv const TO_MYSELF: str = r#"(async () => {
     }
 }
 
+/// Nobody ever stands at port 1, and Chrome does not even look. Without this word the way finds out only by the silence, five seconds later.
+@timeout(ms: 90_000) @tag("browser") test "a socket that ends is told in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            page.run("web.web_call(6, ...at('ws://127.0.0.1:1/meet')), 0")?
+            d.until(page, "came === 1")?
+            assert page.run("look()")? == "[[2,6]]"
+            at_peace_but("ws://127.0.0.1:1/meet")?
+        }) == ""
+    }
+}
+
 /// The room puts up its sign at every step, and the code with it. A page that writes its address more than 200 times in ten seconds may not change it any more: Chrome then takes no
 /// notice of a new link, of a new build that wants the page loaded again, or of the game's own way back.
 @timeout(ms: 90_000) @tag("browser") test "a page that shows the same code again and again can still go elsewhere in Chrome" {
@@ -630,11 +645,12 @@ priv fn loaded_again(name: str) needs { browser.Browser, std.sys.Clock, std.sys.
     let m = trial.browsers.begin(name)?
     let went = try {
         let page = m.join(trial.browsers.COUNTS)?
-        let was = m.until(page, "second line", { b => b.page.twice > 100 && b.game.twice > 0 })?
-        page.run("setTimeout(() => location.reload()), 0")?
-        let to = m.until(page, "second line after the page was loaded again", { b => b.page.twice > 0 && b.page.twice < 100 && b.game.news.ends_with("Goodbye, ${was.game.news}") })?
-        trial.browsers.must(to.game.news == "${was.game.news}, ${was.game.news.split(" ")[0]} left: Goodbye, ${was.game.news}", "the program saw another story: ${to.game.news}")?
-        trial.browsers.must(to.page.me == was.page.me && to.page.link == was.page.link, "another player came, or into another room")?
+        let was = m.until(page, "second line", { b => b.page.twice > 0 && b.game.twice > 0 })?
+        let its_name = was.game.news.split(" ")[0].clone()
+        load_again(page)?
+        trial.browsers.must(key_in(page)? == was.page.me, "somebody else has come back")?
+        let to = m.until(page, "second line after the page was loaded again", { b => b.page.twice > 0 && b.game.twice > 0 && b.game.news.starts_with("${was.game.news}, $its_name left: Goodbye, $its_name came") })?
+        trial.browsers.must(to.page.link == was.page.link, "the page is in another room now")?
     }
     (move m).end()
     went?
@@ -654,9 +670,9 @@ priv fn asleep(name: str) needs { browser.Browser, std.sys.Clock, std.sys.Fs, st
         let was = m.until(page, "second line", { b => b.page.twice > 0 && b.game.twice > 0 })?
         let its_name = was.game.news.split(" ")[0].clone()
         let _ = page.ask("Page.setWebLifecycleState", "{\"state\":\"frozen\"}")?
-        let _ = m.game.until("word that the page is lost", { s => s.news == "$its_name came, $its_name lost" })?
+        let _ = m.game.until("word that the page is lost", { s => s.news == "${was.game.news}, $its_name lost" })?
         let _ = page.ask("Page.setWebLifecycleState", "{\"state\":\"active\"}")?
-        let back = m.until(page, "way back", { b => b.game.news == "$its_name came, $its_name lost, $its_name came" })?
+        let back = m.until(page, "way back", { b => b.game.news.starts_with("${was.game.news}, $its_name lost, $its_name came") })?
         let _ = m.until(page, "second line after the page has slept", { b => b.game.twice > back.game.twice && b.page.twice > back.page.twice })?
     }
     (move m).end()
@@ -672,10 +688,11 @@ priv fn goes_over(m: view trial.browsers.Match, other: view trial.browsers.Child
     let link = other.until("link", { s => s.link != "" })?.link
     let page = m.join(trial.browsers.COUNTS)?
     let was = m.until(page, "second line", { b => b.page.twice > 0 && b.game.twice > 0 })?
+    let its_name = was.game.news.split(" ")[0].clone()
     trial.browsers.must(was.page.link == m.link()? && was.page.link != link, "the page is not in the first match, but in ${was.page.link}")?
     page.run("location.href = ${browser.quoted(link)}, 0")?
-    let _ = m.until(page, "way into the other match", { b => b.page.link == link && b.page.twice > 0 && b.game.news == "${was.game.news}, ${was.game.news.split(" ")[0]} left: Goodbye" })?
-    let _ = other.until("packets from the page", { s => s.news == was.game.news && s.got > 0 && s.twice > 0 })?
+    let _ = m.until(page, "way into the other match", { b => b.page.link == link && b.page.twice > 0 && b.game.news.ends_with("$its_name left: Goodbye") })?
+    let _ = other.until("packets from the page", { s => s.news.starts_with("$its_name came") && s.got > 0 && s.twice > 0 })?
     trial.browsers.must(page.run("location.href")? == link, "the address still leads into the first match")?
     at_peace()?
 }
