@@ -19,7 +19,7 @@ Games with heavy physics or hidden information need another way, in which the ro
 7. **A seat belongs to a person, never to an address.** Whoever comes back gets their seat back.
 8. **Every tick carries a sum of the world.** A machine whose world differs fetches the right one. If the same rule goes wrong again, the match says which field it was.
 9. **A world travels in pieces, in one way,** for late joiners, for people who were away too long and for machines that went wrong.
-10. **When the machine with the room vanishes, the others go on** from three players on, with never two matches. With two, a goodbye hands the room over; after a crash the one who is left may play on alone, and that is a new match.
+10. **When the machine with the room vanishes, the others go on** from three players on, with never two matches. With two, a goodbye hands the room over; after a crash the one who is left may play on alone, and that is a new match. No program opens one by itself as long as others might go on with the old one: whoever is cut off cannot know. They stand still, are told so, and are back in their seat as soon as their line is. Going on without the others is a player's press, one for all who are left.
 11. **A match must not stand still because one game is busy.** A host who drags their window or loads a level must not stop everybody.
 
 ## Ways to other players
