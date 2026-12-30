@@ -1335,7 +1335,7 @@ A match in which not enough are left can never go on. But whoever is cut off can
    - The last of these last words are 60 steps old. Whoever left may have opened a new match in that moment, and then its list is on its way. The same goes for the words of somebody whose chair has somebody else by now.
 
    The new match begins with the world that this machine has, also when it lacks ticks that the others had, or when its world is wrong: with nobody to compare there is no right and no wrong. While somebody else is there who can use the word, the word and the room are theirs, as always. Somebody who only fell silent still counts as missing, and the player has to press.
-4. **A program without a player** has heard nobody with a seat for 600 steps. It begins again with the first world, an empty list and the door that it asked for itself: a guest who had the say while it was not heard may have closed it since. It ends like that whenever it leaves a match, also when its world differs or somebody in the match says that it is out (new). A server calls `admit` once, when it starts. With the door of somebody else, or with none, it would turn everybody away until it is started again. A player who was away for longer hears `STRANGER` and comes in again (3.3).
+4. **A program without a player** has heard nobody with a seat for 600 steps. It begins again with the first world, an empty list and the door that it asked for itself: a guest who had the say while it was not heard may have closed it since. It ends like that whenever it leaves a match, also when its world differs or somebody in the match says that it is out (new). A server calls `admit` once, when it starts. With the door of somebody else, or with none, it would turn everybody away until it is started again. A player who was away for longer hears `STRANGER` and comes in again (3.3). Whoever is sent out as the last one hears of it with the number of the match that they are in, although the program is in another one by then (new). They read a `NO` only about their own match, so with the new number they knocked at nobody for good, when the first `NO` was lost *(measured: random matches, seed 6827)*.
 
 ```blood
 /// Whether a match can never go on, when only the lives in `there` can still say anything: nobody could settle a tick of this term,
@@ -1967,6 +1967,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | door: a match near the end of the count spoils nobody's own | 3.7 |
 | search: a guest's search on a server ends when somebody else sits down | 5.9 |
 | house: a player who was away for half a minute is back in a seat | 3.3: `STRANGER` for whatever number |
+| house: the last player reads that they were sent out, although the server has begun again | 6.8, point 4. The first `NO` is lost on the way |
 | search: a found match is tried at once, and a refusal lets the search go on | 5.9 |
 | status: each line of 2.1 at its moment | One match that passes through all seven. With the door open to friends and no way in open it stays "You are playing alone." |
 | trouble: a world that is too large, and pads that are too large | The two sentences of 10.1 |
@@ -2073,7 +2074,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 - **A word that nobody who is there can use** by 6.6. Nobody there knows as much as the one who left. Or its heir is not there: they crashed, came back as another life, or left without it, and the lowest place with a say that has not left without it as well is not there either. Whoever leaves gives on the words that they have, but only if somebody who is there hears their goodbye. Then somebody has to know as much as they did, or as their `need` if they had the word only lent (6.6, point 6).
 - **A goodbye of which fewer than two packets came** to anybody who is there, from the leaver or handed on by somebody else. But if a whole line led to them for 12 steps and lost none of its packets, the leaver said too little, and it counts. Whoever left the match and is back is somebody new: they have forgotten what they heard (5.8).
 - **Which tick a press was for**, in three cases: in the step after a machine stood still for 250 ms or more, for the ticks that it had run when a world set it back, and while its own world is wrong. Then a missing press is no fault, and one that is there is none either.
-- **Somebody who was sent out for good** and was not told. A room has done it, and nobody is there whose list lacks them. If somebody is, they have to say so (3.3).
+- **Somebody who was sent out for good** and was not told. A room has done it, and nobody is there whose list lacks them. A program without a player that sends out the last one has done it as well: it begins again in the same step (6.8, point 4). If somebody is, they have to say so (3.3).
 - **An order of a host** who has left, is not the host any more, or whose machine was the room and is it no more, or hears too few: then it is over (5.7). A ban that everybody in the match had on their list stays.
 
 **The program** is `rooms.main` in `tools/rooms`, built as `out/rooms.exe`; what its words do are functions in `net/lab/main.blood`. It is a package of its own because Blood lets no package that others depend on hold a program that provides the PC, and because an `@export` in `net` would force `allow_ffi` on every game (both seen while building).
@@ -2201,6 +2202,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | `STRANGER` counts only from the holder of my term | 3.3 | - | sleep: whoever lost their chair while they slept gets another one, also when the room has moved |
 | Whoever is stuck listens only to those on its list | 3.3 | - | sleep: a guest finds back to a room held by somebody who came while they slept |
 | The holder answers `STRANGER` only to its own number | 3.3 | - | house: a player who was away for half a minute is back in a seat |
+| A program without a player that has begun again says `NO` with the number of its new match | 6.8, 4 | random matches, seed 6827 | house: the last player reads that they were sent out, although the server has begun again |
 | `STRANGER` also for somebody whose id sits here with another `start` | 5.4 | - | door: a machine that wakes up does not throw its own player out at the other one |
 | A knock with `house` gets place 8 if it is free | 5.1, line 7 | - | door: nobody gets the place of the house by saying so |
 | Whoever has a chair here is not knocked at | 5.1 | - | door: two halves get together again by the old link |
