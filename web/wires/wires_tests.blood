@@ -395,3 +395,72 @@ test "a socket that does not stand after ten seconds is given up" {
         provide { Made(0, "127.0.0.1") } { assert no_answer()? == "" }
     }
 }
+
+/// What a program was told, and the last card among it.
+struct Told { all: Vec<str> = [], card: Vec<u8> = [] }
+fn Told.add(mut t: Told, h: web.Heard, bytes: [u8]) { if h is .Card(_) { t.card = bytes.to_vec() }; t.all.push(line(h, bytes)) }
+/// Two programs in one loop, and time that passes only here. Each has real sockets on 127.0.0.1.
+linear struct Pair { a: Desk, b: Desk, to_a: Told = Told {}, to_b: Told = Told {}, now: u64 = 5_000_000_000, wall: std.time.Timestamp = std.time.Timestamp { ns: 1_800_000_000_000_000_000 } }
+fn new_pair() -> Pair needs { std.sys.Net, std.sys.Random } {
+    let wall = std.time.Timestamp { ns: 1_800_000_000_000_000_000 }
+    Pair { a: new_desk(0, "127.0.0.1", wall), b: new_desk(0, "127.0.0.1", wall) }
+}
+fn Pair.close(move p: Pair) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let Pair { a, b, .. } = move p
+    (move a).close()
+    (move b).close()
+}
+fn Told.turn(mut t: Told, mut d: Desk, now: u64, wall: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let into: Vec<u8> = []
+    while d.next(mut into, now, wall) is .Some(h) { t.add(h, into) }
+}
+/// `ms` milliseconds, in steps of five.
+fn Pair.run(mut p: Pair, ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    for _ in 0..ms / 5 {
+        p.now += 5_000_000
+        p.to_a.turn(mut p.a, p.now, p.wall)
+        p.to_b.turn(mut p.b, p.now, p.wall)
+    }
+}
+/// A line between the two, number `n` for both: `a` makes the offer. The cards go by hand.
+fn Pair.join(mut p: Pair, n: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    p.a.begin(n, true, [], p.now, p.wall)
+    p.run(5)
+    p.b.begin(n, false, [], p.now, p.wall)
+    p.b.meet(n, p.to_a.card, p.now)
+    p.run(5)
+    p.a.meet(n, p.to_b.card, p.now)
+}
+
+/// The first program is a real layer, the second one is in our hands. `offers`: whether the first one makes the offer.
+fn two_games(offers: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Threads, std.sys.Clock, std.sys.Random } {
+    let ben = new_desk(0, "127.0.0.1", std.sys.Clock.wall())
+    let (to_ann, to_ben) = (Told {}, Told {})
+    ben.begin(9, !offers, [], std.sys.Clock.now(), std.sys.Clock.wall())
+    provide { Live(0, "127.0.0.1") } {
+        web.Pipes.begin(5, offers, [])
+        let (ann_knows, ben_knows, into): (bool, bool, Vec<u8>) = (false, false, [])
+        for _ in 0..800 {
+            while web.Pipes.next(mut into) is .Some(h) { to_ann.add(h, into) }
+            to_ben.turn(mut ben, std.sys.Clock.now(), std.sys.Clock.wall())
+            if !ben_knows && !to_ann.card.is_empty() { ben_knows = true; ben.meet(9, to_ann.card, std.sys.Clock.now()) }
+            if !ann_knows && !to_ben.card.is_empty() { ann_knows = true; web.Pipes.meet(5, to_ben.card) }
+            if to_ann.all.contains("open 5") && to_ben.all.contains("open 9") { break }
+            nap()
+        }
+        let sent = web.Pipes.send(5, std.bytes.of_str("ahoi")) && ben.send(9, std.bytes.of_str("well met"), std.sys.Clock.now())
+        for _ in 0..800 {
+            while web.Pipes.next(mut into) is .Some(h) { to_ann.add(h, into) }
+            to_ben.turn(mut ben, std.sys.Clock.now(), std.sys.Clock.wall())
+            if !sent || to_ann.all.len() >= 3 && to_ben.all.len() >= 3 { break }
+            nap()
+        }
+    }
+    // The first program has ended, and says so.
+    for _ in 0..800 { to_ben.turn(mut ben, std.sys.Clock.now(), std.sys.Clock.wall()); if to_ben.all.contains("shut 9") { break }; nap() }
+    (move ben).close()
+    if to_ann.all == ["card 5", "open 5", "packet 5 well met"] && to_ben.all == ["card 9", "open 9", "packet 9 ahoi", "shut 9"] { "" } else { "${to_ann.all} ${to_ben.all}" }
+}
+test "two games find a direct line over WebRTC on 127.0.0.1" {
+    provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert two_games(true) == "" && two_games(false) == "" } }
+}
