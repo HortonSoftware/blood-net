@@ -1093,7 +1093,7 @@ test "the host introduces people to each other, and they call as soon as the roo
         let sign = net.Sign { guests: .Nobody, seats: 4, taken: 3, seated: [w.ann.id(), w.ben.id(), w.cat.id()] }
         w.ann.desk.open(sign)
         w.run(100)
-        assert w.ben.desk.told.len() == 1 && w.cat.desk.told.len() == 1
+        assert w.ben.desk.told.len() == 1 && w.cat.desk.told.len() == 1 // at once
         // Their own rooms do not know it yet. The host says it every 15 seconds, so that nobody forgets.
         w.run(50_000)
         assert w.ben.desk.told.len() == 1 && w.cat.desk.told.len() == 1
@@ -1108,7 +1108,7 @@ test "the host introduces people to each other, and they call as soon as the roo
         // Whoever is reached is not called, however often they hear of each other.
         let (ben, cat) = (w.ben.opened, w.cat.opened)
         w.run(40_000)
-        assert w.ben.opened == ben && w.cat.opened == cat && w.ben.desk.introduce <= w.ben.desk.now // and the guests introduce nobody
+        assert w.ben.opened == ben && w.cat.opened == cat && w.ben.desk.now - w.ben.desk.introduced > 40 * SECOND // and the guests introduce nobody
         // The host goes. The two play on.
         w.ann.desk.shut(.Goodbye)
         w.ann.talks = []
@@ -1130,6 +1130,61 @@ test "whoever comes later is introduced at once, and at the address where they a
         w.cat.move_to("10.0.0.33:5003")
         w.run(6_000)
         assert w.ann.talks.len() == 3 && w.ben.desk.told.len() == 1 && w.ben.desk.told[0].address.text() == "10.0.0.33:5003"
+        (move w).end()
+    }
+}
+test "where somebody has moved to is kept in mind until their old line is quiet" {
+    provide { Pretend } {
+        let w = new_world()
+        let sign = net.Sign { guests: .Nobody, seats: 4, taken: 3, seated: [w.ann.id(), w.ben.id(), w.cat.id()] }
+        w.ann.desk.open(sign)
+        sign.host = .Some(net.Peer { id: 1 })
+        w.ben.desk.open(sign)
+        w.cat.desk.open(sign)
+        w.ben.dial(w.place())
+        w.cat.dial(w.place())
+        w.run(3_000)
+        assert w.ben.whom().len() == 2
+        // Cat has another address from now on, and can call nobody herself. The word about it comes while Ben still thinks that he hears her.
+        w.cat.move_to("10.0.0.33:5003")
+        w.cat.idle = true
+        w.run(1_500)
+        assert w.ann.desk.send(w.ann.desk.ends[0].id, meet(w.cat, "10.0.0.33:5003"))
+        w.run(200)
+        assert w.ben.desk.calls.is_empty()
+        w.run(2_000)
+        assert w.ben.desk.ends.any({ e => e.address.text() == "10.0.0.33:5003" })
+        (move w).end()
+    }
+}
+/// Makes another line to Ann, although there are some.
+fn Program.once_more(mut p: Program, now: u64) needs { std.sys.Random } {
+    p.desk.calls.push(Call { goal: .Dial, address: ann_at(), word: "", key: "", session: net.draw_number(), since: now, next: now })
+    p.desk.due = 0
+}
+test "whoever comes and goes without end does not make the host send without end" {
+    provide { Pretend } {
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Everybody, seats: 4, taken: 3, seated: [w.ann.id(), w.ben.id(), w.cat.id()] })
+        w.ben.dial(w.place())
+        w.cat.dial(w.place())
+        w.run(3_000)
+        let dan = begin(4, "10.0.0.4:5004")
+        let last = w.cat.desk.told[0].until
+        // Forty lines in two seconds, first of somebody without a seat, then of Ben.
+        for is_ben in [false, true] {
+            let (times, before): (u64, u64) = (0, w.ann.opened)
+            for i in 0..200 {
+                let now = std.sim.Env.now_ns()
+                if i % 5 == 0 { if is_ben { w.ben.once_more(now) } else { dan.once_more(now) } }
+                w.run(10)
+                dan.step(std.sim.Env.now_ns())
+                if w.cat.desk.told[0].until != last { times += 1; last = w.cat.desk.told[0].until }
+            }
+            assert w.ann.opened >= before + 35
+            assert if is_ben { times >= 1 && times <= 3 } else { times == 0 }
+        }
+        (move dan).end()
         (move w).end()
     }
 }
@@ -1156,14 +1211,14 @@ test "whoever tells of people counts only if they belong here themselves, and on
         assert w.ben.desk.told.len() == 1
         w.run(1_000)
         assert w.ben.desk.told.is_empty()
-        // Of hundred people she tells him of, he remembers eight. A later word about somebody takes the place of the one before.
+        // Of hundred people she tells him of, he remembers the last eight. A later word about somebody takes the place of the one before.
         for i in 0..100 {
             let key = dan.desk.keys.badge.key
             key[0] = i.to_u8()
             assert w.cat.desk.send(to_ben, Note.write(.Meet { address: far(), key }))
         }
         w.run(100)
-        assert w.ben.desk.told.len() == 8 && w.ben.desk.calls.is_empty()
+        assert w.ben.desk.told.len() == 8 && w.ben.desk.told[0].key.starts_with("key:5c") && w.ben.desk.calls.is_empty()
         w.run(31_000)
         for port in 7_010..7_020 { assert w.cat.desk.send(to_ben, meet(w.ann, "10.0.7.7:$port")) }
         // Whoever holds the room needs nobody to introduce people.
