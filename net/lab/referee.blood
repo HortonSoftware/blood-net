@@ -40,9 +40,9 @@ struct Match { game: u64, base: u64, sure: Vec<u64>, over: Option<Vec<u64>> }
 /// A press that has arrived before its tick was closed, and whose it is. `tick` is one more, 0 for none.
 @derive(Copy) struct InTime { tick: u64, start: u64, life: u64, press: Press }
 /// The ticks in which a machine could have heard a press of its own player, how many of those cues it has heard, and up to where its ticks were
-/// certain when it listened last. `mute`: since then it went into another match, or a world set its own clock back to `tick`s in which its player had
-/// pressed already, and what sounds now may be from before.
-struct Hearing { could: Vec<u64>, heard: u64, done: u64, mute: bool, tick: u64 = 0 }
+/// certain when it listened last. `mute`: since then it went into another match, and what sounds now may be from the one before. Or a world set its own
+/// clock back from `tick`. Then its player presses a second time in the ticks before `until`, and what was heard of the first time stays heard.
+struct Hearing { could: Vec<u64>, heard: u64, done: u64, mute: bool, tick: u64 = 0, until: u64 = 0 }
 /// Somebody who said goodbye: their word, the machine that they gave it to, and to whom a whole line led in every step before `until`. Each machine with
 /// the start that it had. And how many of their last words each start of a program has got: two in a row are believed (part 6.6).
 struct Gone { game: u64, machine: u64, start: u64, word: u64, heir: Option<(u64, u64)>, near: Vec<(u64, u64)>, reached: Vec<u64>, until: u64 }
@@ -192,7 +192,7 @@ fn Referee.moved(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     r.last[i] = (0, 0, 0, 0)
     r.height[i] = (0, 0, 0)
     r.seen[i].odd = 0
-    r.ears[i].mute = true
+    r.ears[i] = Hearing { could: [], heard: 0, done: 0, mute: true }
 }
 /// The ticks that it closed as the room since the last look.
 fn Referee.follow(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong } {
@@ -343,10 +343,10 @@ fn Referee.presses(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, at: u64, t
 fn Referee.listens(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, cues: [Heard]) fails { Wrong } {
     if c.me >= r.seats { return () }
     let pushes = [t for t: u64 in std.num.max(c.floor, c.tick.saturating_sub(60))..c.tick if c.rows[t % 512 * r.seats + c.me] is .Here(p) && p.push]
-    if c.tick < r.ears[i].tick { r.ears[i].mute = true }
+    if c.tick < r.ears[i].tick { r.ears[i].mute = true; r.ears[i].until = r.ears[i].tick + 12 }
     r.ears[i].tick = c.tick
     if r.ears[i].mute {
-        if pushes.len() == 0 { r.ears[i] = Hearing { could: [], heard: 0, done: c.confirmed, mute: false, tick: c.tick } }
+        if pushes.len() == 0 && c.confirmed >= r.ears[i].until { r.ears[i] = Hearing { could: [], heard: 0, done: c.confirmed, mute: false, tick: c.tick } }
         return ()
     }
     for x in cues { if x is .Push(s) && s.to_u64() == c.me { r.ears[i].heard += 1 } }
@@ -371,10 +371,10 @@ fn Referee.goes_on(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, busy: bool
     r.height[i] = (height, if may && height == r.height[i].0 { r.height[i].1 + 1 } else { 0 }, if r.speaks(l, i) { 0 } else { r.height[i].2 + 1 })
     if r.height[i].1 > 8 || r.height[i].2 > 40 { fail r.wrong(i, "a busy game held up the others") }
 }
-/// Whether machine `i` has just told somebody of its match how it stands, or can reach nobody there.
+/// Whether machine `i` has just told somebody of its match how it stands, or can reach nobody there. Whoever has lost their chair only knocks.
 fn Referee.speaks(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> bool {
     let game = l.machines[i].core.game
-    if r.counts.any({ x => x.2 == game && (x.1 == 2 || x.1 == 3) }) { return true }
+    if r.counts.any({ x => x.2 == game && (x.1 == 0 || x.1 == 2 || x.1 == 3) }) { return true }
     for k in 0..l.n {
         let start = l.machines[k].start
         if k != i && (l.machines[i].reach >> k) & 1 == 1 && l.lines[i * l.n + k].dead <= l.step && l.machines[i].core.list.chairs.any({ x => x.taken && x.start == start }) { return false }
