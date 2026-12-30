@@ -107,16 +107,23 @@ fn until(town: pretend.Town, ms: u64, holds: () -> bool from { holds }) -> bool 
     holds()
 }
 
-/// The first of `count` UDP ports in a row that nobody uses now. The system picks it, so two that run side by side hardly ever get the same.
+/// The first of `count` UDP ports in a row that nobody uses now. Windows gives them out one after the other and begins again after the last one.
 fn free_port(count: u16) -> u16 needs { std.sys.Net } {
     for _ in 0..50 {
         let .Some(first) = move udp.open_socket(0, "127.0.0.1") else { return 0 }
-        let (port, all) = (first.port(), first.port() < 65_000)
-        if all { for k in 1..count { if move udp.open_socket(port + k, "127.0.0.1") is .Some(s) { (move s).close() } else { all = false } } }
+        let port = first.port()
         (move first).close()
-        if all { return port }
+        if port.to_u32() + count.to_u32() <= 65_536 && all_free(port, count) { return port }
     }
     0
+}
+/// Whether nobody has any of these. While all of them are held, one more is asked for: so whoever asks next, in a test beside this one, gets none of them.
+fn all_free(port: u16, count: u16) -> bool needs { std.sys.Net } {
+    if count == 0 { if move udp.open_socket(0, "127.0.0.1") is .Some(s) { (move s).close() }; return true }
+    let .Some(own) = move udp.open_socket(port, "127.0.0.1") else { return false }
+    let rest = all_free(port + 1, count - 1)
+    (move own).close()
+    rest
 }
 /// Waits in real time until `holds`, and says whether it came to that.
 fn wait_for(ms: u64, holds: () -> bool from { holds }) -> bool needs { std.sys.Clock } {
