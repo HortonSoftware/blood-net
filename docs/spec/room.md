@@ -1274,8 +1274,8 @@ A match in which not enough are left can never go on. But whoever is cut off can
    - It has waited 60 steps more for each stuck machine with a lower place that it hears, so that one of them goes first.
    - Nobody is missing (new). Each life of the rule, and of the rule before, is mine, or one whose word I hold; or that of a machine that is stuck, stands in my number or an older one, and was heard in the last 8 steps, or one whose word it holds; or its last words name my number or an older one; or its owner started again and knocks here, as above. Whoever stands in a newer number than I may have a rule with somebody whom mine does not have. Without this it is not certain: the match may have gone on to smaller rules meanwhile, with somebody whom this machine does not reach. The price: if three of four crash and two of them come back, the one who is left has to press once.
 3. **Nobody else is left** (new). Then there is nobody whom this player could wait for, and it goes on without a press. It is stuck, its list is the right one, and all of this is true:
-   - Everybody else who has a chair here, or a say in the rule or in the one before, has said their last words (believed as in 6.6), or was sent out by me or by the list.
-   - Those who were sent out are not enough without the others. They may not have heard it, and then they go on.
+   - Everybody else who has a chair here, or a say in the rule or in the one before, has said their last words (believed as in 6.6).
+   - Whoever was sent out while they had a say counts like anybody else. They may not have heard it, and may go on: alone they may not be enough, but they may have been given words of which this machine does not know, and by the rule before they may be enough. *(Measured in the model of the agreement: with a rule that asked only whether they are enough by themselves, 14,672 of ten million random stories had two matches.)* Once they have a say in neither rule, they do not matter any more.
    - That is the rule of the newest number under which anybody stood, by what they said. I need not have followed there, but I must have heard its rule from its room.
    - Whoever left gave its word, and its last yes, to me or to somebody who has left too.
    - The last of these last words are 60 steps old. Whoever left may have opened a new match in that moment, and then its list is on its way.
@@ -1729,7 +1729,8 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | again: the host of two starts their game again and is back in their seat | 6.8: within 12 s of the crash, 5 of them away |
 | stuck: two and two for 40 seconds, and nobody opens a match | 6.8: one half goes on, the other says `Retrying`; 5 s after the lines are back all four are in the same match |
 | alone: whoever is the last one left goes on by themselves, also with a world that is wrong | 6.8, 3. `(seed: u64)`. In the second case a third one crashed before: then it takes a press |
-| alone: nobody goes on by themselves while anybody else may still hold the match | 6.8, 3: a guest that lacks the ticks of everybody's last words; three cases in which it goes on and nine in which it does not |
+| alone: nobody goes on by themselves while anybody else may still hold the match | 6.8, 3: a guest that lacks the ticks of everybody's last words; three cases in which it goes on and eleven in which it does not |
+| alone: whoever was sent out may have the words that this machine does not hold | 6.8, 3: the two stories in which the match goes on with somebody who was sent out. Nobody opens another one, and the player is asked |
 | alone: whoever sent out all others and hears none of them is asked | 6.8, 3: it reads `Retrying`, and one press opens a match |
 | list: whoever hears that somebody unknown is to hold the room speaks to them at once | 4.2 |
 | stuck: one press takes along whoever is left | 6.8: within a second, and whoever crashed keeps their chair |
@@ -1965,8 +1966,8 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | A knock with another start opens a match, and `Term.over` is not asked | 6.8 | - | stuck: somebody who may come back is waited for |
 | A knock from a second PC of the same person counts like a new start on the first | 6.8 | the first one sleeps and goes on alone when it wakes up: two matches (random matches, seeds 543, 779, 1902) | stuck: a second PC of the same person proves nothing |
 | The list of the new match is not followed | 6.8 | - | stuck: one press takes along whoever is left |
-| Whoever is left alone waits for ever; or one of the conditions of 6.8, 3 is left out (ten rows) | 6.8 | - | alone: whoever is the last one left goes on by themselves ...; alone: nobody goes on by themselves ... |
-| Whoever sent out all others and hears none of them reads "You are playing alone" | 2.1 | - | alone: whoever sent out all others and hears none of them is asked |
+| Whoever is left alone waits for ever; or one of the conditions of 6.8, 3 is left out (nine rows) | 6.8 | - | alone: whoever is the last one left goes on by themselves ...; alone: nobody goes on by themselves ... |
+| Whoever sent out all others and hears none of them reads "You are playing alone"; the same with only the rule before | 2.1 | - | alone: whoever sent out all others and hears none of them is asked; alone: whoever was sent out may have the words ... |
 | The fifth condition is left out | 6.8 | - | stuck: one of four plays on alone, and nobody opens a match |
 
 Four more of the breaker's 18 are planted in the ground: half is enough (random matches: seed 24), an old life has a say (seed 594), the same one is named again and again (nobody), a room without a lease (seed 0). One is found by "pack: a world is read back the same ...": a whole world without the presses of the tick before (a small test, seed 0). One is a rule that nothing needs: `least = max(least, n)` at the end of rule 4. Nobody found it missing, nor did the model in 20 million states, and it can do nothing, because rule 4 begins with `n >= term.num`. It stays as a second lock. One more cannot happen here: ticks known under another number of the same history (seed 3,300). In the proven code a new number could begin below the last closed tick; here it begins at it.
