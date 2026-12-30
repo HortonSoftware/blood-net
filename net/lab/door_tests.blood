@@ -38,10 +38,97 @@ test "door: whoever hears no refusal reads the reason when the line is closed" {
     l.join(1, 0)
     l.play(100)
     l.machines[0].core.admit(.Nobody)
-    l.join(2, 0)
     l.machines[0].core.kick(1, false)
+    l.join(2, 0)
     for _ in 0..200 { l.play(1); l.flying.retain { f => f.from != 0 || f.over is .Some(_) } }
     assert l.machines[2].core.status is .Out(.Closed) && l.machines[1].core.status is .Out(.Removed)
+}
+
+// A and B set out for each other's match before either of them can hear of the other one.
+test "door: two who knock at each other end in one match" (seed: u64) {
+    let way = 2 + seed % 20
+    let l = apart(2, Line { way, lost: 20 }, seed)
+    l.machines[1].core.admit(.Everybody)
+    let first = seed / 20 % 2
+    l.join(first, 1 - first)
+    l.play(seed % way)
+    l.join(1 - first, first)
+    for _ in 0..600 { l.play(1); for i in 0..2 { assert !(l.machines[i].core.status is .Out(_)) } }
+    assert l.machines[0].core.game == l.machines[1].core.game && l.taken(0) == 2 && l.taken(1) == 2
+    for i in 0..2 { assert l.machines[i].core.status is .Joined }
+}
+
+// B and C come to A in the same moment, and have a line to each other as well: half a second before the one to A, or a much quicker one. In every
+// second match their own doors are open.
+test "door: two who come at the same time do not turn each other away" (seed: u64) {
+    let l = apart(3, Line { way: 2 + seed % 10, lost: 30 }, seed)
+    let later = seed / 2 % 2 == 0
+    if !later { for k in [1u64, 2, 3, 6] { l.lines[k].way = 45 } }
+    for i in 1..3 { if seed % 2 == 0 { l.machines[i].core.admit(.Everybody) }; l.machines[i].core.join(true, l.step * net.TICK) }
+    l.meet(1, 2)
+    if later { l.play(30) }
+    for i in 1..3 { l.meet(i, 0) }
+    for _ in 0..600 { l.play(1); for i in 1..3 { assert !(l.machines[i].core.status is .Out(_)) } }
+    for i in 0..3 { assert l.taken(i) == 3 && l.machines[i].core.game == l.machines[0].core.game }
+}
+
+// B wants to A, and C has a line to both and says no, because the door of its own match is closed. First C came in the same moment and has been sent
+// away, then its game has just been started again after a crash. B's line to A is much slower than the one to C.
+test "door: a no of somebody else at that place keeps nobody out" {
+    for again in [false, true] {
+        let l = apart(3, Line {}, 1)
+        l.join(2, 0)
+        l.play(100)
+        if again { l.again(2); l.meet(2, 0) } else { l.machines[0].core.kick(1, true); l.play(200) }
+        for k in [1u64, 3] { l.lines[k].way = if again { 20 } else { 90 } }
+        l.join(1, 0)
+        if again { l.meet(1, 2) } else { l.join(2, 0) }
+        for _ in 0..300 { l.play(1); assert !(l.machines[1].core.status is .Out(_)) }
+        assert l.machines[1].core.game == l.machines[0].core.game && l.machines[1].sent[net.NO] == 0 && l.machines[2].sent[net.NO] > 0
+    }
+}
+
+// A holds the room and loses its lines to B, C and D, who go on without it. E comes in, and its line to A is the quickest one.
+test "door: a room that is cut off leaves the answer to the one that goes on" {
+    let l = apart(5, Line { way: 6 }, 1)
+    for i in 1..4 { l.join(i, 0); l.play(100) }
+    l.play(100)
+    for i in 1..4 { for k in [i, i * 5] { l.lines[k].dead = 1 << 40 } }
+    l.play(200)
+    for k in [4u64, 20] { l.lines[k].way = 1 }
+    l.join(4, 0)
+    l.play(100)
+    assert l.taken(0) == 4 && l.taken(1) == 5 && l.machines[4].core.term.num == l.machines[1].core.term.num
+}
+
+// B asks for the match it is in by another link that leads there. Then it asks for one where nobody is, and the ways say so after five seconds.
+test "door: a place where they are already changes nothing" {
+    let l = started(3, Line {}, 1)
+    let game = l.machines[1].core.game
+    l.join(1, 0)
+    for _ in 0..100 { l.play(1); assert !(l.machines[1].core.status is .Out(_)) }
+    assert l.machines[1].core.status is .Joined && l.whole() && l.taken(0) == 3 && l.machines[1].core.game == game
+    l.machines[1].core.join(true, l.step * net.TICK)
+    l.play(300)
+    assert l.machines[1].core.status is .Joining
+    l.machines[1].news.push(.Refused { why: .NoAnswer })
+    l.play(1)
+    assert l.machines[1].core.status is .Out(.NoAnswer) && l.machines[1].core.game == game
+}
+
+// B sits in A's match and sets out for C's, whose door is closed. The answer takes 100 steps, and meanwhile D sits down in A's match.
+test "door: no sign goes up while a `dial` is under way" {
+    let l = apart(4, Line {}, 1)
+    l.join(1, 0)
+    l.play(100)
+    for k in [6u64, 9] { l.lines[k].way = 50 }
+    let before = l.machines[1].signs
+    l.join(1, 2)
+    l.join(3, 0)
+    loop { l.play(1); if !(l.machines[1].core.status is .Joining) { break }; assert l.machines[1].signs == before }
+    assert l.machines[1].core.status is .Out(.Closed) && l.taken(1) == 3
+    l.play(100)
+    assert l.machines[1].signs == before + 1 && l.machines[1].sign.seated.contains("key:3")
 }
 
 // Place 8 is the best home for a room, and nobody can check what a program says of itself.
