@@ -10,7 +10,7 @@ pub layer Live(title: str): screen.Screen needs { Windows, std.sys.Threads, std.
     fn next() -> bool { desk.with { mut d => d.next() } }
     fn view() -> screen.View { desk.with { mut d => d.fit().0 } }
     fn hands() -> screen.Hands { desk.with { mut d => d.hands() } }
-    fn seen() -> bool { desk.with { mut d => d.size().0 > 0 } }
+    fn seen() -> bool { desk.with { mut d => d.seen() } }
     fn show(picture: screen.Picture) { desk.with { mut d => d.show(picture) } }
     fn hungry() -> u64 { desk.with { mut d => d.hungry() } }
     fn sound(pairs: [i16]) { desk.with { mut d => d.sound(pairs) } }
@@ -34,6 +34,7 @@ pub layer Hidden(title: str, strokes: Vec<Stroke>, leans: Vec<Lean>): screen.Scr
     fn next() -> bool { desk.with { mut d => d.next() } }
     fn view() -> screen.View { desk.with { mut d => d.fit().0 } }
     fn hands() -> screen.Hands { desk.with { mut d => d.hands() } }
+    fn seen() -> bool { desk.with { mut d => d.seen() } }
     fn show(picture: screen.Picture) { desk.with { mut d => d.show(picture) } }
     fn hungry() -> u64 { desk.with { mut d => d.hungry() } }
     fn sound(pairs: [i16]) { desk.with { mut d => d.sound(pairs) } }
@@ -128,7 +129,8 @@ fn Desk.next(mut d: Desk) -> bool needs { Windows, std.sys.Clock } {
 }
 fn Desk.read(mut d: Desk, letter: Letter) needs { Windows, std.sys.Clock } {
     match letter.what - OURS {
-        KEY_DOWN => d.press(letter.a.to_i32(), ((letter.b >> 16) & 0xFF).to_u32())
+        // Bit 24: the place stands behind an E0 and is that of another key. The one that mutes the sound has the number of D there.
+        KEY_DOWN => d.press(letter.a.to_i32(), if letter.b & 0x0100_0000 == 0 { ((letter.b >> 16) & 0xFF).to_u32() } else { 0 })
         KEY_UP => d.lift(letter.a.to_i32())
         CHARACTER => d.write(letter.a.to_u16(), letter.b & AGAIN != 0)
         PRESSED => { d.by = .Keys; d.taps.push(d.inside(half(letter.b), half(letter.b >> 16))) }
@@ -203,13 +205,15 @@ fn Desk.ask_gamepads(mut d: Desk) needs { XInput, Kernel32 } {
         if d.gamepad(i) is .Some(s) { pads.push(s) } else { d.ask_again[i] = d.last + 2_000_000_000 }
     }
     let used = d.feel(pads)
-    if d.wakes(used) && !d.hidden { let _ = Kernel32.stay_awake(0x3) } // the PC and its screen
+    let stays = d.wakes(used)
+    if stays != 0 && !d.hidden { let _ = Kernel32.stay_awake(stays) }
 }
-/// Windows does not count a gamepad as somebody who is there, and would turn the screen off in mid-match. So it is told every 30 seconds while one is used.
-fn Desk.wakes(mut d: Desk, used: bool) -> bool {
-    if !used || d.last < d.awake { return false }
+/// Windows does not count a gamepad as somebody who is there, and would turn the screen off in mid-match. So it is told every 30 seconds while one is used what
+/// has to stay on: 1 is the PC, 2 its screen. 0: nothing to tell now.
+fn Desk.wakes(mut d: Desk, used: bool) -> u32 {
+    if !used || d.last < d.awake { return 0 }
     d.awake = d.last + 30_000_000_000
-    true
+    1 | 2
 }
 /// What gamepad `i` says now. `.None`: there is none. In a hidden window it is the made-up one, as number 0.
 fn Desk.gamepad(d: Desk, i: u64) -> Option<PadState> needs { XInput } {
@@ -274,6 +278,8 @@ fn Desk.size(d: Desk) -> (i32, i32) needs { User32 } {
     let _ = User32.inside(d.window, mut r)
     (r.right, r.bottom - d.below())
 }
+/// Not while it is small on the bar with the clock. A window that is not shown yet, or never is, counts as seen: its picture is wanted.
+fn Desk.seen(d: Desk) -> bool needs { User32 } { d.size().0 > 0 }
 /// How many of its rows lie below the screen.
 fn Desk.below(d: Desk) -> i32 needs { User32 } { if has_frame(d.window) { 0 } else { BELOW } }
 fn Desk.fit(d: Desk) -> (screen.View, u64) needs { User32 } {

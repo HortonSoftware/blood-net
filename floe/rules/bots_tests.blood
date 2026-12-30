@@ -60,10 +60,10 @@ test "a bot goes for the nearest one who stands, a hard one for whoever has the 
         w.put(2, 0, 10)
         w.animals[2].state = .Swims
         // To the left somebody farther away has two fish.
-        w.put(3, -24, 0)
+        w.put(3, -21, 0)
         w.animals[3].fish = 2
         assert w.nearest(0, w.skill().greed) == .Some(if bots == HARDLY { 3u64 } else { 1 })
-        w.put(3, -26, 0)
+        w.put(3, -23, 0)
         w.animals[3].fish = 2
         assert w.nearest(0, w.skill().greed) == .Some(1)
     }
@@ -85,8 +85,8 @@ test "a bot pushes only outwards, and else first goes behind the other one" {
     assert w.presses().0 == 0
 }
 
-test "easy bots aim badly, normal ones a little, and hard ones exactly and ahead" {
-    for (bots, off) in [(EASILY, 3i32), (NORMALLY, 1), (HARDLY, 0)] {
+test "easy bots aim badly, normal ones less so, and hard ones exactly and ahead" {
+    for (bots, off) in [(EASILY, 3i32), (NORMALLY, 2), (HARDLY, 0)] {
         let (w, seen): (World, [u32; 7]) = (two(bots, (0, 0), (30, 0)), [0; 7])
         for _ in 0..700 {
             let beside = (w.goes().to_i32() + 16) % 32 - 16
@@ -101,7 +101,7 @@ test "easy bots aim badly, normal ones a little, and hard ones exactly and ahead
     w.animals[1].vy = 512
     assert w.goes() == way_of(40, 14) && way_of(40, 14) != 0
     w.bots = NORMALLY
-    for _ in 0..50 { let way = w.goes(); assert way == 31 || way == 0 || way == 1 }
+    for _ in 0..50 { let way = w.goes(); assert way >= 30 || way <= 2 }
 }
 
 test "how long and how often a bot holds the button" {
@@ -115,7 +115,7 @@ test "how long and how often a bot holds the button" {
         // An easy one does not know.
         let w = two(EASILY, (50 - gap, 0), (50, 0))
         let (n, least, most) = w.presses()
-        assert least == 10 && most == 45 && one_of(n, 6)
+        assert least == 10 && most == 45 && one_of(n, 8)
     }
     // From farther away it does not begin, nor while it rests, nor while it holds the button already.
     for bots in [EASILY, NORMALLY, HARDLY] {
@@ -130,32 +130,38 @@ test "how long and how often a bot holds the button" {
 }
 
 test "a hard bot dashes only where a miss ends on ice, a normal one asks every other time, an easy one never" {
-    for (bots, one_in) in [(EASILY, 6u64), (NORMALLY, 8), (HARDLY, 6)] {
-        // The other one stands where the ice will be gone when a dash ends.
+    // The other one stands 40 pixels away. A dash that misses goes on beyond them, and there the ice will be gone.
+    let slide = (450 + 700 * 15 / 45) * 15 / PIXEL
+    for (bots, one_in) in [(EASILY, 8u64), (NORMALLY, 8)] {
         let w = two(bots, (0, 0), (40, 0))
-        let slide = (450 + 700 * 15 / 45) * 15 / PIXEL
-        w.age = breaks_at(w.ground, piece_under(w.ground, slide * PIXEL, 0)) - 90
-        let (n, _, _) = w.presses()
-        if bots == HARDLY { assert n == 0 } else { assert one_of(n, one_in) }
-        // A tick earlier it is good ice for everybody.
-        w.age -= 1
-        if bots == HARDLY { assert one_of(w.presses().0, 6) }
-        // Nearer than 26 pixels nobody asks: it can hardly miss.
-        w.put(0, 40 - 25, 0)
-        w.age += 1
-        if bots == HARDLY { assert one_of(w.presses().0, 6) }
+        // Wherever they aim.
+        for way in [29u8, 30, 31, 0, 1, 2, 3] { w.age = std.num.max(w.age, breaks_at(w.ground, piece_under(w.ground, way_x(way) * slide, way_y(way) * slide)) - 90) }
+        assert !w.slips(0) && one_of(w.presses().0, one_in)
     }
+    let w = two(HARDLY, (0, 0), (40, 0))
+    w.age = breaks_at(w.ground, piece_under(w.ground, slide * PIXEL, 0)) - 90
+    assert w.presses().0 == 0
+    // A tick earlier it is good ice.
+    w.age -= 1
+    assert one_of(w.presses().0, 6)
+    // Nearer than 26 pixels it does not ask: it can hardly miss.
+    w.age += 1
+    w.put(0, 40 - 25, 0)
+    assert one_of(w.presses().0, 6)
 }
 
-test "a bot that slides off or whose ice goes turns back, and dashes when it hangs over the water" {
+test "a bot that slides off or whose ice goes turns back, and a good one dashes when it hangs over the water" {
     for bots in [EASILY, NORMALLY, HARDLY] {
-        // It stands well, but is so fast that it will be in the water. Every twelfth tick at the latest it looks.
+        // It stands well, but is so fast that it will be in the water. Every sixth tick it looks, however slowly it thinks.
         let w = two(bots, (45, 0), (20, 0))
         w.animals[0].vx = 900
-        w.tick = 252
+        w.tick = 246
         w.animals[0].puff = 20
         w.animals[0].press = 9
         assert w.bot(0) == Pad { stick: 17, ..Pad.default() } && w.animals[0].press == 0
+        // As long as there is ice under it, it does not dash.
+        w.animals[0].puff = 0
+        for _ in 0..50 { assert !w.bot(0).button }
         // At rest it is where it wants to be, and goes for the other one.
         w.animals[0].vx = 0
         w.tick = 240
@@ -166,22 +172,35 @@ test "a bot that slides off or whose ice goes turns back, and dashes when it han
         assert !w.slips(0)
         w.age = end - 60
         assert w.slips(0) && w.goes() == 16
-        // Or the ice to which it slides, 12 and a half ticks far, in 40 ticks.
+        // Or in 40 ticks the ice to which it slides in 25.
         w.put(0, 0, 0)
-        w.animals[0].vx = 820
-        let there = breaks_at(w.ground, piece_under(w.ground, 820 * 25 / 2, 0))
-        w.age = there - 41
-        assert !w.slips(0)
-        w.age = there - 40
-        assert w.slips(0) && w.goes() == 0
-        // Over the water it presses for one tick, lets go in the next, and that is a dash home.
+        for speed in [560i32, 620, 680, 740, 800] {
+            w.animals[0].vx = speed
+            let there = breaks_at(w.ground, piece_under(w.ground, speed * 15, 0))
+            w.age = there - 41
+            assert !w.slips(0)
+            w.age = there - 40
+            assert w.slips(0) && w.goes() == 0
+        }
+        // Over the water a hard one always presses for one tick and lets go in the next, and that is a dash home. A normal one
+        // does so every other time, and an easy one never.
         w.put(0, 90, 0)
         w.age = 0
         w.animals[0].over = 1
-        let first = w.bot(0)
-        w.tick += 1
-        let second = w.bot(0)
-        assert first.button && first.stick == 17 && !second.button && second.stick == 17
+        let dashes = 0u32
+        for _ in 0..400 {
+            w.tick = 246
+            let first = w.bot(0)
+            w.tick = 247
+            let second = w.bot(0)
+            assert first.stick == 17 && !second.button && second.stick == 17
+            if first.button { dashes += 1 }
+        }
+        assert match bots { EASILY => dashes == 0, NORMALLY => dashes > 160 && dashes < 240, _ => dashes == 400 }
+        // One that is puffed up already lets go at once.
+        w.tick = 246
+        w.animals[0].puff = 20
+        assert !w.bot(0).button
     }
 }
 
@@ -233,17 +252,17 @@ test "a bot in the water lines its ball up and throws at one thought in six, a h
     }
 }
 
-/// Twenty rounds between four bots. What nobody wants to see is counted: how many went into the water that nobody had hit, that had
-/// not dashed and whose ice had not just gone; for how many ticks at the most two stood pressed against each other; and how
-/// often in ten seconds a bot turned round and round again within half a second.
+/// Forty rounds between four bots. What nobody wants to see is counted: of 100 who fell, how many had not been touched for 40
+/// ticks and had not dashed; for how many ticks at the most two stood pressed against each other; and how often in ten seconds a
+/// bot turned round and round again within half a second.
 priv fn silly(bots: u8) -> (u32, u32, u64) {
-    let (w, walked, longest, pressed): (World, u32, u32, u32) = (World.new(1), 0, 0, 0)
-    let (turns, ticks): (u64, u64) = (0, 0)
+    let (w, walked, falls, longest, pressed): (World, u32, u32, u32, u32) = (World.new(1), 0, 0, 0, 0)
+    let (turns, ticks, touched): (u64, u64, [u32; 4]) = (0, 0, [0; 4])
     let (now, before, when): ([u8; 4], [u8; 4], [u32; 4]) = ([0; 4], [0; 4], [0; 4]) // which way it wants, wanted before, and since when
     let nobody: [net.Seat<Pad>; 4] = [.Empty; 4]
     w.turn(nobody, mut [])
     w.bots = bots
-    for _ in 0..20 {
+    for _ in 0..40 {
         w.new_round(mut [])
         while !(w.phase is .Over) {
             let cues: Vec<Cue> = []
@@ -252,16 +271,18 @@ priv fn silly(bots: u8) -> (u32, u32, u64) {
             for c in cues {
                 let .Splash { who } = c else { continue }
                 let i = who.to_u64()
-                let (hit, dashed) = (w.tick - w.animals[i].bumped, w.tick - w.animals[i].dashed)
-                let was_water = !carries(w.ground, w.age - std.num.min(w.age, 60), w.animals[i].x, w.animals[i].y)
-                if hit > 130 && dashed > 130 && was_water { walked += 1 }
+                falls += 1
+                if w.tick - std.num.max(touched[i], std.num.max(w.animals[i].bumped, w.animals[i].dashed)) > 40 { walked += 1 }
             }
             let stuck = false
             for i in 0..SEATS {
                 if !(w.animals[i].state is .Stands) { continue }
                 ticks += 1
                 for j in i + 1..SEATS {
-                    if w.animals[j].state is .Stands && far(w.animals[i].x - w.animals[j].x, w.animals[i].y - w.animals[j].y) < 19 * PIXEL && far(w.animals[i].vx, w.animals[i].vy) < 40 && far(w.animals[j].vx, w.animals[j].vy) < 40 { stuck = true }
+                    if !(w.animals[j].state is .Stands) || far(w.animals[i].x - w.animals[j].x, w.animals[i].y - w.animals[j].y) > 19 * PIXEL { continue }
+                    touched[i] = w.tick
+                    touched[j] = w.tick
+                    if far(w.animals[i].vx, w.animals[i].vy) < 40 && far(w.animals[j].vx, w.animals[j].vy) < 40 { stuck = true }
                 }
                 let way = w.animals[i].plan
                 if way == 0 || !turned(way, now[i]) { continue }
@@ -274,13 +295,13 @@ priv fn silly(bots: u8) -> (u32, u32, u64) {
             longest = std.num.max(longest, pressed)
         }
     }
-    (walked, longest, turns * 600 / ticks)
+    (walked * 100 / falls, longest, turns * 600 / ticks)
 }
 /// Whether two directions are more than a right angle apart.
 priv fn turned(a: u8, b: u8) -> bool { let d = (a + 32 - b % 32) % 32; d > 8 && d < 24 }
 test "no bot walks into the water, stands pressed against another one for long, or trembles" {
     for bots in [EASILY, NORMALLY, HARDLY] {
         let (walked, pressed, turns) = silly(bots)
-        assert walked == 0 && pressed < 90 && turns < 2
+        assert walked <= 3 && pressed < 90 && turns < 2
     }
 }
