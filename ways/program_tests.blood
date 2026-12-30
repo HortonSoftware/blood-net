@@ -100,6 +100,15 @@ fn Server.until(mut s: Server, so: (str) -> bool) -> bool needs { std.sys.Clock,
     }
     false
 }
+/// Whether neither the server nor a room runs any more, after 5 seconds at the most: then nobody holds the other end of this pipe.
+fn Server.is_empty(mut s: Server) -> bool needs { std.sys.Clock, std.sys.Process } {
+    let late = std.sys.Clock.now() + 5_000_000_000
+    while std.sys.Clock.now() < late {
+        let read: Option<u64> = try s.own.read_stdout_within(mut s.said, 100_000_000)
+        if read == .Some(0) { return true }
+    }
+    false
+}
 fn Server.link(s: Server, room: u32) -> str { told(s.said.clone().into_str_lossy(), room, "Address") }
 fn Server.end(move s: Server) needs { std.sys.Process } { let Server { own, .. } = move s; (move own).abort() }
 /// What the room said last about this: "4711" in "room 2  Process: 4711". "" if nothing yet.
@@ -182,15 +191,25 @@ test "Ctrl+C lets every room say goodbye on 127.0.0.1" {
             go_home(ann); go_home(ben)
             (move a).join_ok(); (move b).join_ok()
         }
-        // Whoever still held the other end of this pipe would be a room that is left over.
-        let end: Option<u64> = try server.own.read_stdout_within(mut server.said, 5_000_000_000)
+        let empty = server.is_empty()
         (move server).end()
         assert (met, pressed, parted) == (true, true, true)
         assert how is .Some(.Some(.Code(0)))
         assert took < 5_000_000_000
-        assert end == .Some(0)
+        assert empty
         let seen = [news(ann), news(ben)]
         Shared.release_mutex(move ann); Shared.release_mutex(move ben)
         for s in seen { assert s.len() == 2 && s[0].ends_with(" came") && s[1].ends_with(" left: Goodbye") }
+    }
+}
+
+test "rooms end with their parent, even if somebody kills it, on 127.0.0.1" {
+    provide { std.sys.Host } {
+        assert missing(SERVER) == ""
+        let .Some(server) = move two_rooms("out/tests/rooms end with their parent") else { return assert "the two rooms did not stand" == "" }
+        let killed = (try std.sys.Process.kill(server.own.pid().to_u64(), 9)).is_ok()
+        let empty = server.is_empty()
+        (move server).end()
+        assert killed && empty
     }
 }
