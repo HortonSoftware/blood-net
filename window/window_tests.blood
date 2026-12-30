@@ -86,23 +86,27 @@ test "what the window shows is what was painted" {
         let d = hidden(thread)
         assert d.context != 0
         assert Probe.send(d.window, ERASE, 0, 0) == 1 // so Windows paints nothing of its own in between
-        // As it opens; with a margin of one pixel on each side; upright.
-        for size in [(0i32, 0i32), (1_001, 777), (600, 1_000)] {
-            if size.0 > 0 { d.resize(size.0, size.1) }
+        // As it opens; with a margin of one pixel on each side; upright; and as it fills the screen, without a frame and with two rows below the screen.
+        for (w, h, below) in [(0i32, 0i32, 0i32), (1_001, 777, 0), (600, 1_000, 0), (655, 401, 2)] {
+            if below > 0 {
+                let _ = Probe.send(d.window, KEY_DOWN, 0x7A, 1)
+                let _ = User32.place(d.window, 0, 0, 0, w, h + below, QUIETLY | 2)
+            } else if w > 0 { d.resize(w, h) }
             let (wide, high) = d.size()
-            assert size.0 == 0 || (wide, high) == size
+            assert w == 0 || (wide, high) == (w, h)
             let (view, times) = d.fit()
             let p = motley(view)
             d.paint(p)
-            let seen: Vec<u32> = Vec.filled(wide.to_u64() * high.to_u64(), 0)
-            Probe.read(0, 0, wide, high, 0x1908, 0x1401, mut seen) // the lowest row comes first
+            let all = high + below
+            let seen: Vec<u32> = Vec.filled(wide.to_u64() * all.to_u64(), 0)
+            Probe.read(0, 0, wide, all, 0x1908, 0x1401, mut seen) // the lowest row comes first
             let (left, top) = ((wide.to_u64() - view.wide * times) / 2, (high.to_u64() - view.high * times) / 2)
             let wrong: u64 = 0
-            for y in 0..high.to_u64() {
+            for y in 0..all.to_u64() {
                 for x in 0..wide.to_u64() {
                     let inside = x >= left && x < left + view.wide * times && y >= top && y < top + view.high * times
                     let wanted = if inside { p.dots[(y - top) / times * view.wide + (x - left) / times] } else { p.dots[0] }
-                    if seen[(high.to_u64() - 1 - y) * wide.to_u64() + x] | 0xFF00_0000 != wanted { wrong += 1 }
+                    if seen[(all.to_u64() - 1 - y) * wide.to_u64() + x] | 0xFF00_0000 != wanted { wrong += 1 }
                 }
             }
             assert wrong == 0
@@ -520,6 +524,39 @@ test "a closed window stands until the game has ended, and then another one can 
         end_window(move thread)
     }
 }
+/// Tells the window that the PC shuts down, as Windows does, and waits for its answer. Gives back when that came.
+fn shut_down(window: u64) -> u64 needs { Probe, std.sys.Clock } {
+    let _ = Probe.send(window, ENDING, 1, 0)
+    std.sys.Clock.now()
+}
+/// The last words to the others take a moment.
+fn say_goodbye() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(300)) }
+test "when the PC shuts down, Windows waits until the game has said goodbye, two seconds at most" {
+    provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own, Probe } {
+        let thread = start_window(TITLE)
+        let d = hidden(thread)
+        let _ = Probe.send(d.window, ENDING, 0, 0) // somebody has called it off
+        assert d.next()
+        let other = std.sys.Thread.spawn(d.window, std.sys.Thread.Options { name: .Some("other") }, { move w => shut_down(w) })
+        let turns: u64 = 0
+        while turns < 2_000 && d.next() { turns += 1 }
+        assert turns < 2_000
+        say_goodbye()
+        let said = std.sys.Clock.now()
+        d.shut()
+        let answered = if move other is .Ok(t) { std.sys.Thread.join(move t) } else { 0 }
+        assert answered > said && answered < said + 1_000_000_000
+        end_window(move thread)
+        // A game that hangs. Windows itself has patience for five seconds.
+        let thread = start_window(TITLE)
+        let d = hidden(thread)
+        let from = std.sys.Clock.now()
+        let took = shut_down(d.window) - from
+        assert took > 1_900_000_000 && took < 4_500_000_000
+        d.shut()
+        end_window(move thread)
+    }
+}
 test "no key stays down when the keyboard goes to another window" {
     provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own, Probe } {
         let thread = start_window(TITLE)
@@ -593,6 +630,8 @@ test "F11 fills the screen, and again puts the window back where it was" {
         let thread = start_there(desktop)
         let d = on(desktop, thread)
         let all = monitor_of(d.window).all
+        // Two rows higher than the screen, below its lower edge: with exactly its size some drivers would take the screen for the window alone.
+        let filled = Rect { left: all.left, top: all.top, right: all.right, bottom: all.bottom + 2 }
         let proposed = Rect { left: 100, top: 50, right: 1_100, bottom: 850 }
         let bytes: Vec<u8> = []
         for n in [proposed.left, proposed.top, proposed.right, proposed.bottom] { bytes.push_u32_le(n.to_u32()) }
@@ -605,16 +644,17 @@ test "F11 fills the screen, and again puts the window back where it was" {
             let _ = Probe.send(d.window, KEY_DOWN, 0x7A, 1)
             assert !has_frame(d.window)
             assert User32.get_long(d.window, -16) & MAXIMISED == 0
-            assert d.around() == all
+            assert d.is_shown() == (how != 0)
+            assert d.around() == filled
             assert d.size() == (all.right - all.left, all.bottom - all.top)
             let _ = Probe.send(d.window, KEY_DOWN, 0x7A, AGAIN | 1) // it stays down
             assert !has_frame(d.window)
             // It goes on filling the screen when that gets another resolution or another scale.
             for (what, b) in [(NEW_RESOLUTION, 0i64), (NEW_DPI, memory.to_i64())] {
                 let _ = User32.place(d.window, 0, 10, 10, 500, 400, QUIETLY)
-                assert d.around() != all
+                assert d.around() != filled
                 let _ = Probe.send(d.window, what, 0x00C0_00C0, b)
-                assert d.around() == all
+                assert d.around() == filled
             }
             let _ = Probe.send(d.window, ALT_DOWN, 0x0D, 0x2000_0001) // Alt and Enter do the same
             assert has_frame(d.window)

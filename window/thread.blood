@@ -11,6 +11,7 @@ const FOCUS: u32 = 0x0007
 const NO_FOCUS: u32 = 0x0008
 const CLOSE: u32 = 0x0010
 const ERASE: u32 = 0x0014
+const ENDING: u32 = 0x0016
 const LEAST_SIZE: u32 = 0x0024
 const NEW_RESOLUTION: u32 = 0x007E
 const KEY_DOWN: u32 = 0x0100
@@ -49,6 +50,9 @@ const CLASS_STYLE: u32 = 0x0020 // CS_OWNDC
 const ANYWHERE: i32 = -2_147_483_648 // CW_USEDEFAULT
 const LEAST_WIDE: i32 = 480
 const LEAST_HIGH: i32 = 320
+/// So many rows of a window that fills the screen lie below the screen. If it had exactly the size of the screen, some drivers would take the screen for it
+/// alone: that goes dark for a moment, and nothing else can lie on the picture.
+const BELOW: i32 = 2
 
 /// The window's thread from its first to its last step.
 priv fn keep_window(order: Order) -> u32 needs { User32, Kernel32, Memory, Own } {
@@ -105,7 +109,7 @@ const BEFORE: i32 = 8 // where the window was before it filled the screen: left 
 
 /// Windows calls this, on the window's thread, for everything that happens to the window.
 @c_fn("blood_net_window_proc")
-pub fn window_proc(window: u64, what: u32, a: u64, b: i64) -> i64 needs { User32, Memory } {
+pub fn window_proc(window: u64, what: u32, a: u64, b: i64) -> i64 needs { User32, Kernel32, Memory } {
     match what {
         KEY_DOWN | ALT_DOWN => {
             let again = b & AGAIN != 0
@@ -119,6 +123,8 @@ pub fn window_proc(window: u64, what: u32, a: u64, b: i64) -> i64 needs { User32
             if what == ALT_UP { User32.usual(window, what, a, b) } else { 0 }
         }
         CHARACTER | PRESSED | WHEEL | FOCUS | NO_FOCUS | CLOSE => { tell(window, what, a, b); 0 }
+        // The PC shuts down, or somebody signs out; 0: they do not after all. To the game that is the same as the cross.
+        ENDING => { if a != 0 { tell(window, CLOSE, 0, 0); wait_for_goodbye(window) }; 0 }
         // Alt alone and F10 would open the window's menu; Alt and the space bar still do.
         COMMAND if a & 0xFFF0 == 0xF100 && b != 32 => 0
         ERASE => 1
@@ -150,6 +156,13 @@ priv fn tell(window: u64, what: u32, a: u64, b: i64) needs { User32 } {
     if game != 0 { let _ = User32.post_thread(game.to_u32(), OURS + what, a, b) }
 }
 
+/// As soon as the procedure has answered, Windows may end the program. So it waits until the game is done with the window, two seconds at most.
+priv fn wait_for_goodbye(window: u64) needs { User32, Kernel32 } {
+    let letter = blank()
+    let late = Kernel32.millis() + 2_000
+    while User32.peek(mut letter, window, END, END, 0) == 0 && Kernel32.millis() < late { Kernel32.sleep(10) }
+}
+
 /// The whole screen without a frame, or back to where the window was. One that is not shown stays so.
 priv fn fill_or_not(window: u64) needs { User32 } {
     let style = User32.get_long(window, -16)
@@ -175,7 +188,7 @@ priv fn fill_or_not(window: u64) needs { User32 } {
 }
 priv fn fill(window: u64) needs { User32 } {
     let all = monitor_of(window).all
-    let _ = User32.place(window, 0, all.left, all.top, all.right - all.left, all.bottom - all.top, NEW_FRAME)
+    let _ = User32.place(window, 0, all.left, all.top, all.right - all.left, all.bottom - all.top + BELOW, NEW_FRAME)
 }
 fn has_frame(window: u64) -> bool needs { User32 } { User32.get_long(window, -16) & FRAME != 0 }
 
