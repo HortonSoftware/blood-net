@@ -5,7 +5,7 @@ blood-net that holds one of them passes on its notice: this file is all it takes
 
 | Part | Where | By | Licence |
 |---|---|---|---|
-| A WebRTC data channel without a browser | `vendor/rtc`, copied unchanged from `engine/rtc` of [bones-games-engine](https://github.com/spacemandev-git/bones-games-engine), commit `f7b737521dd5558f94588f183bf20d7a9a57db25` | Copyright (c) 2026 spacemandev | MIT, below |
+| A WebRTC data channel without a browser | `vendor/rtc`, copied from `engine/rtc` of [bones-games-engine](https://github.com/spacemandev-git/bones-games-engine), commit `f7b737521dd5558f94588f183bf20d7a9a57db25`, with a few changes of ours, which its `README.md` names | Copyright (c) 2026 spacemandev | MIT, below |
 | Keys, shared secrets and signatures on the curve P-256 | `vendor/p256`, copied unchanged from `engine/p256` of the same project; most of it comes from `tls` of [Blood](https://github.com/anomalyco/blood) 0.0.26 | Copyright (c) 2026 spacemandev; Copyright (c) 2026 Anomaly | MIT, below |
 | Test vectors of [Project Wycheproof](https://github.com/C2SP/wycheproof) | `vendor/p256/ecdsa_tests.blood`, never in a game | Copyright (c) Google LLC and Project Wycheproof contributors | Apache License 2.0, below |
 | The four sample messages of RFC 5769 | `vendor/rtc/stun_tests.blood`, never in a game | Copyright (c) 2010 IETF Trust and the persons identified as the document authors | Simplified BSD, below |

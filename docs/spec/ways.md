@@ -1462,6 +1462,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept. Newcomers wait in a queue, 16 badges a round. In a full room somebody without a seat goes for the next one | "a connection that sends too much loses only its own messages", "nobody goes because others stand before them in the queue", "sixteen strangers at the door keep no friend out" |
 | UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share. For new lines the same holds once more | "ten thousand first words leave nothing behind", "whoever has a seat gets in while strangers knock without end" |
 | WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Whoever has eight addresses can still keep newcomers out for as long as they go on, with seven they cannot; five are enough for somebody who can also write the addresses of others on packets *(measured: build-webtransport)*. Newcomers play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
+| WebRTC, from somebody with the link | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. Many small pieces of data in one packet still cost one look each for every piece *(before the mend one packet of 1,156 bytes held a program for 65 to 143 ms: look1-harm)* | "one packet about what was given up has every waiting piece looked at a few times, not a hundred", "one packet of news has every chunk under way looked at once, however much news is in it" |
 | Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second, from all strangers together 120. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at | "sixteen silent lines at the door, and the next one still gets in", "a crowd at the door takes nothing from those who play", "a way that floods does not starve the others" |
 
 **What nothing here helps against:**
@@ -1768,6 +1769,14 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | spoiled packets and cards disturb no line that stands on 127.0.0.1 | random. Bug: an empty packet is not looked for |
 | whatever a meeting server says, its socket is down once, and the next one stands, on 127.0.0.1 | random |
 | a program that runs for twelve days has a new link in time on 127.0.0.1 | the date is made up. Ten days and a second later if no page is in; with one in only after eleven days, and that page has heard it at once. **Bug: it waits until nobody is in** |
+| **`vendor/rtc`** | the author's tests, and these for what was changed here |
+| one packet about what was given up has every waiting piece looked at a few times, not a hundred | it counts the looks, not the time. Bugs: a message does not end where another begins, every FORWARD-TSN of a packet counts, every line of its list counts |
+| one packet of news has every chunk under way looked at once, however much news is in it | Bug: every SACK of a packet counts |
+| the turns that are over go to the last one named, and what is whole of them is handed over | Bug: the first one named counts |
+| two messages with the same turn, the first of them never whole, hold nothing up | Bug: the first one stops the search, and the program waits for ever |
+| a piece that begins another message, or comes after the end of one, is no part of this one | |
+| whoever sends their cookie again and again gets no longer packet for it | |
+| a message of the handshake in a thousand crumbs leaves only a few of them to look through | whoever then says it as everybody does is heard |
 | **`webtransport`**, **`webtransport/visits`** | come with the package: without a socket, and with the real Chrome and Edge on 127.0.0.1 |
 | **`house/house_tests.blood`**, beside those of the command line and of `Life` | |
 | a room of a server with Steam finds the number of the game around it | a child of a plan with `--steam` finds `SteamAppId` and `SteamGameId`, one without finds neither |
