@@ -3,16 +3,100 @@
 namespace net.lab
 
 /// It ends with 0 only if everything held, and its last line says what that was.
-pub fn rooms(words: [str]) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn rooms(words: [str]) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     match if words.len() > 0 { words[0] } else { "" } {
+        "match" => matches(number(words, 1), number(words, 2), false)?
+        "cut" => matches(number(words, 1), number(words, 2), true)?
+        "tale" => { let k: u64 = if words.len() > 1 && words[1] == "cut" { 2 } else { 1 }; tale(number(words, k), k == 2, (number(words, k + 1), number(words, k + 2)))? }
         "known" => known_match()?
-        _ => { std.sys.Stdio.eprintln("rooms known    the number of the known match: the same in every build and in every browser"); 2 }
+        _ => {
+            std.sys.Stdio.eprintln("""
+                rooms match FROM COUNT    so many random matches, the first one with this seed
+                rooms cut FROM COUNT      the same with the lines between two parts of the match dead
+                rooms tale SEED           a match that goes wrong as small as it gets, step by step; one of the second kind: rooms tale cut SEED.
+                                          Two more numbers: from which step to which one it says where everybody stood
+                rooms known               the number of the known match: the same in every build and in every browser
+                """)
+            2
+        }
     }
 }
+
+fn number(words: [str], k: u64) -> u64 { if words.len() > k { std.num.parse_u64(words[k]) ?? 0 } else { 0 } }
 
 /// Only the number, for `accept.known.main` to compare.
 fn known_match() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let number = net.lab.known.replay(7, 6_000)
     std.sys.Stdio.write_out("$number\n")?
     if number == net.lab.known.RIGHT { 0 } else { 1 }
+}
+
+/// One match, by its seed.
+fn one_match(seed: u64, cut: bool) -> Result<Tally, Wrong> { let t = std.tape.fresh(seed); try storm(mut t, cut) }
+
+/// Plays many matches on all processors. For each that goes wrong it says how, and goes on.
+fn matches(from: u64, count: u64, cut: bool) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let (struck, again): (Vec<u64>, Vec<u64>) = (Vec.filled(KINDS.len(), 0), [])
+    let (wrong, worlds, changes, presses, restarts, both, other): (Vec<(str, u64, u64)>, u64, u64, u64, u64, u64, u64) = ([], 0, 0, 0, 0, 0, 0)
+    let at: u64 = 0
+    while at < count {
+        let some = std.num.min(count - at, 500)
+        let ends = std.tasks.for_n_bounded(some, 64, { k => one_match(from + at + k, cut) })
+        for k in 0..some {
+            match ends[k] {
+                .Ok(t) => {
+                    for j in 0..KINDS.len() { struck[j] += (t.struck >> j) & 1 }
+                    worlds += t.worlds
+                    changes += t.changes
+                    presses += t.presses
+                    restarts += t.restarts
+                    again.push(t.again)
+                    if t.both { both += 1 }
+                    if t.other { other += 1 }
+                }
+                .Err(w) => {
+                    std.sys.Stdio.write_out("seed ${from + at + k}: step ${w.step}, machine ${letter(w.machine)}: ${w.what}\n")?
+                    let what = cause(w.what)
+                    if wrong.find_index({ x => x.0 == what }) is .Some(j) { wrong[j].1 += 1 } else { wrong.push((what, 1, from + at + k)) }
+                }
+            }
+        }
+        at += some
+    }
+    for x in wrong { std.sys.Stdio.write_out("${x.1} times: ${x.0}. The first one is seed ${x.2}.\n")? }
+    let played = again.len()
+    again.sort()
+    let (middle, longest): (u64, u64) = if played > 0 { (again[played / 2], again[played - 1]) } else { (0, 0) }
+    // The proof says "went wrong" where one did, so nobody reads a run with a fault as a good one.
+    let good = played == count && count > 0
+    if cut {
+        std.sys.Stdio.write_out("$worlds worlds compared, $changes changes of the room; after the trouble all played on within $middle steps in the middle and $longest at most\n")?
+        let twice: u64 = if wrong.find_index({ x => x.0.starts_with("two halves went on") }) is .Some(k) { wrong[k].1 } else { 0 }
+        std.sys.Stdio.write_out("$count matches cut in two: in $both both parts closed ticks, in $other the part without the old holder went on, in $twice both did for good, $presses new matches by a press${if good { "" } else { ", ${count - played} went wrong" }}\n")?
+        return if good && both * 10 >= count && other * 10 >= count { 0 } else { 1 }
+    }
+    let rare: u64 = 0
+    for j in 0..KINDS.len() {
+        std.sys.Stdio.write_out("${KINDS[j]}: in ${struck[j]} matches${if struck[j] * 20 < count { ", too few" } else { "" }}\n")?
+        if struck[j] * 20 < count { rare += 1 }
+    }
+    std.sys.Stdio.write_out("After the trouble all played on within $middle steps in the middle and $longest at most.\n")?
+    let kinds = if rare == 0 { "each in at least ${count / 20} matches" } else { "$rare of them in too few matches" }
+    std.sys.Stdio.write_out("$count matches, $worlds worlds compared, ${if good { "0 differ" } else { "${count - played} went wrong" }}, $changes changes of the room, $presses new matches by a press, $restarts by a restart, ${KINDS.len()} kinds of trouble, $kinds\n")?
+    if good && rare == 0 && presses > 0 && restarts > 0 { 0 } else { 1 }
+}
+
+/// One match that goes wrong, as small as it gets, told step by step. `shown`: the steps for which it says where everybody stood.
+fn tale(seed: u64, cut: bool, shown: (u64, u64)) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let t = std.tape.fresh(seed)
+    let plan = Plan.draw(mut t, cut)
+    let .Some(w) = plan.goes().wrong else { std.sys.Stdio.write_out("Nothing goes wrong in this match.\n")?; return 0 }
+    std.sys.Stdio.write_out("seed $seed: step ${w.step}, machine ${letter(w.machine)}: ${w.what}\n")?
+    let small = plan.shrunk(cause(w.what))
+    let end = small.told(true, shown)
+    for x in small.tells(end.begun) { std.sys.Stdio.write_out("$x\n")? }
+    for x in end.story { std.sys.Stdio.write_out("$x\n")? }
+    if end.wrong is .Some(x) { std.sys.Stdio.write_out("step ${x.step}, machine ${letter(x.machine)}: ${x.what}\nWhere everybody stood:\n")? }
+    for x in end.stood { std.sys.Stdio.write_out("$x\n")? }
+    1
 }
