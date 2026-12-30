@@ -653,6 +653,7 @@ impl Scene for Asleep {
         s.tell(3, .Stop); s.turn()
         s.tell(1, .Call(person(2))); s.tell(1, .Call(person(3)))
         s.town.sleep(2, 4_000)
+        s.is(s.clean(2), true) // the call has not come as far as his computer
         s.is(s.heard(1), "#0 to P2: 1; #2 to P3: 1")
         s.town.wait(100)
         s.is(s.heard(2), "woke; #1 from P1: 1")
@@ -965,6 +966,7 @@ impl Scene for Closes {
         s.ready(); s.lobby(); s.line(0)
         s.tell(1, .Show("connect", "+join steam:7")); s.tell(1, .Ticket(person(2))); s.town.wait(3_000); s.forget()
         s.is(s.ask(1, .Running), "true")
+        s.valve.with_mutex { mut v => v.habits.search = 11_000 }; s.tell(1, .Search("floe 3", 1)); s.turn()
         s.valve.with_mutex { mut v => v.closed.push(1) }; s.town.wait(100)
         s.is(s.heard(1), "gone")
         s.is(s.ask(1, .Running), "false")
@@ -972,9 +974,9 @@ impl Scene for Closes {
         s.tell(1, .Stop); s.turn()
         s.is(s.ask(1, .Start(.Player)), "NoSteam.NotRunning")
         s.is(s.clean(1), true)
-        s.town.wait(9_700)
+        s.town.wait(9_600)
         s.is(s.heard(2), "members L0")
-        s.town.wait(300)
+        s.town.wait(400)
         s.is(s.heard(2), "#1 from P1: 5 (4001)")
         // It runs again. Nothing of the old session is left, not even what was on its way.
         s.valve.with_mutex { mut v => v.closed = [] }; s.turn()
@@ -1212,5 +1214,199 @@ impl Scene for Clean {
         s.idle(2, true); s.town.wait(84); s.is(s.clean(2), false); s.idle(2, false)
         s.town.wait(50)
         s.tell(1, .Close(LINE, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false)); s.turn(); s.is((s.clean(1), s.clean(2)), (true, true))
+    }
+}
+
+// ---- what Steam does not forgive ----
+
+test "standin: rule 1, nothing is called before start or after stop" {
+    provide { Bare, Steam(nobody(), 0) } {
+        assert play<Rule1>(two()) == "Ann calls start twice\nBen calls stop without a session\nBen calls friends without a session\nAnn calls me after Steam was closed\nBen ends without stop"
+    }
+}
+struct Rule1 {}
+impl Scene for Rule1 {
+    fn plays(s: Stage) {
+        s.ready()
+        s.tell(1, .Start(.Player)); s.turn()
+        s.tell(2, .Stop); s.tell(2, .Stop); s.tell(2, .Friends); s.turn()
+        s.is(s.answers(2), ["", "", "[]"])
+        // Until the program has read that Steam was closed, it cannot know. After that it can.
+        s.valve.with_mutex { mut v => v.closed.push(1) }
+        s.is(s.ask(1, .Me), "0")
+        s.is(s.heard(1), "gone")
+        s.tell(1, .Me); s.turn(); s.tell(1, .Stop); s.turn()
+        s.tell(2, .Start(.Player)); s.turn(); s.tell(2, .Again); s.turn()
+    }
+}
+
+test "standin: rule 2, whoever has turns asks for news" {
+    provide { Bare, Steam(nobody(), 0) } {
+        assert play<Rule2>(Valve.new(["", "Ann", "Ben", "Cleo", "Dan"])) == "Ann asks for no news for longer than 100 ms\nBen asks for no news for longer than 100 ms\nCleo asks for no news for longer than 100 ms"
+    }
+}
+struct Rule2 {}
+impl Scene for Rule2 {
+    fn plays(s: Stage) {
+        s.ready()
+        // Six turns without it are fine. Ann does other things meanwhile.
+        s.idle(1, true); for _ in 0..5u64 { s.tell(1, .Online); s.turn() }; s.idle(1, false); s.turn()
+        s.is(s.valve.with_mutex { mut v => v.broken.len() }, 0)
+        s.idle(1, true); for _ in 0..7u64 { s.tell(1, .Online); s.turn() }; s.idle(1, false); s.turn()
+        s.is(s.valve.with_mutex { mut v => v.broken.len() }, 1)
+        // Ben calls nothing at all for a while, and Cleo never again. Dan's computer stands still, that is another thing.
+        s.idle(2, true); s.town.wait(4_000); s.idle(2, false); s.turn()
+        s.town.sleep(4, 700); s.turn(); s.town.sleep(4, 5_000); s.turn()
+        s.idle(3, true); s.town.wait(4_000)
+    }
+}
+
+test "standin: rule 3, a line is closed once and not used after that" {
+    provide { Bare, Steam(nobody(), 0) } {
+        assert play<Rule3>(two()) == "Ann closes line #0, which is closed\nAnn sends on line #0, which is closed\nAnn looks at line #0, which is closed\nAnn takes line #0, which is closed\nAnn sends on line #1, which Steam never gave them\nAnn closes line #40, which Steam never gave them\nBen never closes line #1"
+    }
+}
+struct Rule3 {}
+impl Scene for Rule3 {
+    fn plays(s: Stage) {
+        s.ready(); s.line(0)
+        s.tell(1, .Close(LINE, 1_000, false)); s.turn()
+        s.tell(1, .Close(LINE, 1_000, false)); s.turn()
+        s.is(s.ask(1, .Send(LINE, packet(1), false)), "8")
+        s.is(s.ask(1, .Waiting(LINE)), "0")
+        s.is(s.ask(1, .Take(LINE)), "8")
+        s.tell(1, .Send(LINE + 1, packet(1), false)); s.tell(1, .Close(LINE + 40, 1_000, false)); s.town.wait(100)
+        // Ben's line is over, too, and still he has to close it.
+        s.is(s.heard(2), "#1 from P1: 4 (1000)")
+        s.is(s.clean(2), false)
+        s.tell(2, .Stop); s.turn()
+        s.is(s.clean(2), false) // what was left behind once stays a stain
+    }
+}
+
+test "standin: rule 4, a call is answered within six seconds" {
+    provide { Bare, Steam(nobody(), 0) } { assert play<Rule4>(two()) == "Ben neither takes nor closes the call on line #3 within 6 s" }
+}
+struct Rule4 {}
+impl Scene for Rule4 {
+    fn plays(s: Stage) {
+        s.ready()
+        s.tell(1, .Call(person(2))); s.town.wait(5_900); s.tell(2, .Take(LINE + 1)); s.town.wait(200)
+        s.is(s.valve.with_mutex { mut v => v.broken.len() }, 0)
+        s.tell(1, .Call(person(2))); s.town.wait(6_200); s.tell(2, .Close(LINE + 3, 1_000, false))
+        s.tell(1, .Close(LINE, 1_000, false)); s.tell(1, .Close(LINE + 2, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false))
+    }
+}
+
+test "standin: rule 5, nobody is in two lobbies, and each one is left" {
+    provide { Bare, Steam(nobody(), 0) } {
+        assert play<Rule5>(three()) == "Ann makes a lobby while in lobby L0\nBen joins lobby L0 while in lobby L2\nAnn stays in lobby L0 and in lobby L1\nCleo stays in lobby L0 and in lobby L3\nAnn never leaves lobby L0\nAnn never leaves lobby L1"
+    }
+}
+struct Rule5 {}
+impl Scene for Rule5 {
+    fn plays(s: Stage) {
+        s.ready()
+        s.tell(1, .Create(1, 9)); s.town.wait(300)
+        s.tell(1, .Create(1, 9)); s.turn()
+        s.tell(2, .Create(1, 9)); s.town.wait(300)
+        s.tell(2, .Join(LOBBY)); s.town.wait(200)
+        s.tell(2, .Leave(LOBBY)); s.tell(2, .Leave(LOBBY + 2)); s.town.wait(1_000)
+        // Two answers that come one after the other are nobody's fault. Whoever then stays in both does not do as they should.
+        s.tell(3, .Create(1, 9)); s.tell(3, .Join(LOBBY)); s.town.wait(900)
+        s.is(s.valve.with_mutex { mut v => v.lobbies(3).len() }, 2)
+        s.is(s.valve.with_mutex { mut v => v.broken.len() }, 3)
+        s.town.wait(500)
+        s.tell(3, .Leave(LOBBY)); s.tell(3, .Leave(LOBBY + 3)); s.turn()
+    }
+}
+
+test "standin: rule 6, only the owner writes into a lobby" {
+    provide { Bare, Steam(nobody(), 0) } {
+        assert play<Rule6>(three()) == "Ben changes the data of lobby L0, which is not theirs\nBen changes the kind of lobby L0, which is not theirs\nBen changes the places of lobby L0, which is not theirs\nBen changes the doors of lobby L0, which is not theirs\nCleo changes the data of lobby L0, in which they are not"
+    }
+}
+struct Rule6 {}
+impl Scene for Rule6 {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby()
+        s.tell(2, .Write(LOBBY, "tag", "floe 3")); s.tell(2, .Kind(LOBBY, 2)); s.tell(2, .Places(LOBBY, 1)); s.tell(2, .Doors(LOBBY, false))
+        s.tell(3, .Write(LOBBY, "tag", "floe 3")); s.turn()
+        s.is((s.answers(2), s.answers(3)), (["false", "false", "false", "false"], ["false"]))
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY) }, Lobby { kind: 1, places: 4, joinable: true, owner: 1, members: [1, 2] })
+        s.tell(1, .Leave(LOBBY)); s.tell(2, .Leave(LOBBY))
+    }
+}
+
+test "standin: rule 7, nobody calls themselves" { provide { Bare, Steam(nobody(), 0) } { assert play<Rule7>(two()) == "Ann calls themselves" } }
+struct Rule7 {}
+impl Scene for Rule7 {
+    fn plays(s: Stage) {
+        s.ready()
+        s.is(s.ask(1, .Call(person(1))), "0")
+        s.is(s.heard(1), "")
+    }
+}
+
+test "standin: rule 8, a message has its size, and a packet is never sent surely" {
+    provide { Bare, Steam(nobody(), 0) } { assert play<Rule8>(two()) == "Ann sends 1102 bytes at once\nAnn sends 4098 bytes at once\nAnn sends a packet surely" }
+}
+struct Rule8 {}
+impl Scene for Rule8 {
+    fn plays(s: Stage) {
+        s.ready(); s.line(0)
+        let (ticket, more, greeting): (Vec<u8>, Vec<u8>, Vec<u8>) = (Vec.filled(4_097, 17), large(1), [1, 0])
+        s.tell(1, .Send(LINE, ticket.clone(), true)); s.tell(1, .Send(LINE, large(1), false)); s.tell(1, .Send(LINE, word(1), true)); s.turn()
+        s.is(s.valve.with_mutex { mut v => v.broken.len() }, 0)
+        more.push(7); s.tell(1, .Send(LINE, more, false))
+        ticket.push(17); s.tell(1, .Send(LINE, ticket, true))
+        s.tell(1, .Send(LINE, greeting, true)); s.turn()
+        s.tell(1, .Close(LINE, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false))
+    }
+}
+
+test "standin: rule 9, a status has its limits and is taken away at the end" {
+    provide { Bare, Steam(nobody(), 0) } { assert play<Rule9>(two()) == "Ann shows 257 letters under \"connect\"\nAnn shows 1 letters under \"key 20\"\nAnn leaves a status behind" }
+}
+struct Rule9 {}
+impl Scene for Rule9 {
+    fn plays(s: Stage) {
+        s.ready()
+        s.is(s.ask(1, .Show("connect", "x".repeat(256))), "true")
+        s.is(s.ask(1, .Show("connect", "x".repeat(257))), "false")
+        s.is(s.valve.with_mutex { mut v => v.shows(1, "connect").len() }, 256)
+        for n in 1..20u64 { s.is(s.ask(1, .Show("key $n", "1")), "true") }
+        s.is(s.ask(1, .Show("key 20", "1")), "false")
+        s.is(s.ask(1, .Show("key 7", "2")), "true")
+        s.tell(1, .Stop); s.turn()
+        s.is((s.clean(1), s.valve.with_mutex { mut v => v.shows(1, "connect") }), (false, ""))
+    }
+}
+
+test "standin: rule 10, a ticket is cancelled and a check is ended" {
+    provide { Bare, Steam(nobody(), 0) } { assert play<Rule10>(two()) == "Ann never cancels ticket 1\nBen never ends the check of P1" }
+}
+struct Rule10 {}
+impl Scene for Rule10 {
+    fn plays(s: Stage) {
+        s.ready()
+        s.is(s.ask(1, .Ticket(person(2))), "1"); s.town.wait(350)
+        s.is(s.ask(2, .Check(person(1), s.paper(1))), "0"); s.town.wait(350)
+    }
+}
+
+test "standin: a server has no friends, no lobby and no window, and a player signs in nowhere" {
+    provide { Bare, Steam(nobody(), 0) } {
+        assert play<Roles>(two()) == "Ann is a server and calls friends\nAnn is a server and calls create_lobby\nAnn is a server and calls invite_window\nAnn is a server and calls make_ticket\nBen is a player and signs in as a server"
+    }
+}
+struct Roles {}
+impl Scene for Roles {
+    fn plays(s: Stage) {
+        s.tell(1, .Stop); s.tell(1, .Start(.Server)); s.tell(1, .SignIn); s.town.wait(1_200); let _ = s.answers(1)
+        s.tell(1, .Friends); s.tell(1, .Create(2, 4)); s.tell(1, .Pick(0, "+join steam:7")); s.tell(1, .Ticket(person(2))); s.turn()
+        s.is(s.answers(1), ["[]", "0", "", "0"])
+        s.tell(2, .SignIn); s.town.wait(1_000)
+        s.is(s.ask(2, .Me), "P2")
     }
 }
