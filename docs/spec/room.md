@@ -1465,7 +1465,7 @@ After each step, for the ticks from the last one that was confirmed on:
 4. When a new room takes back ticks that counted as final (6.7), what was heard stays heard. When the machine takes the world of another match, the list of told cues is emptied.
 5. When a match of its own begins (after `leave`, or 6.8), what was told of the ticks before its first is never the partner of a cue after it (new). A guess that the old room had not said by then comes true no more, so the press of a moment later is another one.
 
-So a cue comes once, also when its tick runs ten times, moves by some ticks, or is run by the stand-in. What cannot be taken back is a cue of a guess that was wrong: a bump that did not happen. It is rare and short. **What must not be wrong** the game takes from `sure()`: scores, achievements, the end of a round, a save. Its world is about a tenth of a second old and nobody can take it back.
+So a cue comes once, also when its tick runs ten times, moves by some ticks, or is run by the stand-in. What cannot be taken back is a cue of a guess that was wrong: a bump that did not happen. It is rare and short. **What must not be wrong** the game takes from `sure()`: scores, achievements, the end of a round, a save. Its world is about a tenth of a second old and nobody can take it back. Only whoever has just got a whole world sees that one until the next tick is settled, and if another one comes before that, the other (new). *(Measured: random matches, seed 58917: the room changed right after somebody had come in, and for a few steps `sure()` still showed the world from before, with ticks that nobody had any more.)*
 
 A cue says what and whom, never where, and its derive refuses fractions for that reason (part 9): a tick that runs again puts the thing a little elsewhere, and the same bump would be a new cue. The place is in `world()`.
 
@@ -1805,6 +1805,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | wrong: a machine whose world is spoiled gets the room's, and the second time the field is named | 5.6 |
 | wrong: both guests differ, the holder crashes, and the match goes on | 5.6, 3.5: whoever differs keeps its `fit` |
 | wrong: whoever was wrong twice is not named while there is somebody else | 5.6 |
+| wrong: whoever gets a second world before a tick is settled shows the first one nowhere | 8.4, `sure()` |
 | wrong: a world that was packed before the room asked again sets nobody back; wrong: an old world that comes again and again keeps nobody from going on | 6.3, rule 7; 4.6: it is no sign of life |
 | rule: a slow member does not set off new numbers | 6.4: the two matches of the trial, 4 players with one at 400 ms and 6 with one at 333 ms, and 7 players with ordinary ways of 5 steps and one of 9. One goodbye, two minutes: at most 6 new numbers, and none in the second minute |
 | patience: a match over 400 ms goes on after a crash | 4.6: three and four players 400 ms apart, and four of whom one is 400 or 500 ms away |
@@ -2177,6 +2178,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | The sums are not compared | 5.6 | a small test, seed 0 | wrong: a machine whose world is spoiled gets the room's, and the second time the field is named |
 | Whoever differs says `fit` 0 | 5.6 | - | wrong: both guests differ, the holder crashes, and the match goes on |
 | Whoever was wrong twice is as good as anybody | 5.6 | - | wrong: whoever was wrong twice is not named while there is somebody else |
+| `sure()` still shows the world that somebody took before the one that they have now | 8.4 | random matches, seed 58917 | wrong: whoever gets a second world before a tick is settled shows the first one nowhere |
 | Whoever wants a world takes one from before what they have, because its pieces have a newer number | 6.3, rule 7 | random matches, seed 74867 | wrong: a world that was packed before the room asked again sets nobody back |
 | The visit is not looked at | 5.1, line 4 | - | door: a knock that comes late gives no chair |
 | A later visit gets a new chair at once, whoever sat down there last | 5.1, line 5 | every knock costs every machine a new list | door: whoever knocks again and again with another visit is given a chair three times a second |
