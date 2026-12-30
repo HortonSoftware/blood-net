@@ -1,0 +1,166 @@
+/// The command line of a server, and its parent on made-up time with rooms that are no processes.
+namespace house
+
+fn words(line: str) -> Vec<str> { line.split_whitespace() }
+/// The sentence, or "" for a command line that is right.
+fn told(line: str) -> str { match plan(words(line)) { .Ok(_) => "", .Err(why) => why } }
+/// Those of `lines` that are told something else.
+fn others(lines: Vec<str>, sentence: str) -> Vec<str> { ["$l: ${told(l)}" for l in lines if told(l) != sentence] }
+const NONE: Vec<str> = []
+
+test "a command line that is wrong is told in a sentence" {
+    let rooms: Vec<str> = ["--rooms", "--rooms 0", "--rooms 65", "--rooms four", "--rooms -1", "--rooms 1.5", "--rooms 4294967297", "--rooms 99999999999999999999", "--rooms --steam"]
+    assert others(rooms, "--rooms takes a number from 1 to 64.") == NONE
+    let ports: Vec<str> = ["--port", "--port 0", "--port 65536", "--port http", "--port 69969", "--rooms 2 --port -4433"]
+    assert others(ports, "--port takes a number from 1 to 65535.") == NONE
+    // The last room needs two ports as well.
+    assert told("--port 65534") == "" && told("--rooms 64 --port 65408") == ""
+    assert told("--port 65535") == "--port takes a number from 1 to 65534, because each room needs two ports."
+    assert told("--port 65409 --rooms 64") == "--port takes a number from 1 to 65408, because each room needs two ports."
+
+    let addresses: Vec<str> = ["--address", "--address play.example.org", "--address 203.0.113", "--address 203.0.113.256", "--address 203.0.113.7:4433", "--address 0.0.0.0", "--address ::", "--address --steam"]
+    assert others(addresses, "--address takes an address such as 203.0.113.7.") == NONE
+    assert told("--address 203.0.113.7") == "" && told("--address 2001:db8::7") == ""
+
+    let meetings: Vec<str> = [
+        "--meeting", "--meeting play.example.org", "--meeting https://", "--meeting ftp://play.example.org", "--meeting https:play.example.org", "--meeting https://a@play.example.org"
+        "--meeting https://play.example.org/#ABCDEFGHJK", "--meeting https://play.example.org/?a=b", "--meeting --steam"
+    ]
+    assert others(meetings, "--meeting takes an address such as https://play.example.org.") == NONE
+    assert told("--meeting https://play.example.org") == "" && told("--meeting http://127.0.0.1:50112") == ""
+
+    assert told("--folder") == "--folder takes the name of a folder." && told("--folder --steam") == "--folder takes the name of a folder."
+    assert told("--foo") == "There is no \"--foo\" here." && told("--rooms 4 out.txt --port 1") == "There is no \"out.txt\" here."
+    assert others(["--room", "--room 0", "--room 2", "--rooms 4 --room 5"], "--room takes the number of one of the rooms.") == NONE
+}
+
+test "a command line that is right says what the server does" {
+    assert plan([]) == .Ok(Plan {})
+    let all = Plan { rooms: 4, port: 4433, address: "203.0.113.7", meeting: "https://play.example.org", steam: true, folder: "saved", room: 0 }
+    assert plan(words("--steam --rooms 4 --port 4433 --address 203.0.113.7 --meeting https://play.example.org/ --folder saved")) == .Ok(all)
+}
+
+test "a room is started with the command line of its parent" (seed: u64, mut t: std.Tape) {
+    let p = Plan {
+        rooms: 1 + t.pick(64).to_u32(), port: t.pick(65_409).to_u16(), address: if t.bool() { "2001:db8::7" } else { "" }, meeting: if t.bool() { "https://play.example.org:8443/floe" } else { "" }
+        steam: t.bool(), folder: if t.bool() { "C:/saved games/floe" } else { "." }
+    }
+    let room = 1 + t.pick(p.rooms.to_u64()).to_u32()
+    assert plan(p.args_for(room)) == .Ok(Plan { room, ..p })
+}
+
+test "each room has a folder and two ports of its own" {
+    let one = Plan { rooms: 3, port: 4433, address: "203.0.113.7", folder: "saved", room: 1 }
+    let three = Plan { room: 3, ..one.clone() }
+    assert (one.own_folder(), one.own_port(), one.page_port()) == ("saved/room-1", 4433, 4434)
+    assert (three.own_folder(), three.own_port(), three.page_port()) == ("saved/room-3", 4437, 4438)
+    let last = Plan { rooms: 64, port: 65_408, address: "203.0.113.7", room: 64 }
+    assert (last.own_port(), last.page_port()) == (65_534, 65_535)
+    // Without an address nobody was told where pages find this machine, and without a port nobody comes in at all.
+    let (hidden, closed) = (Plan { address: "", ..one.clone() }, Plan { port: 0, ..one.clone() })
+    assert (hidden.own_port(), hidden.page_port(), closed.own_port(), closed.page_port()) == (4433, 0, 0, 0)
+    let parent = Plan { room: 0, ..one.clone() }
+    assert (parent.own_port(), parent.page_port()) == (0, 0)
+}
+
+/// Rooms that are no processes. `lives`: how long each start of room 2 lasts, in milliseconds, and it stands for good after the last. The others stand until Ctrl+C.
+/// `pressed`: when Ctrl+C is pressed. `leaves`: how long each room then needs for its goodbyes.
+struct MadeUp { lives: Vec<u64> = [], pressed: u64, leaves: Vec<u64>, starts: Vec<(u32, u64)> = [], ends: Vec<u64> = [], done: bool = false }
+layer Rooms.MadeUp(move all: Shared<Mutex<MadeUp>>): Rooms needs { std.sys.Clock, std.sys.Signals.TestControl } {
+    fn start(room: u32) { let now = std.sys.Clock.now() / MILLI; all.with_mutex { mut a => a.starts.push((room, now)) } }
+    fn gone(room: u32) -> Option<str> {
+        let now = std.sys.Clock.now() / MILLI
+        let press = all.with_mutex { mut a => a.press(now) }
+        if press { std.sys.Signals.Test.inject(.Int) }
+        all.with_mutex { mut a => a.ask(room, now) }
+    }
+}
+const MILLI: u64 = 1_000_000
+/// Whether now is the moment for Ctrl+C.
+fn MadeUp.press(mut a: MadeUp, now: u64) -> bool { let due = !a.done && now >= a.pressed; if due { a.done = true }; due }
+fn MadeUp.ask(mut a: MadeUp, room: u32, now: u64) -> Option<str> {
+    if a.done && now >= a.pressed + a.leaves[(room - 1).to_u64()] { return .Some("ended with 0") }
+    let mine = [s.1 for s in a.starts if s.0 == room]
+    if room != 2 || mine.len() > a.lives.len() || now < mine[mine.len() - 1] + a.lives[mine.len() - 1] { return .None }
+    a.ends.push(now)
+    .Some(if a.lives[mine.len() - 1] == 0 { "could not be started" } else { "ended with 101" })
+}
+/// Runs the parent of three rooms. What it wrote, and when it returned.
+fn run() -> (Vec<str>, u64) needs { Rooms, std.sys.Clock, std.sys.Signals, std.sys.Signals.TestControl, std.sys.Stdio, std.sys.Stdio.CaptureControl } {
+    watch(3)
+    assert std.sys.Signals.Test.open_count() == 0
+    let text = (try std.sys.Stdio.Capture.stdout_text()).ok() ?? ""
+    ([l.clone() for l in text.lines() if l != ""], std.sys.Clock.now() / MILLI)
+}
+
+test "a room that ends is started again after 1, 2, 4 and up to 60 seconds, and after 1 again once it has stood for ten minutes" {
+    let lives: Vec<u64> = [0, 300, 700, 0, 5_000, 400, 100, 599_000, 600_000, 250, 600_000, 300]
+    let pauses: Vec<u64> = [1, 2, 4, 8, 16, 32, 60, 60, 1, 2, 1, 2]
+    let all = Shared.new_mutex(MadeUp { lives: lives.clone(), pressed: 3_600_000, leaves: [100, 100, 100] })
+    let (says, _) = provide { std.sys.Clock.Test, std.sys.Signals.Test, std.sys.Stdio.Capture, Rooms.MadeUp(all.share()) } { run() }
+    let made = all.with_mutex { mut a => a.clone() }
+    Shared.release_mutex(move all)
+    let words = [if lives[i] == 0 { "could not be started" } else { "ended with 101" } for i in 0..lives.len()]
+    assert says == ["room 2 ${words[i]}, again in ${pauses[i]} s" for i in 0..lives.len()]
+    // The others were started once, at the beginning, and nothing happened to them.
+    assert [s for s in made.starts if s.0 != 2] == [(1, 0), (3, 0)]
+    let starts = [s.1 for s in made.starts if s.0 == 2]
+    assert starts.len() == lives.len() + 1
+    for i in 0..pauses.len() {
+        let pause = starts[i + 1] - made.ends[i]
+        assert pause >= pauses[i] * 1_000 && pause < pauses[i] * 1_000 + 100
+    }
+}
+
+test "after Ctrl+C the parent starts no room any more and waits five seconds at the most" {
+    // Room 2 has fallen over twice and is due while the others say goodbye. Then a room that never ends.
+    for (leaves, least) in [([1_500u64, 100, 1_700], 3_700u64), ([100, 100, 90_000], 7_000)] {
+        let all = Shared.new_mutex(MadeUp { lives: [100, 100], pressed: 2_000, leaves: leaves.to_vec() })
+        let (says, at) = provide { std.sys.Clock.Test, std.sys.Signals.Test, std.sys.Stdio.Capture, Rooms.MadeUp(all.share()) } { run() }
+        assert says.len() == 2 && all.with_mutex { mut a => a.starts.len() } == 4
+        assert at >= least && at < least + 200
+        Shared.release_mutex(move all)
+    }
+}
+
+test "a room goes on until Ctrl+C or until its window is closed, twice in each tick" {
+    for press in [std.sys.Signal.Int, .Term] {
+        provide { std.sys.Clock.Test, std.sys.Signals.Test } {
+            let turns = hold(Plan { room: 2 }) { mut life =>
+                let turns: u64 = 0
+                while std.sys.Clock.now() < SECOND { assert life.goes_on(0); turns += 1 }
+                // A turn that took long is not made up for.
+                std.sys.Clock.sleep(std.time.seconds(3))
+                let before = std.sys.Clock.now()
+                assert life.goes_on(0) && std.sys.Clock.now() == before
+                assert life.goes_on(0) && std.sys.Clock.now() == before + TURN
+                std.sys.Signals.Test.inject(press)
+                assert !life.goes_on(3)
+                turns
+            }
+            assert turns >= 120 && turns <= 122 && std.sys.Signals.Test.open_count() == 0
+        }
+    }
+}
+
+test "an empty room that holds too much memory makes place for a fresh one" {
+    assert is_too_large(0, MEMORY + 1) && !is_too_large(0, MEMORY) && !is_too_large(1, MEMORY * 8)
+    // This program knows how much it holds.
+    let holds = std.perf.rss_bytes() ?? 0
+    assert holds > 1_000_000 && holds < MEMORY
+}
+
+test "a room writes down how others get in, and again only what has changed" {
+    provide { std.sys.Signals.Test, std.sys.Stdio.Capture } {
+        let link = net.Door { way: "Address", open: true, state: "Whoever has the address can join.", link: "203.0.113.7:4433/ABCDEFGHJK" }
+        let steam = net.Door { way: "Steam", open: false, state: "Steam is starting." }
+        hold(Plan { room: 2 }) { mut life =>
+            life.tell([steam.clone(), link.clone()])
+            life.tell([steam.clone(), link.clone()])
+            life.tell([net.Door { open: true, link: "steam:90071992547409921/ABCDEFGHJK", ..steam.clone() }, link.clone()])
+            // A link of a door that is shut leads nowhere.
+            life.tell([steam.clone(), net.Door { open: false, state: "The match is full.", ..link.clone() }])
+        }
+        assert std.sys.Stdio.Capture.stdout_text()? == "room 2  Steam: Steam is starting.\nroom 2  Address: 203.0.113.7:4433/ABCDEFGHJK\nroom 2  Steam: steam:90071992547409921/ABCDEFGHJK\nroom 2  Steam: Steam is starting.\nroom 2  Address: The match is full.\n"
+    }
+}
