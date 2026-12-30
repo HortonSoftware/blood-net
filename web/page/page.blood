@@ -10,8 +10,8 @@ pub shareable extern service Js {
     /// The oldest thing that happened: one byte for its kind, four for its number, then its bytes. 0: nothing. Never more than fits: see `ROOM`.
     fn next(mut into: [u8]) -> i32 = "web_next"
     fn begin(n: u32, offers: i32, stun: [u8]) = "web_begin"
-    /// `sdp` is the other side's description.
-    fn meet(n: u32, offers: i32, sdp: [u8]) = "web_meet"
+    /// The other side's description, written as an offer and as an answer. web.js knows which of the two it needs.
+    fn meet(n: u32, offer: [u8], answer: [u8]) = "web_meet"
     fn reach(n: u32, link: [u8]) = "web_reach"
     fn send(n: u32, bytes: [u8]) -> i32 = "web_send"
     fn drop(n: u32) = "web_drop"
@@ -20,6 +20,7 @@ pub shareable extern service Js {
     fn now() -> u64 = "web_now"
     fn wall() -> i64 = "web_wall"
     fn draw(mut into: [u8]) = "web_draw"
+    /// How long it is, also if only its beginning had room.
     fn get(name: [u8], mut into: [u8]) -> i32 = "web_get"
     fn put(name: [u8], bytes: [u8]) -> i32 = "web_put"
 }
@@ -35,15 +36,35 @@ pub layer Pipes: web.Pipes needs { Js } {
     fn tell(n: u32, bytes: [u8]) -> bool { Js.tell(n, bytes) == 1 }
     fn next(mut into: Vec<u8>) -> Option<web.Heard> { hear(mut into) }
     fn begin(n: u32, offers: bool, stun: Vec<str>) { Js.begin(n, if offers { 1 } else { 0 }, std.bytes.of_str(std.text.join(stun, " "))) }
-    fn meet(n: u32, card: [u8]) { offer_or_answer(n, card) }
+    /// What is no card becomes no text, which no browser takes: then the line is gone.
+    fn meet(n: u32, card: [u8]) { Js.meet(n, std.bytes.of_str(web.sdp_of(card, true) ?? ""), std.bytes.of_str(web.sdp_of(card, false) ?? "")) }
     fn reach(n: u32, link: str) { Js.reach(n, std.bytes.of_str(link)) }
     fn reachable() -> str { "" }
     fn send(n: u32, bytes: [u8]) -> bool { Js.send(n, bytes) == 1 }
     fn drop(n: u32) { Js.drop(n) }
     fn show(code: str) { Js.show(std.bytes.of_str(code)) }
 }
-priv fn hear(mut _into: Vec<u8>) -> Option<web.Heard> needs { Js } { .None } // STUB: reads kind and number; a description becomes a card with `web.card_of`
-priv fn offer_or_answer(_n: u32, _card: [u8]) needs { Js } {} // STUB: `web.sdp_of`, then `Js.meet`
+priv fn hear(mut into: Vec<u8>) -> Option<web.Heard> needs { Js } {
+    into = Vec.filled(ROOM, 0)
+    let long = Js.next(mut into).to_u64()
+    if long == 0 { into = []; return .None }
+    let (kind, n) = (into[0], std.bytes.load_u32_le(into, 1))
+    into = into[5..long].to_vec()
+    .Some(match kind {
+        1 => .Up(n)
+        2 => .Down(n)
+        3 => .Told(n)
+        4 => match web.card_of(std.text.from_utf8_lossy(into)) {
+            .Some(card) => { into = card; .Card(n) }
+            .None => { Js.drop(n); .Shut(n) }
+        }
+        5 => .Open(n)
+        6 => .Packet(n)
+        7 => .Shut(n)
+        8 => .Link
+        _ => .Hidden(kind == 9)
+    })
+}
 
 pub layer Clock: std.sys.Clock needs { Js } {
     fn now() -> u64 { Js.now() }
@@ -56,10 +77,14 @@ pub layer Random: std.sys.Random needs { Js } {
     fn bytes(n: u64) -> Vec<u8> { let out: Vec<u8> = Vec.filled(n, 0); Js.draw(mut out); out }
 }
 pub layer Shelf: net.Shelf needs { Js } {
-    fn get(name: str) -> Vec<u8> {
-        let into: Vec<u8> = Vec.filled(ROOM, 0)
-        let long = Js.get(std.bytes.of_str(name), mut into)
-        into[..std.num.clamp(long, 0, 16_384).to_u64()].to_vec()
-    }
-    fn put(name: str, bytes: [u8]) -> bool { Js.put(std.bytes.of_str(name), bytes) == 1 }
+    fn get(name: str) -> Vec<u8> { read(name) }
+    fn put(name: str, bytes: [u8]) -> bool { bytes.len() <= ENTRY && Js.put(std.bytes.of_str(name), bytes) == 1 }
+}
+/// No entry of a shelf is larger, on a PC as well.
+const ENTRY: u64 = 65_536
+priv fn read(name: str) -> Vec<u8> needs { Js } {
+    let into: Vec<u8> = Vec.filled(1_024, 0)
+    let long = Js.get(std.bytes.of_str(name), mut into).to_u64()
+    if long > into.len() { into = Vec.filled(long, 0); let _ = Js.get(std.bytes.of_str(name), mut into) }
+    into[..long].to_vec()
 }
