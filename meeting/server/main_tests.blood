@@ -101,6 +101,7 @@ priv fn is_head(head: str, code: u64, kind: str, mark: str) -> bool {
 }
 priv fn see_files(h: http.ServerHandle) -> str needs { std.sys.Clock, std.sys.Net } {
     let port = h.port()
+    if !(h.addr() is .Tcp { addr: 0x7F00_0001, .. }) { return "it listens to others than this machine: ${h.addr()}" }
     for (path, kind, bytes) in whole_page() {
         let (head, body) = get(port, path, "")
         if !is_head(head, 200, kind, mark(bytes)) || body != bytes { return "$path: $head, ${body.len()} bytes" }
@@ -135,6 +136,22 @@ test "the meeting server hands out the page as it is, and nothing else from this
         assert said == "" && code == 0
         let told: Option<str> = try std.sys.Stdio.Capture.stderr_text()
         assert told == .Some("")
+    }
+}
+/// What a browser gets that has the test's page from before and asks for it again.
+priv fn again(h: http.ServerHandle) -> str needs { std.sys.Clock, std.sys.Net } {
+    let (head, body) = get(h.port(), "/", "If-None-Match: ${mark(std.bytes.of_str(PAGE))}\r\n")
+    "${head[9..12]} ${std.text.from_utf8_lossy(body)}"
+}
+test "a new build of the page is there after a new start, and a browser that has the old one gets it at once" {
+    provide { Here } {
+        make_page()
+        let p = Plan { folder: "page", port: 0, keep: "keep" }
+        let (_, before) = beside(p, again)
+        assert before == "304 "
+        put("page/index.html", std.bytes.of_str("<!doctype html><title>new</title>"))
+        let (_, after) = beside(p, again)
+        assert after == "200 <!doctype html><title>new</title>"
     }
 }
 test "a meeting server without a page or without its port says so and ends" {
