@@ -901,7 +901,7 @@ If a bound does not hold after a change, the numbers of 1.4 and 1.8 are turned, 
 | `programs_tests` | `whole.exe` twice; `floe-server` with two rooms and four players. They need both programs |
 | `course_tests`, `child_tests` | that the judge of the long matches (below) finds what is wrong with one, and that nothing which another program says is lost |
 | `script_tests` | `page.js` and `index.html` in real Chrome, one thing after the other (5.3), with the made-up game of `bare_tests.blood` in place of the module. They need nothing that was built before |
-| `pages_tests`, `shapes_tests` | the real pages from `out/meeting.exe` in Chrome and Edge: the known match; keys, fingers, gamepad and mouse; two pages that meet by link and go on when the one that holds the room is covered and when it is closed; a page that is loaded anew; a page without WebRTC; a page that gives the room to a program; the small game of the guide, also on a phone |
+| `pages_tests`, `shapes_tests` | the real pages from `out/meeting.exe` in Chrome and Edge: the known match; keys, fingers, gamepad and mouse; two pages that meet by link and go on when the one that holds the room is covered and when it is closed; a page that is loaded anew; two friends who open the link of their last match; a page without WebRTC; a page that gives the room to a program; the small game of the guide, also on a phone |
 
 Every test in `pages_tests` ends with `browser.complaints()` empty and few calls into the module over 100 ms (`floe.late()`): at most 1 alone and 2 with others. A full PC takes the processor away in the middle of a call now and then, so it is not 0.
 
