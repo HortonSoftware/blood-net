@@ -63,7 +63,7 @@ If a line of the plan differs from the first commit, if something in the clone i
 
 **In what order:** first all builds (`Build`, 3 at once). If one fails, nothing else runs. Then what computes (`Think`, 3 at once), then what plays (`Play`, 16 at once): matches by the clock mostly wait, and would not get their time beside a computation.
 
-**How long:** a check is ended after 30 minutes, "all tests" and the planted bugs after three hours. The model of the agreement takes 3.9 GB of memory and about 12 minutes, the 100,000 matches about 13 *(measured)*, the memory up to 25, the matches of lines 5 and 6 ten by the clock.
+**How long:** a check is ended after 30 minutes, "all tests" and the planted bugs after three hours. The model of the agreement takes 3.9 GB of memory and about 12 minutes *(measured)*, the 100,000 matches about 13 *(reckoned from 1,000)*, the memory up to 25, the matches of lines 5 and 6 ten by the clock.
 
 **Only some lines:** `.\b run accept.main -- 3 5`. It never counts, and ends with 1. It takes an `out` that is there, and builds only what stands under these lines: `whole.exe`, which most of them start, stands under line 9, the meeting server under line 5.
 
