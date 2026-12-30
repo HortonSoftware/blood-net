@@ -211,6 +211,7 @@ pub shareable service Net default Net.Alone {
     /// `Refused`. The lines of the present match stand until the room calls `part`. `false`: this is no place at all.
     fn dial(place: str) -> bool;
     /// Where this player wants to go: an accepted invitation, "Join Game", or what the program was started with. Once each.
+    /// "": nowhere. Their own door was open when their page was loaded anew, and has to open again.
     fn wish() -> Option<str>;
     /// Says goodbye to everybody and closes every door and line. Harmless twice.
     fn shut(why: Why);
@@ -1055,6 +1056,8 @@ One program, one port, on 127.0.0.1 only. Whatever gives it an address for other
 - `dial`: NO is told at once as `Refused` with its reason. If nobody has greeted after 15 s: `Refused(.NoAnswer)`.
 - **After `NoSuchRoom` the way goes on asking for this room by itself**, also after `leave`: every 5 s for 10 minutes, until the next `dial`, or until the sign names somebody else. For a phone loses its room while its player looks into the chat *(read: WebKit 247943)*. When the server lets this machine in, `wish` gives `web:CODE`, once. A mistyped code is asked for 120 times for nothing, and that costs nobody else anything.
 - **When the door of a match without others opens and `net-last` is empty, the way shows the `net-ticket` that is kept.** So the old link is good again, also after the phone has thrown the page away and loaded it anew. Leaving a match that has others in it empties `net-ticket`.
+- **A page that is loaded anew while its player waits alone opens the door by itself.** Nobody presses Invite once more: they have sent the link, and take it for good. The address still has the code of this player's own room. That is no way to anybody, so the way gives the empty wish, and the room does what a press on Invite does. Whoever shuts their door has the code taken out of the address, and theirs stays shut.
+- **Only a page needs that.** Phones throw one away without asking. Nobody ends a program without knowing it, and at its next start nothing says that its door was open: to open it all the same would call the meeting server at every start. The next press on Invite gives the same link again. Steam and plain UDP never give an empty wish.
 - With others in the room something comes at least once a second. If nothing comes for 5 s, the socket is called anew, because a dead one often says nothing.
 - **Whoever is alone in the room of their match** sends PASS with one byte to their own number every 10 s, and the server gives it back as FROM like any other. If nothing at all has come for 15 s, the socket is called anew. Else a line that died without a word would stay "open" for the one who waits for friends, and every friend would be told that there is no such match.
 
@@ -1196,8 +1199,8 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 - **The list** keeps 1,024 packets. When one more comes, the oldest is gone, so a page that did not look for a while finds the newest. After 8,192 lost ones without one look the game behind the list is dead, and everything is closed. Nothing but packets is ever left out.
 - **Two tabs are two players**, with a mouse. The first tab takes a lock of the browser (`navigator.locks`, name `blood-net`) and uses `localStorage`. A tab that does not get it within 1 s uses `sessionStorage`: a key of its own, which survives loading the page again. Such a tab takes a lock of its own too, whose name stands in its `sessionStorage`: a tab that somebody copies finds it taken and begins as somebody new. A browser that keeps nothing plays with a key for this one time. All names on both shelves begin with `blood-net `.
 - **A page that the browser loads in secret** (`document.prerendering`) takes no lock and calls nobody until somebody looks at it.
-- **With fingers the newest tab is the player.** A link that is tapped in a chat opens a new tab, and the old one stays behind it with the lock: the same person would take a second seat, or find their match full. If `matchMedia('(pointer: coarse)').matches`, the tab asks for the lock with `{ steal: true }` and without `signal`. The older one, whose request then ends with `AbortError`, says so to `page.js` with `dispatchEvent(new Event('elsewhere'))`, once the game has looked for the first time. That one does what it does on `pagehide`, shows "This game goes on in another tab.", and asks for the lock no more.
-- **The address** of the page shows the code of the match's room, after a `dial` only once it has led in (`history.replaceState`), so that loading it again leads back. That is told as a link and becomes a wish.
+- **With fingers the newest tab is the player.** A link that is tapped in a chat opens a new tab, and the old one stays behind it with the lock: the same person would take a second seat, or find their match full. If `matchMedia('(pointer: coarse)').matches`, the tab asks for the lock with `{ steal: true }` and without `signal`. The older one, whose request then ends with `AbortError`, says so to `page.js` with `dispatchEvent(new Event('elsewhere'))`, once the game has looked for the first time. That one does what it does on `pagehide`, shows "This game goes on in another tab. Tap to play it here.", and asks for the lock no more until somebody taps it: then it is loaded anew, and takes the lock back.
+- **The address** of the page shows the code of the match's room, after a `dial` only once it has led in (`history.replaceState`), so that loading it again leads back. That is told as a link and becomes a wish, an empty one if this player was alone there. When the door shuts and nobody else is there, the address loses the code.
 - **Clock and chance** are `performance.now()`, `Date.now()` and `crypto.getRandomValues`. The clocks of `std` ask for functions that no browser has; the test "the page's module asks for nothing that the two scripts do not offer" finds that before a player does.
 - **No timer for a line.** How long a try may take is decided in Blood, which then calls `web_drop`. That ends a try as well as a line: a page that leaves while Chrome still holds a try back does not come in afterwards.
 - **`web_reach`** takes only a link with 64 hex digits behind the `#`. Any other is a line that is gone. **`web_meet`** gets the description twice, as an offer and as an answer, and takes the one that fits.
@@ -1207,9 +1210,9 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 
 ### Hidden pages
 
-*(measured: hidden-page, Chrome 159 and Edge)* Behind another tab a page gets no pictures any more, and its timers come once a second, after five minutes once a minute. A worker keeps its beat of 60 a second. A phone may stop all of it.
+*(measured: hidden-page, Chrome 159 and Edge)* Behind another tab a page gets no pictures any more, and its timers come once a second, after five minutes once a minute. A worker keeps its beat of 60 a second. A phone may stop all of it. A page in a frame of another one that was scrolled out of sight gets no pictures either, and its `document.hidden` stays `false` *(measured: look1-page, Chrome 159)*.
 
-So the page's own script starts a worker that posts every 16 ms, and runs a frame on each beat while `document.hidden`. `soon()` runs one as well when something comes in. The way tells the room `Hidden(true)`. What the room makes of that is in `room.md`; the ways go on as before. Two tests hold this down: "a page behind another tab keeps its place in the match in Chrome" and "a page that holds the room behind another tab keeps the match going in Chrome".
+So the page's own script starts a worker that posts every 16 ms, and runs a frame on each beat while nobody sees it: while `document.hidden`, or once no picture was due for 200 ms. `soon()` runs one as well when something comes in. Of a hidden page, which the browser may stop, the way tells the room `Hidden(true)`. What the room makes of that is in `room.md`; the ways go on as before. Two tests hold this down: "a page behind another tab keeps its place in the match in Chrome" and "a page that holds the room behind another tab keeps the match going in Chrome".
 
 ### A game on a PC reaches the meeting server
 
@@ -1746,7 +1749,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | whoever leaves a room says goodbye there first | to a player who can be reached over the meeting server only: they hear `Goodbye`, not silence. **Bug: the old socket ends at `leave`** |
 | a page behind another tab says so | |
 | a link that is opened while its sender is away leads in when they are back | the sender's socket has gone, and their room with it. **Bug: the way asks once** |
-| a door that opens again has its old link, also after the page was loaded anew | Bug: a new room each time |
+| a door that opens again has its old link, also after the page was loaded anew | after that it opens by itself, and one that was shut stays shut. Bug: a new room each time. **Bug: the page that was loaded anew sets out for its own room**, and finds nobody. Bug: the code stays in the address when the door is shut |
 | whoever waits alone is back in their room 30 s after their line has died without a word | **Bug: only a room with others asks** |
 | a ban reaches the meeting server although the machine that held the match is gone | its PC loses its power a second after the ban, and ten seconds later the old link is dead |
 | what a new host says of a ban and of the door counts at the meeting server within ten seconds, although the page of the old one sleeps there | **Bug: DOOR and OUT are said only when something has changed** |

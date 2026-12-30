@@ -179,6 +179,7 @@ pub shareable service Net default Net.Alone {
     /// `Refused`. The lines of the present match stand until the room calls `part`. `false`: this is no place at all.
     fn dial(place: str) -> bool;
     /// Where this player wants to go: an accepted invitation, "Join Game", or what the program was started with. Once each.
+    /// "": nowhere. Their own door was open when their page was loaded anew, and has to open again.
     fn wish() -> Option<str>;
     /// Says goodbye to everybody and closes every door and line. Harmless twice.
     fn shut(why: Why);
@@ -471,9 +472,9 @@ pub enum Guests {
     Everybody
 }
 
-/// Who may come in from now on: `Nobody`, `Invited`, `Friends` or `Everybody`. A match begins with `Nobody`. Whoever has a seat
-/// always finds back to it. Only the `host` of the match can do this. Called again with what already holds it changes nothing,
-/// only a search ends by it.
+/// Who may come in from now on: `Nobody`, `Invited`, `Friends` or `Everybody`. A match begins with `Nobody`, and with `Invited`
+/// in a page that was loaded anew while its player waited for others. Whoever has a seat always finds back to it. Only the
+/// `host` of the match can do this. Called again with what already holds it changes nothing, only a search ends by it.
 pub fn Room.admit‹B›(mut r: Room<W, P, C>, guests: Guests) needs { Net }
 /// Invites one of the `friends` by their id. Without one it opens the window in which this player picks, if there is such a
 /// window. While the door lets somebody in, guests may invite as well. A door that lets nobody in is opened only by an
@@ -505,7 +506,7 @@ Why each: `admit` is the door. `invite` asks somebody in. `seek` is quick match.
 
 "Leave the match" and "Play on without them" are two entries of a menu and two functions. No room plays on by itself as long as the others might still be playing (part 6.8). So a game has to offer `play_on` while `status()` is `Retrying`, or its players stand on the ice until the line is back.
 
-None of them fails or waits. What comes of it is in `status`. The ways never carry a wish against the player's will: an accepted invitation, "Join Game" and an opened link are the player's own acts.
+None of them fails or waits. What comes of it is in `status`. The ways never carry a wish against the player's will: an accepted invitation, "Join Game" and an opened link are the player's own acts, and the empty wish opens only a door that this player had opened before their page was loaded anew.
 
 ## 1.7 Lists for a menu
 
@@ -621,6 +622,7 @@ A match for one is ROOM with one seat taken. It closes a tick with the player's 
 |---|---|---|---|
 | start | `play`, `open` | ROOM; the first step puts up a sign, also at a closed door: by it the ways know which game this is and who sits here, for the list of open matches and the way back after a crash | "You are playing alone." |
 | ROOM, alone | `admit`, `invite` | ROOM; the sign goes up | "Others can come in." as soon as a way in is open |
+| ROOM, alone | `wish()` gives "": the page was loaded anew while its door was open | ROOM; the sign goes up, as after `invite` | the same |
 | ROOM, alone | `seek` | ROOM; the sign says `Everybody` and `seek` | "Looking for other players ..." |
 | ROOM, alone and seeking | `wish()` gives the place of a match that a way has found | KNOCKING beside it | the same. If that match refuses, the search goes on and nothing is said (5.9) |
 | ROOM | A knock that passes part 5.1 | ROOM; the knocker has a chair | The name appears, `here` is false |
@@ -816,7 +818,7 @@ A **tick** is due every 16,666,667 nanoseconds of `Net.now()`. A **step** is `(N
 
 ## 4.2 One step, in this order
 
-1. `Net.wish()`; if there is one, `join` it.
+1. `Net.wish()`; if there is one, `join` it. An empty one opens the door, as `invite` does, and no window of Steam's.
 2. Fetch at most 256 news, without the lock, and once a second `Net.who` for everybody with a line. Take the lock.
 3. If more than 24 steps passed since the last step, or `Hidden(false)` lies in the queue, what lies there is old: it is taken in, but does not count as "something came forward".
 4. Take in the news: `Came`, `Lost`, `Refused`, `Hidden`, players' packets, pieces, then the room's words, the newest first, and last of all who has gone, `Left` (new). A page that is closed says its last words and ends its line in the same moment: with `Left` first the ticks that the heir lacks counted for nothing, and of two players the other one stood still for good *(measured, on real browsers: pages)*. So all words of the room that came before an end are read before that end counts, also when the news of a long sleep come at once.
@@ -1330,7 +1332,7 @@ So nobody else stands still at all, with two players or with eight. The stand-in
 
 A page has one thread: `Tasks.width()` is 1, and a task made by `fork` runs at once in its place (read, `std/tasks.blood:2054-2056`). So nobody can stand in for it, and `stand_in` returns at once there, or it would run in front of the game and never end. Instead:
 
-1. **The beat comes from a worker.** `requestAnimationFrame` stops behind another tab, `setInterval` falls to once a second and after five minutes to once a minute; a dedicated worker keeps 56 to 62 a second for seven minutes, in Chrome 159 and Edge (measured, `F/reports/hidden-page.md`). The script (`page/page.js`) calls `frame` once for each picture, and while the page is hidden for each beat and each packet that comes in. Calls that find nothing due return at once.
+1. **The beat comes from a worker.** `requestAnimationFrame` stops behind another tab, and in a frame that was scrolled out of sight; `setInterval` falls to once a second and after five minutes to once a minute; a dedicated worker keeps 56 to 62 a second for seven minutes, in Chrome 159 and Edge (measured, `F/reports/hidden-page.md`). The script (`page/page.js`) calls `frame` once for each picture, and while nobody sees the page for each beat and each packet that comes in. Calls that find nothing due return at once.
 2. **`Hidden(true)`** comes when the page goes behind another tab. If it holds the room, it gives it away to somebody better at once (6.5). If nobody is better, it goes on: the worker's beat is enough for that.
 3. **No call may take longer than 100 ms.** Whatever loads does so in slices and calls `frame` in between. That is a rule for the game, and one of its tests measures it.
 4. **On `pagehide` the script calls the page's `leave`, which is `Room.close`.** The goodbye goes out three times at once, with the page's word for its heir (6.6). Whether a browser still sends what a page hands over in `pagehide` is assumed.
@@ -1623,6 +1625,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | busy: whoever left while a way held the game up is gone | 7.2. The game's `Came(5)` is held up, the stand-in hands in `Left(5, ..)` meanwhile: nobody is on the list afterwards |
 | busy: of two signs the newer one stays up | 7.2. The first `open` is held up, meanwhile somebody sits down: the last sign that the way saw has them on it |
 | busy: no sign goes up after a `dial` | 7.2. The stand-in has a sign due when `join` is called: the way sees no `open` until the join is over |
+| wish: an empty one opens the door again, and leads nowhere | 4.2, point 1. A door that lets in more people than those who were invited stays as it is |
 | busy: the stand-in comes after 50 ms and then every 8 | 7.2, 4.9. With `BUSY` at 200 ms, and with a look every 200 ms, it has to fail: count the words that go out, not the ticks at the end |
 
 | `net/lab/scene_tests.blood` | The rule it asks for |

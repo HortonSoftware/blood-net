@@ -34,6 +34,7 @@ pub struct Game {
     priv walked: u32 // for so many ticks, and up to which one that is counted
     priv tick: u32
     priv quits: bool
+    priv unseen: u64 // so many pictures in a row that nobody could see
     priv fingers: Vec<(u32, bool)> // those on the glass, and whether each came down on a row of the menu where otherwise the button is
 }
 
@@ -42,7 +43,7 @@ pub fn Game.new(quits: bool) -> Game needs { net.Shelf } { Game.of(Taste.read(st
 fn Game.of(taste: Taste, quits: bool) -> Game {
     Game {
         picture: screen.Picture.new(), painter: Painter.new(), panel: Panel.new(), mixer: screen.Mixer.new(sounds()), menu: Menu.new(), touch: screen.Touch.new()
-        taste, song: 0, start: false, stop: false, leaves: false, goal: .Some(taste.goal), bots: .Some(taste.bots), down: STANDS, status: .Alone, phase: .Lobby, free: true, walked: 0, tick: 0, quits, fingers: []
+        taste, song: 0, start: false, stop: false, leaves: false, goal: .Some(taste.goal), bots: .Some(taste.bots), down: STANDS, status: .Alone, phase: .Lobby, free: true, walked: 0, tick: 0, quits, unseen: 0, fingers: []
     }
 }
 
@@ -85,10 +86,11 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.
     g.song = (g.song + pairs) % ROUND
     // 4. The picture, if anybody can see it.
     if screen.Screen.seen() {
+        g.unseen = 0
         let (sight, all) = g.look(room)
         g.paint(room.world(), sight, all, after, view, hands.by)
         screen.Screen.show(g.picture)
-    }
+    } else { g.unseen += 1 }
     stays
 }
 
@@ -106,14 +108,19 @@ fn Game.thumbs(mut g: Game, fingers: [screen.Finger], f: Facts, view: screen.Vie
 
 fn Game.pad(g: Game, f: Facts, stick: (i32, i32), button: bool, room: net.Room<rules.World, rules.Pad, rules.Cue>) -> rules.Pad {
     let w = room.world()
-    // Everybody holds down the settings of the match as they stand, so nothing changes when the first one leaves.
-    let pad = rules.Pad { goal: g.goal ?? w.goal, bots: g.bots ?? w.bots, start: g.start, stop: g.stop, pause: g.menu.open && f.alone && f.playing, host: f.hosts, ..rules.Pad.default() }
+    // Everybody holds down the settings of the match as they stand, so nothing changes when the first one leaves. A match that somebody plays alone waits behind the menu, and
+    // while they are away.
+    let pad = rules.Pad { goal: g.goal ?? w.goal, bots: g.bots ?? w.bots, start: g.start, stop: g.stop, pause: (g.menu.open || g.unseen > AWAY) && f.alone && f.playing, host: f.hosts, ..rules.Pad.default() }
     if g.menu.open { return pad }
     let far = rules.far(stick.0, stick.1)
     if far > 20 { pad.stick = rules.way_of(stick.0, stick.1) + if far > 90 { 1 } else { 33 } }
     pad.button = button
     pad
 }
+
+/// So many pictures, about a second, and nobody can see them: the phone was put away, the page lies behind another tab, the window is minimised. Not the first of them:
+/// pictures falter now and then, and in a test on made-up time somebody looks at one in 60.
+const AWAY: u64 = 60
 
 /// What a press in the menu means for the room. `false`: the game ends.
 fn Game.act(mut g: Game, deed: Deed, f: Facts, mut room: net.Room<rules.World, rules.Pad, rules.Cue>, now: u64) -> bool needs { net.Net, net.Shelf, screen.Screen } {
@@ -266,7 +273,7 @@ fn Game.paint(mut g: Game, w: rules.World, sight: Sight, all: [str], f: Facts, v
         let (x, y) = place(w, sight.me, mx, my)
         hint = .Some(Hint.new(g.picture, knows, by, x, y, taken))
     }
-    g.painter.scene(mut g.picture, w, sight, hint)
+    g.painter.scene(mut g.picture, w, sight, hint, view.calm)
     if w.phase is .Lobby {
         let lying = wide >= high
         let times = if lying { 4 } else { 5 }
