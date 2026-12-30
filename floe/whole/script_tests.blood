@@ -302,7 +302,10 @@ const ON_ITS_WAY: str = r#"
     return colours.size + ' ' + apart
   }
 "#
-/// Before the first picture there is no empty one, which would be a black box on the sea. Whoever waits for longer than half a second sees the animal of the icon.
+/// What can be read there now.
+const SAYS: str = "document.querySelector('main').innerText"
+/// Before the first picture there is no empty one, which would be a black box on the sea. Whoever waits for longer than half a second sees the animal of the icon, and
+/// after a quarter of a minute, when it could just as well be broken, a sentence under it. The page of the small game has a word there from the beginning.
 priv fn coming(home: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
     let p = open_on(PHONE, home, "$HEARD\n$MADE_UP\n$ON_ITS_WAY\n$LOOKED_AT")?
     p.until("!!globalThis.arrives", 20_000)?
@@ -311,11 +314,23 @@ priv fn coming(home: str) needs { browser.Browser, std.sys.Clock } fails { brows
     does(p, "coming_at(2_000)")?
     let seen = p.run("on_the_sea(${glass_of(p)?})")?
     if (std.num.parse_u64(seen.split(" ")[0]) ?? 0) < 8 || !seen.ends_with(" 0") { fail browser.Trouble { what: "after two seconds: $seen" } }
+    does(p, "coming_at(14_900)")?
+    if !p.run("on_the_sea(${glass_of(p)?})")?.ends_with(" 0") { fail browser.Trouble { what: "it says something before a quarter of a minute is over" } }
+    does(p, "coming_at(15_400)")?
+    if p.run("on_the_sea(${glass_of(p)?})")?.ends_with(" 0") { fail browser.Trouble { what: "after a quarter of a minute it says nothing" } }
+    says(p, SAYS, "The game is still on its way. If nothing comes, load the page again.")?
     does(p, "arrives()")?
     p.until("!!globalThis.floe && seen.frames > 3", 20_000)?
     looks(p, "the first picture")?
-    says(p, "document.getAnimations().length", "0")? // nothing goes on moving under the picture
+    says(p, "$SAYS + document.getAnimations().length", "0")? // nothing goes on moving under the picture, and nothing is said
     (move p).close()?
+    let small = open_on(PHONE, "${home}small", "$HEARD\n$MADE_UP\n$ON_ITS_WAY")?
+    small.until("!!globalThis.arrives", 20_000)?
+    says(small, SAYS, "Loading ...")?
+    does(small, "arrives()")?
+    small.until("seen.frames > 3", 20_000)?
+    says(small, SAYS, "")?
+    (move small).close()?
 }
 
 // ---- sound
@@ -561,8 +576,8 @@ priv fn again(home: str) needs { browser.Browser, std.sys.Clock } fails { browse
     (move p).close()?
 }
 
-/// What stands in place of the picture.
-const TEXT: str = "document.querySelector('main').textContent"
+/// What stands there in place of the picture. "": it has its place, whether it has come or not.
+const TEXT: str = "(document.querySelector('canvas') ? '' : document.querySelector('main').textContent)"
 priv fn elsewhere(home: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
     let old = open_bare(PHONE, home)?
     let new = open_bare(PHONE, home)?
@@ -580,15 +595,17 @@ priv fn elsewhere(home: str) needs { browser.Browser, std.sys.Clock } fails { br
 priv fn unable(home: str, desk: view Shared<Mutex<Desk>>) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
     for (what, first) in [
         ("no module", ""), ("a module that is older than the page", ""), ("a module that is newer than the page", ""), ("no web.js", MADE_UP)
-        ("a game that does not begin", "$MADE_UP; seen.starts = 0n"), ("an old browser", "delete AbortSignal.timeout")
+        ("a game that does not begin", "$MADE_UP; seen.starts = 0n"), ("an old browser", "delete AbortSignal.timeout"), ("the small game without its module", "")
     ] {
         desk.with_mutex { mut d =>
-            d.module = if what == "no module" { [] } else if what == "a module that is newer than the page" { [b for b in TOO_NEW] } else { [b for b in EMPTY] }
+            d.module = if what == "no module" || what == "the small game without its module" { [] } else if what == "a module that is newer than the page" { [b for b in TOO_NEW] } else { [b for b in EMPTY] }
             d.without = if what == "no web.js" { "/web.js" } else { "" }
         }
-        let p = open_on(PHONE, home, first)?
+        let p = open_on(PHONE, if what == "the small game without its module" { "${home}small" } else { home.clone() }, first)?
         p.until("$TEXT !== ''", 5_000)?
         same(what, p.run(TEXT)?, if what == "an old browser" { "This browser is too old for this game." } else { "The game could not be loaded. Please load the page again." })?
+        // It does not stick to the edges of a phone.
+        says(p, "(() => { const all = document.createRange(); all.selectNodeContents(document.querySelector('main')); const { left, right } = all.getBoundingClientRect(); return left >= 16 && right <= innerWidth - 16 })()", "true")?
         // Whoever looks for the reason finds it.
         if browser.Browser.complaints().len() == 0 { fail browser.Trouble { what: "$what: the page does not say why" } }
         (move p).close()?
