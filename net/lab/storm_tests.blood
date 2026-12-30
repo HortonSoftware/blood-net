@@ -1,0 +1,186 @@
+/// The random matches, and whether their referee sees what it is there for: in each test of the second part one machine is spoiled by hand, and the
+/// sentence that belongs to it has to come.
+namespace net.lab
+
+test "storm: a random match goes on when it can, and all worlds are right" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let r = try storm(mut t, false)
+    if r is .Err(w) { provide { std.sys.Host } { std.sys.Stdio.eprintln("seed $seed: step ${w.step}, machine ${letter(w.machine)}: ${w.what}") } }
+    assert r is .Ok(_)
+}
+
+// A match in which nothing happens but what the test does: a good network, everybody in, and the referee looks at every step.
+
+fn calm(n: u64) -> Storm {
+    let ways = Vec.filled((n + 2) * (n + 2), Way { way: 2, more: 0 })
+    let s = Storm.new(Plan { seed: 1, players: n, seats: n, house: false, pages: 0, high: false, ways, far: false, lost: 0, twice: 0, late: 0, knocks: false, presses: true, steps: 0, events: [], patience: 0, halves: .None })
+    s.l.machines[0].core.admit(.Everybody)
+    for i in 1..n { s.soon(1 + i * 2, "join", i, 0) }
+    assert s.until(200) == ""
+    s
+}
+/// Plays so many steps, or until the referee says something.
+fn Storm.until(mut s: Storm, steps: u64) -> str {
+    for _ in 0..steps { if (try s.turn()) is .Err(w) { return w.what } }
+    ""
+}
+/// How many steps it is until machine `i` holds the room, in a match that is played once more for that. In the step after so many `i` has its turn first.
+fn Storm.first(mut s: Storm, i: u64) { while net.mixed(s.plan.seed, s.l.step + 1) % s.l.n != i { s.plan.seed += 1 } }
+
+test "referee: a match on a good network has nothing wrong" {
+    for n in [2u64, 3, 5, 8] {
+        let s = calm(n)
+        assert s.until(600) == "" && s.together() && s.r.worlds > 2_000
+        s.r.remember(s.l)
+        assert s.until(100) == "" && (try s.r.finish(s.l)) is .Ok(_)
+    }
+}
+test "referee: a guest's world that is spoiled" {
+    let s = calm(3)
+    s.l.machines[1].core.world.things[0].hp += 1
+    assert s.until(30).starts_with("confirmed a wrong world, tick ")
+}
+test "referee: two halves that both settle" {
+    let s = calm(4)
+    for k in 1..4 { s.cut(0, k, 2_000); s.cut(k, 0, 2_000) }
+    assert s.until(300) == "" && s.l.machines[1].core.term.num != s.l.machines[0].core.term.num
+    s.l.machines[0].core.settled = s.l.machines[0].core.confirmed
+    assert s.until(3).starts_with("two halves went on, tick ")
+}
+test "referee: a settled tick that is taken back" {
+    let s = calm(3)
+    for k in 0..5 { s.cut(k, 1, 100) }
+    assert s.until(20) == ""
+    s.l.machines[1].core.settled -= 1
+    assert s.until(3) == "a settled tick was taken back"
+}
+/// Three machines, and the first one has crashed. In the next step one of the others would hold the room: which one.
+fn heir() -> (Storm, u64) {
+    let (a, steps) = (calm(3), 0u64)
+    a.crash(0)
+    while !a.l.machines[1].core.room && !a.l.machines[2].core.room { assert a.until(1) == ""; steps += 1 }
+    let i: u64 = if a.l.machines[1].core.room { 1 } else { 2 }
+    let b = calm(3)
+    b.crash(0)
+    assert b.until(steps - 1) == ""
+    b.first(i)
+    (b, i)
+}
+test "referee: a yes from somebody who has more" {
+    let (s, i) = heir()
+    s.l.machines[3 - i].core.confirmed += 1
+    assert s.until(1).starts_with("a player who agreed had to go back")
+}
+test "referee: a room that begins from guesses" {
+    let (s, i) = heir()
+    s.l.machines[i].core.confirmed += 1
+    assert s.until(1).starts_with("a room began from ticks that nobody has")
+}
+test "referee: a room that goes on alone" {
+    let s = calm(3)
+    for k in 1..3 { s.cut(0, k, 2_000); s.cut(k, 0, 2_000) }
+    assert s.until(100) == ""
+    s.l.machines[0].core.confirmed += 1
+    assert s.until(3).starts_with("a room went on alone")
+}
+test "referee: somebody who speaks on after a goodbye" {
+    let s = calm(3)
+    let words = s.l.machines[1].said[0].clone()
+    s.leave(1)
+    assert s.until(2) == "" && s.l.machines[1].core.parting.len() > 0
+    for x in mut s.l.machines[1].core.parting { x.1 = words.clone() }
+    assert s.until(3) == "went on after a goodbye"
+}
+test "referee: a press that the room did not take" {
+    let s = calm(3)
+    let p = s.l.machines[1].core.place()
+    let what = ""
+    for _ in 0..60 {
+        for x in mut s.l.machines[0].core.others[p].inbox { x.1 = Press { x: 9, push: false } }
+        what = s.until(1)
+        if what != "" { break }
+    }
+    assert what.starts_with("a press was lost")
+}
+test "referee: a busy machine that stands still" {
+    for i in [0u64, 1] {
+        let s = calm(3)
+        s.l.machines[i].busy = s.l.step + 200
+        assert s.until(40) == ""
+        let what = ""
+        // Time goes on, and it makes no steps.
+        for _ in 0..40 { s.l.machines[i].core.beat += 16_666_667; s.l.machines[i].core.due += 16_666_667; if what == "" { what = s.until(1) } }
+        assert what == "a busy game held up the others"
+    }
+}
+test "referee: a cue that is heard twice, and one that is not heard" {
+    for time in 0..2 {
+        let (s, what) = (calm(3), "")
+        for _ in 0..400 {
+            if time == 0 { s.l.machines[1].core.ear.told.clear() } else { s.l.machines[1].core.ear.done = s.l.machines[1].core.tick + 5 }
+            what = s.until(1)
+            if what != "" { break }
+        }
+        assert what.starts_with("a cue was heard ") && what.starts_with("a cue was heard 0 times") == (time == 1)
+    }
+}
+test "referee: trouble that nobody made" {
+    let s = calm(2)
+    s.l.machines[1].core.trouble = "x"
+    assert s.until(3) == "trouble without a cause: x"
+}
+test "referee: a packet that is too long, and one that is sent twice" {
+    let s = calm(2)
+    s.l.machines[1].core.errands.push(.Send { to: net.Peer { id: s.l.machines[1].known[0].1 }, bytes: Vec.filled(1_101, 0) })
+    assert s.until(3).starts_with("too much was sent: 1101 bytes")
+    let t = calm(2)
+    t.l.machines[1].core.errands.push(.Send { to: net.Peer { id: t.l.machines[1].known[0].1 }, bytes: t.l.machines[1].said[0].clone() })
+    assert t.until(3).starts_with("too much was sent: 2 of kind 2")
+}
+test "referee: a match that never goes on" {
+    let s = calm(3)
+    s.crash(0)
+    s.crash(1)
+    assert s.until(300) == ""
+    // It cannot go on, so nobody is late. But it stands still.
+    assert (try s.r.in_time_again(s.l)) is .Ok(_)
+    s.r.remember(s.l)
+    assert s.until(100) == ""
+    assert (try s.r.finish(s.l)) is .Err(w) && w.what == "stands still for good"
+}
+test "referee: somebody who waits although the match can go on" {
+    let s = calm(3)
+    s.crash(0)
+    s.l.machines[1].core.status = .Retrying
+    assert (try s.r.in_time_again(s.l)) is .Err(w) && w.what == "goes on too late"
+}
+test "referee: a holder that asks again and again" {
+    let s = calm(3)
+    s.r.quiet = true
+    let what = ""
+    for _ in 0..12 {
+        s.l.machines[0].core.top += 1 << 11
+        if what == "" { what = s.until(60) }
+    }
+    assert what == "asks without end"
+}
+/// What the referee says about the end of a match that went well, when somebody is changed at the last moment.
+fn end(change: |mut Storm| -> ()) -> str {
+    let s = calm(3)
+    s.r.remember(s.l)
+    assert s.until(100) == ""
+    change(mut s)
+    if (try s.r.finish(s.l)) is .Err(w) { w.what } else { "" }
+}
+test "referee: a guest that is still far ahead" {
+    assert end(|mut s: Storm| -> () { s.l.machines[1].core.margin = .Some(10) }) == ""
+    assert end(|mut s: Storm| -> () { s.l.machines[1].core.margin = .Some(11) }).starts_with("still ahead of the room")
+}
+test "referee: a guest that has another list, and one that is long behind" {
+    assert end(|mut s: Storm| -> () { s.l.machines[1].core.list.changes += 1 }).starts_with("did not come together: another list")
+    assert end(|mut s: Storm| -> () { s.l.machines[1].core.settled -= 40; s.l.machines[0].core.settled += 30 }).starts_with("did not come together: the settled world")
+}
+test "referee: somebody with two chairs, and somebody without one" {
+    assert end(|mut s: Storm| -> () { for i in 0..3 { s.l.machines[i].core.list.chairs[2].start = s.l.machines[1].start } }) == "the list is wrong: two chairs"
+    assert end(|mut s: Storm| -> () { for i in 0..3 { s.l.machines[i].core.list.chairs[0].taken = false } }) == "the list is wrong: no chair"
+}
