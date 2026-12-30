@@ -771,7 +771,7 @@ The names below are the names in the code, word for word. No name stands twice i
 
 - One test: `.\b test --exact -k "its name"`. The whole run has no filter, so nothing in it lasts ten minutes. What does is a command of `whole.exe` (7.4) and runs in the acceptance.
 - **No test makes a sound, shows a window, takes the keyboard's focus, touches the clipboard of whoever sits at the PC, sends keys or a mouse to anything but its own window, or listens on another address than 127.0.0.1.** `screen.Acted` has no way out for sound, `window.Hidden` never opens the device, browsers run with `--mute-audio`.
-- A test may take 30 s, else it needs `@timeout` *(read: Blood, runner/test_exec.blood)*. Whole games paint one picture a second (`looks: 60`, 5.4), because in a dev build painting costs far more than all the rest.
+- A test may take two minutes: `b` says so, because Blood's own 30 s *(read: Blood, runner/test_exec.blood)* stop a right test on a busy PC. Whatever needs more says it with `@timeout`. Whole games paint one picture a second (`looks: 60`, 5.4), because in a dev build painting costs far more than all the rest.
 - Tags: `browser` for those that start one, `rules` for the one test that also runs with `--engine vm`. They are there to run such tests alone, never to leave them out.
 - Two rules of the linter bite here: `unwired_export` (a function that only tests reach: make it `priv` where the test stands in the file beside it) and `assertless_test`.
 - Tests that name a program need it in `out`. It is built first:

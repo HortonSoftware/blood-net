@@ -572,16 +572,24 @@ test "again: the room crashes again and again and the match goes on until two ar
     assert l.holder() is .None && l.rooms() == 0 && l.all_in(game)
 }
 
-// The holder leaves, and whoever took over crashes in its first half second. All the others are still there.
-test "again: whoever took over from somebody who left crashes too" (seed: u64) {
-    for n in 4..7 {
-        let l = started(n, Line { way: 2 }, seed)
+// The holder leaves, and whoever took over crashes in one of its first steps, or leaves as well. All the others are still there. With
+// four players that can go well only after half a second: before it two are left after a crash, without the word of whoever left.
+test "again: whoever took over from somebody who left is gone too" (seed: u64) {
+    for n in 4..8 {
+        let (l, heir) = (started(n, Line { way: 1 + seed % 4 }, seed), 0u64)
         l.machines[0].core.leave()
-        l.play(12 + (seed * 3 + n) % 18)
-        l.crash(0)
-        l.crash(l.holder() ?? 9)
+        for _ in 0..30 {
+            l.play(1)
+            for i in 1..n { if l.machines[i].core.room { heir = i } }
+            if heir > 0 { break }
+        }
+        l.play(if n == 4 { 12 + seed % 12 } else { seed % 24 })
+        if (seed / 24 + n) % 2 == 0 { l.crash(heir) } else { l.machines[heir].core.leave() }
         l.play(250)
-        assert l.whole()
+        l.crash(0)
+        l.crash(heir)
+        l.play(1)
+        assert heir > 0 && l.whole()
     }
 }
 
@@ -654,16 +662,22 @@ test "joiner: a late player gets the world and nobody else stands still for it" 
     assert l.whole() && net.life_of(l.machines[0].core.term.rule.members, 3) > 0
 }
 
-// The breaker's `p-twice`: with four players the successor may have been the only one who knew that it began.
+// The breaker's `p-twice`: with four players the successor may have been the only one who knew that it began. In every second match it
+// crashes before it begins: the others have said yes to somebody of whom they never hear again.
 test "again: the next room crashes in its first steps" (seed: u64) {
     let rng = std.rand.seeded(seed)
     let l = started(5 + seed % 4, Line { way: 1 + rng.below(4), more: 1, lost: 2 }, seed)
     l.crash(0)
-    for _ in 0..400 { if l.rooms() > 0 { break }; l.play(1) }
-    l.play(1 + rng.below(30))
+    for _ in 0..400 { if l.rooms() > 0 || (seed % 2 == 0 && l.named() > 0) { break }; l.play(1) }
+    if seed % 2 == 0 { l.crash(l.named()) } else { l.play(1 + rng.below(30)) }
     for i in 1..l.n { if l.machines[i].core.room { l.crash(i) } }
     l.play(400)
     assert l.whole()
+}
+/// Whom somebody else has said yes to, and who has not begun yet. 0 if there is nobody.
+fn Lab.named(l: Lab<Toy, Press, Heard>) -> u64 {
+    for i in 1..l.n { let (num, term) = (l.machines[i].core.agreed, l.machines[i].core.term.num); if num > term && net.owner(num) != i { return net.owner(num) } }
+    0
 }
 /// How many of those who run hold a room of the first match.
 fn Lab.rooms(l: Lab<Toy, Press, Heard>) -> u64 {

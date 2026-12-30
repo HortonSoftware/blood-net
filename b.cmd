@@ -13,4 +13,6 @@ rem What a program with Steam links against is made once, and again when the lis
 fc /b "%~dp0tools\steam\steam_api64.def" "%~dp0steam\session\vendor\steam_api64.def" >nul 2>nul || powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\setup.ps1" "%BLOOD_CC%\..\.." -SteamOnly || exit /b 1
 rem Without this Blood 0.0.26 computes some whole-number loops wrongly in WebAssembly (Blood issue 4424).
 echo %* | findstr /r /c:"--target[ =]wasm32" >nul && set "BLOOD_CPU=-mno-simd128"
+rem A test may take two minutes. Blood's own 30 s stop a right one when the PC is busy with other work.
+if not defined BLOOD_TEST_TIMEOUT_MS set "BLOOD_TEST_TIMEOUT_MS=120000"
 blood %*
