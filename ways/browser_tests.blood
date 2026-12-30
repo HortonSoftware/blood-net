@@ -1,0 +1,187 @@
+/// The ways as a real browser goes them: `web.js`, `web.Live`, the meeting server and the lines of a program together. Other tests may keep the PC busy
+/// meanwhile, and nothing here needs an exact clock.
+namespace ways
+
+bundle Real = { std.sys.Host, http.LiteralLookup }
+
+priv const MS: u64 = 1_000_000
+priv fn why(visited: Result<(), browser.Trouble>) -> str { match visited { .Ok(_) => "", .Err(trouble) => trouble.what.clone() } }
+
+/// `web.js` alone, without a module of Blood: what it would have written into the memory of one, `look()` takes out of a memory of its own. `came`: how often
+/// it said that something has come.
+priv const ALONE: str = r#"<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>web.js</title>
+<script type="module">
+  import { lines } from './web.js'
+  const memory = new ArrayBuffer(65536)
+  globalThis.came = 0
+  globalThis.web = lines({ memory: () => memory, soon() { came += 1 } })
+  globalThis.at = text => { const data = new TextEncoder().encode(text); new Uint8Array(memory, 32768).set(data); return [32768, data.length] }
+  globalThis.look = () => {
+    const all = []
+    for (let long; (long = web.web_next(0, 16384));) all.push([new Uint8Array(memory)[0], new DataView(memory).getUint32(1, true), ...new Uint8Array(memory, 5, long - 5)])
+    return all
+  }
+</script>
+"#
+
+/// A host for WebTransport on a real UDP socket, and the page above, which only a server on this machine may hand out. One thread does all of it in turn: so
+/// a test lets it work for a moment and asks the page again.
+priv linear struct Desk { host: webtransport.Host, socket: std.os.Fd, door: std.os.Fd, callers: Vec<std.os.Fd>, link: str, story: Vec<str> = [] }
+
+priv fn new_desk() -> Desk needs { std.sys.Clock, std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno, webtransport.BadHost } {
+    let socket = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
+    errdefer std.sys.Net.close_quiet(move socket)
+    std.sys.Net.set_nonblocking(socket, true)?
+    let door = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    errdefer std.sys.Net.close_quiet(move door)
+    std.sys.Net.set_nonblocking(door, true)?
+    let entropy: [u8; 32] = [0; 32]
+    let _ = std.slice.copy_bytes(mut entropy, std.sys.Random.bytes(32)?)
+    let place = "127.0.0.1:${std.sys.Net.local_port(socket)?}"
+    let host = webtransport.Host.new(entropy, std.sys.Clock.wall(), "kiwi", 8)?
+    let link = host.link(place)
+    Desk { host: move host, socket: move socket, door: move door, callers: Vec.new_linear(), link }
+}
+priv fn Desk.close(move d: Desk) needs { std.sys.Net } {
+    let Desk { host, socket, door, callers, .. } = move d
+    host.wipe()
+    Vec.drain_with(move callers) { move caller => std.sys.Net.close_quiet(move caller) }
+    std.sys.Net.close_quiet(move door)
+    std.sys.Net.close_quiet(move socket)
+}
+/// Hands out the page and `web.js`. A browser also opens lines on which it asks for nothing.
+priv fn Desk.serve(mut d: Desk) needs { std.sys.Fs, std.sys.Net } {
+    loop {
+        let caller: Option<std.os.Fd> = try std.sys.Net.accept_nonblocking(d.door)
+        if move caller is .Some(c) { d.callers.push_linear(move c) } else { break }
+    }
+    let callers: Vec<std.os.Fd> = Vec.new_linear()
+    std.mem.swap(mut callers, mut d.callers)
+    Vec.drain_with(move callers) { move caller =>
+        if (std.sys.Net.readable(caller) ?? 0) == 0 { d.callers.push_linear(move caller) } else {
+            let asked = std.bytes.Bytes.with_capacity(4096)
+            let _ = try std.sys.Net.recv_upto(caller, mut asked, 4096)
+            let script = std.text.from_utf8_lossy(asked.view_of()).starts_with("GET /web.js ")
+            let text = if script { std.sys.Fs.read_text("web/page/web.js") ?? "" } else { ALONE.clone() }
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: ${if script { "text/javascript" } else { "text/html" }}\r\nContent-Length: ${text.len()}\r\nConnection: close\r\n\r\n"
+            let _ = try std.sys.Net.send(caller, std.bytes.of_str("$head$text"))
+            std.sys.Net.close_quiet(move caller)
+        }
+    }
+}
+/// One turn of the host: takes what has come, notes who came and left, and sends what is due.
+priv fn Desk.work(mut d: Desk) needs { std.sys.Clock, std.sys.Net } {
+    let now = std.time.Instant { ns: std.sys.Clock.now() }
+    let data = std.bytes.Bytes.with_capacity(2048)
+    // Windows tells with an error for each packet that its receiver has gone. More may wait behind it.
+    for _ in 0..1_000 {
+        data.clear()
+        match try std.sys.Net.recv_from(d.socket, mut data, 2048) {
+            .Ok(from) => d.host.take(now, from.addr, data.view_of())
+            .Err(e) => if e.kind is .WouldBlock { break }
+        }
+    }
+    for m in move std.mem.take(mut d.host.mail) {
+        match move m { .Came { who, pass } => d.story.push("$who came: $pass"), .Left { who } => d.story.push("$who left"), .Packet { .. } => {} }
+    }
+    let out: Vec<webtransport.Packet> = []
+    d.host.flush(now, mut out)
+    for p in out { let _ = try std.sys.Net.send_to(d.socket, p.to, p.data) }
+}
+/// The page, in a new window.
+priv fn Desk.page(mut d: Desk) -> browser.Page needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Net } fails { browser.Trouble } {
+    let page = browser.open("about:blank", "")?
+    // While a page is on its way the browser answers nothing, and it is this thread that hands the page out. So first that, then ask.
+    let home = "http://127.0.0.1:${std.sys.Net.local_port(d.door) ?? 0}/"
+    page.run("setTimeout(() => { location.href = '$home' }, 0), 0")?
+    let late = std.sys.Clock.now() + 1_000 * MS
+    while std.sys.Clock.now() < late { d.serve(); std.time.sleep(std.time.millis(5)) }
+    page.until("typeof look === 'function'", 10_000)?
+    page
+}
+/// Lets the host work until `script` is true in the page.
+priv fn Desk.until(mut d: Desk, page: browser.Page, script: str) needs { browser.Browser, std.sys.Clock, std.sys.Net } fails { browser.Trouble } {
+    let late = std.sys.Clock.now() + 20_000 * MS
+    while page.run("!!($script)")? != "true" {
+        if std.sys.Clock.now() > late { fail browser.Trouble { what: "not within 20 s: $script; ${d.story}; the page: ${browser.Browser.complaints()}" } }
+        for _ in 0..10 { d.work(); std.time.sleep(std.time.millis(1)) }
+    }
+}
+/// The page calls with this in its link. Its line has the number `n`.
+priv fn Desk.call(d: Desk, page: browser.Page, n: u64, pass: str) needs { browser.Browser } fails { browser.Trouble } {
+    let _ = page.run("web.web_reach($n, ...at(${browser.quoted(d.link.replace("#", "$pass#"))}))")?
+}
+
+@timeout(ms: 90_000) @tag("browser") test "a page that does not look for a while finds the newest packets in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            d.call(page, 1, "")?
+            // The line stands, and nobody looks.
+            d.until(page, "came === 1")?
+            let sent: u64 = 0
+            while (std.num.parse_u64(page.run("came")?) ?? 0) <= 3_000 {
+                for _ in 0..40 { for _ in 0..5 { if d.host.send(1, [(sent + 1 & 255).to_u8(), (sent + 1 >> 8).to_u8()]) { sent += 1 } }; d.work(); std.time.sleep(std.time.millis(1)) }
+            }
+            for _ in 0..200 { d.work(); std.time.sleep(std.time.millis(1)) }
+            let lost = sent - ((std.num.parse_u64(page.run("came")?) ?? 1) - 1)
+            // First that it stands: only packets are left out.
+            assert page.run("all = look(), all.shift()")? == "[5,1]"
+            assert page.run("all.length")? == "1024"
+            assert page.run("all.every(([kind, n]) => kind === 6 && n === 1)")? == "true"
+            assert page.run("numbers = all.map(([, , low, high]) => low + 256 * high), numbers.every((n, i) => i === 0 || n > numbers[i - 1])")? == "true"
+            assert (std.num.parse_u64(page.run("numbers[0]")?) ?? 0) + 1023 + lost >= sent
+            // A page that looked again has all that comes from now on.
+            d.host.send(1, [1])
+            d.until(page, "look().length === 1")?
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 90_000) @tag("browser") test "a page that leaves while a try waits does not come in afterwards in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            d.call(page, 1, "?me=first")?
+            // Its first packet lies in the socket, where the host has not seen it yet. Then the page leaves.
+            let late = std.sys.Clock.now() + 10_000 * MS
+            while (std.sys.Net.readable(d.socket) ?? 0) == 0 && std.sys.Clock.now() < late { std.time.sleep(std.time.millis(1)) }
+            page.run("web.web_drop(1)")?
+            d.call(page, 2, "?me=second")?
+            d.until(page, "came === 1")?
+            for _ in 0..500 { d.work(); std.time.sleep(std.time.millis(1)) }
+            // Chrome finishes the handshake that it has begun, and hangs up at once. So the first one may have come, but is not here any more.
+            assert d.host.count() == 1 && d.story.any({ s => s.ends_with(" came: me=second") })
+            assert page.run("look()")? == "[[5,2]]"
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+@timeout(ms: 90_000) @tag("browser") test "a link without a fingerprint is a line that is gone in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        assert why(try {
+            let page = d.page()?
+            let parts = d.link.split("#")
+            let (address, print): (str, str) = (parts[0].clone(), parts[1].clone())
+            // One digit too few and one too many, letters that are none, nothing, and no `#` at all. The page asks in the same moment, before anything can have come back.
+            let links = [("$address#${print[1..]}"), "$address#${print}0", "$address#zz${print[2..]}", "$address#", address.clone(), ""]
+            for i in 0..links.len() { assert page.run("web.web_reach(${i + 1}, ...at(${browser.quoted(links[i])})), look()")? == "[[7,${i + 1}]]" }
+            assert (std.sys.Net.readable(d.socket) ?? 1) == 0
+            d.call(page, 7, "")?
+            d.until(page, "came === 7")?
+            assert page.run("look()")? == "[[5,7]]"
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
