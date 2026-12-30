@@ -1,0 +1,341 @@
+/// The time of a room: who stands still, who runs ahead of whom, and for how long. Whole machines, after an outage, after a stall, and while a game
+/// is busy.
+namespace net.lab
+
+/// `n` players in one match, and more than four seconds after the last one came.
+fn many(n: u64) -> Lab<Bag, Wide, Heard> {
+    let l = bags(n, 3)
+    for i in 1..n { l.join(i, 0); l.hold(60, 0) }
+    l.hold(100, 0)
+    l
+}
+/// So many steps in which so many bits of every pad change. The longest time for which the picture of machine `i` stood still.
+fn Lab.changes(mut l: Lab<Bag, Wide, Heard>, steps: u64, bits: u64, i: u64) -> u64 {
+    let (most, run): (u64, u64) = (0, 0)
+    for _ in 0..steps {
+        let (k, was) = (l.step.to_u32(), l.machines[i].core.tick)
+        l.turn([Wide { a: if bits > 16 { k * 7 + 3 } else { 3 }, b: if bits > 0 { k.to_u16() + p } else { 0 }, d: if bits > 48 { k * 3 } else { 0 }, e: if bits > 48 { k * 5 } else { 0 }, ..Wide.default() } for p: u16 in 0..l.n.to_u16()])
+        run = if l.machines[i].core.tick <= was { run + 1 } else { 0 }
+        most = std.num.max(most, run)
+    }
+    most
+}
+/// The line between B and each of the others is dead for so many steps.
+fn Lab.without_b(mut l: Lab<Bag, Wide, Heard>, steps: u64) { for k in 0..l.n { if k != 1 { l.lines[k * l.n + 1].dead = l.step + steps; l.lines[l.n + k].dead = l.step + steps } } }
+
+// The room asks again when somebody was silent for a second. B comes back into a newer number then, and takes all rows up to its first tick at once or none.
+// When so much changes that they do not fit into one packet, B gets the world.
+test "still: whoever comes back after a little more than a second goes on at once, however much changes" {
+    for (n, bits) in [(8u64, 16u64), (3, 48), (8, 0)] {
+        let l = many(n)
+        let num = l.machines[1].core.term.num
+        l.without_b(75)
+        let still = l.changes(140, bits, 1)
+        assert l.machines[0].core.term.num > num && l.machines[1].core.term.num == l.machines[0].core.term.num
+        assert "$n players, $bits bits: ${still < 30}" == "$n players, $bits bits: true"
+    }
+}
+
+// B is the only one whose window is not hidden, so it names itself when A crashes, and all say yes. But it stands in an older number and lacks more than the
+// others can bring it in one packet, and without that it can never begin. They see it at once and name somebody else. In the second case B still has a say,
+// because H left while B's line was down for less than a second. So the others would name it as well.
+test "still: nobody waits for a room that lacks more than one packet brings" {
+    for down in [50u64, 150] {
+        let l = many(8)
+        for i in 2..8u64 { l.machines[i].news.push(.Hidden { on: true }) }
+        l.without_b(down)
+        let _ = l.changes(20, 48, 2)
+        if down == 50 { l.machines[7].core.leave() }
+        let _ = l.changes(down - 20, 48, 2)
+        l.crash(0)
+        l.crash(7)
+        let (steps, num) = (0u64, l.machines[2].core.term.num)
+        while steps < 300 && l.machines[2].core.term.num == num { steps += 1; let _ = l.changes(1, 48, 2) }
+        let numbers = (l.machines[2].core.term.num >> 11) - (num >> 11)
+        assert "$down steps: $numbers numbers, ${steps < 45}" == "$down steps: ${if down == 50 { 1u64 } else { 2 }} numbers, true"
+        let _ = l.changes(60, 48, 2)
+        assert l.whole()
+    }
+}
+// A is gone. B says that it is 200 ticks behind, and does not say yes to anything. C tries again and again, and never names B, which could not begin.
+test "agree: nobody names somebody who lacks more than their packets bring" {
+    let s = scene(3, 2)
+    let (m, t) = (s.num(), s.first())
+    for _ in 0..400 {
+        s.says(1, lost(m, m, t - 200))
+        s.steps(1)
+        assert net.owner(s.core().agreed) != 1
+    }
+    assert s.core().tries > 3
+}
+// A leaves in the moment in which B's line is back. There are only two, so nobody else can bring B what it lacks.
+test "goodbye: the heir gets the world when it lacks more than one packet brings" {
+    let l = many(2)
+    l.without_b(75)
+    let _ = l.changes(75, 128, 1)
+    let (num, had) = (l.machines[1].core.term.num, l.machines[0].core.confirmed)
+    assert l.machines[0].core.term.num > num
+    l.machines[0].core.leave()
+    let still = l.changes(200, 128, 1)
+    assert still < 10 && l.machines[1].core.opened == 1 && l.machines[1].core.floor + 3 > had
+}
+
+// D loads a world of 96 KB when C leaves, and the room gets another number for that. What D has of it stays good: the rows after it reach that number.
+test "joiner: a world that is on its way outlives a new number" {
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(12_000), 4, net.Setup { seats: 8 }, Line { way: 3 }, 1)
+    l.machines[0].core.admit(.Everybody)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    let (num, game) = (l.at_place(0).term.num, l.at_place(0).game)
+    l.join(3, 0)
+    while !l.at_place(0).list.chairs[3].taken { l.play(1) }
+    let (sent, k) = (l.machines[0].sent[net.PIECE], 0u64)
+    while l.at_place(3).game != game && k < 300 { k += 1; if k == 5 { l.machines[2].core.leave() }; l.play(1) }
+    let (all, pieces) = (l.at_place(0).packs[0].bytes.len() / net.PART + 1, l.machines[0].sent[net.PIECE] - sent)
+    // C has said all that it had to say.
+    l.crash(2)
+    l.play(20)
+    assert k < 40 && pieces <= all && l.at_place(3).term.num > num && l.whole()
+}
+
+// A is gone, and B has the room. E gets its world in one piece and has heard nothing else under that number. Then B is gone, too. What E names after that lies
+// above the number that it stands in, or the others can read no packet of it.
+test "agree: a piece of a world tells of its number like a word" {
+    let s = scene(5, 4)
+    let (m, t, n) = (s.num(), s.first(), s.names(s.num(), 1))
+    assert n > s.names(m, 4)
+    let term = net.Term { num: n, line: n, from: s.core().term.line, cut: t, start: t, rule: s.rule([1, 2, 3, 4], 1), before: s.core().term.rule }
+    let bytes = net.Parcel { tick: t + 2, term, settled: t, last: s.row(t + 2), world: s.core().before(t + 2) }.pack()
+    let w = s.head(net.PIECE)
+    net.Piece { what: 0, num: n, mark: t + 2, index: 0, total: 1 }.write(mut w)
+    let all = w.finish()
+    all.append_copy(bytes)
+    s.hand(1, all)
+    s.steps(1)
+    assert s.num() == n
+    for _ in 0..100 {
+        for p in 2..4u64 { s.says(p, lost(m, m, t)) }
+        s.steps(1)
+        assert s.core().agreed >= n && (try s.said(2)) is .Ok(_)
+    }
+}
+
+/// The same press of everybody for so many steps.
+fn Lab.presses_on(mut l: Lab<Toy, Press, Heard>, x: i8, steps: u64) { let pads: Vec<Press> = Vec.filled(l.n, Press { x, push: false }); for _ in 0..steps { l.turn(pads) } }
+/// What seat `i` did in tick `t`, as machine `of` has it.
+fn Lab.pressed_in(l: Lab<Toy, Press, Heard>, of: u64, t: u64, i: u64) -> str { match l.at_place(of).row(t)[i] { .Empty => "empty", .Away => "away", .Here(p) => "${p.x}" } }
+
+// The game of a guest, or of the holder, is busy for a third of a second, for a second and a half, and for longer. For everybody its last press goes on for 60
+// ticks, not one more and not one less, and then the seat is away until the game is back.
+test "busy: the last press counts for 60 ticks, and then the seat is away" {
+    for (who, steps) in [(1u64, 20u64), (1, 90), (1, 300), (0, 20), (0, 90), (0, 300)] {
+        let l = started(3, Line { way: 3 }, 1)
+        l.presses_on(7, 60)
+        let end = l.at_place(who).tick
+        l.machines[who].busy = l.step + steps + 1
+        l.presses_on(5, steps)
+        let back = l.at_place(who).tick
+        l.presses_on(5, 40)
+        for t in end - 1..back {
+            // Whatever the room had not closed yet when the game came back is no hole any more.
+            if t + 20 > back && steps > 60 { break }
+            assert "$who busy for $steps, ${t + 1 - end} later: ${l.pressed_in(2, t, who)}" == "$who busy for $steps, ${t + 1 - end} later: ${if t < end + 60 { "7" } else { "away" }}"
+        }
+        assert l.pressed_in(2, back, who) == "5" && l.whole()
+    }
+}
+// At 60 ms a picture the game and the stand-in take turns. For the others that looks like a game that is not slow.
+test "busy: a slow game looks the same to the others" {
+    let l = started(3, Line { way: 3 }, 1)
+    let ahead = l.at_place(1).tick - l.at_place(0).confirmed
+    for k in 0..400u64 {
+        l.machines[1].busy = if k % 4 == 0 { 0 } else { l.step + 2 }
+        l.presses_on((k / 40 % 5).to_u8().to_i8() + 1, 1)
+        let c = l.at_place(0)
+        assert c.row(c.confirmed - 1)[1] is .Here(_) && l.at_place(1).tick - std.num.min(c.confirmed, l.at_place(1).tick) <= ahead + 3
+    }
+    let (same, end) = (0u64, l.at_place(0).confirmed)
+    for t in end - 300..end - 100 { if l.pressed_in(0, t, 0) == l.pressed_in(0, t, 1) { same += 1 } }
+    assert same > 160
+}
+// The stand-in has run every tick that was due when the game calls. Its press is for the next one, and that one the stand-in runs, too.
+test "busy: a press for which no tick was due is not lost" {
+    let c: net.Core<Toy, Press, Heard> = net.Core.new(Toy.new(4), net.Setup { seats: 2 }, who(1, 77), 0)
+    let now: u64 = net.TICK
+    for k in 0..200u64 {
+        now += net.TICK
+        c.step(now, [], .None)
+        if k == 20 { c.step(now, [], .Some(Press { x: 3, push: false })) }
+        let row = c.row(c.confirmed - 1)
+        assert "$k: ${row[0] is .Here(p) && p.x == 3}, ${row[0] is .Away}" == "$k: ${k > 20 && k <= 81}, ${k > 81}"
+    }
+}
+
+// B has run on without the room, further than its game goes on now: a world has set it back. What it held down there was for other ticks.
+test "busy: what was pressed ahead of a world that has set it back is not pressed again" {
+    let l = started(3, Line { way: 3 }, 1)
+    l.presses_on(7, 60)
+    let end = l.at_place(1).tick
+    for t in end..end + 60 { l.machines[1].core.own[t % net.RING] = (t + 1, Press { x: 9, push: false }) }
+    l.machines[1].busy = l.step + 200
+    l.presses_on(5, 100)
+    for t in end..end + 70 { assert "${t - end}: ${l.pressed_in(2, t, 1)}" == "${t - end}: ${if t < end + 60 { "7" } else { "away" }}" }
+}
+// B plays alone, and its ticks have the numbers of those of A. Then it comes to A, and its game is busy in its first steps there. What it held down in its
+// own match does not fill the hole before its first press.
+test "busy: whoever comes into a match has pressed nothing there yet" {
+    let l = apart(2, Line { way: 1 }, 1)
+    l.presses_on(7, 40)
+    l.again(0)
+    l.machines[0].core.admit(.Everybody)
+    l.presses_on(7, 40)
+    l.join(1, 0)
+    while l.at_place(1).game != l.at_place(0).game && l.step < 200 { l.machines[1].busy = l.step + 26; l.presses_on(7, 1) }
+    l.presses_on(7, 24)
+    l.presses_on(4, 15)
+    let a = l.at_place(0)
+    assert l.pressed_in(0, a.confirmed - 1, 1) == "4" && a.confirmed < 128
+    for t in 1..a.confirmed { assert l.pressed_in(0, t, 1) != "7" }
+}
+// B's player starts the game again in the first second of a match. What they held down there has ended with that program.
+test "away: whoever starts again has pressed nothing yet, also in the first second of a match" {
+    let l = apart(2, Line { way: 1 }, 1)
+    l.join(1, 0)
+    l.presses_on(7, 20)
+    let life = l.at_place(0).list.chairs[1].life
+    assert l.pressed_in(0, l.at_place(0).confirmed - 1, 1) == "7"
+    l.again(1)
+    l.join(1, 0)
+    while l.at_place(0).list.chairs[1].life == life && l.step < 100 { l.presses_on(7, 1) }
+    let t = l.at_place(0).confirmed
+    l.presses_on(7, 1)
+    assert "${t < 60}: ${l.pressed_in(0, t, 1)}" == "true: away"
+}
+
+/// How many ticks machine `i` is ahead of the room of machine `h`.
+fn Lab.ahead_of(l: Lab<Toy, Press, Heard>, i: u64, h: u64) -> u64 { l.at_place(i).tick.saturating_sub(l.at_place(h).confirmed) }
+// The whole program of the holder stands still, and B runs on. With two players nobody else can take the room, however long it takes. What the holder's
+// player held down before goes on for the ticks that it missed, and no tick is left out.
+test "pace: after a stall of its program the room catches up with those who ran on" {
+    for (n, gap, busy) in [(3u64, 18u64, 0u64), (3, 23, 0), (2, 20, 0), (2, 60, 0), (2, 180, 0), (2, 40, 200)] {
+        let l = started(n, Line { way: 3 }, 1)
+        l.presses_on(7, 60)
+        let (before, end, num) = (l.ahead_of(1, 0), l.at_place(0).confirmed, l.at_place(0).term.num)
+        l.machines[0].asleep = l.step + gap + 1
+        // Nobody waits for the presses of somebody whose game is busy.
+        l.machines[1].busy = l.step + busy
+        l.presses_on(7, gap)
+        // It lets go in the step in which it is there again.
+        l.presses_on(4, 40)
+        assert "$n, $gap: ${l.ahead_of(1, 0) <= before + 3}, ${l.at_place(0).room}" == "$n, $gap: true, true"
+        let missed = std.num.min(gap, 60)
+        for t in end..end + missed + 20 { assert "$n, $gap, ${t - end}: ${l.pressed_in(1, t, 0)}" == "$n, $gap, ${t - end}: ${if t < end + missed { "7" } else { "4" }}" }
+        l.play(40)
+        assert l.whole() && l.at_place(0).term.line == l.at_place(1).term.line && l.at_place(1).opened == 1
+        let _ = num
+    }
+}
+// The holder's game has pressed once more and no tick was due, then the whole program stands still, and it is the stand-in that goes on. That press is for
+// the first tick after it, not for the last one that was missed.
+test "pace: a press from before a stall does not live longer because of it" {
+    let l = started(2, Line { way: 3 }, 1)
+    l.presses_on(7, 60)
+    let end = l.at_place(0).tick
+    l.machines[0].core.fresh = true
+    l.machines[0].asleep = l.step + 31
+    l.machines[0].busy = l.step + 200
+    l.presses_on(4, 130)
+    for t in end..end + 80 { assert "${t - end}: ${l.pressed_in(1, t, 0)}" == "${t - end}: ${if t <= end + 60 { "7" } else { "away" }}" }
+}
+// A has said goodbye, so B begins and waits for whoever it heard in the last 90 steps. That is for its first moment. Much later no line works for 50 steps, and
+// D's stays dead: nobody waits for a press of D.
+test "pace: a room waits for the silent only in its first steps" {
+    let l = started(4, Line { way: 3 }, 1)
+    l.machines[0].core.leave()
+    l.play(400)
+    let before = l.ahead_of(2, 1)
+    assert l.at_place(1).room
+    for (a, b) in [(1u64, 2u64), (1, 3), (2, 3)] { l.cut(a, b, if b == 3 { FOR_GOOD } else { 50 }) }
+    l.play(130)
+    assert l.ahead_of(2, 1) < before + 10 && l.at_place(1).room
+}
+
+// Rules that no other test asked for. Without them a match stops, or somebody feels it.
+
+// C has just got its say, and B and C have a tick of that number, but A does not know it yet. Then A crashes. The machine that made the number before has
+// its ticks, so B and C are enough.
+test "begin: the holder crashes before it knows that the third one has its say" {
+    for way in [1u64, 3, 5] {
+        let l = apart(3, Line { way }, 1)
+        l.join(1, 0)
+        l.play(300)
+        l.join(2, 0)
+        for _ in 0..400 {
+            if [1u64, 2].all({ i => net.life_of(l.at_place(i).term.rule.members, 2) > 0 && l.at_place(i).confirmed > l.at_place(i).term.start }) { break }
+            l.play(1)
+        }
+        l.crash(0)
+        l.play(300)
+        assert "$way: ${l.holder() is .Some(_) && l.whole()}" == "$way: true"
+    }
+}
+// D is heard by everybody, but nothing of the room comes to it for two seconds. Then C crashes, and later B: A goes on, because D had no say any more.
+test "rule: whoever is heard but takes no tick loses their say" {
+    let l = started(4, Line { way: 2 }, 1)
+    l.lines[0 * 4 + 3].dead = FOR_GOOD
+    l.play(400)
+    for k in [2u64, 1] { l.crash(k); l.play(300) }
+    let at = l.at_place(0).confirmed
+    l.play(100)
+    assert l.at_place(0).room && l.at_place(0).confirmed == at + 100
+}
+// The first of two who crash has no say any more when the second one does it two seconds later.
+test "rule: two guests crash one after the other, and the holder goes on" {
+    let l = started(3, Line { way: 2 }, 1)
+    for k in [2u64, 1] { l.crash(k); l.play(120) }
+    let at = l.at_place(0).confirmed
+    l.play(100)
+    assert l.at_place(0).room && l.at_place(0).confirmed == at + 100
+}
+// While there was no room everybody ran on. The new one is with the others again after its first steps, and its own player with it a little later.
+test "pace: after a crash the new room catches up, and its own player waits for it" {
+    let l = started(4, Line { way: 3 }, 1)
+    let before = l.ahead_of(2, 0)
+    l.crash(0)
+    l.play(80)
+    assert l.at_place(1).room && l.ahead_of(2, 1) < before + 5
+    l.play(320)
+    assert l.at_place(1).tick == l.at_place(1).confirmed
+}
+// The room moves in the moment in which E has lost all its lines. E's last press goes on for 60 ticks of the new room.
+test "away: whoever has no line when the room changes keeps their last press for 60 ticks" {
+    let l = started(5, Line { way: 3 }, 1)
+    for k in 0..4u64 { l.cut(k, 4, FOR_GOOD) }
+    l.play(6)
+    l.crash(0)
+    while !l.at_place(1).room { l.play(1) }
+    let first = l.at_place(1).term.start
+    l.play(100)
+    for t in first..first + 80 { assert "${t - first}: ${l.at_place(1).row(t)[4] is .Away}" == "${t - first}: ${t > first + 60}" }
+}
+// Everybody says yes to every number and never has a tick of it. Each new number begins a little later, and nobody runs so far that the world of the last
+// settled tick is gone.
+test "lease: nobody runs more than 127 ticks beyond the last settled one, however many numbers there are" {
+    let s = scene(3, 0)
+    let (m, t, most) = (s.num(), s.first(), 0u64)
+    s.steps(LONG + 1)
+    for _ in 0..2_600 {
+        for p in 1..3 { s.says(p, lost(s.said(p)?.num, m, t)) }
+        s.steps(1)
+        most = std.num.max(most, s.core().tick - s.core().settled)
+    }
+    assert "$most, ${s.num() >> 11 > (m >> 11) + 10}" == "127, true"
+}
+// Five players, and each packet takes 300 ms. A new number settles its first tick only when the farthest one has answered, so everybody waits longer after a yes.
+test "patience: after a yes everybody waits longer, so five far players go on sooner" {
+    let l = started(5, Line { way: 18, more: 2 }, 1)
+    l.play(200)
+    l.crash(0)
+    let after: u64 = 0
+    for k in 1..900u64 { l.play(1); if l.whole() && l.holder() is .Some && l.at_place(1).settled > l.at_place(1).term.start { after = k; break } }
+    assert "$after: ${after > 0 && after < 280}" == "$after: true"
+}
