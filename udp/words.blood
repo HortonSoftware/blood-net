@@ -62,31 +62,40 @@ fn bytes_32(from: [u8]) -> [u8; 32] {
 /// What the two ends of a line say to each other for this way alone. It travels in a BOX like everything else, and no room ever sees it.
 enum Note {
     /// 16: here is somebody else who has a seat. Then 4 or 6 (1), their address (16, IPv4 in the first 4), their port (2), their key (32). 52 bytes. Only from the
-    /// machine that holds the room.
-    Meet { address: std.sys.SocketAddr, key: [u8; 32] }
+    /// machine that holds the room. If it hears both from one public address, there follows where the other one is inside their network (19, as above): 71 bytes. Many
+    /// routers send nothing back in that comes from behind them.
+    Meet { address: std.sys.SocketAddr, key: [u8; 32], inside: Option<std.sys.SocketAddr> }
+    /// 18, and where this machine is inside its own network (19, as above). 20 bytes. The answer to a MEET.
+    Inside(std.sys.SocketAddr)
     /// 17, and a `Why`: this line ends now.
     Close(net.Why)
 }
 fn Note.write(n: Note) -> Vec<u8> {
-    let out = std.bytes.Bytes.with_capacity(52)
+    let out = std.bytes.Bytes.with_capacity(71)
     match n {
-        .Meet { address, key } => { out.push_byte(16); push_address(mut out, address); out.push_bytes(key) }
+        .Meet { address, key, inside } => { out.push_byte(16); push_address(mut out, address); out.push_bytes(key); if inside is .Some(a) { push_address(mut out, a) } }
+        .Inside(address) => { out.push_byte(18); push_address(mut out, address) }
         .Close(why) => out.push_bytes([17, why.number()])
     }
     out.into_vec()
 }
-/// `.None`: neither of the two, or an address that nobody can have.
+/// `.None`: none of the three, or an address that nobody can have.
 fn Note.read(bytes: [u8]) -> Option<Note> {
     let n = bytes.len()
     if n == 2 && bytes[0] == 17 { return .Some(.Close(net.Why.from(bytes[1]))) }
-    if n != 52 || bytes[0] != 16 { return .None }
-    let port = std.bytes.load_u16_le(bytes, 18)
-    let address: std.sys.SocketAddr = match bytes[1] {
-        4 => std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: std.bytes.load_u32_be(bytes, 2) }, port)
-        6 => std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: std.bytes.load_u64_be(bytes, 2), lo: std.bytes.load_u64_be(bytes, 10) }, port)
+    if n == 20 && bytes[0] == 18 { return .Some(.Inside(address_at(bytes, 1)?)) }
+    if n != 52 && n != 71 || bytes[0] != 16 { return .None }
+    .Some(.Meet { address: address_at(bytes, 1)?, key: bytes_32(bytes[20..52]), inside: if n == 71 { .Some(address_at(bytes, 52)?) } else { .None } })
+}
+/// What `push_address` has written, if somebody can be there.
+fn address_at(bytes: [u8], at: u64) -> Option<std.sys.SocketAddr> {
+    let port = std.bytes.load_u16_le(bytes, at + 17)
+    let address: std.sys.SocketAddr = match bytes[at] {
+        4 => std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: std.bytes.load_u32_be(bytes, at + 1) }, port)
+        6 => std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: std.bytes.load_u64_be(bytes, at + 1), lo: std.bytes.load_u64_be(bytes, at + 9) }, port)
         _ => return .None
     }
-    if is_somebody(plain(address)) { .Some(.Meet { address: plain(address), key: bytes_32(bytes[20..]) }) } else { .None }
+    if is_somebody(plain(address)) { .Some(plain(address)) } else { .None }
 }
 /// 4 or 6 (1), 16 bytes in the order in which they are written down, the port (2).
 fn push_address(mut out: std.bytes.Bytes, a: std.sys.SocketAddr) {

@@ -1254,7 +1254,7 @@ For a server with a public address, and for people in one house. The caller type
 | State | `open` | Sentence |
 |---|---|---|
 | no `--port` | no | Nobody can come in by address: the game was started without --port. |
-| the port cannot be had: another program has it, or Windows keeps it for itself *(measured: review-udp)* | no | The port 4433 is not free. Try another one. |
+| the port cannot be had: another program has it, or Windows keeps it for itself *(measured: review-udp)*. It is tried again every 3 s, except while this program has a line or calls somebody | no | The port 4433 is not free. Try another one. |
 | `guests` is `Nobody` | no | Nobody can join just now. |
 | `taken` is not below `seats` | no | The match is full. |
 | otherwise | yes | Whoever has the address can join. |
@@ -1291,7 +1291,7 @@ After 5 s and four packets in a row without an answer: `Refused(.NoAnswer)`. Tha
 - **A line belongs to one address.** Whoever moves to another network calls again.
 - **Quiet** is a line on which nothing has come for 2.5 s, by the clock at the moment of the question. `net.Lines` calls `renew` after 3 s, and before it calls `next`: with the time of the turn before, the way found the line good and was asked again only 5 s later. So every change of network cost 8 s of silence, and costs 3.2 now *(measured: review-udp)*.
 - **Again.** When a line to somebody with a seat is quiet or gone, both sides call at the address where the other one was last, after 1, 2, 4 and then every 5 s, as long as they have the seat. Neither needs the word. Both have to call, because a router lets in only answers.
-- **The way's own words on a line**, sealed like everything: 16 MEET (below), and 17 CLOSE with one byte, a `Why`: this line ends now.
+- **The way's own words on a line**, sealed like everything: 16 MEET and 18 INSIDE (below), and 17 CLOSE with one byte, a `Why`: this line ends now.
 - **Two lines at most** between two starts: if both called, both carry everything; a third one takes the place of the quieter one.
 - **Seals are kept** for every start that has a line or is called, and for the last sixteen others. Of up to 1,024 starts before those, 40 bytes: the SHA-256 of the badge and the count of the newest packet. So a SHOW from before opens nothing, and a server does not grow by 500 bytes with each player who was there once *(measured: build-proofs)*.
 - What does not open or fit is dropped without an answer.
@@ -1308,11 +1308,14 @@ Two guests of one host have no line to each other yet, and the host passes nothi
 
 | Byte 0 | then |
 |---|---|
-| 16 MEET, on a line, sealed like everything | 4 or 6 (1), address (16, IPv4 in the first 4), port (2), key (32) |
+| 16 MEET, on a line, sealed like everything | 4 or 6 (1), address (16, IPv4 in the first 4), port (2), key (32). If the host hears both from one public address, also where the other one is inside their network: 4 or 6, address, port (19) |
+| 18 INSIDE, the answer to each MEET | where the one who sends it is inside its own network: 4 or 6, address, port (19) |
 
-The address is the one from which the host hears them. Both call it at the same time, from the socket on which they speak to the host, so that both routers have seen a packet go out before one comes in. About 7 of 10 pairs of homes can do that *(read: landscape, theirs)*; in one house and with public addresses it always works.
+The address is the one from which the host hears them. Both call it at the same time, from the socket on which they speak to the host, so that both routers have seen a packet go out before one comes in. About 7 of 10 pairs of homes can do that *(read: landscape, theirs)*; with public addresses it always works.
 
-**Whose MEET counts.** `Sign.host` is a number of `net.Lines` and says nothing to a way. So MEET counts from everybody who belongs here, for people whom the room's own list names (`Sign.seated`), and at most eight calls for each teller run at once. A liar in the match can make a program knock at eight wrong addresses, no more. A MEET about somebody who is reached already is kept for 30 s and used when that line goes quiet: so whoever has just moved is told of before the old line is silent. A pair that finds no line has what it has over other ways. One such pair is a guest in the host's own house and one outside: the host hears the first from an address of its own network, which leads the other nowhere.
+**Two in one house whose host is elsewhere.** Many routers send nothing back in that comes from behind them, so the address that the host hears leads the two nowhere. They call each other at both addresses. INSIDE goes only to somebody who belongs here and has sent a MEET, and the host hands it on only to those whom it hears from the same public address: nobody elsewhere learns how a home is numbered. The first INSIDE of a line has the host introduce everybody once more at once.
+
+**Whose MEET counts.** `Sign.host` is a number of `net.Lines` and says nothing to a way. So MEET counts from everybody who belongs here, for people whom the room's own list names (`Sign.seated`), and at most eight calls for each teller run at once. A liar in the match can make a program knock at nine wrong addresses at once, no more. A MEET about somebody who is reached already is kept for 30 s and used when that line goes quiet: so whoever has just moved is told of before the old line is silent. A pair that finds no line has what it has over other ways. One such pair is a guest in the host's own house and one outside: the host hears the first from an address of its own network, which leads the other nowhere.
 
 ### What Blood gives, and the buffer
 
@@ -1498,7 +1501,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | UDP, before the address is proven | 1,200 bytes | 170 |
 | WebTransport | as QUIC prescribes, at most three times as much. A megabyte of rubbish drew less than 50 KB *(measured)*. Neither a first packet nor a forged address nor any of 12,000 pieces of rubbish drew more than three times its size *(theirs: webtransport-review)* | |
 | A card for WebRTC, from somebody in the room of the meeting server | up to 12 places, and we knock at each | about 10 small packets for each place within the 8 s of a try *(calculated from the package's pace)*. The next try waits longer each time |
-| MEET, over UDP, from somebody in the match | one address | 4 packets of 1,200 bytes. At most eight such calls at once for each who tells |
+| MEET, over UDP, from somebody in the match | one address, or two | 4 packets of 1,200 bytes to each. At most nine such calls at once for each who tells |
 | The meeting server | everything there is TCP and TLS: nobody can write another address on it | |
 
 ### Somebody takes another's place
@@ -1744,7 +1747,9 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a road that loses, doubles and delays | 10 of 100 lost, a minute. The line stands |
 | two players by address on 127.0.0.1, two players by address on ::1 | two tests |
 | two guests of one host find each other on 127.0.0.1 | the host goes, they still hear each other |
+| two in one home hear each other when their host outside goes, also behind a router that sends nothing back in | **Bugs:** nobody hears where the other one is inside; somebody elsewhere hears it too |
 | a port that is taken is told at the door on 127.0.0.1 | |
+| a port that is free again is had within three seconds, but not in the middle of a match | **Bugs:** it is tried once; it is taken while a line stands |
 | the port on the command line | `--port` as the first word and as the last. **Bug: it counts from 1** |
 | a new address of the router costs three seconds, not eight | `udp.Live` under the real `net.Lines`, as in a program, over a made-up router. **Bug: `renew` takes the time of the turn before** |
 | a goodbye to the old start of a server leaves the new one its place | then the guest's network is away for 70 s. **Bug: only the key is compared** |

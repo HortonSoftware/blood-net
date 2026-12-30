@@ -19,7 +19,13 @@ fn a_word(mut t: std.Tape) -> Word {
         _ => .Box { session, sealed: some_bytes(25 + t.pick(1_101), mut t) }
     }
 }
-fn a_note(mut t: std.Tape) -> Note { if t.bool() { .Close(net.Why.from(t.pick(20).to_u8())) } else { .Meet { address: an_address(mut t), key: a_key(mut t) } } }
+fn a_note(mut t: std.Tape) -> Note {
+    match t.pick(3) {
+        0 => .Close(net.Why.from(t.pick(20).to_u8()))
+        1 => .Inside(an_address(mut t))
+        _ => .Meet { address: an_address(mut t), key: a_key(mut t), inside: if t.bool() { .Some(an_address(mut t)) } else { .None } }
+    }
+}
 /// True bytes with something wrong: a byte changed, some cut off, or some more behind.
 fn spoil(bytes: [u8], mut t: std.Tape) -> Vec<u8> {
     let out = bytes.to_vec()
@@ -49,10 +55,14 @@ test "words: each thing of a packet is at its place" {
     assert in_ok(session, .None) == [1, 2, 3, 4, 5, 6, 7, 8] && in_ok(0, .Some(.Banned)) == [0, 0, 0, 0, 0, 0, 0, 0, 6]
     let box = Word.write(.Box { session, sealed: Vec.filled(1_125, 9) })
     assert box.len() == 1_134 && box[0] == 132 && box[1..9] == [1, 2, 3, 4, 5, 6, 7, 8] && box[9..] == Vec.filled(1_125, 9u8)
-    let six = Note.write(.Meet { address: std.sys.SocketAddr.parse("[2001:db8::7]:4433")?, key: start })
+    let six = Note.write(.Meet { address: std.sys.SocketAddr.parse("[2001:db8::7]:4433")?, key: start, inside: .None })
     assert six.len() == 52 && six[..6] == [16, 6, 0x20, 0x01, 0x0d, 0xb8] && six[6..17] == Vec.filled(11, 0u8) && six[17..20] == [7, 0x51, 0x11] && six[20..] == start[..]
-    let four = Note.write(.Meet { address: std.sys.SocketAddr.parse("203.0.113.7:4433")?, key: start })
+    let four = Note.write(.Meet { address: std.sys.SocketAddr.parse("203.0.113.7:4433")?, key: start, inside: .None })
     assert four.len() == 52 && four[..6] == [16, 4, 203, 0, 113, 7] && four[6..18] == Vec.filled(12, 0u8) && four[18..20] == [0x51, 0x11]
+    let both = Note.write(.Meet { address: std.sys.SocketAddr.parse("203.0.113.7:4433")?, key: start, inside: .Some(std.sys.SocketAddr.parse("192.168.1.7:5002")?) })
+    assert both.len() == 71 && both[..52] == four && both[52..57] == [4, 192, 168, 1, 7] && both[57..69] == Vec.filled(12, 0u8) && both[69..] == [0x8a, 0x13]
+    let inside = Note.write(.Inside(std.sys.SocketAddr.parse("192.168.1.7:5002")?))
+    assert inside.len() == 20 && inside[0] == 18 && inside[1..] == both[52..]
     assert Note.write(.Close(.Banned)) == [17, 6]
 }
 
@@ -402,15 +412,15 @@ fn Program.tell(mut p: Program, line: u64, number: u64) -> bool needs { std.sys.
 /// Whether something was heard in the last two seconds.
 fn Program.hears(p: Program) -> bool { p.talks.any({ t => p.desk.now - t.heard < 2 * SECOND }) }
 
-/// A road that is as bad as a test wants it, from Ben to the program at `to`: whatever he sends to `near` leaves from `far`, and the answers go back to him, as with a
-/// router. Of a hundred packets `lose` are lost, `twice` come twice and `spoil` are damaged, and each takes up to `late` milliseconds longer. `seen`: when each came, whether
+/// A road that is as bad as a test wants it, from the program at `who` to the one at `to`: whatever the first one sends to `near` leaves from `far`, and the answers go back,
+/// as with a router. What anybody else sends to either end is lost. Of a hundred packets `lose` are lost, `twice` come twice and `spoil` are damaged, and each takes up to `late` milliseconds longer. `seen`: when each came, whether
 /// from the near end, and its bytes. In the packets that begin with a byte in `swaps` somebody on the way puts their own name on the start key.
 linear struct Road {
-    near: Socket, far: Socket, to: std.sys.SocketAddr, cut: bool = false, swaps: Vec<u8> = []
+    who: std.sys.SocketAddr, near: Socket, far: Socket, to: std.sys.SocketAddr, cut: bool = false, swaps: Vec<u8> = []
     lose: u64 = 0, twice: u64 = 0, spoil: u64 = 0, late: u64 = 0, waiting: Vec<(u64, bool, Vec<u8>)> = [], seen: Vec<(u64, bool, Vec<u8>)> = []
 }
 fn Road.run(mut r: Road, now: u64) needs { std.sys.Net, std.sys.Random } {
-    while r.near.receive() is .Some(from) { if same(from, ben_at()) { let bytes = r.near.came.view_of().to_vec(); r.take(now, true, bytes) } }
+    while r.near.receive() is .Some(from) { if same(from, r.who) { let bytes = r.near.came.view_of().to_vec(); r.take(now, true, bytes) } }
     while r.far.receive() is .Some(from) { if same(from, r.to) { let bytes = r.far.came.view_of().to_vec(); r.take(now, false, bytes) } }
     let later: Vec<(u64, bool, Vec<u8>)> = []
     for (at, up, bytes) in r.waiting { if at > now { later.push((at, up, bytes.clone())) } else { r.pass(up, bytes) } }
@@ -440,14 +450,14 @@ fn signed_by_another(badge: net.Badge) -> net.Badge {
     signed.push_bytes(badge.start)
     net.Badge { key: std.crypto.ed25519_public(seed), start: badge.start, sign: std.crypto.ed25519_sign_bytes(seed, signed.view_of()) }
 }
-fn Road.pass(r: Road, up: bool, bytes: [u8]) needs { std.sys.Net } { let _ = if up { r.far.send(r.to, bytes) } else { r.near.send(ben_at(), bytes) } }
+fn Road.pass(r: Road, up: bool, bytes: [u8]) needs { std.sys.Net } { let _ = if up { r.far.send(r.to, bytes) } else { r.near.send(r.who, bytes) } }
 
 /// Ann, who holds the room at 10.0.0.1:4433, Ben, Cat, and a road from 10.0.5.1:6000 to Ann.
 linear struct World { ann: Program, ben: Program, cat: Program, road: Road }
 fn new_world() -> World needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl } {
     World {
         ann: begin(1, "10.0.0.1:4433"), ben: begin(2, "10.0.0.2:5002"), cat: begin(3, "10.0.0.3:5003")
-        road: Road { near: socket_at("10.0.5.1:6000"), far: socket_at("10.0.5.2:6001"), to: std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 0x0A00_0001 }, 4433) }
+        road: Road { who: ben_at(), near: socket_at("10.0.5.1:6000"), far: socket_at("10.0.5.2:6001"), to: std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 0x0A00_0001 }, 4433) }
     }
 }
 fn World.run(mut w: World, ms: u64) needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl, std.sim.NetCtrl } {
@@ -1352,7 +1362,7 @@ test "of three lines between two programs the quieter one of the first two goes"
         w.run(200)
         w.road.cut = false
         assert w.ben.opened == 2 && w.ann.opened == 2 && w.ben.shut.is_empty() && w.ann.shut.is_empty()
-        let other = Road { near: socket_at("10.0.6.1:6100"), far: socket_at("10.0.6.2:6101"), to: ann_at() }
+        let other = Road { who: ben_at(), near: socket_at("10.0.6.1:6100"), far: socket_at("10.0.6.2:6101"), to: ann_at() }
         w.ben.dial("10.0.6.1:6100/${w.ann.desk.word}")
         for _ in 0..20 { other.run(std.sim.Env.now_ns()); w.run(10) }
         assert w.ben.opened == 3 && w.ann.opened == 3 && w.ben.shut == [.Silent] && w.ann.shut == [.Silent]
@@ -1370,7 +1380,7 @@ test "of three lines between two programs the quieter one of the first two goes"
 
 // People who are introduced to each other.
 
-fn meet(who: Program, home: str) -> Vec<u8> { Note.write(.Meet { address: std.sys.SocketAddr.parse(home) ?? far(), key: who.desk.keys.badge.key }) }
+fn meet(who: Program, home: str) -> Vec<u8> { Note.write(.Meet { address: std.sys.SocketAddr.parse(home) ?? far(), key: who.desk.keys.badge.key, inside: .None }) }
 test "the host introduces people to each other, and they call as soon as the room names both" {
     provide { Pretend } {
         let w = new_world()
@@ -1413,6 +1423,45 @@ test "the host introduces people to each other, and they call as soon as the roo
         assert w.ben.shut == [.Goodbye] && w.cat.shut == [.Goodbye] && w.ben.whom() == [w.cat.id()] && w.cat.whom() == [w.ben.id()]
         (move w).end()
     }
+}
+test "two in one home hear each other when their host outside goes, also behind a router that sends nothing back in" {
+    provide { Pretend } {
+        // Ben and Cat are at home behind one router. Ann hears both from its address, each from a port of its own, and it lets in only what comes from her. Dan is elsewhere.
+        let (w, dan) = (new_world(), begin(4, "10.0.0.4:5004"))
+        let other = Road { who: std.sys.SocketAddr.parse("10.0.0.3:5003") ?? far(), near: socket_at("10.0.5.1:6100"), far: socket_at("10.0.5.2:6101"), to: ann_at() }
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 4 })
+        w.ben.dial(w.by_road())
+        w.cat.dial("10.0.5.1:6100/${w.ann.desk.word}")
+        dan.dial(w.place())
+        w.both_roads(mut other, mut dan, 500)
+        assert w.ann.opened == 3
+        let sign = net.Sign { guests: .Nobody, seats: 4, taken: 4, seated: [w.ann.id(), w.ben.id(), w.cat.id(), dan.id()] }
+        w.ann.desk.open(sign)
+        sign.host = .Some(net.Peer { id: 1 })
+        w.ben.desk.open(sign)
+        w.cat.desk.open(sign)
+        dan.desk.open(sign)
+        w.both_roads(mut other, mut dan, 3_000)
+        assert w.ben.whom().contains(w.cat.id()) && w.cat.whom().contains(w.ben.id()) && w.ben.refused.is_empty() && w.cat.refused.is_empty()
+        // Where they are inside hear only the two, and nobody who is elsewhere.
+        w.both_roads(mut other, mut dan, 16_000)
+        assert w.ben.desk.told.any({ t => t.key == w.cat.id() && t.inside is .Some(a) && a.text() == "10.0.0.3:5003" })
+        assert dan.desk.told.len() == 2 && dan.desk.told.all({ t => t.inside is .None })
+        // Ann goes. The two play on.
+        w.ann.desk.shut(.Goodbye)
+        w.ann.talks = []
+        w.both_roads(mut other, mut dan, 20_000)
+        assert w.ben.whom().contains(w.cat.id()) && w.cat.whom().contains(w.ben.id())
+        let Road { near, far: outer, .. } = move other
+        (move near).close()
+        (move outer).close()
+        (move dan).end()
+        (move w).end()
+    }
+}
+/// As `run`, with one more road and one more program.
+fn World.both_roads(mut w: World, mut other: Road, mut dan: Program, ms: u64) needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl, std.sim.NetCtrl } {
+    for _ in 0..ms / 10 { w.run(10); let now = std.sim.Env.now_ns(); other.run(now); dan.step(now) }
 }
 test "whoever comes later is introduced at once, and at the address where they are now" {
     provide { Pretend } {
@@ -1541,7 +1590,7 @@ test "whoever tells of people counts only if they belong here themselves, and on
         for i in 0..100 {
             let key = dan.desk.keys.badge.key
             key[0] = i.to_u8()
-            assert w.cat.desk.send(to_ben, Note.write(.Meet { address: far(), key }))
+            assert w.cat.desk.send(to_ben, Note.write(.Meet { address: far(), key, inside: .None }))
         }
         w.run(100)
         assert w.ben.desk.told.len() == 8 && w.ben.desk.told[0].key.starts_with("key:5c") && w.ben.desk.calls.is_empty()
