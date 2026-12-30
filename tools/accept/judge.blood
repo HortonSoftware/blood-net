@@ -11,10 +11,9 @@ pub enum Turn { Build, Think, Play }
 pub fn Turn.name(t: Turn) -> str { match t { .Build => "Building", .Think => "Computing", .Play => "Playing" } }
 
 /// When a check holds.
-@derive(Copy)
 pub enum Holds {
-    /// The program ends with 0 and has said something. The last line it writes is its proof.
-    Ends
+    /// The program ends with 0, and the last line it writes is its proof: `says` stands in it, words that it only writes when all is done.
+    Ends { says: str }
     /// `blood test` ran `least` tests or more, and every one of them passed.
     Passes { least: u64 }
     /// A bug was planted: the test that should find it ran and failed.
@@ -25,15 +24,16 @@ pub enum Holds {
 
 pub struct Verdict { pub good: bool, pub says: str }
 
-const SILENT: str = "it wrote nothing"
-
 pub fn judge(holds: Holds, out: std.sys.Output) -> Verdict {
     if out.timed_out { return Verdict { good: false, says: "stopped after ${out.elapsed_ms / 1000} s: it did not end" } }
     let ended = out.status is .Code(0)
-    let last = last_line(out.stdout) ?? last_line(out.stderr) ?? SILENT
+    let last = last_line(out.stdout) ?? last_line(out.stderr) ?? "it wrote nothing"
     let text = "${out.stdout}\n${out.stderr}"
     match holds {
-        .Ends => Verdict { good: ended && last != SILENT, says: last }
+        .Ends { says } => {
+            let good = ended && !says.is_empty() && last.contains(says)
+            Verdict { good, says: if ended && !good { "$last, and not: $says" } else { last } }
+        }
         .Passes { least } => {
             let .Some(n) = Tally.read(text) else { return Verdict { good: false, says: "no test ran: $last" } }
             let good = ended && n.passed >= least && n.failed == 0 && n.skipped == 0 && n.refused == 0
@@ -97,10 +97,11 @@ pub fn plan_lines(plan: str) -> Vec<str> {
 }
 
 /// The result as it is printed, and whether everything holds. A line holds if all its checks do, and if they prove all that it
-/// promises. `only` are the numbers of the lines that were asked for, all of them if there are none.
+/// promises; that something can be built proves nothing. `only` are the numbers of the lines that were asked for, all of them if
+/// there are none.
 pub fn report(plan: Vec<str>, promises: Vec<Vec<str>>, checks: Vec<Check>, verdicts: Vec<Verdict>, only: Vec<u64>) -> (str, bool) {
     let text = ""
-    let all = plan.len() > 0 && plan.len() == promises.len()
+    let all = plan.len() > 0 && plan.len() == promises.len() && verdicts.all({ v => v.good }) // also of a line that is not in the plan
     for i in 0..plan.len() {
         if !only.is_empty() && !only.contains(i + 1) { continue }
         let good = i < promises.len() && !promises[i].is_empty()
@@ -112,7 +113,7 @@ pub fn report(plan: Vec<str>, promises: Vec<Vec<str>>, checks: Vec<Check>, verdi
         }
         if i < promises.len() {
             for words in promises[i] {
-                if checks.any({ c => c.line == i + 1 && c.proves.contains(words) }) { continue }
+                if checks.any({ c => c.line == i + 1 && c.turn != .Build && c.proves.contains(words) }) { continue }
                 good = false
                 proof.push("      NOT \"$words\": nothing checks this\n")
             }
