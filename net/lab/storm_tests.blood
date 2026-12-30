@@ -11,9 +11,11 @@ test "storm: a random match goes on when it can, and all worlds are right" (seed
 
 // A match in which nothing happens but what the test does: a good network, everybody in, and the referee looks at every step.
 
-fn calm(n: u64) -> Storm {
+fn calm(n: u64) -> Storm { calm_with(n, false) }
+/// `house`: the first machine is a program without a player.
+fn calm_with(n: u64, house: bool) -> Storm {
     let ways = Vec.filled((n + 2) * (n + 2), Way { way: 2, more: 0 })
-    let s = Storm.new(Plan { seed: 1, players: n, seats: n, house: false, pages: 0, high: false, ways, far: false, lost: 0, twice: 0, late: 0, knocks: false, presses: true, steps: 0, events: [], patience: 0, halves: .None, fates: .None })
+    let s = Storm.new(Plan { seed: 1, players: n, seats: n, house, pages: 0, high: false, ways, far: false, lost: 0, twice: 0, late: 0, knocks: false, presses: true, steps: 0, events: [], patience: 0, halves: .None, fates: .None })
     s.admit(0, true)
     for i in 1..n { s.soon(1 + i * 2, "join", i, 0) }
     assert s.until(200) == ""
@@ -175,6 +177,43 @@ test "referee: somebody who speaks on after a goodbye" {
     assert s.l.machines[1].core.parting.len() > 0
     for x in mut s.l.machines[1].core.parting { x.1 = words.clone() }
     assert s.until(3) == "went on after a goodbye"
+}
+// B is back in the same match with another life. So it says the last words of the one that it was beside what it says now: once in a step, always the same, and only as the other one.
+test "referee: the last words of the stay before go out beside what is said now" {
+    for (how, wrong) in [(0u64, ""), (1, "too much was sent"), (2, "went on after a goodbye"), (3, "too much was sent")] {
+        let (s, what) = (calm(2), "")
+        let (to, life, game) = (net.Peer { id: s.l.machines[1].known[0].1 }, s.l.machines[1].core.life, s.l.machines[1].core.game)
+        for k in 0..5u64 {
+            let at: u64 = 0
+            let _ = net.Head.read(s.l.machines[1].said[0], mut at)?
+            let now: net.Said<Press> = net.Said.read(s.l.machines[1].said[0], mut at)?
+            let w = net.Bits.new()
+            net.Head { kind: net.PLAYER, why: 0, game }.write(mut w)
+            net.Said { life: if how == 3 { life } else if life > 100 { life - 9 } else { life + 9 }, heir: .Some(16), first: if how == 2 { 10 + k } else { 10 }, ..now }.write(mut w)
+            let bytes = w.finish()
+            let times: u64 = if how == 1 { 2 } else { 1 }
+            for _ in 0..times { s.l.machines[1].core.errands.push(.Send { to, bytes: bytes.clone() }) }
+            what = s.until(1)
+            if what != "" { break }
+        }
+        assert "$how $what" == "$how $wrong"
+    }
+}
+// A program without a player sends out its only guest for good and begins again in the same step. Then a room has done it, although no room of that match can be looked at any more. Whoever
+// is only sent out may come back, and so is asked.
+test "referee: a program without a player that sends out the last one has done it" {
+    for good in [false, true] {
+        let s = calm_with(2, true)
+        let game = s.l.machines[1].core.game
+        assert s.l.machines[1].core.status is .Joined && s.l.machines[0].core.game == game
+        // The guest hears nothing any more.
+        s.cut(0, 1, 1_000)
+        s.kick(0, 1, if good { "the host bans somebody" } else { "the host sends somebody out" })
+        assert s.until(3) == "" && s.l.machines[0].core.opened == 2
+        assert s.until(200) == "" && s.l.machines[1].core.game == game && s.l.machines[1].core.status is .Retrying
+        s.r.gone = [Gone { game, word: word_of(s.l.machines[0].core), start: s.l.machines[0].start, reached: Vec.filled(s.l.n, 2), ..s.r.gone[0].clone() }]
+        assert (try s.r.in_time(s.l, 1)) is .Err(_) != good
+    }
 }
 test "referee: a press that the room did not take" {
     let s = calm(3)

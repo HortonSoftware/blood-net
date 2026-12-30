@@ -867,7 +867,7 @@ Reading before deciding and closing matters after a sleep: 2 worlds had to be se
 | KNOCKING | whoever came and has not refused | `KNOCK` | every 20 steps |
 | ROOM, HELD | a chair that was silent for 60 steps, also if it asked for a world | `ROOM` without rows, so that whoever comes back learns who the room is | every 16 steps |
 | ROOM, HELD | a guest who lacks the list | its pieces, at most 6 | every 20 steps, all at once, and a newer list within 4 steps; in between the next line that fits |
-| ROOM, HELD | a guest who needs a world | up to 3 pieces of it; if none is due, a `ROOM` without rows | every step |
+| ROOM, HELD | a guest who needs a world | up to 3 pieces of it; if none is due, a `ROOM` with the rows from that world on (new, 5.2) | every step |
 | ROOM, HELD | every other guest | `ROOM` | every step |
 | HELD and adrift, or waiting for its own new number | everybody on the list | `PLAYER`, beside the lines above | every step |
 | GUEST | the holder | `PLAYER` | every step |
@@ -947,11 +947,13 @@ At 120 ms round trip a guest is 7 ticks for the way and 2 to 5 for the margin ah
 
     tries      how often this machine has said yes since a tick was last settled
     patience   24 << min(tries - 1, 3) steps, from the last yes; 24 while tries is 0
-    gone       24 steps while tries is 0, else min(2 * patience, 192)
+    gone       24 steps while tries is 0, else min(2 * patience, 192); in both cases at least 8 steps more than the longest pause of the room lately
 
 The `min` stands inside of the shift, because `<<` loses bits without a word and a shift by 64 ends the program (read, `traps.md` of Blood's guide): with it outside, 65 yes in a row would end it.
 
 `gone` is larger after a yes because a new number settles its first tick only when the farthest one it needs has answered. `tries` goes back to 0 when `settled` goes forward in the present term. At 120 ms nothing changes: the first patience is still 24. With five players all 500 ms apart 12 of 12 matches went on after a crash, and 0 of 12 when the patience stayed 24 (measured, core).
+
+**A pause that the room made lately does not say that it is gone** (new). The holder closes at most 32 ticks beyond those that enough others have (4.5). When the way there and back takes longer than that, it closes them and waits, in every round trip: about 10 steps if each way takes 20. When it closes many ticks at once, because it has just begun or because it heard nobody for a third of a second, their answers come all at once too. From then on it waits longer than 24 steps in every round trip. Everybody took it for gone each time and asked for the same machine again under a new number, for as long as they played *(measured: random matches, seeds 5459 and 12642; in the scene of the test six times in ten seconds)*. So each machine remembers how long the room paused when it was more than 24 steps and the same holder then went on; a longer pause than 60 counts as 60, because no wait of that kind takes longer. It forgets that when there was no such pause for 240 steps, and at once when somebody else holds the room. The time in which its own program stood still is no pause of the room. When such a holder crashes that is known up to 44 steps later than with near ones.
 
 **Whoever would be named again keeps the number** (new). When the patience is over and the choice (6.5) falls on the same machine, nobody asks for another number, unless somebody has spoken of a higher one. That machine hears the last yes in every packet and may have begun with it already, and its first word needs as long as the way is. Under another number that word would count no more (6.3, rule 4); if the new room leaves meanwhile, nobody can use its word *(measured: random matches, seeds 668, 1112, 2171, 8588)*.
 
@@ -987,6 +989,7 @@ A machine that is more than 250 ms behind does not make up for it: the next tick
 | `EARLY_LEAST`, `EARLY_MOST`, `PACE` | 2, 5 ticks, 16 steps | Proven with them |
 | `REPEAT` | 60 ticks | One second. Shorter, and a bad line makes a figure stutter; longer, and somebody who is gone runs on. Assumed |
 | `GONE` | 24 steps | 4.6, measured |
+| `PAUSES` | 240 steps | 4.6, new: so long a pause of the room is remembered. A pause that belongs to the way comes again after one round trip, 60 steps at most |
 | `PATIENCE`, `PATIENCE_MOST` | 24, 192 steps | 4.6, new. 192 steps are 3.2 s, more than four round trips of 700 ms |
 | `WELCOME`, `CATCH_UP` | 12, 30 steps | 4.7. 30 is proven, 12 is new: a round trip of 200 ms |
 | `LATELY` | 8 steps | Proven with it |
@@ -1048,7 +1051,7 @@ Whether somebody was invited or is a friend, the ways have asked before the room
 
 1. The holder gives the chair, a new life (5.8) and the list a new count. It sends the list in pieces after every knock, and to every guest that says `listed: false`.
 2. The newcomer finds its own start and visit in the list: that is its place. Now it speaks as a player: `num` 0, `state` 0, and `want` for the newest world.
-3. The holder packs its world and sends pieces: 3 a step to one guest, 6 to all together, the lowest missing ones first, one again after 20 steps. The guest says with every packet which it has: all below `below`, and of the 64 after that those with a bit in `have`. In a step in which no piece is due it gets a word without rows, so that it hears the room.
+3. The holder packs its world and sends pieces: 3 a step to one guest, 6 to all together, the lowest missing ones first, one again after 20 steps. The guest says with every packet which it has: all below `below`, and of the 64 after that those with a bit in `have`. In a step in which no piece is due it gets a word, so that it hears the room. That word begins at the world that is on its way (new): the ticks after it are there with the next packet. Without them they came only when the room had read that the world is there, one more way there and back later. From a room that is 15 steps away that took longer than the 24 steps after which a guest takes its room for gone (4.6), so each guest who needed a world said yes to somebody else, and the room asked again and again *(measured: random matches, cut in two, seeds 16757 and 17152)*. When these rows are too many for one packet, that does not count as a match that falls behind (10.1).
 4. When the world is whole and right, the newcomer leaves its old match (6.6), shows the new world at once, runs the rows that come after it, and is in the present.
 5. When its first press is in time, the seat becomes `Here`. Then its `state` is the present number, and the holder asks everybody again with the newcomer in the rule (6.4). Before that it has no say: a match does not hang on somebody who is still loading. If no press comes in time for 1,200 steps, the chair is free again. A new holder counts them anew.
 
@@ -1262,8 +1265,9 @@ In the proven code whoever leaves waits up to 90 steps until the others can do w
 
 1. **To whom.**
    - A guest: to the machine it last said yes to, as a rule the holder.
-   - If it has not heard that one for 8 steps, the holder may just have crashed. Then it first goes on like anybody who is adrift, with `fit` 0, and gives its word to the first machine that it says yes to and hears; after 90 steps to the one that it heard last. `play` waits up to 1.5 s at the end then, and only then. A page that closes cannot wait: it gives its word to whoever of those heard in the last 8 steps has the most ticks, and stands in the same history; else to the one of that history whom it heard last, within a second (new). Guests say something to each other only every half second, while somebody who is lost speaks in every step and can use the word only when they have come over *(measured: random matches, seed 483)*. Of the one it last said yes to such a silence says that they are gone.
+   - If it has not heard that one for 8 steps, the holder may just have crashed. Then it first goes on like anybody who is adrift, with `fit` 0, and gives its word to the first machine that it says yes to and hears; after 90 steps to the one that it heard last. `play` waits up to 1.5 s at the end then, and only then. A page that closes cannot wait: it gives its word to whoever of those heard in the last 8 steps has the most ticks, and stands in the same history; else to the one of that history whom it heard last, within a second (new). Guests say something to each other only every half second, while somebody who is lost speaks in every step and can use the word only when they have come over *(measured: random matches, seed 483)*. Of the one it last said yes to such a silence says that they are gone. If nobody was heard in the last 8 steps, or nobody who could use the word, it is for whoever was heard last, also for somebody who has just got a chair and has not said yet that it is here (new): the world is on its way to them, while somebody lost who is silent sleeps or is gone *(measured: random matches, seed 13655)*.
    - Whoever reads that they are out (`NO`, 3.3) gives their word to the one who says so (new): that one is there, although it has long spoken to somebody else on this chair *(measured: random matches, seed 483)*.
+   - Whoever comes back into the same match with another life (3.3) gives the word of the one that they were (new), in the step in which they move in, over the same lines and beside what they say from then on. A room may give a chair to somebody else, or to the same player once more, in the round trip in which the first tick of its number still needs whoever sat there. Nobody else can give that word, and the room stood still for good *(measured: random matches, seed 17472)*.
    - The holder, and a guest whose last yes was for itself: to whomever `pick` finds among all who stand in its number; if that is nobody, to whomever it heard last that has a chair. It names that machine under a new number and says yes to it itself.
 2. **What it says.** Its last words are its ordinary packet with `heir`, and from then on `num`, `state` and `first` never change. It also sends its heir the ticks it lacks, and as the holder the list. If a newer world is on its way to the heir than the one it says it has, the ticks go out twice, from the one and from the other on: from before the world that it takes it can read nothing (new). That world counts no more if this machine has gone back behind it since, to follow another room. If the heir stands in an older number and one packet does not hold all rows up to the first tick of the present one, whoever held that number sends it a world of up to 15 pieces instead, one piece in each step, and the rows after it (new). Whoever held the number it stands in sends everybody else the ticks they lack as well, one packet each (new): if only the heir had them and does not hear this, nobody could give them to it. It says so to everybody in every step, until the heir answers `NO` with `Goodbye`, "I have your word", at most 30 steps. The heir answers each of them once in a step, however many of their last words have come (new): after a sleep all are there at once. `play` waits for that at the end, at most half a second by the clock, because a sleep may last twice as long as it was asked to. If the machine fell asleep before it had said it once, the half second begins when it wakes up (new): for the others its last words are only late, but they may have waited for that one word all the time. Then the room calls `part(peer, .Goodbye)` for everybody of that match who has no chair in its new one. A page says it three times at once and is gone. Whoever leaves while they are stuck says the same, though as a rule nobody hears it.
    - **Others hand them on** (new). The heir may hear nothing of whoever leaves, while others do. Then all of them said yes to the heir, and stood still for good for want of one word *(measured: S10 in storm-found.md)*. So whoever has heard last words sends them to the one who has to take that word, as they were, in a `PASSED`, until that one's `speaks` has them. They do so also while their list is from another history (5.8, new): the packet says by its `start` whose words these are, and the heir judges it *(measured: random matches, seed 8510)*. For the heir they count like the leaver's own packet, no more and no less: all of point 4 holds. A member with a tampered program can say it of somebody who is still there; that is not defended, like a false `speaks` (3.1).
@@ -1339,7 +1343,7 @@ A match in which not enough are left can never go on. But whoever is cut off can
    - The last of these last words are 60 steps old. Whoever left may have opened a new match in that moment, and then its list is on its way. The same goes for the words of somebody whose chair has somebody else by now.
 
    The new match begins with the world that this machine has, also when it lacks ticks that the others had, or when its world is wrong: with nobody to compare there is no right and no wrong. While somebody else is there who can use the word, the word and the room are theirs, as always. Somebody who only fell silent still counts as missing, and the player has to press.
-4. **A program without a player** has heard nobody with a seat for 600 steps. It begins again with the first world, an empty list and the door that it asked for itself: a guest who had the say while it was not heard may have closed it since. It ends like that whenever it leaves a match, also when its world differs or somebody in the match says that it is out (new). A server calls `admit` once, when it starts. With the door of somebody else, or with none, it would turn everybody away until it is started again. A player who was away for longer hears `STRANGER` and comes in again (3.3).
+4. **A program without a player** has heard nobody with a seat for 600 steps. It begins again with the first world, an empty list and the door that it asked for itself: a guest who had the say while it was not heard may have closed it since. It ends like that whenever it leaves a match, also when its world differs or somebody in the match says that it is out (new). A server calls `admit` once, when it starts. With the door of somebody else, or with none, it would turn everybody away until it is started again. A player who was away for longer hears `STRANGER` and comes in again (3.3). Whoever is sent out as the last one hears of it with the number of the match that they are in, although the program is in another one by then (new). They read a `NO` only about their own match, so with the new number they knocked at nobody for good, when the first `NO` was lost *(measured: random matches, seed 6827)*.
 
 ```blood
 /// Whether a match can never go on, when only the lives in `there` can still say anything: nobody could settle a tick of this term,
@@ -1742,7 +1746,8 @@ These have to be there at the end. The files have more small ones beside them, f
 | goodbye: the heir takes the last ticks before it says yes | 6.6, point 4 |
 | goodbye: the heir waits for the last ticks only as long as it hears whoever left | 6.6, point 4. Then the word is a lent one |
 | goodbye: whoever hears that they are out gives their word to the one who says so | 6.6, point 1. Not to somebody who is lost and speaks in every step |
-| goodbye: whoever cannot wait gives its word to somebody who is there | 6.6, point 1. Four cases: who has more ticks, who was heard last, who speaks only every half second, who is lost |
+| goodbye: whoever cannot wait gives its word to somebody who is there | 6.6, point 1. Six cases: who has more ticks, who was heard last, also after more than a second, who speaks only every half second, who is lost, who is lost and silent while somebody has just got a chair |
+| goodbye: whoever comes back with another life gives the word of the one that they had | 6.6, point 1. The first tick of the room's number still needs it |
 | goodbye: nobody tells ticks that they have no more | 6.6, point 2: B held the room and sent C a world, then it followed D, who had parted from it before that world, and now it leaves |
 | goodbye: the heir answers once in a step, however many last words are there | 6.6, point 2: 40 last words wait for whoever wakes up |
 | goodbye: the heir counts the word only when it knows as much | 6.6, point 4 |
@@ -1824,6 +1829,9 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | wrong: whoever was wrong twice is not named while there is somebody else | 5.6 |
 | rule: a slow member does not set off new numbers | 6.4: the two matches of the trial, 4 players with one at 400 ms and 6 with one at 333 ms, and 7 players with ordinary ways of 5 steps and one of 9. One goodbye, two minutes: at most 6 new numbers, and none in the second minute |
 | patience: a match over 400 ms goes on after a crash | 4.6: three and four players 400 ms apart, and four of whom one is 400 or 500 ms away |
+| gone: a far room that waits is not taken for gone in each round trip | 4.6. The holder is 20 steps away from everybody and once heard nobody for 22 steps. Also when a packet needs up to 8 steps more |
+| gone: how long a far room waits is forgotten when that is over | 4.6: when all are near each other for a while, and when somebody else holds the room |
+| gone: only a pause of the room counts, and never more than a second of it | 4.6: not the time in which this machine slept |
 | gone: a silence of a third of a second changes nothing | 4.6. All lines are dead, and in a second round only those of the holder: with all of them dead nobody could be named anyway |
 | still: a crash of the holder stops nobody's picture | 3 and 4 players at 120 ms: never more than 2 steps without a tick |
 | still: a goodbye of the holder stops nobody's picture | The same with 2, 3 and 4 |
@@ -1871,6 +1879,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | agree: a piece of a world tells of its number like a word | 6.2 |
 | goodbye: the heir gets the world when it lacks more than one packet brings | 6.6, point 2 |
 | joiner: a world that is on its way outlives a new number | 5.2 |
+| joiner: the ticks after a world come with the next packet, and not after one more way there and back | 5.2, point 3. The holder is 20 steps away. Somebody comes in anew, or needs a world |
 | busy: the last press counts for 60 ticks, and then the seat is away | 7.2, 4.3. A guest and the holder, for 20, 90 and 300 steps, to the tick |
 | busy: a slow game looks the same to the others | 7.2. The stand-in and the game take turns |
 | busy: a press for which no tick was due is not lost | 7.2 |
@@ -1983,9 +1992,10 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | door: a match near the end of the count spoils nobody's own | 3.7 |
 | search: a guest's search on a server ends when somebody else sits down | 5.9 |
 | house: a player who was away for half a minute is back in a seat | 3.3: `STRANGER` for whatever number |
+| house: the last player reads that they were sent out, although the server has begun again | 6.8, point 4. The first `NO` is lost on the way |
 | search: a found match is tried at once, and a refusal lets the search go on | 5.9 |
 | status: each line of 2.1 at its moment | One match that passes through all seven. With the door open to friends and no way in open it stays "You are playing alone." |
-| trouble: a world that is too large, and pads that are too large | The two sentences of 10.1 |
+| trouble: a world that is too large, and pads that are too large | The two sentences of 10.1. And none while somebody asks for a world for seven seconds that does not reach them |
 | numbers: a match that has used them all goes on | It begins with the count 2,096,990: nothing ends, and a newcomer is refused |
 | host: a guest who is the host gives three orders in one moment | 5.7. One after the other, and the door as well |
 | host: whoever is banned while their line is down stays out and reads it | 5.7 |
@@ -2072,7 +2082,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | A machine whose game is busy closes no tick for 8 steps although it may, or says nothing for 40 | a busy game held up the others |
 | A cue of the player's own presses in a settled tick was heard twice, or never although it was known in time | a cue was heard N times |
 | `trouble()` says something, and no world was spoiled in this match | trouble without a cause |
-| A packet above 1,100 bytes; two of one kind from one machine to another in one step | too much was sent |
+| A packet above 1,100 bytes; two of one kind from one machine to another in one step. The last words of its stay before count by themselves when it is back in the same match (6.6, point 1), and have to stay the same as well | too much was sent |
 | At the end somebody who runs is in no match that goes on | stands still for good |
 | In the quiet end the holder begins a fourth number with the same rule and the same chief | asks without end |
 | 600 quiet steps are over, and somebody is still `Retrying` although their match can go on: `Term.over` is false for the lives of those who run and are in it, with the words they were given, and with the word of everybody who said goodbye, if it can be used (see below) | goes on too late |
@@ -2089,7 +2099,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 - **A word that nobody who is there can use** by 6.6. Nobody there knows as much as the one who left. Or its heir is not there: they crashed, came back as another life, or left without it, and the lowest place with a say that has not left without it as well is not there either. Whoever leaves gives on the words that they have, but only if somebody who is there hears their goodbye. Then somebody has to know as much as they did, or as their `need` if they had the word only lent (6.6, point 6).
 - **A goodbye of which fewer than two packets came** to anybody who is there, from the leaver or handed on by somebody else. But if a whole line led to them for 12 steps and lost none of its packets, the leaver said too little, and it counts. Whoever left the match and is back is somebody new: they have forgotten what they heard (5.8).
 - **Which tick a press was for**, in three cases: in the step after a machine stood still for 250 ms or more, for the ticks that it had run when a world set it back, and while its own world is wrong. Then a missing press is no fault, and one that is there is none either.
-- **Somebody who was sent out for good** and was not told. A room has done it, and nobody is there whose list lacks them. If somebody is, they have to say so (3.3).
+- **Somebody who was sent out for good** and was not told. A room has done it, and nobody is there whose list lacks them. A program without a player that sends out the last one has done it as well: it begins again in the same step (6.8, point 4). If somebody is, they have to say so (3.3).
 - **An order of a host** who has left, is not the host any more, or whose machine was the room and is it no more, or hears too few: then it is over (5.7). A ban that everybody in the match had on their list stays.
 
 **The program** is `rooms.main` in `tools/rooms`, built as `out/rooms.exe`; what its words do are functions in `net/lab/main.blood`. It is a package of its own because Blood lets no package that others depend on hold a program that provides the PC, and because an `@export` in `net` would force `allow_ffi` on every game (both seen while building).
@@ -2155,6 +2165,8 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Only the room says why somebody is out; or a guest says it without the present list, or to somebody who is not adrift; while it is adrift to nobody, or also to somebody whom it never knew | 3.3 | random matches, seeds 402, 455, 1806, 3752 | stranger: a guest tells somebody who is out why, like the room; stranger: whoever was banned and did not hear it learns it ... |
 | The room sends its list only to somebody with another life who says that they miss it; or also after last words; or whoever is stuck leaves the list of a holder whose number they passed over; or takes it before they are stuck | 3.1, 3.3 | the match goes on, and one of them stands still for good (random matches, seed 12414) | list: whoever speaks with the life that they had before gets it, also when they do not say that they miss it; stranger: a list under a number that counts no more tells whoever is stuck that they have another life |
 | Whoever is stuck believes a late `STRANGER` of somebody who has said yes to them since then; or none of theirs any more, however long they are silent | 3.3 | random matches, seed 16932 | stranger: a late one of somebody who has said yes to this machine changes nothing |
+| While a world is on its way the room's word has no rows; or it counts as a match that falls behind when these rows do not fit | 5.2, point 3 | random matches, cut in two, seeds 16757 and 17152 | joiner: the ticks after a world come with the next packet, and not after one more way there and back; trouble: a world that is too large, and pads that are too large |
+| A far room that pauses in every round trip is taken for gone each time | 4.6 | random matches, seeds 5459 and 12642 | gone: a far room that waits is not taken for gone in each round trip |
 | A guest greets nobody at seven of the nine places who was last heard in another match | 4.2 | random matches, seed 19241 | stranger: whoever has just come from another match is greeted like everybody else |
 | Whoever is stuck believes only those on their list that they are out | 3.3 | random matches, seeds 9856, 13459, 17961 | stranger: whoever is stuck believes anybody in the match that they are out |
 | A room that is adrift carries out an order, says it in its packets, or keeps it when somebody else holds the room | 5.7 | random matches, seeds 492, 1899 | the three tests host: whoever is cut off carries out no order ..., a room that is adrift keeps the order ..., whoever turns to somebody else ... |
@@ -2181,6 +2193,8 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | A new match is opened with a word that is only lent | 6.8, the fifth condition | - | lent: whoever is stuck opens no new match with the word of somebody who knew more |
 | An heir without a say counts as one who had the word | 6.6, point 4 | seed 11065 | goodbye: the word of somebody whose heir had no say and has left too is for the lowest place that is left |
 | The heir waits for the last ticks for good | 6.6, point 4 | seed 483 | goodbye: the heir waits for the last ticks only as long as it hears whoever left |
+| Whoever leaves gives their word to somebody lost who sleeps, before somebody who has just got a chair | 6.6, point 1 | random matches, seed 13655 | goodbye: whoever cannot wait gives its word to somebody who is there |
+| Whoever comes back with another life says no last words for the one before | 6.6, point 1 | random matches, seed 17472 | goodbye: whoever comes back with another life gives the word of the one that they had |
 | Whoever reads that they are out gives their word to whoever speaks most | 6.6, point 1 | seed 483 | goodbye: whoever hears that they are out gives their word to the one who says so |
 | The heir takes it although it has said yes to less | 6.6, point 4 | the model after 6 | goodbye: the heir counts the word only when it has said yes to as much |
 | The heir is known by its place alone | 6.6, point 4 | the model after 23 | goodbye: a word for somebody new is for nobody else |
@@ -2217,6 +2231,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | `STRANGER` counts only from the holder of my term | 3.3 | - | sleep: whoever lost their chair while they slept gets another one, also when the room has moved |
 | Whoever is stuck listens only to those on its list | 3.3 | - | sleep: a guest finds back to a room held by somebody who came while they slept |
 | The holder answers `STRANGER` only to its own number | 3.3 | - | house: a player who was away for half a minute is back in a seat |
+| A program without a player that has begun again says `NO` with the number of its new match | 6.8, 4 | random matches, seed 6827 | house: the last player reads that they were sent out, although the server has begun again |
 | `STRANGER` also for somebody whose id sits here with another `start` | 5.4 | - | door: a machine that wakes up does not throw its own player out at the other one |
 | A knock with `house` gets place 8 if it is free | 5.1, line 7 | - | door: nobody gets the place of the house by saying so |
 | Whoever has a chair here is not knocked at | 5.1 | - | door: two halves get together again by the old link |
