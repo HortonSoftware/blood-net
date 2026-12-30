@@ -250,3 +250,449 @@ test "socket: people who are gone keep nobody else's packets away on 127.0.0.1" 
         for i in 0..20 { assert wait_for(mut a) == .Some(std.sys.SocketAddr.localhost(b.port())) && a.came.view_of() == [i.to_u8()] }
     }
 }
+
+// Whole programs over a made-up network, in made-up time. Everybody has an address of their own there.
+
+/// Keeps one thing: the key of a player, so that they are the same person after a new start.
+layer Kept(key: Vec<u8>): net.Shelf {
+    fn get(_name: str) -> Vec<u8> { key.clone() }
+    fn put(_name: str, _bytes: [u8]) -> bool { true }
+}
+fn socket_at(home: str) -> Socket needs { std.sys.Net } {
+    let made: Option<std.os.Fd> = try std.sys.bind_udp(std.sys.SocketAddr.parse(home) ?? far())
+    assert made is .Some(_)
+    let fd = if move made is .Some(f) { move f } else { std.os.from_raw(-1) }
+    let _ = try std.sys.Net.set_nonblocking(fd, true)
+    Socket { fd: move fd, six: false }
+}
+/// A program in a test, and somebody who does with it what `net.Lines` does: a word a second on every line, another line after three seconds of silence, and an end
+/// after sixty. What the way tells against its promises ends the test.
+linear struct Program { desk: Desk, talks: Vec<Talk> = [], opened: u64 = 0, shut: Vec<net.Why> = [], refused: Vec<net.Why> = [], numbers: Vec<u64> = [] }
+struct Talk { id: u64, heard: u64, said: u64 = 0, asked: u64 = 0 }
+
+/// `who`: their key. `home`: the only address that the program has, such as "10.0.0.1:4433".
+fn begin(who: u8, home: str) -> Program needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl } {
+    let at = std.sys.SocketAddr.parse(home) ?? far()
+    let desk = provide { Kept(Vec.filled(32, who)) } { new_desk(0, "", std.sim.Env.now_ns()) }
+    desk.port = at.port()
+    desk.shown = at.ip().text()
+    let p = Program { desk: move desk }
+    p.move_to(home)
+    p
+}
+/// The same start with another address: a phone that left the house.
+fn Program.move_to(mut p: Program, home: str) needs { std.sys.Net } {
+    let old: Option<Socket> = try p.desk.sockets.pop()
+    if move old is .Some(s) { (move s).close() }
+    p.desk.sockets.push(socket_at(home))
+}
+fn Program.end(move p: Program) needs { std.sys.Net } { let Program { desk, .. } = move p; end_desk(move desk) }
+fn Program.id(p: Program) -> str { p.desk.keys.badge.id() }
+fn Program.dial(mut p: Program, place: str) needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl } {
+    let .Some((address, word)) = place_in(place) else { assert false; return }
+    p.desk.dial(address, word, std.sim.Env.now_ns())
+}
+fn Program.step(mut p: Program, now: u64) needs { std.sys.Net, std.sys.Random } {
+    let into: Vec<u8> = []
+    while p.desk.next(mut into, now) is .Some(tiding) {
+        match tiding {
+            .Open(line) => { assert line.way == 3 && p.find(line) is .None; p.opened += 1; p.talks.push(Talk { id: line.id, heard: now }) }
+            .Shut(line, why) => { let .Some(i) = p.find(line) else { assert false; return }; let _ = try p.talks.swap_remove(i); p.shut.push(why) }
+            .Refused(way, why) => { assert way == 3; p.refused.push(why) }
+            .Packet(line) => {
+                let .Some(i) = p.find(line) else { assert false; return }
+                assert into.len() == 9 && into[0] == 0
+                p.talks[i].heard = now
+                p.numbers.push(std.bytes.load_u64_le(into, 1))
+            }
+            .Hidden(_) => assert false
+        }
+    }
+    let i = 0
+    while i < p.talks.len() {
+        let line = p.talks[i].id
+        let quiet = now - p.talks[i].heard
+        if now - p.talks[i].said >= SECOND || p.talks[i].said == 0 { p.talks[i].said = now; let _ = p.tell(line, now) }
+        if quiet >= 60 * SECOND { p.desk.close(line, .Silent); let _ = try p.talks.swap_remove(i); continue }
+        if quiet >= 3 * SECOND && now - p.talks[i].asked >= 5 * SECOND { p.talks[i].asked = now; p.desk.renew(line) }
+        i += 1
+    }
+}
+fn Program.find(p: Program, line: net.Line) -> Option<u64> { p.talks.find_index({ t => t.id == line.id }) }
+/// Says a number on a line, as a packet of the room.
+fn Program.tell(mut p: Program, line: u64, number: u64) -> bool needs { std.sys.Net } {
+    let out = std.bytes.Bytes.with_capacity(9)
+    out.push_byte(0)
+    out.push_u64_le(number)
+    p.desk.send(line, out.view_of())
+}
+/// Whether something was heard in the last two seconds.
+fn Program.hears(p: Program) -> bool { p.talks.any({ t => p.desk.now - t.heard < 2 * SECOND }) }
+
+/// A road that is as bad as a test wants it: whatever comes to `near` leaves from `far` for the program at `to`, and the answers go back, as with a router. Of a
+/// hundred packets `lose` are lost, `twice` come twice and `spoil` are damaged, and each takes up to `late` milliseconds longer. `seen`: when each came, whether
+/// from the near end, and its bytes.
+linear struct Road {
+    near: Socket, far: Socket, to: std.sys.SocketAddr, from: Option<std.sys.SocketAddr> = .None, cut: bool = false
+    lose: u64 = 0, twice: u64 = 0, spoil: u64 = 0, late: u64 = 0, waiting: Vec<(u64, bool, Vec<u8>)> = [], seen: Vec<(u64, bool, Vec<u8>)> = []
+}
+fn Road.run(mut r: Road, now: u64) needs { std.sys.Net, std.sys.Random } {
+    while r.near.receive() is .Some(from) { r.from = .Some(from); let bytes = r.near.came.view_of().to_vec(); r.take(now, true, bytes) }
+    while r.far.receive() is .Some(from) { if same(from, r.to) { let bytes = r.far.came.view_of().to_vec(); r.take(now, false, bytes) } }
+    let later: Vec<(u64, bool, Vec<u8>)> = []
+    for (at, up, bytes) in r.waiting { if at > now { later.push((at, up, bytes.clone())) } else { r.pass(up, bytes) } }
+    r.waiting = later
+}
+fn chance(of_hundred: u64) -> bool needs { std.sys.Random } { of_hundred > 0 && net.draw_number() % 100 < of_hundred }
+fn Road.take(mut r: Road, now: u64, up: bool, bytes: Vec<u8>) needs { std.sys.Random } {
+    r.seen.push((now, up, bytes.clone()))
+    if r.cut || chance(r.lose) { return }
+    let out = bytes.clone()
+    if chance(r.spoil) {
+        match net.draw_number() % 3 {
+            0 => { let i = net.draw_number() % out.len(); out[i] ^= (1 + net.draw_number() % 255).to_u8() }
+            1 => out.truncate(net.draw_number() % out.len())
+            _ => out.append_move(net.draw(1 + net.draw_number() % 40))
+        }
+    }
+    let times: u64 = if chance(r.twice) { 2 } else { 1 }
+    for _ in 0..times { r.waiting.push((now + if r.late > 0 { net.draw_number() % (r.late * 1_000_000) } else { 0 }, up, out.clone())) }
+}
+fn Road.pass(r: Road, up: bool, bytes: [u8]) needs { std.sys.Net } { if up { let _ = r.far.send(r.to, bytes) } else if r.from is .Some(back) { let _ = r.near.send(back, bytes) } }
+
+/// Ann, who holds the room at 10.0.0.1:4433, Ben, Cat, and a road from 10.0.5.1:6000 to Ann.
+linear struct World { ann: Program, ben: Program, cat: Program, road: Road }
+fn new_world() -> World needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl } {
+    World {
+        ann: begin(1, "10.0.0.1:4433"), ben: begin(2, "10.0.0.2:5002"), cat: begin(3, "10.0.0.3:5003")
+        road: Road { near: socket_at("10.0.5.1:6000"), far: socket_at("10.0.5.2:6001"), to: std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 0x0A00_0001 }, 4433) }
+    }
+}
+fn World.run(mut w: World, ms: u64) needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl, std.sim.NetCtrl } {
+    for _ in 0..ms / 10 {
+        std.sim.Env.advance_ns(10_000_000)
+        let now = std.sim.Env.now_ns()
+        w.road.run(now)
+        w.ann.step(now)
+        w.ben.step(now)
+        w.cat.step(now)
+    }
+}
+fn World.end(move w: World) needs { std.sys.Net } {
+    let World { ann, ben, cat, road } = move w
+    (move ann).end()
+    (move ben).end()
+    (move cat).end()
+    let Road { near, far: other, .. } = move road
+    (move near).close()
+    (move other).close()
+}
+/// What Ann's door gives out, for the straight way and for the road.
+fn World.place(mut w: World) -> str needs { std.sys.Net } { "10.0.0.1:4433/${w.ann.desk.word}" }
+fn World.by_road(mut w: World) -> str { "10.0.5.1:6000/${w.ann.desk.word}" }
+
+/// Somebody with a socket of their own who knows the packets by heart.
+linear struct Stranger { socket: Socket, at: std.sys.SocketAddr, keys: net.Keys }
+fn stranger(who: u8, home: str) -> Stranger needs { std.sys.Net, std.sys.Random } {
+    let keys = provide { Kept(Vec.filled(32, who)) } { net.new_keys() }
+    Stranger { socket: socket_at(home), at: std.sys.SocketAddr.parse(home) ?? far(), keys }
+}
+fn Stranger.end(move s: Stranger) needs { std.sys.Net } { let Stranger { socket, .. } = move s; (move socket).close() }
+fn ann_at() -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 0x0A00_0001 }, 4433) }
+/// Sends one packet to `p`, who is at 10.0.0.1:4433, and gives everything that comes back.
+fn Stranger.ask(mut s: Stranger, mut p: Program, bytes: [u8]) -> Vec<Vec<u8>> needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl, std.sim.NetCtrl } {
+    let _ = s.socket.send(ann_at(), bytes)
+    std.sim.Env.advance_ns(5_000_000)
+    p.step(std.sim.Env.now_ns())
+    std.sim.Env.advance_ns(5_000_000)
+    let back: Vec<Vec<u8>> = []
+    while s.socket.receive() is .Some(from) { assert from == ann_at(); back.push(s.socket.came.view_of().to_vec()) }
+    back
+}
+/// A cookie for this address, and the badge that came with it. Two empty lists: nobody answered.
+fn Stranger.cookie(mut s: Stranger, mut p: Program, session: u64) -> (Vec<u8>, Vec<u8>) needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl, std.sim.NetCtrl } {
+    let start = s.keys.badge.start
+    s.cookie_for(mut p, session, start)
+}
+/// The same for the start key of somebody else, which everybody on the way has seen.
+fn Stranger.cookie_for(mut s: Stranger, mut p: Program, session: u64, start: [u8; 32]) -> (Vec<u8>, Vec<u8>) needs { std.sys.Net, std.sys.Random, std.sim.ClockCtrl, std.sim.NetCtrl } {
+    for back in s.ask(mut p, Word.write(.Hi { session, start })) { if Word.read(back) is .Some(.Cookie { session: same_one, cookie: proof, badge }) { if same_one == session { return (proof, badge) } } }
+    ([], [])
+}
+/// A true SHOW of this stranger.
+fn Stranger.show(mut s: Stranger, session: u64, proof: [u8], badge: [u8], word: str) -> Vec<u8> {
+    let theirs = claimed(badge)
+    let .Some(seal) = s.keys.seal(theirs) else { return [] }
+    let sealed = s.keys.wrap(seal, knows(word, s.keys.badge.start, theirs.start))
+    Word.write(.Show { session, cookie: proof.to_vec(), badge: s.keys.badge.write(), sealed })
+}
+/// What an OK among these says to this stranger: `.Some(.None)` come in, `.Some(.Some(why))` not. `.None`: there is no OK for them.
+fn Stranger.verdict(s: Stranger, answers: Vec<Vec<u8>>, badge: [u8]) -> Option<Option<net.Why>> {
+    let .Some(seal) = s.keys.seal(claimed(badge)) else { return .None }
+    for a in answers {
+        if Word.read(a) is .Some(.Ok { session: _, mine: _, sealed }) {
+            let said: Vec<u8> = []
+            if seal.unwrap(sealed, mut said) { return .Some(if said.is_empty() { .None } else { .Some(net.Why.from(said[0])) }) }
+        }
+    }
+    .None
+}
+/// How many things a program remembers of others.
+fn Desk.weight(d: Desk) -> u64 { d.met.len() + d.ends.len() + d.calls.len() + d.homes.len() + d.told.len() + d.shares.from.len() + d.tidings.len() }
+
+test "the first answers are smaller than the questions" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimRandom, std.sim.SimNet } {
+        std.sim.Env.seed(seed)
+        let ann = begin(1, "10.0.0.1:4433")
+        ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+        let s = stranger(9, "10.0.9.9:900")
+        let session = t.draw<u64>()
+        let (proof, badge) = s.cookie(mut ann, session)
+        assert proof.len() == 32
+        for _ in 0..30 + t.pick(30) {
+            let hi = Word.write(.Hi { session, start: s.keys.badge.start })
+            let word = match t.pick(12) { 0 => ann.desk.word.clone(), 1 => "", _ => "ABCDEFGHJK" }
+            let bytes = match t.pick(8) {
+                0 => hi
+                1 => hi[..t.pick(HI)].to_vec()
+                2 => hi[..42 + t.pick(128)].to_vec() // the shortest that hold everything that counts, and shorter than an answer
+                3 => { hi.append_move(some_bytes(1 + t.pick(200), mut t)); hi }
+                4 | 5 => s.show(session, proof, badge, word)
+                6 => a_word(mut t).write()
+                _ => spoil(a_word(mut t).write(), mut t)
+            }
+            std.sim.Env.advance_ns(t.pick(4) * SECOND / 10) // of one address only four SHOWs a second are looked at
+            let back = s.ask(mut ann, bytes)
+            let size: u64 = 0
+            for b in back { size += b.len() }
+            assert size <= bytes.len()
+            if ann.opened > 0 { break } // they have proven their address, and whoever is in is called again when they are quiet
+        }
+        (move s).end()
+        (move ann).end()
+    }
+}
+test "ten thousand first words leave nothing behind" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimRandom, std.sim.SimNet } {
+        let ann = begin(1, "10.0.0.1:4433")
+        ann.desk.open(net.Sign { guests: .Everybody, seats: 3 })
+        let s = stranger(9, "10.0.9.9:900")
+        let answers: u64 = 0
+        for i in 0..10_000 {
+            let start = s.keys.badge.start
+            start[i % 32] = (i / 32 % 256).to_u8()
+            answers += s.ask(mut ann, Word.write(.Hi { session: i, start })).len()
+        }
+        assert answers == 10_000 && ann.desk.weight() == 0
+        let (proof, badge) = s.cookie(mut ann, 7)
+        let answer = s.ask(mut ann, s.show(7, proof, badge, ""))
+        assert s.verdict(answer, badge) == .Some(.None) && ann.opened == 1
+        (move s).end()
+        (move ann).end()
+    }
+}
+test "a cookie is worth nothing from another address or a minute later" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimRandom, std.sim.SimNet } {
+        let ann = begin(1, "10.0.0.1:4433")
+        ann.desk.open(net.Sign { guests: .Everybody, seats: 3 })
+        let (s, port, house) = (stranger(9, "10.0.9.9:900"), stranger(9, "10.0.9.9:901"), stranger(9, "10.0.9.8:900"))
+        let (proof, badge) = s.cookie(mut ann, 7)
+        // The same packet from another port, from another address, for another session, and with one bit changed.
+        let show = s.show(7, proof, badge, "")
+        assert port.ask(mut ann, show).is_empty() && house.ask(mut ann, show).is_empty()
+        let other = s.show(8, proof, badge, "")
+        assert s.ask(mut ann, other).is_empty()
+        let changed = proof.clone()
+        changed[31] ^= 1
+        let wrong = s.show(7, changed, badge, "")
+        assert s.ask(mut ann, wrong).is_empty() && ann.opened == 0 && ann.desk.weight() == 0
+        assert s.verdict(s.ask(mut ann, show), badge) == .Some(.None) && ann.opened == 1
+        // At whatever moment it is given out: 29 seconds later it is good, a minute later it is not.
+        for i in 0..7 {
+            let young = 100 + i
+            let (one, _) = s.cookie(mut ann, young)
+            std.sim.Env.advance_ns(29 * SECOND)
+            ann.step(std.sim.Env.now_ns())
+            let in_time = s.show(young, one, badge, "")
+            assert s.verdict(s.ask(mut ann, in_time), badge) == .Some(.None)
+            let (two, _) = s.cookie(mut ann, 200 + i)
+            std.sim.Env.advance_ns(60 * SECOND)
+            if i % 2 == 0 { ann.step(std.sim.Env.now_ns()) } // she may look at the clock only when it comes
+            let late = s.show(200 + i, two, badge, "")
+            assert s.verdict(s.ask(mut ann, late), badge) is .None
+            std.sim.Env.advance_ns(5 * SECOND)
+        }
+        (move s).end()
+        (move port).end()
+        (move house).end()
+        (move ann).end()
+    }
+}
+test "a first word that somebody recorded opens nothing" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimRandom, std.sim.SimNet } {
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+        w.ben.dial(w.by_road())
+        w.run(3_000)
+        assert w.ann.opened == 1 && w.ben.opened == 1
+        let recorded = [bytes.clone() for (_, up, bytes) in w.road.seen if up]
+        let heard = w.ann.numbers.len()
+        assert heard >= 2 && recorded.any({ b => b[0] == 130 })
+        let thief = stranger(9, "10.0.9.9:900")
+        for round in 0..4 {
+            for bytes in recorded {
+                // As it was: from Ben's own address, and from the thief's.
+                let _ = w.road.far.send(ann_at(), bytes)
+                let back = thief.ask(mut w.ann, bytes)
+                assert back.is_empty() || bytes[0] == 128
+                // The head of a SHOW is not sealed. So the thief can put a cookie into it that is good for them.
+                let .Some(.Show { session, cookie: _, badge, sealed }) = Word.read(bytes) else { continue }
+                let (proof, _) = thief.cookie_for(mut w.ann, session, claimed(badge).start)
+                assert proof.len() == 32
+                let answer = thief.ask(mut w.ann, Word.write(.Show { session, cookie: proof, badge, sealed }))
+                assert answer.is_empty()
+            }
+            assert w.ann.opened == 1 && w.ann.numbers.len() == heard
+            // Then Ben goes, an hour passes, and a hundred others come.
+            if round == 0 { w.ben.desk.shut(.Goodbye); w.run(100); assert w.ann.shut == [.Goodbye] && w.ann.talks.is_empty(); heard = w.ann.numbers.len() }
+            if round == 1 { std.sim.Env.advance_ns(3_600 * SECOND) }
+            if round == 2 {
+                for i in 0..100 {
+                    let guest = stranger((100 + i).to_u8(), "10.0.8.${1 + i}:900")
+                    let (proof, badge) = guest.cookie(mut w.ann, 7)
+                    let show = guest.show(7, proof, badge, w.ann.desk.word)
+                    assert guest.verdict(guest.ask(mut w.ann, show), badge) == .Some(.None)
+                    (move guest).end()
+                }
+                assert w.ann.opened == 101
+                w.ann.opened = 1
+                heard = w.ann.numbers.len()
+            }
+        }
+        (move thief).end()
+        (move w).end()
+    }
+}
+/// Ben goes to Ann, who has this sign. `word`: 0 none, 1 a wrong one, 2 the right one. `.None`: he is in.
+fn comes_in(guests: net.Guests, has_seat: bool, is_banned: bool, word: u64) -> Option<net.Why> {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimRandom, std.sim.SimNet } {
+        let w = new_world()
+        let (seated, banned): (Vec<str>, Vec<str>) = (if has_seat { [w.ben.id()] } else { [] }, if is_banned { [w.ben.id()] } else { [] })
+        w.ann.desk.open(net.Sign { guests, seats: 3, seated, banned })
+        w.ben.dial(match word { 0 => "10.0.0.1:4433", 1 => "10.0.0.1:4433/ABCDEFGHJK", _ => w.place() })
+        w.run(500)
+        let why: Option<net.Why> = if w.ben.refused.is_empty() { .None } else { .Some(w.ben.refused[0]) }
+        assert w.ben.opened == w.ann.opened && w.ben.opened + w.ben.refused.len() == 1
+        (move w).end()
+        why
+    }
+}
+test "the word is asked of strangers, not of people with a seat" {
+    for guests in [net.Guests.Invited, .Friends] {
+        assert comes_in(guests, false, false, 0) == .Some(.NotInvited) && comes_in(guests, false, false, 1) == .Some(.NotInvited) && comes_in(guests, false, false, 2) is .None
+    }
+    for word in 0..3 {
+        assert comes_in(.Nobody, false, false, word) == .Some(.Closed) && comes_in(.Everybody, false, false, word) is .None
+        for guests in [net.Guests.Nobody, .Invited, .Friends, .Everybody] {
+            assert comes_in(guests, true, false, word) is .None && comes_in(guests, false, true, word) == .Some(.Banned)
+        }
+    }
+}
+test "whoever has a seat gets in while strangers knock without end" {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimRandom, std.sim.SimNet } {
+        // 300 people at 300 addresses. They have good cookies, and no word.
+        let crowd: Vec<std.os.Fd> = Vec.new_linear()
+        defer for c in move crowd { std.sys.Net.close_quiet(move c) }
+        let homes = [std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: (0x0A01_0000 + 1 + i).to_u32() }, 900) for i in 0..300]
+        for home in homes { let one_more = std.sys.bind_udp(home)?; crowd.push(move one_more) }
+        let w = new_world()
+        let dan = begin(4, "10.0.0.4:5004")
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 8, taken: 4, seated: [w.ann.id(), w.ben.id(), w.cat.id(), dan.id()] })
+        let one = stranger(9, "10.0.9.9:900")
+        let badge = w.ann.desk.keys.badge.write()
+        let first = std.sim.Env.now_ns()
+        // Three people with a seat start their game anew, each at a moment at which the share of the strangers is used up.
+        for turn in 0..3 {
+            let since = std.sim.Env.now_ns()
+            let wait = 0u64
+            for step in 0..100 {
+                let now = std.sim.Env.now_ns()
+                if step == 50 {
+                    assert w.ann.desk.shares.strangers == 256
+                    match turn { 0 => w.ben.dial("10.0.0.1:4433"), 1 => w.cat.dial("10.0.0.1:4433"), _ => { let .Some((address, word)) = place_in("10.0.0.1:4433") else { continue }; dan.desk.dial(address, word, now) } }
+                    wait = now
+                }
+                // In each second everybody knocks four times.
+                for i in 0..300 {
+                    if (i + step) % 25 != 0 { continue }
+                    let show = one.show(i, cookie(w.ann.desk.secrets[0], homes[i], i, one.keys.badge.start), badge, "ABCDEFGHJK")
+                    let _ = try std.sys.Net.send_to(crowd[i], ann_at(), show)
+                }
+                w.run(10)
+                dan.step(std.sim.Env.now_ns())
+                let there = match turn { 0 => w.ben.opened, 1 => w.cat.opened, _ => dan.opened }
+                if step >= 60 { assert there == 1 } // a tenth of a second after they set out
+            }
+            assert w.ann.opened == turn + 1 && w.ann.desk.now - since >= SECOND && wait > 0
+        }
+        // The others hear no, but not more than 256 of them in a second.
+        let answers: u64 = 0
+        for c in crowd { let bytes = std.bytes.Bytes.new(); while ((try std.sys.Net.readable(c)).ok() ?? 0) > 0 { let _ = try std.sys.Net.recv_from(c, mut bytes, 2_048); answers += 1 } }
+        let seconds = (std.sim.Env.now_ns() - first) / SECOND
+        assert answers >= 256 * (seconds - 1) && answers <= 256 * (seconds + 1)
+        (move one).end()
+        (move dan).end()
+        (move w).end()
+    }
+}
+test "a guest whose network was away for 90 s is back without the word" {
+    // Once Ann has a seat herself. And once she is a server without a player, whom nobody's list of seats names.
+    for ann_plays in [true, false] {
+        provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimRandom, std.sim.SimNet } {
+            let w = new_world()
+            w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+            w.ben.dial(w.by_road())
+            w.run(500)
+            assert w.ann.opened == 1 && w.ben.opened == 1
+            // Ben has a seat now, and nobody else gets in: the word is of no use to anybody.
+            let seated: Vec<str> = if ann_plays { [w.ann.id(), w.ben.id()] } else { [w.ben.id()] }
+            w.ann.desk.open(net.Sign { guests: .Nobody, seats: 3, taken: 2, seated: seated.clone() })
+            w.ben.desk.open(net.Sign { guests: .Nobody, seats: 3, taken: 2, seated, host: .Some(net.Peer { id: 1 }) })
+            w.run(5_000)
+            assert w.ann.hears() && w.ben.hears() && w.ann.opened == 1
+            w.road.cut = true
+            w.run(90_000)
+            assert w.ann.talks.is_empty() && w.ben.talks.is_empty()
+            // It is back, and the router has got another address.
+            let old: Socket = std.mem.replace(mut w.road.far, socket_at("10.0.5.3:6002"))
+            (move old).close()
+            w.road.cut = false
+            w.run(5_500)
+            assert w.ann.hears() && w.ben.hears() && w.ben.refused.is_empty()
+            (move w).end()
+        }
+    }
+}
+test "a road that loses, doubles and delays" (seed: u64) {
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.SimClock, std.sim.SimRandom, std.sim.SimNet } {
+        std.sim.Env.seed(seed)
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+        w.road.lose = 10
+        w.road.twice = 10
+        w.road.late = 80
+        for _ in 0..3 { if w.ben.opened == 0 { w.ben.dial(w.by_road()); w.run(5_100) } } // four in a row get lost once in a while
+        assert w.ann.opened == 1 && w.ben.opened == 1
+        let (a, b) = (w.ann.talks[0].id, w.ben.talks[0].id)
+        for i in 0..1_200 { assert w.ann.tell(a, i) && w.ben.tell(b, i); w.run(50) }
+        w.run(200)
+        for (opened, shut, numbers) in [(w.ann.opened, w.ann.shut.len(), w.ann.numbers.clone()), (w.ben.opened, w.ben.shut.len(), w.ben.numbers.clone())] {
+            assert opened == 1 && shut == 0
+            let came: Vec<u64> = Vec.filled(1_200, 0)
+            for n in numbers { if n < 1_200 { came[n] += 1 } } // the others are the words that go out every second
+            assert !came.any({ c => c > 1 }) && came.count({ c => c == 1 }) >= 1_000
+        }
+        (move w).end()
+    }
+}
