@@ -515,7 +515,9 @@ fn Stage.fault(s: Stage) -> str {
             let (mine, there) = (s.places(a, way), s.places(host, way))
             if mine.len() > 1 { return "$a is in $mine" }
             if !s.is_down(way, host) && !(s.parties[p].guests is .Nobody) && there.is_empty() { return "$host holds the room and is nowhere on way $way" }
-            if !there.is_empty() && mine != there && !s.is_down(way, a) { return "$a is in $mine and $host in $there" }
+            // Whoever never was at the place of the match, and has no line to whoever holds it, cannot know it.
+            let told = s.homes[a].met.any({ m => m.program == host && m.stands }) || s.roads[way].with_mutex({ mut r => r.has_been(a, host) })
+            if !there.is_empty() && mine != there && !s.is_down(way, a) && told { return "$a is in $mine and $host in $there" }
             for b in 1..s.homes.len() { if s.homes[b].party != p && !mine.is_empty() && s.places(b, way) == mine { return "$a and $b are both in $mine" } }
         }
     }
@@ -1609,18 +1611,41 @@ test "whoever came by a lobby on the way to somebody else does not stay there" {
         for me: u64 in 2..4 { s.hosts(me) }
         s.starts(1)
         s.wait(1_000)
-        // First the address of 3, who has neither a lobby nor a room, then the lobby of 2, where nobody answers. 3 does.
+        // First the address of 3, who has neither a lobby nor a room, then the lobby of 2, where nobody answers. 3 does, and 1 is not in that lobby any more, whether 2 is there or not.
         let (address, lobby) = (s.link(3, UDP), s.link(2, STEAM))
         s.homes[2].awake = false
         s.dials(1, address)
         s.wait(100)
         s.dials(1, lobby)
         s.wait(2_000)
-        assert s.homes[1].party == s.homes[3].party && s.places(1, STEAM) == [lobby]
+        assert s.homes[1].party == s.homes[3].party && s.places(1, STEAM).is_empty()
         s.homes[2].awake = true
         s.wait(5_000)
         assert s.places(1, STEAM).is_empty() && s.homes[1].party == s.homes[3].party && s.knows(1).contains(3)
         (move s).end()
+        // Whoever answers has been at the door before, is in no place, and falls asleep then: 1 holds their match, and is not in the room of 3 with it.
+        for answers in [200u64, 500] {
+            s = Stage.new(3)
+            for way in [STEAM, WEB] { s.roads[way].with_mutex { mut r => r.down = [2] } }
+            s.answers = answers
+            for me: u64 in 1..4 { s.hosts(me) }
+            s.parties[s.homes[1].party].full = true
+            s.wait(1_000)
+            s.dials(2, s.link(1, UDP))
+            s.wait(2_000)
+            assert s.heard(2, ["1 came", "no: Full"])
+            let room = s.link(3, WEB)
+            s.dials(1, room)
+            s.wait(answers + 100)
+            let p = s.homes[2].party
+            assert s.homes[1].party == p
+            s.homes[2].awake = false
+            s.wait(500)
+            s.hands_on(p, 2)
+            s.wait(5_000)
+            assert s.parties[p].host == 1 && s.places(1, WEB).len() == 1 && s.places(1, WEB) != [room.clone()] && s.places(3, WEB) == [room]
+            (move s).end()
+        }
     }
 }
 

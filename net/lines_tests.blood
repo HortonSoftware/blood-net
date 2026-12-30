@@ -74,6 +74,52 @@ test "after greeting 255 comes number 1, on both sides" {
     }
 }
 
+/// A machine that has got into room 1, and everybody has proven the number of their line.
+layer InRoomOne: Ways needs { Ways } {
+    fn places() -> Vec<str> { ["web:1"] }
+    fn proof(on: Option<Line>) -> Vec<Proof> { if on is .Some(line) { [Proof { id: "key:${line.id}" }] } else { [] } }
+    ..
+}
+/// This player has asked for room 1. Number 1 is there on this way and names these places, and number 2 names those. Then number 1 lets this player in, and number 2 has a seat there or not.
+fn let_in(way: u8, theirs: str, others: str, seated: bool) -> Table needs { Ways, std.sys.Random } {
+    let (t, into): (Table, Vec<u8>) = (Table { game: "floe", rules: 3, up: true, asked: 1, tried: [Stay { place: "web:1", way: 1 }] }, [])
+    for (line, names) in [(Line { way, id: 1 }, theirs.clone()), (Line { way: 1, id: 2 }, others.clone())] {
+        let _ = t.take(.Open(line), mut into, 0)
+        into = Hello { yours: 1, start: line.id, game: "floe", rules: 3, places: [p.clone() for p in names.split(" ") if !p.is_empty()] }.write()
+        let _ = t.take(.Packet(line), mut into, 0)
+    }
+    t.open(Sign { host: .Some(Peer { id: 1 }), taken: 2, seated: if seated { ["key:1", "key:2"] } else { ["key:1"] } })
+    t
+}
+
+test "the place that this player asked for is the match's only if somebody of the match is there" {
+    provide { OneTable, AnyPlace, InRoomOne } {
+        // For how many tenths of a second this machine stays in the room, if nothing more is heard of whoever holds the match. 50: as long as the test goes on.
+        let cases: Vec<(u8, str, str, bool, u64)> = [
+            (1, "", "", false, 50) // whoever holds the match was met there, and will name it in a moment
+            (1, "", "web:1", false, 30) // it is another match's
+            (3, "", "", false, 0) // somebody whom this player knew before, say
+            (3, "", "web:1", false, 0)
+            (3, "", "web:1", true, 50)
+            (3, "steam:1", "web:1", true, 50) // they are in no room themselves
+            (3, "steam:1", "web:1 steam:1", false, 50) // whoever is with them is not known here by the id that has the seat
+            (3, "steam:1", "web:1 steam:2", false, 0)
+            (3, "web:1", "", false, 50)
+            (3, "web:2", "web:1", true, 0) // whoever holds the match knows best
+        ]
+        for (way, theirs, others, seated, stays) in cases {
+            let (t, stayed): (Table, u64) = (let_in(way, theirs, others, seated), 0)
+            for tenth: u64 in 0..50 {
+                if !t.places.any({ s => s.place == "web:1" }) { break }
+                stayed += 1
+                let _ = t.look_after((tenth + 1) * SECOND / 10)
+            }
+            if stayed != stays { let _ = dbg("$way '$theirs' '$others' $seated: it stayed for $stayed and not for $stays") }
+            assert stayed == stays
+        }
+    }
+}
+
 test "where the host is when it lets this player in, this one goes at once, and later after 3 s" {
     provide { OneTable, AnyPlace } {
         // What the host names, and where this machine is, each from so many tenths of a second on. At 10 it lets this player in.
