@@ -258,3 +258,84 @@ test "pace: a room waits for the silent only in its first steps" {
     l.play(130)
     assert l.ahead_of(2, 1) < before + 10 && l.at_place(1).room
 }
+
+// Rules that no other test asked for. Without them a match stops, or somebody feels it.
+
+// C has just got its say, and B and C have a tick of that number, but A does not know it yet. Then A crashes. The machine that made the number before has
+// its ticks, so B and C are enough.
+test "begin: the holder crashes before it knows that the third one has its say" {
+    for way in [1u64, 3, 5] {
+        let l = apart(3, Line { way }, 1)
+        l.join(1, 0)
+        l.play(300)
+        l.join(2, 0)
+        for _ in 0..400 {
+            if [1u64, 2].all({ i => net.life_of(l.at_place(i).term.rule.members, 2) > 0 && l.at_place(i).confirmed > l.at_place(i).term.start }) { break }
+            l.play(1)
+        }
+        l.crash(0)
+        l.play(300)
+        assert "$way: ${l.holder() is .Some(_) && l.whole()}" == "$way: true"
+    }
+}
+// D is heard by everybody, but nothing of the room comes to it for two seconds. Then C crashes, and later B: A goes on, because D had no say any more.
+test "rule: whoever is heard but takes no tick loses their say" {
+    let l = started(4, Line { way: 2 }, 1)
+    l.lines[0 * 4 + 3].dead = FOR_GOOD
+    l.play(400)
+    for k in [2u64, 1] { l.crash(k); l.play(300) }
+    let at = l.at_place(0).confirmed
+    l.play(100)
+    assert l.at_place(0).room && l.at_place(0).confirmed == at + 100
+}
+// The first of two who crash has no say any more when the second one does it two seconds later.
+test "rule: two guests crash one after the other, and the holder goes on" {
+    let l = started(3, Line { way: 2 }, 1)
+    for k in [2u64, 1] { l.crash(k); l.play(120) }
+    let at = l.at_place(0).confirmed
+    l.play(100)
+    assert l.at_place(0).room && l.at_place(0).confirmed == at + 100
+}
+// While there was no room everybody ran on. The new one is with the others again after its first steps, and its own player with it a little later.
+test "pace: after a crash the new room catches up, and its own player waits for it" {
+    let l = started(4, Line { way: 3 }, 1)
+    let before = l.ahead_of(2, 0)
+    l.crash(0)
+    l.play(80)
+    assert l.at_place(1).room && l.ahead_of(2, 1) < before + 5
+    l.play(320)
+    assert l.at_place(1).tick == l.at_place(1).confirmed
+}
+// The room moves in the moment in which E has lost all its lines. E's last press goes on for 60 ticks of the new room.
+test "away: whoever has no line when the room changes keeps their last press for 60 ticks" {
+    let l = started(5, Line { way: 3 }, 1)
+    for k in 0..4u64 { l.cut(k, 4, FOR_GOOD) }
+    l.play(6)
+    l.crash(0)
+    while !l.at_place(1).room { l.play(1) }
+    let first = l.at_place(1).term.start
+    l.play(100)
+    for t in first..first + 80 { assert "${t - first}: ${l.at_place(1).row(t)[4] is .Away}" == "${t - first}: ${t > first + 60}" }
+}
+// Everybody says yes to every number and never has a tick of it. Each new number begins a little later, and nobody runs so far that the world of the last
+// settled tick is gone.
+test "lease: nobody runs more than 127 ticks beyond the last settled one, however many numbers there are" {
+    let s = scene(3, 0)
+    let (m, t, most) = (s.num(), s.first(), 0u64)
+    s.steps(LONG + 1)
+    for _ in 0..2_600 {
+        for p in 1..3 { s.says(p, lost(s.said(p)?.num, m, t)) }
+        s.steps(1)
+        most = std.num.max(most, s.core().tick - s.core().settled)
+    }
+    assert "$most, ${s.num() >> 11 > (m >> 11) + 10}" == "127, true"
+}
+// Five players, and each packet takes 300 ms. A new number settles its first tick only when the farthest one has answered, so everybody waits longer after a yes.
+test "patience: after a yes everybody waits longer, so five far players go on sooner" {
+    let l = started(5, Line { way: 18, more: 2 }, 1)
+    l.play(200)
+    l.crash(0)
+    let after: u64 = 0
+    for k in 1..900u64 { l.play(1); if l.whole() && l.holder() is .Some && l.at_place(1).settled > l.at_place(1).term.start { after = k; break } }
+    assert "$after: ${after > 0 && after < 280}" == "$after: true"
+}
