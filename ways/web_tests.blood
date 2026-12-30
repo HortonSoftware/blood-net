@@ -45,7 +45,7 @@ bundle Offline = { net.Ways.None, net.Shelf.Forget, net.Net.Alone, Unplugged, st
 
 fn Cafe.new(count: u64) -> Cafe {
     let pals: Vec<Pal> = Vec.new()
-    for i in 0..count + 1 { pals.push(Pal { address: PLAY, table: net.game("floe", 3), desk: web.at(PLAY), shelf: Shared.new_mutex(Map.new()), chance: 1_000 * i }) }
+    for i in 0..count + 1 { pals.push(Pal { address: PLAY, table: net.game("floe", 3), desk: web.at(PLAY), shelf: Shared.new_mutex(Map.new()), chance: 1_000_000_000 * i }) }
     Cafe { town: pretend.Town.new(0), internet: Shared.new_mutex(pretend.Web.new([7; 32])), pals }
 }
 /// Ends all programs that still run, and wants to see nothing left behind, and nothing asked for that no browser and no server would have put up with.
@@ -256,7 +256,7 @@ fn Cafe.puts_up_sign(mut c: Cafe, me: u64) needs { Offline } {
     if text != c.pals[me].sign { let _ = c.does(me, .Open(sign)); c.pals[me].sign = text }
 }
 /// Whoever has set out knocks at everybody who is not in the same match. Only the one that holds the other one answers, and not while they are on the way themselves.
-fn Cafe.knocks(mut c: Cafe, me: u64) {
+fn Cafe.knocks(mut c: Cafe, me: u64) needs { Offline } {
     for m in c.pals[me].met.clone() {
         let (q, theirs) = (m.pal, c.pals[m.pal].round)
         if !m.stands || c.now() < std.num.max(m.since, c.pals[me].out) + c.answers * 1_000_000 || theirs == c.pals[me].round || c.rounds[theirs].host != q || c.pals[q].out != 0 || !c.pals[q].met.any({ x => x.pal == me && x.stands }) { continue }
@@ -271,6 +271,7 @@ fn Cafe.knocks(mut c: Cafe, me: u64) {
         c.pals[me].round = theirs
         c.pals[me].joined = c.now()
         c.pals[me].goodbye = c.now() + c.pals[me].lingers * 1_000_000
+        c.puts_up_sign(q)
         return
     }
 }
@@ -749,6 +750,17 @@ test "a page that was loaded again is back in its place, also through a shut doo
         c.wait(60_000)
         for me: u64 in 1..4 { assert c.sure(c.knows(me) == [x for x: u64 in 1..4 if x != me], "$me knows ${c.knows(me)}") }
         (move c).end()
+        // Somebody gets in, and in the same moment the page of whoever has let them in is gone. That is no room any more in which somebody waits alone.
+        let c = Cafe.new(2)
+        c.hosts(1)
+        c.wait(1_000)
+        c.opens(2, c.link(1))
+        for _ in 0..300 { if c.pals[2].round != c.pals[1].round { c.wait(17) } }
+        c.dies(1)
+        c.starts(1)
+        c.wait(5_000)
+        assert c.together([1, 2])
+        (move c).end()
     }
 }
 
@@ -1226,14 +1238,16 @@ fn Cafe.mends(mut c: Cafe, x: Trouble) needs { Offline } {
         _ => {}
     }
 }
-/// What is not as it should be long after the last trouble, or "": whoever plays in one match knows everybody there and nobody else, over one socket and at most one direct line of each
-/// kind, is in the same room as they, and hears everything.
+/// What is not as it should be long after the last trouble, or "": whoever plays in one match knows everybody there and nobody else, is in the same room as they, has at most one direct
+/// line of each kind to each, and hears everything. Only whoever is alone may still ask for the room of somebody who has gone.
 fn Cafe.fault(mut c: Cafe) -> str needs { Offline } {
     let all = [i for i in 1..c.pals.len() if c.pals[i].runs]
     for a in all {
         let others = [x for x in all if x != a && c.pals[x].round == c.pals[a].round]
         if c.knows(a) != others { return "$a knows ${c.knows(a)} and not $others" }
-        if c.sockets(a) > 1 { return "$a has ${c.sockets(a)} sockets" }
+        let aims = c.pals[a].desk.with_mutex { mut d => [v.aim for v in d.visits] }
+        let quests = aims.count({ x => x == .Quest })
+        if aims.any({ x => x == .Dial || x == .Leaving }) || aims.len() - quests > 1 || quests > if others.is_empty() { 1 } else { 0 } || c.sockets(a) > aims.len() { return "$a is in ${aims.len()} rooms, $quests of them for a wish, over ${c.sockets(a)} sockets" }
         for b in others {
             let (rtc, transport) = c.direct(a, b)
             if rtc > 1 || transport > 1 { return "between $a and $b stand $rtc and $transport direct lines" }
