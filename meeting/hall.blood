@@ -7,7 +7,7 @@ namespace meeting
 pub struct Post { pub to: u64, pub bytes: Vec<u8>, pub last: bool = false, pub packet: bool = false }
 
 /// People in one room. A match has at most 8 seats; the others are on their way in or out. Whoever has been here before and shows a ticket gets in beyond that, up to
-/// `WITH_TICKET`.
+/// `WITH_TICKET`. When it is full, somebody without a seat goes for the next one.
 pub const MEMBERS: u64 = 16
 pub const WITH_TICKET: u64 = 32
 /// Connections. A room lives as long as somebody is in it, so there are never more rooms than these.
@@ -46,11 +46,15 @@ struct Guest {
 /// Up to when a connection has used up its share: of what went through, and of everything that came.
 @derive(Copy)
 struct Share { messages: u64 = 0, bytes: u64 = 0, came: u64 = 0, came_bytes: u64 = 0 }
-/// It goes with its last member. `members`: whoever has been in it the longest is first, and is its keeper. `given`: the last number; they go round, and one in use is
-/// left out. `gone`: who left last. `dead`: the codes it had before it threw somebody out.
-struct Room { code: str, members: Vec<Member> = [], given: u16 = 0, open: bool = true, barred: Vec<[u8; 32]> = [], gone: Vec<Member> = [], dead: Vec<str> = [] }
+/// It goes with its last member. `members`: whoever has been in it the longest is first. `seated`: the marks of those whom the last DOOR named. `given`: the last number;
+/// they go round, and one in use is left out. `gone`: who left last. `dead`: the codes it had before it threw somebody out.
+struct Room {
+    code: str, members: Vec<Member> = [], seated: Vec<[u8; 16]> = [], given: u16 = 0, open: bool = true, barred: Vec<[u8; 32]> = [], gone: Vec<Member> = [], dead: Vec<str> = []
+}
+/// Everybody in a room sees the badges of the others and could show a copy of one. `mark` is drawn when somebody comes for the first time, and only their ticket has
+/// it. So whoever comes back with it is the same person: their old self goes, and a seat stays theirs.
 @derive(Copy)
-struct Member { guest: u64, number: u16, badge: net.Badge }
+struct Member { guest: u64, number: u16, badge: net.Badge, mark: [u8; 16] }
 
 /// `secret`: 32 bytes that the server keeps in a file, so that the tickets it gave out are good after a restart, too.
 pub fn Hall.new(secret: [u8], stun: Vec<str>) -> Hall { Hall { secret: secret.to_vec(), stun: stun.clone() } }
@@ -75,7 +79,9 @@ pub fn Hall.heard(mut h: Hall, from: u64, bytes: [u8], now: u64, mut out: Vec<Po
     if g.room == 0 { return h.enter(from, bytes, now, mut out) }
     match web.Ask.read(bytes) {
         .Some(.Pass { to, bytes: said }) => h.pass(g.room, from, to, said, mut out)
-        .Some(.Door { open }) => { let _ = h.rooms.modify(g.room) { mut r => if r.members[0].guest == from { r.open = open } } }
+        .Some(.Door { open, seated }) => {
+            let _ = h.rooms.modify(g.room) { mut r => if r.keeper().guest == from { r.open = open; r.seated = [m.mark for m in r.members if seated.contains(m.number)] } }
+        }
         .Some(.Out { who }) => h.throw_out(g.room, from, who, mut out)
         _ => h.end(from, [], now, mut out)
     }
@@ -134,31 +140,47 @@ fn Hall.enter(mut h: Hall, who: u64, bytes: [u8], now: u64, mut out: Vec<Post>) 
     if version > web.MEETING { return h.end(who, no(.NewerGame), now, mut out) }
     let .Some(.Enter { badge: shown, code, ticket }) = web.Ask.read(bytes) else { return h.end(who, [], now, mut out) }
     let .Some(badge) = net.Badge.read(shown) else { return h.end(who, no(.NotProven), now, mut out) }
-    if code == "" { let fresh = h.new_code(); return h.let_in(h.new_room(fresh), who, badge, mut out) }
-    let back = std.crypto.ct_eq(ticket, h.ticket(code, badge.key))
+    let mark: [u8; 16] = [0; 16]
+    let _ = std.slice.copy_bytes(mut mark, ticket[..std.num.min(ticket.len(), 16)])
+    let back = std.crypto.ct_eq(ticket, h.ticket(code, badge.key, mark))
+    if !back { let _ = std.slice.copy_bytes(mut mark, net.draw(16)) }
+    if code == "" { let fresh = h.new_code(); return h.let_in(h.new_room(fresh), who, badge, mark, mut out) }
     let known = h.codes.get_cloned(code)
-    if back && known is .None { return h.let_in(h.new_room(code), who, badge, mut out) }
+    if back && known is .None { return h.let_in(h.new_room(code), who, badge, mark, mut out) }
     let room = known ?? 0
-    let refusal = match h.rooms.get_view(room) {
-        .Some(r) if back || r.code == code => r.refusal(badge.key, back)
+    let goes: Result<Vec<Member>, net.Why> = match h.rooms.get_view(room) {
+        .Some(r) if back || r.code == code => r.goes_for(badge.key, mark, back)
         _ => { let _ = h.guests.modify(who) { mut g => g.wrong = .Some(now) }; return }
     }
-    if refusal is .Some(why) { return h.end(who, no(why), now, mut out) }
-    if back { h.throw(room, badge.key, .Elsewhere, mut out) } // their old self
-    h.let_in(room, who, badge, mut out)
+    match goes {
+        .Err(why) => return h.end(who, no(why), now, mut out)
+        .Ok(all) => for m in all { h.throw(room, [m.guest], if m.mark == mark { .Elsewhere } else { .Busy }, mut out) }
+    }
+    h.let_in(room, who, badge, mark, mut out)
 }
-/// `back`: they have shown a good ticket.
-fn Room.refusal(r: Room, key: [u8; 32], back: bool) -> Option<net.Why> {
-    if r.barred.contains(key) { return .Some(.Banned) }
-    if back { return if [m for m in r.members if m.badge.key != key].len() >= WITH_TICKET { .Some(.Full) } else { .None } }
-    if !r.open { return .Some(.Closed) }
-    if r.members.len() >= MEMBERS { .Some(.Full) } else { .None }
+/// Who goes when this one comes in: their old self, and in a full room whoever has been there the longest without a seat. Or why they do not come in. `back`: they
+/// have shown a good ticket.
+fn Room.goes_for(r: Room, key: [u8; 32], mark: [u8; 16], back: bool) -> Result<Vec<Member>, net.Why> {
+    if r.barred.contains(key) { return .Err(.Banned) }
+    if !back && !r.open { return .Err(.Closed) }
+    let goes = [m for m in r.members if m.mark == mark]
+    if r.members.len() - goes.len() < if back { WITH_TICKET } else { MEMBERS } { return .Ok(goes) }
+    for m in r.members { if m.mark != mark && !r.seated.contains(m.mark) { goes.push(m); return .Ok(goes) } }
+    .Err(.Full)
 }
-/// Good for this room and this key, and only this server can make it.
-fn Hall.ticket(h: Hall, code: str, key: [u8; 32]) -> [u8; 32] {
+/// The one whose word about the door counts, and about who has to go: of those with a seat whoever has been there the longest. While none of them is there, of all.
+fn Room.keeper(r: Room) -> Member {
+    for m in r.members { if r.seated.contains(m.mark) { return m } }
+    r.members[0]
+}
+/// Good for this room and this key, and only this server can make it. In front stands the mark.
+fn Hall.ticket(h: Hall, code: str, key: [u8; 32], mark: [u8; 16]) -> Vec<u8> {
     let text = std.bytes.of_str("blood-net ticket 1$code")
     text.push_bytes(key)
-    std.crypto.hmac_sha256(h.secret, text)
+    text.push_bytes(mark)
+    let ticket = mark.to_vec()
+    ticket.push_bytes(std.crypto.hmac_sha256(h.secret, text)[..16])
+    ticket
 }
 fn Hall.new_code(h: Hall) -> str needs { std.sys.Random } {
     let code = net.new_code()
@@ -172,9 +194,9 @@ fn Hall.new_room(mut h: Hall, code: str) -> u64 {
     h.codes.insert(code.clone(), h.given)
     h.given
 }
-fn Hall.let_in(mut h: Hall, room: u64, who: u64, badge: net.Badge, mut out: Vec<Post>) {
+fn Hall.let_in(mut h: Hall, room: u64, who: u64, badge: net.Badge, mark: [u8; 16], mut out: Vec<Post>) {
     let _ = h.guests.modify(who) { mut g => g.room = room }
-    let (me, there): (Member, Vec<Member>) = (Member { guest: who, number: 0, badge }, [])
+    let (me, there): (Member, Vec<Member>) = (Member { guest: who, number: 0, badge, mark }, [])
     let _ = h.rooms.modify(room) { mut r =>
         me.number = r.next_number()
         there = r.members.clone()
@@ -192,7 +214,7 @@ fn Room.next_number(mut r: Room) -> u16 {
 }
 fn Hall.show_room(h: Hall, room: u64, to: Member, mut out: Vec<Post>) {
     let .Some(r) = h.rooms.get_view(room) else { return }
-    out.push(Post { to: to.guest, bytes: web.Answer.write(.Room { me: to.number, code: r.code.clone(), ticket: h.ticket(r.code, to.badge.key).to_vec(), stun: h.stun.clone() }) })
+    out.push(Post { to: to.guest, bytes: web.Answer.write(.Room { me: to.number, code: r.code.clone(), ticket: h.ticket(r.code, to.badge.key, to.mark), stun: h.stun.clone() }) })
 }
 fn Hall.pass(h: Hall, room: u64, from: u64, to: u16, bytes: Vec<u8>, mut out: Vec<Post>) {
     let .Some(r) = h.rooms.get_view(room) else { return }
@@ -202,10 +224,10 @@ fn Hall.pass(h: Hall, room: u64, from: u64, to: u16, bytes: Vec<u8>, mut out: Ve
 /// Only the keeper can. Whoever has just gone is barred as well, because they know the old code.
 fn Hall.throw_out(mut h: Hall, room: u64, keeper: u64, who: u16, mut out: Vec<Post>) needs { std.sys.Random } {
     let .Some(r) = h.rooms.get_view(room) else { return }
-    let (own, named) = (r.members[0], [m.badge.key for m in r.members if m.number == who])
+    let (own, named) = (r.keeper(), [m.badge.key for m in r.members if m.number == who])
     named.append_move([m.badge.key for m in r.gone if m.number == who])
     if own.guest != keeper || named.is_empty() || named[0] == own.badge.key || r.barred.contains(named[0]) { return }
-    h.throw(room, named[0], .Banned, mut out)
+    h.throw(room, [m.guest for m in r.members if m.badge.key == named[0]], .Banned, mut out)
     let (fresh, forgotten, there): (str, Option<str>, Vec<Member>) = (h.new_code(), .None, [])
     let _ = h.rooms.modify(room) { mut r =>
         let _ = remember(mut r.barred, named[0])
@@ -217,10 +239,8 @@ fn Hall.throw_out(mut h: Hall, room: u64, keeper: u64, who: u16, mut out: Vec<Po
     if forgotten is .Some(old) { let _ = h.codes.remove(old) }
     for m in there { h.show_room(room, m, mut out) }
 }
-/// Everybody with this key goes, and hears why.
-fn Hall.throw(mut h: Hall, room: u64, key: [u8; 32], why: net.Why, mut out: Vec<Post>) {
-    let .Some(r) = h.rooms.get_view(room) else { return }
-    let who = [m.guest for m in r.members if m.badge.key == key]
+/// These go, and hear why.
+fn Hall.throw(mut h: Hall, room: u64, who: Vec<u64>, why: net.Why, mut out: Vec<Post>) {
     for w in who { out.push(Post { to: w, bytes: no(why), last: true }); let _ = h.guests.remove(w) }
     h.leave(room, who, mut out)
 }
