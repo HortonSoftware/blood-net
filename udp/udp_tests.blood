@@ -1,0 +1,252 @@
+/// Plain UDP by address: its packets, its socket, and whole programs that call each other. First over a made-up network, then over the real one inside this PC.
+namespace udp
+
+fn some_bytes(n: u64, mut t: std.Tape) -> Vec<u8> { [t.pick(256).to_u8() for _ in 0..n] }
+fn a_key(mut t: std.Tape) -> [u8; 32] { bytes_32(some_bytes(32, mut t)) }
+/// One that a single machine can have.
+fn an_address(mut t: std.Tape) -> std.sys.SocketAddr {
+    let port = (1 + t.pick(65_535)).to_u16()
+    if t.bool() { return std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: ((1 + t.pick(223)) << 24 | t.pick(1 << 24)).to_u32() }, port) }
+    std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: 0x2000_0000_0000_0000 + t.pick(1 << 60), lo: t.draw<u64>() }, port)
+}
+fn a_word(mut t: std.Tape) -> Word {
+    let session = t.draw<u64>()
+    match t.pick(5) {
+        0 => .Hi { session, start: a_key(mut t) }
+        1 => .Cookie { session, cookie: some_bytes(32, mut t), badge: some_bytes(128, mut t) }
+        2 => .Show { session, cookie: some_bytes(32, mut t), badge: some_bytes(128, mut t), sealed: some_bytes(34, mut t) }
+        3 => .Ok { session, mine: t.draw<u64>(), sealed: some_bytes(24 + t.pick(2), mut t) }
+        _ => .Box { session, sealed: some_bytes(25 + t.pick(1_101), mut t) }
+    }
+}
+fn a_note(mut t: std.Tape) -> Note { if t.bool() { .Close(net.Why.from(t.pick(20).to_u8())) } else { .Meet { address: an_address(mut t), key: a_key(mut t) } } }
+/// True bytes with something wrong: a byte changed, some cut off, or some more behind.
+fn spoil(bytes: [u8], mut t: std.Tape) -> Vec<u8> {
+    let out = bytes.to_vec()
+    for _ in 0..1 + t.pick(3) {
+        match t.pick(4) {
+            0 if !out.is_empty() => { let i = if t.bool() { t.pick(out.len()) } else { t.pick(std.num.min(out.len(), 24)) }; out[i] = t.pick(256).to_u8() }
+            1 => out.truncate(t.pick(out.len() + 1))
+            2 => out.append_move(some_bytes(t.pick(40), mut t))
+            _ => out.truncate(if out.is_empty() { 0 } else { out.len() - 1 })
+        }
+    }
+    out
+}
+
+test "words: each thing of a packet is at its place" {
+    let (cookie_, badge): (Vec<u8>, Vec<u8>) = ([(100 + i).to_u8() for i in 0..32], [i.to_u8() for i in 0..128])
+    let start = bytes_32([(200 + i).to_u8() for i in 0..32])
+    let session: u64 = 0x0807_0605_0403_0201
+    let hi = Word.write(.Hi { session, start })
+    assert hi.len() == 1_200 && hi[..2] == [128, 1] && hi[2..10] == [1, 2, 3, 4, 5, 6, 7, 8] && hi[10..42] == start[..] && !hi[42..].any({ b => b != 0 })
+    let answer = Word.write(.Cookie { session, cookie: cookie_.clone(), badge: badge.clone() })
+    assert answer.len() == 170 && answer[..2] == [129, 1] && answer[2..10] == [1, 2, 3, 4, 5, 6, 7, 8] && answer[10..42] == cookie_ && answer[42..] == badge
+    let show = Word.write(.Show { session, cookie: cookie_.clone(), badge: badge.clone(), sealed: Vec.filled(34, 9) })
+    assert show.len() == 204 && show[..2] == [130, 1] && show[2..10] == [1, 2, 3, 4, 5, 6, 7, 8] && show[10..42] == cookie_ && show[42..170] == badge && show[170..] == Vec.filled(34, 9u8)
+    let ok = Word.write(.Ok { session, mine: 0x18, sealed: Vec.filled(25, 9) })
+    assert ok.len() == 42 && ok[0] == 131 && ok[1..9] == [1, 2, 3, 4, 5, 6, 7, 8] && ok[9..17] == [0x18, 0, 0, 0, 0, 0, 0, 0] && ok[17..] == Vec.filled(25, 9u8)
+    let box = Word.write(.Box { session, sealed: Vec.filled(1_125, 9) })
+    assert box.len() == 1_134 && box[0] == 132 && box[1..9] == [1, 2, 3, 4, 5, 6, 7, 8] && box[9..] == Vec.filled(1_125, 9u8)
+    let six = Note.write(.Meet { address: std.sys.SocketAddr.parse("[2001:db8::7]:4433")?, key: start })
+    assert six.len() == 52 && six[..6] == [16, 6, 0x20, 0x01, 0x0d, 0xb8] && six[6..17] == Vec.filled(11, 0u8) && six[17..20] == [7, 0x51, 0x11] && six[20..] == start[..]
+    let four = Note.write(.Meet { address: std.sys.SocketAddr.parse("203.0.113.7:4433")?, key: start })
+    assert four.len() == 52 && four[..6] == [16, 4, 203, 0, 113, 7] && four[6..18] == Vec.filled(12, 0u8) && four[18..20] == [0x51, 0x11]
+    assert Note.write(.Close(.Banned)) == [17, 6]
+}
+
+test "words: what was written is read back the same, and nothing that comes from outside ends the program" (seed: u64, mut t: std.Tape) {
+    let word = a_word(mut t).write()
+    let back = Word.read(word).get()?
+    assert back.write() == word
+    let note = a_note(mut t).write()
+    let same = Note.read(note).get()?
+    assert same.write() == note
+    // Whatever is read out of something else can be written again, and then it is that something.
+    for bytes in [spoil(word, mut t), t.bytes(1_300), spoil(note, mut t), t.bytes(60)] {
+        if Word.read(bytes) is .Some(w) { if bytes[0] != 128 { assert w.write() == bytes } }
+        if Note.read(bytes) is .Some(n) { let again: Note = Note.read(n.write()).get()?; assert again.write() == n.write() }
+    }
+}
+
+test "words: a place is always written the same, and nonsense is no place" (seed: u64, mut t: std.Tape) {
+    let (address, word) = (an_address(mut t), "ABCDEFGHJK")
+    let place = place_of(address, if t.bool() { word } else { "" })
+    let (a, w): (std.sys.SocketAddr, str) = place_in(place).get()?
+    assert a == address && place_of(a, w) == place
+    let bytes = spoil(place, mut t)
+    let typed: Option<str> = try std.text.from_utf8(bytes)
+    if typed is .Some(text) { if place_in(text) is .Some((b, v)) { let once = place_of(b, v); let (c, x): (std.sys.SocketAddr, str) = place_in(once).get()?; assert place_of(c, x) == once } }
+}
+
+test "words: what people type as an address" {
+    let (a, w): (std.sys.SocketAddr, str) = place_in("203.0.113.7:4433/abcde-fghjk").get()?
+    assert place_of(a, w) == "203.0.113.7:4433/ABCDEFGHJK"
+    let (b, v): (std.sys.SocketAddr, str) = place_in("[2001:DB8:0::7]:4433/ABCDEFGHJK").get()?
+    assert place_of(b, v) == "[2001:db8::7]:4433/ABCDEFGHJK"
+    let (c, x): (std.sys.SocketAddr, str) = place_in("[::ffff:203.0.113.7]:4433").get()?
+    assert place_of(c, x) == "203.0.113.7:4433"
+    for no in ["", "/", "203.0.113.7", "203.0.113.7:0", "203.0.113.7:65536", "0.0.0.0:4433", "255.255.255.255:4433", "224.0.0.1:4433", "[::]:4433", "[ff02::1]:4433", "game.example:4433", "203.0.113.7:4433/", "203.0.113.7:4433/ABC", "203.0.113.7:4433/ABCDEFGHJK/", "web:ABCDEFGHJK", "ABCDEFGHJK"] {
+        assert place_in(no) is .None
+    }
+}
+
+test "words: a cookie is another one as soon as anything in it is" (seed: u64, mut t: std.Tape) {
+    let (secret, from, session, start) = (some_bytes(32, mut t), an_address(mut t), t.draw<u64>(), a_key(mut t))
+    let good = cookie(secret, from, session, start)
+    assert good == cookie(secret, from, session, start)
+    let (other, key) = (secret.clone(), start)
+    other[t.pick(32)] ^= 1
+    key[t.pick(32)] ^= 1
+    assert good != cookie(other, from, session, start) && good != cookie(secret, from, session ^ 1, start) && good != cookie(secret, from, session, key)
+    assert good != cookie(secret, from.with_port(from.port() ^ 1), session, start)
+    let moved: std.sys.SocketAddr = match from.ip() {
+        .V4(ip) => std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: ip.addr ^ 1 << t.pick(32).to_u32() }, from.port())
+        .V6(ip) => std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: ip.hi ^ 1, lo: ip.lo ^ 1 << t.pick(64) }, from.port())
+    }
+    assert good != cookie(secret, moved, session, start)
+}
+
+/// How a machine stands to IPv6, and whether another program has the port there.
+@derive(Copy, Eq) enum Six { Works, Missing, Alone, Taken, Nowhere }
+/// A made-up machine, for what is not to be tried here: a socket on all addresses would make Windows ask the person in front of this PC. `held` counts the sockets
+/// that are open. Every socket gives `errors` errors, and then packets from ::ffff:203.0.113.7.
+layer Machine(six: Six, errors: u64, move held: Shared<Mutex<u64>>): std.sys.Net {
+    let left: Mutex<u64> = Mutex.new(errors)
+    fn socket(family: std.sys.IpFamily, _kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } {
+        if family == .V6 && six == .Missing { fail std.sys.io_of(std.os.EAFNOSUPPORT, "") }
+        held.with_mutex { mut h => h += 1 }
+        std.os.from_raw(if family == .V6 { 6 } else { 4 })
+    }
+    fn set_v6_only(_fd: std.os.Fd, on: bool) fails { std.sys.IoError } { if on || six == .Alone { fail std.sys.io_of(std.os.ENOPROTOOPT, "") } }
+    fn bind(fd: std.os.Fd, _addr: std.sys.SocketAddr) fails { std.sys.IoError } {
+        if fd.borrow().raw_fd() == 6 && six == .Taken { fail std.sys.io_of(std.os.EADDRINUSE, "") }
+        if fd.borrow().raw_fd() == 6 && six == .Nowhere { fail std.sys.io_of(std.os.EADDRNOTAVAIL, "") }
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd); held.with_mutex { mut h => h -= 1 } }
+    fn recv_from(_fd: std.os.Fd, mut into: std.bytes.Bytes, _max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } {
+        if left.with({ mut n => if n > 0 { n -= 1; true } else { false } }) { fail std.sys.io_of(std.os.ECONNRESET, "") }
+        into.push_byte(9)
+        std.sys.DatagramInfo { addr: mapped(far()), len: 1 }
+    }
+    fn set_nonblocking(_fd: std.os.Fd, _on: bool) fails { std.sys.IoError } {}
+    fn local_port(_fd: std.os.Fd) -> u16 fails { std.sys.IoError } { 4433 }
+    fn send_to(_fd: std.os.Fd, _addr: std.sys.SocketAddr, bytes: [u8]) -> u64 fails { std.sys.IoError } { bytes.len() }
+    // Nothing of the rest is ever called.
+    fn listen(_addr: std.sys.SocketAddr, _options: std.sys.ListenOptions) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOTSUP, "") }
+    fn accept(_listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOTSUP, "") }
+    fn accept_nonblocking(_listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOTSUP, "") }
+    fn connect(_addr: std.sys.SocketAddr, _timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOTSUP, "") }
+    fn connect_start(_addr: std.sys.SocketAddr) -> std.os.TcpConnectStart fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOTSUP, "") }
+    fn connect_finish(_fd: std.os.Fd) fails { std.sys.IoError } {}
+    fn send(_fd: std.os.Fd, _bytes: [u8]) fails { std.sys.IoError } {}
+    fn send_from(_fd: std.os.Fd, _tx: std.bytes.Bytes, _from: u64) -> u64 fails { std.sys.IoError } { 0 }
+    fn send_vectored2(_fd: std.os.Fd, _a: [u8], _b: [u8]) -> u64 fails { std.sys.IoError } { 0 }
+    fn try_sendfile_os(_fd: std.os.Fd, _file: std.sys.NativeFileFd, _offset: u64, _len: u64) -> Option<u64> fails { std.sys.IoError } { .None }
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeSocketFd> { .None }
+    fn recv_upto(_fd: std.os.Fd, mut _into: std.bytes.Bytes, _spare: u64) -> u64 fails { std.sys.IoError } { 0 }
+    fn readable(_fd: std.os.Fd) -> u64 fails { std.sys.IoError } { 0 }
+    fn shutdown_write(_fd: std.os.Fd) fails { std.sys.IoError } {}
+}
+/// What `open_socket` on all addresses makes on such a machine: 6 or 4, or 0 for none. And how many sockets are open in the end.
+fn opened(six: Six) -> (u64, u64) {
+    let held: Shared<Mutex<u64>> = Shared.new_mutex(0)
+    defer Shared.release_mutex(move held)
+    let kind: u64 = provide { Machine(six, 0, held.share()) } {
+        if move open_socket(4433, "") is .Some(s) { let (k, fd): (u64, i32) = (if s.six { 6 } else { 4 }, s.fd.borrow().raw_fd()); (move s).close(); if fd.to_u64() == k { k } else { 1 } } else { 0 }
+    }
+    (kind, held.with_mutex { mut h => h })
+}
+/// The first packet that one call of `receive` finds behind so many errors.
+fn behind(errors: u64) -> Option<std.sys.SocketAddr> {
+    let held: Shared<Mutex<u64>> = Shared.new_mutex(0)
+    defer Shared.release_mutex(move held)
+    provide { Machine(.Works, errors, held.share()) } {
+        let .Some(s) = move open_socket(4433, "") else { return .None }
+        defer (move s).close()
+        s.receive()
+    }
+}
+/// 203.0.113.7:4433, which nobody has: it is only for examples.
+fn far() -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 0xCB00_7107 }, 4433) }
+
+test "socket: IPv6 and IPv4 at once, IPv4 alone where there is no IPv6, and none if the port is taken for one of the two" {
+    assert opened(.Works) == (6, 0)
+    for without in [Six.Missing, .Alone, .Nowhere] { assert opened(without) == (4, 0) }
+    assert opened(.Taken) == (0, 0)
+}
+test "socket: a good packet behind many errors is found, and errors without end hold nobody up" {
+    assert behind(0) == .Some(far()) && behind(63) == .Some(far()) && behind(std.u64.MAX) is .None
+}
+fn four(texts: [str]) -> Vec<std.sys.Ipv4Addr> { [std.sys.Ipv4Addr.parse(t) ?? std.sys.Ipv4Addr.UNSPECIFIED for t in texts] }
+test "socket: of the addresses of a machine those come first at which others reach it" {
+    assert best_first(four(["127.0.0.1", "169.254.1.2", "100.74.0.9", "172.27.0.1", "192.168.1.7", "10.0.0.7"])) == four(["192.168.1.7", "10.0.0.7", "172.27.0.1", "100.74.0.9"])
+    assert best_first(four(["172.17.0.1", "10.0.0.7", "203.0.113.7", "127.0.0.1"])) == four(["203.0.113.7", "10.0.0.7", "172.17.0.1"])
+    assert best_first(four(["127.0.0.1", "169.254.1.2"])) == four(["127.0.0.1", "169.254.1.2"]) && best_first([]).is_empty()
+}
+
+/// The next packet, waited for at most five seconds.
+fn wait_for(mut s: Socket) -> Option<std.sys.SocketAddr> needs { std.sys.Net, std.sys.Clock } {
+    let until = std.sys.Clock.now() + 5_000_000_000
+    while std.sys.Clock.now() < until {
+        if s.receive() is .Some(from) { return .Some(from) }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    .None
+}
+/// A socket for both kinds, but only for this PC: what `open_socket` makes for all addresses, without a window that asks about it.
+fn both_at_home() -> Option<Socket> needs { std.sys.Net } {
+    let made: Option<std.os.Fd> = try std.sys.Net.socket(.V6, .Datagram)
+    let fd = (move made)?
+    if (try std.sys.Net.set_v6_only(fd, false)).is_ok() && (try std.sys.Net.bind(fd, mapped(std.sys.SocketAddr.localhost(0)))).is_ok() { ready(move fd, true) } else { std.sys.Net.close_quiet(move fd); .None }
+}
+/// `a` and `b` send each other the smallest and the largest packet there is, and each hears it from the right address.
+fn hear_each_other(mut a: Socket, mut b: Socket, home: str) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let (one, two): (Option<std.sys.SocketAddr>, Option<std.sys.SocketAddr>) = (try std.sys.SocketAddr.parse("$home:${a.port()}"), try std.sys.SocketAddr.parse("$home:${b.port()}"))
+    let (Option.Some(at_a), Option.Some(at_b)) = (one, two) else { return false }
+    for n in [1u64, HI] {
+        let bytes: Vec<u8> = Vec.filled(n, 7)
+        if !a.send(at_b, bytes) || wait_for(mut b) != .Some(at_a) || b.came.view_of() != bytes { return false }
+        if !b.send(at_a, bytes) || wait_for(mut a) != .Some(at_b) || a.came.view_of() != bytes { return false }
+    }
+    true
+}
+
+test "socket: small and large packets over IPv4 and IPv6 inside this PC, and between a socket for both and one for IPv4" {
+    provide { std.sys.Host } {
+        for (home, shown) in [("127.0.0.1", "127.0.0.1"), ("::1", "[::1]")] {
+            let .Some(a) = move open_socket(0, home) else { assert false; return }
+            defer (move a).close()
+            let .Some(b) = move open_socket(0, home) else { assert false; return }
+            defer (move b).close()
+            assert !a.six && a.port() != b.port() && hear_each_other(mut a, mut b, shown)
+        }
+        let .Some(a) = move open_socket(0, "127.0.0.1") else { assert false; return }
+        defer (move a).close()
+        let .Some(b) = move both_at_home() else { assert false; return }
+        defer (move b).close()
+        assert b.six && hear_each_other(mut a, mut b, "127.0.0.1")
+    }
+}
+test "socket: a port that somebody has is not had twice, on 127.0.0.1 and ::1" {
+    provide { std.sys.Host } {
+        for home in ["127.0.0.1", "::1"] {
+            let .Some(a) = move open_socket(0, home) else { assert false; return }
+            defer (move a).close()
+            if move open_socket(a.port(), home) is .Some(second) { (move second).close(); assert false }
+        }
+    }
+}
+test "socket: people who are gone keep nobody else's packets away on 127.0.0.1" {
+    provide { std.sys.Host } {
+        let .Some(a) = move open_socket(0, "127.0.0.1") else { assert false; return }
+        defer (move a).close()
+        let .Some(b) = move open_socket(0, "127.0.0.1") else { assert false; return }
+        defer (move b).close()
+        let .Some(gone) = move open_socket(0, "127.0.0.1") else { assert false; return }
+        let nobody = std.sys.SocketAddr.localhost(gone.port())
+        (move gone).close()
+        for i in 0..20 { let _ = a.send(nobody, [1]); assert b.send(std.sys.SocketAddr.localhost(a.port()), [i.to_u8()]) }
+        for i in 0..20 { assert wait_for(mut a) == .Some(std.sys.SocketAddr.localhost(b.port())) && a.came.view_of() == [i.to_u8()] }
+    }
+}

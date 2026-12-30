@@ -1,5 +1,5 @@
 /// The packets of this way. The first byte is the kind. 128 to 191 belong to no other traffic of ours: WebRTC begins with 0 to 63, QUIC with 64 to 127 and
-/// 192 to 255 (RFC 9443).
+/// 192 to 255 (RFC 9443). All numbers are little-endian.
 namespace udp
 
 /// The version of all this.
@@ -19,19 +19,107 @@ pub enum Word {
     /// 132, the session of the one who gets it, `sealed`: what a line carries, at most `net.LINE` bytes before it was sealed. At most 1,134 bytes.
     Box { session: u64, sealed: Vec<u8> }
 }
-pub fn Word.write(_w: Word) -> Vec<u8> { [] } // STUB
+pub fn Word.write(w: Word) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(HI)
+    match w {
+        .Hi { session, start } => { out.push_bytes([128, VERSION]); out.push_u64_le(session); out.push_bytes(start); out.resize(HI, 0) }
+        .Cookie { session, cookie, badge } => { out.push_bytes([129, VERSION]); out.push_u64_le(session); out.push_bytes(cookie); out.push_bytes(badge) }
+        .Show { session, cookie, badge, sealed } => {
+            out.push_bytes([130, VERSION])
+            out.push_u64_le(session)
+            out.push_bytes(cookie)
+            out.push_bytes(badge)
+            out.push_bytes(sealed)
+        }
+        .Ok { session, mine, sealed } => { out.push_byte(131); out.push_u64_le(session); out.push_u64_le(mine); out.push_bytes(sealed) }
+        .Box { session, sealed } => { out.push_byte(132); out.push_u64_le(session); out.push_bytes(sealed) }
+    }
+    out.into_vec()
+}
 /// `.None`: none of these, of another length than it has to be, or of another version.
-pub fn Word.read(_bytes: [u8]) -> Option<Word> { .None } // STUB
+pub fn Word.read(bytes: [u8]) -> Option<Word> {
+    let n = bytes.len()
+    if n < 9 + net.SEAL + 1 { return .None } // the smallest is a BOX with one byte in it
+    match bytes[0] {
+        128 if n == HI && bytes[1] == VERSION => .Some(.Hi { session: std.bytes.load_u64_le(bytes, 2), start: bytes_32(bytes[10..42]) })
+        129 if n == 42 + net.BADGE && bytes[1] == VERSION => .Some(.Cookie { session: std.bytes.load_u64_le(bytes, 2), cookie: bytes[10..42].to_vec(), badge: bytes[42..].to_vec() })
+        130 if n == 42 + net.BADGE + net.CODE + net.SEAL && bytes[1] == VERSION => {
+            let after = 42 + net.BADGE
+            .Some(.Show { session: std.bytes.load_u64_le(bytes, 2), cookie: bytes[10..42].to_vec(), badge: bytes[42..after].to_vec(), sealed: bytes[after..].to_vec() })
+        }
+        131 if n == 17 + net.SEAL || n == 18 + net.SEAL => .Some(.Ok { session: std.bytes.load_u64_le(bytes, 1), mine: std.bytes.load_u64_le(bytes, 9), sealed: bytes[17..].to_vec() })
+        132 if n <= 9 + net.SEAL + net.LINE => .Some(.Box { session: std.bytes.load_u64_le(bytes, 1), sealed: bytes[9..].to_vec() })
+        _ => .None
+    }
+}
+/// The first 32 of at least 32 bytes.
+fn bytes_32(from: [u8]) -> [u8; 32] {
+    let out: [u8; 32] = [0; 32]
+    let _ = std.slice.copy_bytes(mut out, from[..32])
+    out
+}
+
+/// What the two ends of a line say to each other for this way alone. It travels in a BOX like everything else, and no room ever sees it.
+pub enum Note {
+    /// 16: here is somebody else who has a seat. Then 4 or 6 (1), their address (16, IPv4 in the first 4), their port (2), their key (32). 52 bytes. Only from the
+    /// machine that holds the room.
+    Meet { address: std.sys.SocketAddr, key: [u8; 32] }
+    /// 17, and a `Why`: this line ends now.
+    Close(net.Why)
+}
+pub fn Note.write(n: Note) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(52)
+    match n {
+        .Meet { address, key } => { out.push_byte(16); push_address(mut out, address); out.push_bytes(key) }
+        .Close(why) => out.push_bytes([17, why.number()])
+    }
+    out.into_vec()
+}
+/// `.None`: neither of the two, or an address that nobody can have.
+pub fn Note.read(bytes: [u8]) -> Option<Note> {
+    let n = bytes.len()
+    if n == 2 && bytes[0] == 17 { return .Some(.Close(net.Why.from(bytes[1]))) }
+    if n != 52 || bytes[0] != 16 { return .None }
+    let port = std.bytes.load_u16_le(bytes, 18)
+    let address: std.sys.SocketAddr = match bytes[1] {
+        4 => std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: std.bytes.load_u32_be(bytes, 2) }, port)
+        6 => std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: std.bytes.load_u64_be(bytes, 2), lo: std.bytes.load_u64_be(bytes, 10) }, port)
+        _ => return .None
+    }
+    if is_somebody(plain(address)) { .Some(.Meet { address: plain(address), key: bytes_32(bytes[20..]) }) } else { .None }
+}
+/// 4 or 6 (1), 16 bytes in the order in which they are written down, the port (2).
+fn push_address(mut out: std.bytes.Bytes, a: std.sys.SocketAddr) {
+    match a.ip() {
+        .V4(ip) => { out.push_byte(4); out.push_u32_be(ip.addr); out.push_u32_be(0); out.push_u64_be(0) }
+        .V6(ip) => { out.push_byte(6); out.push_u64_be(ip.hi); out.push_u64_be(ip.lo) }
+    }
+    out.push_u16_le(a.port())
+}
+/// Whether one single machine can be there: not port 0, not nobody, not many at once.
+fn is_somebody(a: std.sys.SocketAddr) -> bool {
+    a.port() != 0 && match a.ip() { .V4(ip) => ip.addr >> 24 != 0 && ip.addr >> 28 < 14, .V6(ip) => (ip.hi != 0 || ip.lo != 0) && ip.hi >> 56 != 0xFF }
+}
 
 /// Proof that whoever called gets what is sent to their address: HMAC-SHA-256 with a secret of this program over "blood-net cookie 1", address, port, session
 /// and start key. The secret is drawn anew every 30 seconds, and the last one is still good.
-pub fn cookie(_secret: [u8], _from: std.sys.SocketAddr, _session: u64, _start: [u8; 32]) -> Vec<u8> { [] } // STUB
+pub fn cookie(secret: [u8], from: std.sys.SocketAddr, session: u64, start: [u8; 32]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(77)
+    out.push_str("blood-net cookie 1")
+    push_address(mut out, from)
+    out.push_u64_le(session)
+    out.push_bytes(start)
+    std.crypto.hmac_sha256(secret, out.view_of()).to_vec()
+}
 
 /// "203.0.113.7:4433/ABCDEFGHJK" or "[2001:db8::7]:4433/ABCDEFGHJK". The word may be missing: it is only asked of somebody nobody knows.
 pub fn place_in(text: str) -> Option<(std.sys.SocketAddr, str)> {
     let parts = text.split("/")
     if parts.len() > 2 || parts.is_empty() { return .None }
-    let address: Option<std.sys.SocketAddr> = try std.sys.SocketAddr.parse(parts[0])
+    let typed: Option<std.sys.SocketAddr> = try std.sys.SocketAddr.parse(parts[0])
+    let address = plain(typed?)
     let word = if parts.len() == 2 { net.code_in(parts[1])? } else { "" }
-    .Some((address?, word))
+    if is_somebody(address) { .Some((address, word)) } else { .None }
 }
+/// The one way in which this place is written.
+fn place_of(address: std.sys.SocketAddr, word: str) -> str { if word == "" { address.text() } else { "${address.text()}/$word" } }
