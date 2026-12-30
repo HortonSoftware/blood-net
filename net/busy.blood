@@ -11,9 +11,15 @@ enum Mail { Came { peer: Peer, who: Who }, Packet { from: Peer, bytes: Vec<u8> }
 /// What the room wants from the service, done after the lock is let go.
 enum Errand { Send { to: Peer, bytes: Vec<u8> }, Open { sign: Sign }, Part { peer: Peer, why: Why } }
 
-/// What came in. First who `unsure` are by now, as if they had just come.
+/// What the ways have to be told, one thing after the other: to go to `place`, and what the sign says by now. Only one of the two threads
+/// stands in the doorway at a time. The other one leaves it to them and goes on, so nobody waits for a way (part 7.2).
+struct Doorway { taken: bool = false, place: Option<str> = .None, sign: bool = false }
+enum Tell { Dial { place: str }, Open { sign: Sign } }
+
+/// What came in. First who `unsure` are by now, as if they had just come. Whoever is nobody any more has left, and that news is on its way.
 fn fetch(unsure: Vec<Peer>) -> Vec<Mail> needs { Net } {
     let out: Vec<Mail> = [.Came { peer, who: Net.who(.Some(peer)) } for peer in unsure]
+    out.retain { m => !(m is .Came { who, .. } && who.start == 0) }
     let bytes: Vec<u8> = []
     for _ in 0..FETCH {
         match Net.next(mut bytes) {
@@ -28,14 +34,45 @@ fn fetch(unsure: Vec<Peer>) -> Vec<Mail> needs { Net } {
     }
     out
 }
-fn run_errands(errands: Vec<Errand>) needs { Net } {
+/// The sign that an errand brings along may be an old one by now. So it only says that one is due, and what goes up is always the present one.
+fn run_errands<W: World + std.Portable + std.Storable, P: std.Portable + std.Storable, C: std.Portable + std.Storable>(core: Shared<Mutex<Core<W, P, C>>>, errands: Vec<Errand>) needs { Net } {
+    let (due, here) = (false, false)
     for e in errands {
         match e {
             .Send { to, bytes } => { let _ = Net.send(to, bytes) }
-            .Open { sign } => Net.open(sign)
+            .Open { .. } => due = true
             .Part { peer, why } => Net.part(peer, why)
         }
     }
+    while Shared.with_mutex(core, { mut c => c.to_tell(due, here) }) is .Some(x) {
+        match x {
+            .Open { sign } => Net.open(sign)
+            .Dial { place } => {
+                let (found, now) = (Net.dial(place), Net.now())
+                Shared.with_mutex(core) { mut c => c.dialled(place, found, now) }
+            }
+        }
+        due = false
+        here = true
+    }
+}
+/// The next thing that the ways have to be told, for the thread that is `here` in the doorway or comes into it now. The next sign ends the way to
+/// another match, so none goes up on it.
+fn Core.to_tell<W, P, C>(mut c: Core<W, P, C>, due: bool, here: bool) -> Option<Tell> {
+    if due { c.doorway.sign = true }
+    if c.doorway.taken && !here { return .None }
+    c.doorway.taken = true
+    if c.doorway.place is .Some(place) { return .Some(.Dial { place: place.clone() }) }
+    if c.doorway.sign && !c.travels() { c.doorway.sign = false; return .Some(.Open { sign: c.sign() }) }
+    c.doorway.taken = false
+    .None
+}
+/// The ways are looking for that place now, if there is one. Whoever has thought better of it meanwhile is not on the way there.
+fn Core.dialled<W, P, C>(mut c: Core<W, P, C>, place: str, found: bool, now: u64) {
+    if found { c.doorway.sign = true }
+    if !(c.doorway.place is .Some(x) && x == place) { return () }
+    c.doorway.place = .None
+    c.join(found, now)
 }
 
 /// The second thread. It looks every 8 thousandths of a second whether the game still calls `step`. When it has not for 50, the
@@ -55,12 +92,12 @@ fn stand_in<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy 
             c.step(now, mail, .None)
             std.mem.take(mut c.errands)
         }
-        run_errands(errands)
+        run_errands(core, errands)
     }
 }
-/// The goodbye of a program that ends: again and again for up to half a second, until somebody else speaks for this machine.
+/// The goodbye of a program that ends: again and again, until somebody else speaks for this machine.
 fn farewell<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: Cue + Copy + Eq + std.Portable + std.Storable>(core: Shared<Mutex<Core<W, P, C>>>) needs { Net, std.tasks.Tasks } {
-    for _ in 0..60 {
+    half_a_second() {
         let mail = fetch([])
         let now = Net.now()
         let (errands, heard) = Shared.with_mutex(core) { mut c =>
@@ -68,8 +105,16 @@ fn farewell<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy 
             c.step(now, mail, .None)
             (std.mem.take(mut c.errands), c.parting.len() == 0)
         }
-        run_errands(errands)
-        if heard { return () }
+        run_errands(core, errands)
+        heard
+    }
+}
+/// Does something every 8 thousandths of a second until it was enough, and no longer than half a second. By the clock: a sleep may
+/// last twice as long as it was asked to, and nobody waits for a program that they have closed.
+fn half_a_second(enough: () -> bool) needs { Net, std.tasks.Tasks } {
+    let end = Net.now() + SECOND / 2
+    while !enough() {
         let _ = try std.tasks.sleep(std.time.millis(8))
+        if Net.now() >= end { return () }
     }
 }

@@ -1,123 +1,530 @@
 /// Everything that travels: written, read back the same, and never a danger when it is broken.
 namespace net
 
-fn a_number(mut t: std.Tape) -> u64 { number_above(t.pick(9000) << 11, t.pick(PLACES), 1 + t.pick(127)) }
+// ---- by chance: every field with all that it can hold, its lowest and its highest often
+
+/// 0, all ones, and the lowest and the highest number with a sign, each often.
+fn any_of(bits: u64, mut t: std.Tape) -> u64 {
+    match t.pick(8) { 0 => 0, 1 => low(bits), 2 => 1 << (bits - 1), 3 => low(bits - 1), _ => t.draw<u64>() & low(bits) }
+}
+fn up_to(most: u64, mut t: std.Tape) -> u64 { match t.pick(4) { 0 => 0, 1 => most, _ => t.pick(most + 1) } }
+fn a_byte(mut t: std.Tape) -> u8 { t.pick(256).to_u8() }
+fn a_life(mut t: std.Tape) -> u64 { 1 + up_to(126, mut t) }
+fn a_number(mut t: std.Tape) -> u64 { up_to(LAST_COUNT, mut t) << 11 | a_life(mut t) << 4 | up_to(HOUSE, mut t) }
 fn a_rule(mut t: std.Tape) -> Rule {
-    let r = Rule { members: 0, chief: t.pick(PLACES) }
-    for p in 0..PLACES { if p == r.chief || t.bool() { r.members |= one(p, 1 + t.pick(127)) } }
+    // Everybody, the chief alone, or some.
+    let (r, who) = (Rule { members: 0, chief: up_to(HOUSE, mut t) }, t.pick(5))
+    for p in 0..PLACES { if p == r.chief || who == 0 || (who > 1 && t.bool()) { r.members |= one(p, a_life(mut t)) } }
     r
 }
-fn a_term(mut t: std.Tape) -> Term {
-    let (num, cut) = (a_number(mut t), t.pick(5000))
-    Term { num, line: num, from: 0, cut, start: cut + t.pick(100), rule: a_rule(mut t), before: a_rule(mut t) }
-}
-fn a_press(mut t: std.Tape) -> net.lab.Press { net.lab.Press { x: t.pick(256).to_u8().to_i8(), push: t.bool() } }
-fn a_seat(mut t: std.Tape) -> Seat<net.lab.Press> { match t.pick(4) { 0 => .Empty, 1 => .Away, _ => .Here(a_press(mut t)) } }
-fn a_row(seats: u64, mut t: std.Tape) -> Vec<Seat<net.lab.Press>> { [a_seat(mut t) for _ in 0..seats] }
-fn a_said(mut t: std.Tape) -> Said<net.lab.Press> {
-    let num = a_number(mut t)
-    Said {
-        num, state: if t.bool() { num } else { 0 }, hears: t.pick(512), adrift: t.bool(), heir: if t.bool() { .Some(t.pick(PLACES)) } else { .None },
-        speaks: if t.bool() { one(t.pick(PLACES), 1 + t.pick(127)) } else { 0 }, fit: t.pick(4), listed: t.bool(),
-        order: if t.bool() { .Some(Order { what: 1, place: t.pick(PLACES), life: t.pick(128) }) } else { .None },
-        want: if t.bool() { .Some(Want { at: t.pick(9000), tick: t.pick(9000), below: t.pick(400), have: t.draw<u64>() }) } else { .None },
-        first: t.pick(9000), pads: [a_press(mut t) for _ in 0..t.pick(64)],
-    }
-}
-fn a_word(seats: u64, before: [Seat<net.lab.Press>], mut t: std.Tape) -> Word<net.lab.Press> {
-    let num = a_number(mut t)
-    Word {
-        num, term: if t.bool() { .Some(Term { num, line: num, ..a_term(mut t) }) } else { .None }, list: t.pick(1 << 24), first: t.pick(9000), margin: t.pick(256),
-        lag: t.pick(256), sum: t.pick(1 << 32), rows: [if t.bool() { before.to_vec() } else { a_row(seats, mut t) } for _ in 0..t.pick(30)],
-    }
+fn a_term(num: u64, mut t: std.Tape) -> Term {
+    let line = if t.bool() { num } else { std.num.min(num, a_number(mut t)) }
+    let (from, start) = (a_number(mut t), any_of(32, mut t))
+    Term { num, line, from: if from < line { from } else { 0 }, cut: up_to(start, mut t), start, rule: a_rule(mut t), before: a_rule(mut t) }
 }
 
-test "packets: what a player says is read back the same" (seed: u64, mut t: std.Tape) {
-    let s = a_said(mut t)
-    let w = Bits.new()
+/// Together all kinds of fields that a pad can have, and all 128 bits.
+@derive(Copy, Default, Eq, Show, net.Pad) struct Full { a: u64, b: i32, c: u16, d: i8, e: u8 }
+@derive(Copy, Default, Eq, Show, net.Pad) struct Mixed { a: i64, b: u32, c: bool, d: i16, e: bool }
+
+/// Each field is as in `Default`, or has all bits, or any.
+fn a_pad<P: Pad + Copy + Default>(mut t: std.Tape) -> P {
+    let (at, all): (u64, bool) = (0, t.pick(4) == 0)
+    Pad.read(std.Default.default<P>(), [if all { 255 } else { a_byte(mut t) } for _ in 0..40], mut at) ?? std.Default.default<P>()
+}
+fn a_seat<P: Pad + Copy + Default>(mut t: std.Tape) -> Seat<P> { match t.pick(4) { 0 => .Empty, 1 => .Away, _ => .Here(a_pad(mut t)) } }
+fn a_row<P: Pad + Copy + Default>(seats: u64, mut t: std.Tape) -> Vec<Seat<P>> { [a_seat(mut t) for _ in 0..seats] }
+fn a_said<P: Pad + Copy + Default>(mut t: std.Tape) -> Said<P> {
+    let (num, other) = (if t.pick(8) == 0 { 0 } else { a_number(mut t) }, a_number(mut t))
+    let what = t.pick(3)
+    let pads: Vec<P> = []
+    for i in 0..up_to(63, mut t) { pads.push(if i > 0 && t.bool() { pads[i - 1].clone() } else { a_pad(mut t) }) }
+    Said {
+        num, state: match t.pick(3) { 0 => 0, 1 => num, _ => if other < num { other } else { 0 } }, hears: any_of(9, mut t), adrift: t.bool()
+        heir: if t.bool() { .Some(up_to(HOUSE, mut t)) } else { .None }, speaks: any_of(63, mut t), fit: t.pick(4), listed: t.bool()
+        order: if t.bool() { .Some(Order { what, place: up_to(if what == 0 { 3 } else { HOUSE }, mut t), life: any_of(7, mut t) }) } else { .None }
+        want: if t.bool() { .Some(Want { at: any_of(32, mut t), tick: any_of(32, mut t), below: any_of(11, mut t), have: any_of(64, mut t) }) } else { .None }
+        first: any_of(32, mut t), pads
+    }
+}
+fn a_word<P: Pad + Copy + Default>(before: Vec<Seat<P>>, mut t: std.Tape) -> Word<P> {
+    let (num, rows): (u64, Vec<Vec<Seat<P>>>) = (a_number(mut t), [])
+    for i in 0..up_to(127, mut t) {
+        let old = if i == 0 { before.clone() } else { rows[i - 1].clone() }
+        let quiet = t.bool()
+        rows.push([if quiet || t.bool() { old[s].clone() } else { a_seat(mut t) } for s: u64 in 0..before.len()])
+    }
+    Word {
+        num, term: if t.bool() { .Some(a_term(num, mut t)) } else { .None }, list: any_of(24, mut t), first: any_of(32, mut t), margin: any_of(8, mut t)
+        lag: any_of(8, mut t), sum: any_of(32, mut t), rows
+    }
+}
+fn a_piece(mut t: std.Tape) -> Piece {
+    let what = t.pick(2)
+    let total = 1 + up_to(if what == 0 { 484 } else { 5 }, mut t)
+    Piece { what, num: a_number(mut t), mark: any_of(32, mut t), index: up_to(total - 1, mut t), total }
+}
+fn a_text(most: u64, mut t: std.Tape) -> str {
+    let s = ""
+    let len = up_to(most, mut t)
+    loop {
+        let letter = match t.pick(5) { 0 => "\u{e9}", 1 => "\u{20ac}", 2 => "\u{1f98a}", 3 => "\u{0}", _ => "a" }
+        if s.len() + letter.len() > len { return s.concat("a".repeat(len - s.len())) }
+        s.push(letter)
+    }
+}
+fn a_list(mut t: std.Tape) -> List {
+    let l = List.new(1 + up_to(7, mut t))
+    for c in mut l.chairs {
+        let taken = t.bool()
+        c = Chair {
+            life: if taken { a_life(mut t).to_u8() } else { any_of(7, mut t).to_u8() }, taken, start: any_of(64, mut t), visit: any_of(8, mut t).to_u8()
+            ids: [a_text(80, mut t) for _ in 0..up_to(3, mut t)], name: a_text(128, mut t)
+        }
+    }
+    let host = if t.bool() { HOUSE } else { up_to(l.chairs.len() - 2, mut t) }
+    l.guests = t.pick(4).to_u8()
+    l.host = host.to_u8()
+    l.changes = any_of(8, mut t).to_u8()
+    l.out_of = any_of(32, mut t).to_u32()
+    l.banned = [a_text(80, mut t) for _ in 0..up_to(32, mut t)]
+    l
+}
+
+// ---- read back the same
+
+fn said_comes_back<P: Pad + Copy + Default + Eq>(mut t: std.Tape) fails { std.Malformed } {
+    let (s, w, at): (Said<P>, Bits, u64) = (a_said(mut t), Bits.new(), 0)
     s.write(mut w)
-    let at: u64 = 0
-    let b: Said<net.lab.Press> = Said.read(w.finish(), mut at)?
+    let b: Said<P> = Said.read(w.finish(), mut at)?
     assert b.num == s.num && b.state == s.state && b.hears == s.hears && b.adrift == s.adrift && b.heir == s.heir && b.speaks == s.speaks
     assert b.fit == s.fit && b.listed == s.listed && b.order == s.order && b.want == s.want && b.first == s.first && b.pads == s.pads
 }
-test "packets: the room's word is read back the same" (seed: u64, mut t: std.Tape) {
-    let seats = 1 + t.pick(8)
-    let before = a_row(seats, mut t)
-    let s = a_word(seats, before, mut t)
-    let w = Bits.new()
-    s.write(before, mut w)
-    let bytes = w.finish()
-    let at: u64 = 0
-    let b: Word<net.lab.Press> = Word.read(bytes, mut at, { first => if first == s.first { .Some(before.clone()) } else { .None } })?
-    assert b.num == s.num && b.term == s.term && b.list == s.list && b.first == s.first && b.margin == s.margin && b.lag == s.lag && b.sum == s.sum && b.rows == s.rows
-    assert bytes.len() * 8 - at < 8
+test "packets: what a player says is read back the same" (seed: u64, mut t: std.Tape) {
+    said_comes_back<net.lab.Press>(mut t)?
+    said_comes_back<Full>(mut t)?
+    said_comes_back<Mixed>(mut t)?
 }
 
-test "pack: a world is read back the same, and one that was cut short or has a wrong byte is refused" (seed: u64, mut t: std.Tape) {
-    let world = net.lab.Toy.new(1 + t.pick(20))
-    let last = a_row(3, mut t)
-    for _ in 0..t.pick(5) { world.tick(a_row(3, mut t), mut []) }
-    let term = a_term(mut t)
-    let bytes = Parcel.pack(Parcel { tick: term.start + 9, term, settled: term.start, last: last.clone(), world: World.fresh(world) })
-    let back: Parcel<net.lab.Toy, net.lab.Press> = unpack(bytes, 3)?
-    let words = ""
-    assert !World.differs(world, back.world, mut words) && back.term == term && back.last == last && back.tick == term.start + 9 && back.settled == term.start
-    let broken = bytes.clone()
-    let i = t.pick(bytes.len())
+fn word_comes_back<P: Pad + Copy + Default + Eq>(mut t: std.Tape) fails { std.Malformed } {
+    let before: Vec<Seat<P>> = a_row(1 + up_to(7, mut t), mut t)
+    let (s, w, at): (Word<P>, Bits, u64) = (a_word(before, mut t), Bits.new(), 0)
+    s.write(before, mut w)
+    let b: Word<P> = Word.read(w.finish(), mut at, { first => if first == s.first { .Some(before.clone()) } else { .None } })?
+    assert b.num == s.num && b.term == s.term && b.list == s.list && b.first == s.first && b.margin == s.margin && b.lag == s.lag && b.sum == s.sum && b.rows == s.rows
+}
+test "packets: the room's word is read back the same" (seed: u64, mut t: std.Tape) {
+    word_comes_back<net.lab.Press>(mut t)?
+    word_comes_back<Full>(mut t)?
+    word_comes_back<Mixed>(mut t)?
+}
+
+test "packets: a head, a knock and a piece are read back the same" (seed: u64, mut t: std.Tape) {
+    let h = Head { kind: t.pick(6), why: t.pick(32), game: any_of(32, mut t) }
+    let k = Knock { shape: any_of(32, mut t), house: t.bool(), visit: any_of(8, mut t) }
+    let p = a_piece(mut t)
+    let (a, b, c, at): (Bits, Bits, Bits, u64) = (Bits.new(), Bits.new(), Bits.new(), 0)
+    h.write(mut a)
+    assert Head.read(a.finish(), mut at)? == .Some(h) && at == 48
+    at = 0
+    k.write(mut b)
+    assert Knock.read(b.finish(), mut at)? == k
+    at = 0
+    p.write(mut c)
+    let bytes = c.finish()
+    for _ in 0..(if p.index + 1 < p.total { 1_083 } else { 1 + up_to(1_082, mut t) }) { bytes.push(7) }
+    assert Piece.read(bytes, mut at)? == p && at == 88
+}
+
+test "pads: each kind of number comes back, the lowest and the highest too" {
+    let ends_of = [
+        Full { a: 0xffff_ffff_ffff_ffff, b: -2_147_483_648, c: 65_535, d: -128, e: 255 }, Full { a: 1, b: 2_147_483_647, c: 1, d: 127, e: 1 }
+        Full { b: -1, d: -1, ..Full.default() }, Full.default()
+    ]
+    for x in ends_of { for old in ends_of {
+        let (w, at): (Bits, u64) = (Bits.new(), 0)
+        Pad.write(x, old, mut w)
+        assert Pad.read(old, w.finish(), mut at)? == x
+    } }
+    let far = Mixed { a: -9_223_372_036_854_775_808, b: 4_294_967_295, c: true, d: -32_768, e: false }
+    let (w, at): (Bits, u64) = (Bits.new(), 0)
+    Pad.write(far, Mixed { d: 32_767, e: true, ..Mixed.default() }, mut w)
+    assert Pad.read(Mixed { d: 32_767, e: true, ..Mixed.default() }, w.finish(), mut at)? == far
+}
+@derive(Copy, Default, net.Pad) struct Signed { x: i8 }
+@derive(Copy, Default, net.Pad) struct Bare { x: u8 }
+@derive(Copy, Default, net.Pad) struct Named { y: u8 }
+@derive(Copy, Default, net.Pad) struct Wide { x: u16 }
+test "pads: another name, width or kind of a field is another shape" {
+    let all = [Pad.shape<Signed>(), Pad.shape<Bare>(), Pad.shape<Named>(), Pad.shape<Wide>(), Pad.shape<Full>(), Pad.shape<Mixed>()]
+    for i in 0..all.len() { for k in 0..i { assert all[i] != all[k] } }
+}
+
+fn after_head(kind: u64, why: u64, game: u64) -> Bits {
+    let w = Bits.new()
+    Head { kind, why, game }.write(mut w)
+    w
+}
+/// The bytes were written down from the tables of `docs/spec/room.md`, part 3, by a script and not by this code. Another copy of the
+/// game reads them too, so whoever changes one of these lines gives `FORMAT` the next number.
+test "packets: their bytes are those of format 1" {
+    let press = net.lab.Press.default()
+    let said: Said<net.lab.Press> = Said {
+        num: 10_289, state: 10_289, hears: 5, adrift: false, heir: .None, speaks: 0, fit: 3, listed: true, order: .None, want: .None, first: 123_456, pads: []
+    }
+    let word: Word<net.lab.Press> = Word { num: 10_289, term: .None, list: 0xabcdef, first: 1_001, margin: 255, lag: 255, sum: 0xdeadbeef, rows: [] }
+    assert std.enc.hex_str(after_head(NO, 6, 0x12345678).finish()) == "013178563412"
+    assert std.enc.hex_str(after_head(STRANGER, 0, 0xffffffff).finish()) == "0105ffffffff"
+    let knock = after_head(KNOCK, 0, 0)
+    Knock { shape: 0x89abcdef, house: true, visit: 200 }.write(mut knock)
+    assert std.enc.hex_str(knock.finish()) == "010000000000efcdab899101"
+    let quiet = after_head(PLAYER, 0, 7)
+    said.write(mut quiet)
+    assert std.enc.hex_str(quiet.finish()) == "010207000000312800000be00089070000"
+    let full = after_head(PLAYER, 0, 7)
+    Said {
+        state: 8_208, adrift: true, heir: .Some(2), speaks: one(2, 9), fit: 2, listed: false, order: .Some(Order { what: 2, place: 4, life: 77 })
+        want: .Some(Want { at: 1_000, tick: 2_000, below: 26, have: 0x8000_0000_0000_0001 }), pads: [net.lab.Press { x: 4, ..press }, net.lab.Press { x: 4, ..press }, net.lab.Press { x: -1, push: true }], ..said
+    }.write(mut full)
+    assert std.enc.hex_str(full.finish()) == "01020700000031280000204000000a2c01800400000000002a35a30f0000401f000068200000000000000010483c00609880ff07"
+    let short = after_head(ROOM, 0, 7)
+    word.write([], mut short)
+    assert std.enc.hex_str(short.finish()) == "01030700000031280000de9b57d307000000ffffefbeadde"
+    let before: Vec<Seat<net.lab.Press>> = [.Empty, .Here(net.lab.Press { x: 4, ..press }), .Away, .Empty]
+    let term = Term {
+        num: 10_289, line: 8_208, from: 0, cut: 900, start: 1_000, rule: Rule { members: one(0, 1) | one(1, 3), chief: 1 }
+        before: Rule { members: one(0, 1) | one(1, 3) | one(8, 2), chief: 8 }
+    }
+    let long = after_head(ROOM, 0, 7)
+    Word {
+        term: .Some(term), margin: 130, lag: 9, rows: [
+            before.clone(), [.Here(net.lab.Press { x: 1, push: true }), .Here(net.lab.Press { x: 5, ..press }), .Away, .Empty]
+            [.Here(net.lab.Press { x: 1, push: true }), .Away, .Empty, .Here(press)]
+        ], ..word
+    }.write(before, mut long)
+    assert std.enc.hex_str(long.finish()) == "0103070000003128000063500000204000000000000008070000d007000002030000000000001118000000000020c0f7e6d5f40100808160c2bb6fabb71d7017a0a500"
+    let piece = after_head(PIECE, 0, 7)
+    Piece { what: 0, num: 10_289, mark: 1_000, index: 484, total: 485 }.write(mut piece)
+    assert std.enc.hex_str(piece.finish()) == "010407000000c4a00000a00f000090a73c"
+}
+test "packets: the bytes of a list and of a world are those of format 1" {
+    let l = List {
+        guests: 2, host: 1, changes: 7, out_of: 0x12345678, banned: ["key:cd"]
+        chairs: [
+            Chair { life: 5, taken: true, start: 0x0102_0304_0506_0708, visit: 3, ids: ["steam:7", "key:ab"], name: "Ada" }, Chair { life: 127, taken: false, start: 9, visit: 255, ids: [], name: "" }
+            Chair { life: 0, taken: false, start: 0, visit: 0, ids: [], name: "" }
+        ]
+    }
+    assert std.enc.hex_str(bytes_of(l)) == "020107785634120300000005010807060504030201030200000007000000737465616d3a37060000006b65793a6162030000004164617f000900000000000000ff00000000000000000000000000000000000000000000000000000001000000060000006b65793a6364"
+    assert l.mark() == 0x7_c320
+    let term = Term {
+        num: 10_289, line: 8_208, from: 0, cut: 900, start: 1_000, rule: Rule { members: one(0, 1) | one(1, 3), chief: 1 }
+        before: Rule { members: one(0, 1) | one(1, 3) | one(8, 2), chief: 8 }
+    }
+    let last: Vec<Seat<net.lab.Press>> = [.Here(net.lab.Press { x: -2, push: true }), .Away, .Empty]
+    let pack = Parcel.pack(Parcel { tick: 1_200, term, settled: 1_190, last, world: Label { text: "Ada", more: ["a", ""] } })
+    assert std.enc.hex_str(pack) == "da51898fb004000031280000102000000000000084030000e80300008101000000000080080c000000000010a0290100c0f67f000300000041646102000000010000006100000000"
+}
+/// Sums and shapes travel too: with another way to compute them nobody could play with somebody who has the older game. These numbers
+/// were computed by a script as well.
+test "packets: a sum and a shape are those of format 1" {
+    let bytes: Vec<u8> = [i.to_u8() for i: u64 in 0..20]
+    assert sum([]) == 0xf261_bcde_78ce_bcda && sum([7]) == 0xbc6b_e6e3_8ab8_ca03 && sum(bytes) == 0x7900_8e02_dd2b_50a0
+    assert World.shape<Spot>() == 0x2e22_2c60_327d_97a1 && World.shape<Small>() == 0xe09a_24a2_6466_b6ff && World.shape<Inner>() == 0xdf80_2996_a1ad_f20b
+    assert Pad.shape<Full>() == 0x7187_ddfb_32ae_09cf
+}
+
+// ---- refused
+
+fn reads_said(bytes: [u8]) -> bool { let at: u64 = 0; (try Said.read<net.lab.Press>(bytes, mut at)).is_ok() }
+fn reads_word(bytes: [u8]) -> bool { let at: u64 = 0; (try Word.read<net.lab.Press>(bytes, mut at, { _ => .Some(nobody(4)) })).is_ok() }
+fn reads_piece(bytes: [u8]) -> bool { let at: u64 = 0; (try Piece.read(bytes, mut at)).is_ok() }
+fn reads_knock(bytes: [u8]) -> bool { let at: u64 = 0; (try Knock.read(bytes, mut at)).is_ok() }
+fn reads_head(bytes: [u8]) -> bool { let at: u64 = 0; (try Head.read(bytes, mut at)).is_ok() }
+fn said_bytes(s: Said<net.lab.Press>) -> Vec<u8> { let w = Bits.new(); s.write(mut w); w.finish() }
+fn word_bytes(x: Word<net.lab.Press>) -> Vec<u8> { let w = Bits.new(); x.write(nobody<net.lab.Press>(4), mut w); w.finish() }
+fn piece_bytes(p: Piece, bytes: u64) -> Vec<u8> { let w = Bits.new(); p.write(mut w); let out = w.finish(); for _ in 0..bytes { out.push(0) }; out }
+
+/// The plainest of each, to be changed in one place.
+fn plain(num: u64) -> Said<net.lab.Press> { Said { num, state: num, hears: 0, adrift: false, heir: .None, speaks: 0, fit: 0, listed: false, order: .None, want: .None, first: 0, pads: [] } }
+fn plain_word(num: u64) -> Word<net.lab.Press> { Word { num, term: .None, list: 0, first: 0, margin: 0, lag: 0, sum: 0, rows: [] } }
+
+test "packets: a value that nobody can have is refused with its packet" {
+    let num = number_above(8 << 11, 2, 5)
+    // Place 9, life 0, a count beyond the last one.
+    let nobodys = [num | 9, num & ~(127u64 << 4), (LAST_COUNT + 1) << 11 | 1 << 4]
+    assert reads_said(said_bytes(plain(num))) && reads_said(said_bytes(Said { num: 0, state: 0, ..plain(num) })) && reads_said(said_bytes(Said { num: LAST_COUNT << 11 | 127 << 4 | 8, ..plain(num) }))
+    for n in nobodys { assert !reads_said(said_bytes(Said { num: n, state: 0, ..plain(num) })) && !reads_said(said_bytes(Said { num: LAST_COUNT << 11 | 127 << 4 | 8, state: n, ..plain(num) })) }
+    assert !reads_said(said_bytes(Said { state: number_above(num, 0, 1), ..plain(num) }))
+    assert reads_said(said_bytes(Said { heir: .Some(8), ..plain(num) })) && !reads_said(said_bytes(Said { heir: .Some(9), ..plain(num) }))
+    let order = Order { what: 1, place: 8, life: 1 }
+    assert reads_said(said_bytes(Said { order: .Some(order), ..plain(num) })) && !reads_said(said_bytes(Said { order: .Some(Order { place: 9, ..order }), ..plain(num) }))
+    assert !reads_said(said_bytes(Said { order: .Some(Order { what: 3, ..order }), ..plain(num) }))
+    assert reads_said(said_bytes(Said { order: .Some(Order { what: 0, place: 3, life: 0 }), ..plain(num) })) && !reads_said(said_bytes(Said { order: .Some(Order { what: 0, place: 4, life: 0 }), ..plain(num) }))
+
+    let only = Rule { members: one(2, 5), chief: 2 }
+    let term = Term { num, line: num, from: 0, cut: 7, start: 7, rule: only, before: only }
+    assert reads_word(word_bytes(Word { term: .Some(term), ..plain_word(num) }))
+    for n in nobodys { assert !reads_word(word_bytes(Word { num: n, ..plain_word(num) })) }
+    let older = number_above(0, 1, 1)
+    let wrong = [
+        Term { num: older, line: older, ..term }, Term { line: number_above(num, 1, 1), ..term }, Term { line: nobodys[0] - (1 << 11), ..term }, Term { from: num, ..term }
+        Term { from: 9, ..term }, Term { cut: 8, ..term }, Term { rule: Rule { chief: 9, ..only }, ..term }, Term { before: Rule { chief: 9, ..only }, ..term }, Term { rule: Rule { chief: 1, ..only }, ..term }
+    ]
+    for t in wrong { assert !reads_word(word_bytes(Word { term: .Some(t), ..plain_word(num) })) }
+    // Rows after a hole, and a seat in the fourth state, which there is not.
+    let at: u64 = 0
+    assert (try Word.read<net.lab.Press>(word_bytes(Word { rows: [nobody(4)], ..plain_word(num) }), mut at, { _ => .None })).is_err()
+    for (form, fine) in [(1u64, true), (3u64, false)] {
+        let w = Bits.new()
+        for (value, bits) in [(num, 32u64), (0, 1), (0, 24), (0, 32), (1, 7), (0, 8), (0, 8), (0, 32), (1, 1), (1, 1), (form, 2), (0, 3)] { w.put(value, bits) }
+        assert reads_word(w.finish()) == fine
+    }
+
+    let piece = Piece { what: 0, num, mark: 9, index: 484, total: 485 }
+    assert reads_piece(piece_bytes(piece, 1)) && reads_piece(piece_bytes(piece, 1_083)) && !reads_piece(piece_bytes(piece, 0)) && !reads_piece(piece_bytes(piece, 1_084))
+    let first = Piece { index: 0, ..piece }
+    assert reads_piece(piece_bytes(first, 1_083)) && !reads_piece(piece_bytes(first, 1_082)) && !reads_piece(piece_bytes(first, 1_084))
+    let list = Piece { what: 1, index: 5, total: 6, ..piece }
+    assert reads_piece(piece_bytes(list, 1))
+    for p in [Piece { index: 485, ..piece }, Piece { total: 486, ..piece }, Piece { total: 0, index: 0, ..piece }, Piece { index: 6, total: 7, ..list }, Piece { what: 2, ..piece }, Piece { num: nobodys[1], ..piece }] {
+        assert !reads_piece(piece_bytes(p, 1))
+    }
+}
+
+test "packets: one that goes on after its end is refused" {
+    let num = number_above(8 << 11, 2, 5)
+    let said = said_bytes(Said { pads: [net.lab.Press { x: 1, push: false }], ..plain(num) })
+    let word = word_bytes(Word { rows: [nobody(4)], ..plain_word(num) })
+    let knock = Bits.new()
+    Knock { shape: 1, house: false, visit: 1 }.write(mut knock)
+    let known = knock.finish()
+    assert reads_said(said) && reads_word(word) && reads_knock(known)
+    // Each of the three has some bits left over in its last byte.
+    for by in [1u8, 128] {
+        let (a, b, c) = (said.clone(), word.clone(), known.clone())
+        if by == 1 { a.push(0); b.push(0); c.push(0) } else { a[a.len() - 1] = a[a.len() - 1] | by; b[b.len() - 1] = b[b.len() - 1] | by; c[c.len() - 1] = c[c.len() - 1] | by }
+        assert !reads_said(a) && !reads_word(b) && !reads_knock(c)
+    }
+    assert !reads_said(said[0..said.len() - 1]) && !reads_word(word[0..word.len() - 1]) && !reads_knock(known[0..known.len() - 1])
+    // No and "I do not know you" are nothing but a head; after the other kinds something follows. Nothing is longer than 1,100 bytes.
+    for kind in 0..8u64 {
+        let bytes = after_head(kind, 0, 7).finish()
+        assert reads_head(bytes) == (kind < 6)
+        bytes.push(0)
+        assert reads_head(bytes) == (kind != NO && kind < 5)
+        while bytes.len() < 1_100 { bytes.push(0) }
+        assert reads_head(bytes) == (kind != NO && kind < 5)
+        bytes.push(0)
+        assert !reads_head(bytes)
+    }
+}
+
+test "packets: a refusal is understood in every format, and nothing else of another one" {
+    for format in [0u8, 2, 255] {
+        let (no, other, at): (Vec<u8>, Vec<u8>, u64) = ([format, 1 | 9 << 3, 1, 2, 3], [format, 2, 1, 2, 3, 4, 5], 0)
+        assert Head.read(no, mut at)? == .Some(Head { kind: NO, why: 9, game: 0 })
+        at = 0
+        assert Head.read(other, mut at)? is .None
+        at = 0
+        assert (try Head.read([format], mut at)).is_err()
+    }
+}
+
+// ---- a whole world, and the list of players
+
+/// As if the sum in front had been made for these bytes.
+fn with_sum(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    put_le(sum(bytes[4..bytes.len()]) & low(32), 4, mut out)
+    for i in 4..bytes.len() { out.push(bytes[i]) }
+    out
+}
+fn is_parcel<W: World + std.Storable, P: Pad + Copy + Default>(bytes: [u8], seats: u64) -> bool { (try unpack<W, P>(bytes, seats)).is_ok() }
+fn parcel_comes_back<W: World + std.Storable, P: Pad + Copy + Default + Eq>(world: W, mut t: std.Tape) fails { std.Malformed } {
+    let (term, seats) = (a_term(a_number(mut t), mut t), 1 + up_to(7, mut t))
+    let tick = std.num.max(term.start, any_of(32, mut t))
+    let settled = up_to(tick, mut t)
+    let last: Vec<Seat<P>> = a_row(seats, mut t)
+    let bytes = Parcel.pack(Parcel { tick, term, settled, last: last.clone(), world: World.fresh(world) })
+    let back: Parcel<W, P> = unpack(bytes, seats)?
+    assert back.tick == tick && back.term == term && back.settled == settled && back.last == last && bytes_of(back.world) == bytes_of(world) && with_sum(bytes) == bytes
+    // Any byte that went wrong on the way, one that is missing at the end, and one too many.
+    let (broken, i, more) = (bytes.clone(), t.pick(bytes.len()), bytes.clone())
     broken[i] = broken[i] ^ (1 + t.pick(255)).to_u8()
-    assert (try unpack<net.lab.Toy, net.lab.Press>(broken, 3)).is_err()
-    bytes.truncate(t.pick(bytes.len()))
-    assert (try unpack<net.lab.Toy, net.lab.Press>(bytes, 3)).is_err()
+    more.push(a_byte(mut t))
+    assert !is_parcel<W, P>(broken, seats) && !is_parcel<W, P>(bytes[0..t.pick(bytes.len())], seats) && !is_parcel<W, P>(more, seats)
+    // Now with a sum that is right for them. More settled ticks than there are, or a term that begins later, cannot be either.
+    assert !is_parcel<W, P>(with_sum(more), seats) && !is_parcel<W, P>(with_sum(bytes[0..bytes.len() - 1]), seats)
+    if tick < low(32) { assert !is_parcel<W, P>(Parcel.pack(Parcel { tick, term, settled: tick + 1, last: last.clone(), world: World.fresh(world) }), seats) }
+    if term.start > 0 { assert !is_parcel<W, P>(Parcel.pack(Parcel { tick: term.start - 1, term, settled: 0, last, world: World.fresh(world) }), seats) }
+}
+test "pack: a world is read back the same, and one that was cut short or has a wrong byte is refused" (seed: u64, mut t: std.Tape) {
+    let world = net.lab.Toy.new(up_to(20, mut t))
+    for _ in 0..t.pick(5) { world.tick(a_row<net.lab.Press>(3, mut t), mut []) }
+    parcel_comes_back<net.lab.Toy, net.lab.Press>(world, mut t)?
+    parcel_comes_back<Every, Full>(an_every(mut t), mut t)?
 }
 
 test "list: what is written is read back the same, and one that cannot be is refused" (seed: u64, mut t: std.Tape) {
-    let l = List.new(1 + t.pick(8))
-    for c in mut l.chairs { c = Chair { life: 1 + t.pick(127).to_u8(), taken: true, start: t.draw<u64>(), visit: t.pick(256).to_u8(), ids: ["steam:$i" for i in 0..t.pick(4)], name: "Ada" } }
-    let bytes: Vec<u8> = []
-    World.write(l, mut bytes)
-    let words = ""
-    assert !World.differs(l, List.of(bytes)?, mut words)
-    match t.pick(6) {
-        0 => l.chairs[0].life = 200
-        1 => l.chairs[0].ids = ["a", "b", "c", "d"]
-        2 => l.chairs[0].name = "x".repeat(200)
-        3 => l.chairs = [l.chairs[0].clone() for _ in 0..10]
-        4 => l.guests = 4
-        _ => l.host = 9
+    let (l, words) = (a_list(mut t), "")
+    let bytes = bytes_of(l)
+    let back = List.of(bytes)?
+    assert !World.differs(l, back, mut words) && bytes_of(back) == bytes && back.mark() == l.mark() && l.mark() >> 16 == l.changes.to_u64()
+    let more = bytes.clone()
+    more.push(0)
+    assert (try List.of(more)).is_err() && (try List.of(bytes[0..t.pick(bytes.len())])).is_err()
+    let (i, n) = (t.pick(l.chairs.len()), l.chairs.len())
+    for wrong in 0..15u64 {
+        let w = World.fresh(l)
+        match wrong {
+            0 => w.chairs[i].life = 128
+            1 => { w.chairs[i].taken = true; w.chairs[i].life = 0 }
+            2 => w.chairs[i].ids = ["a", "b", "c", "d"]
+            3 => w.chairs[i].ids = ["x".repeat(81)]
+            4 => w.chairs[i].name = "x".repeat(129)
+            5 => w.chairs = [World.fresh(l.chairs[0]) for _ in 0..10]
+            6 => { w.chairs.truncate(1); w.host = 8 }
+            7 => w.host = 9
+            8 => w.host = 255
+            // The last chair is the one of a program without a player, whose place is 8. So nobody has this number as a place.
+            9 => w.host = if n == 9 { 9 } else { (n - 1).to_u8() }
+            10 => w.guests = 4
+            11 => w.banned = ["a" for _ in 0..33]
+            12 => w.banned = ["x".repeat(81)]
+            13 => w.chairs = []
+            _ => w.guests = 255
+        }
+        assert (try List.of(bytes_of(w))).is_err()
     }
-    let wrong: Vec<u8> = []
-    World.write(l, mut wrong)
-    assert (try List.of(wrong)).is_err()
+}
+test "list: a long name, too many ids and too many bans still make a list that is accepted" (seed: u64, mut t: std.Tape) {
+    let l = a_list(mut t)
+    let i = t.pick(l.chairs.len())
+    let who = Who { name: a_text(300, mut t), ids: [if t.pick(4) == 0 { "" } else { a_text(100, mut t) } for _ in 0..up_to(6, mut t)], start: any_of(64, mut t) }
+    let life = l.next_life(i, [])
+    l.sit(i, who, life, 255)
+    for k in 0..up_to(40, mut t) { l.ban(if t.bool() { a_text(100, mut t) } else { "$k" }) }
+    let back = List.of(bytes_of(l))?
+    let c = back.chairs[i]
+    assert c.taken && c.life.to_u64() == life && c.start == who.start && c.visit == 255 && who.name.starts_with(c.name) && c.name.len() + 4 > std.num.min(who.name.len(), 128)
+    let fine: Vec<str> = [id.clone() for id in who.ids if id.len() > 0 && id.len() <= 80]
+    assert c.ids.len() == std.num.min(fine.len(), 3)
+    for k in 0..c.ids.len() { assert c.ids[k] == fine[k] }
+}
+// After a crash two machines may have changed the same list, each in its own way, and counted alike. Then only the sum tells them apart. One of the
+// eight lists ends where a word of the sum ends.
+test "list: its mark sees also the last letter" {
+    for n in 0..8u64 {
+        let (one, other) = (List.new(2), List.new(2))
+        one.ban("${"x".repeat(n)}a")
+        other.ban("${"x".repeat(n)}b")
+        assert one.mark() != other.mark()
+    }
+}
+test "list: a ban is kept once, and the oldest of 32 makes room" {
+    let l = List.new(2)
+    for id in ["", "x".repeat(81), "a", "a"] { l.ban(id) }
+    assert l.banned == ["a"]
+    for k in 0..32u64 { l.ban("$k") }
+    assert l.banned.len() == 32 && !l.banned.contains("a") && l.banned[0] == "0" && l.banned[31] == "31"
+    l.ban("x".repeat(80))
+    assert l.banned.len() == 32 && !l.banned.contains("0") && l.banned[31].len() == 80
 }
 
-test "hostile: no bytes end a reader" (seed: u64, mut t: std.Tape) {
-    for _ in 0..40 {
-        // A real packet with some bytes changed, cut short, or nothing but noise.
-        let w = Bits.new()
-        let before = a_row(4, mut t)
-        match t.pick(3) {
-            0 => a_said(mut t).write(mut w)
-            1 => a_word(4, before, mut t).write(before, mut w)
-            _ => Piece { what: 0, num: a_number(mut t), mark: t.pick(9000), index: t.pick(2048), total: t.pick(2048) }.write(mut w)
+// ---- broken, or made to harm
+
+/// Some bytes changed, cut short, longer, or nothing of it left: noise, all zeros, all ones. Up to the largest packet and one more.
+fn spoiled(bytes: [u8], mut t: std.Tape) -> Vec<u8> {
+    let out = bytes.to_vec()
+    match t.pick(7) {
+        0 => ()
+        1 => out.truncate(t.pick(out.len() + 1))
+        2 => for _ in 0..1 + t.pick(9) { out.push(a_byte(mut t)) }
+        3 => out = [a_byte(mut t) for _ in 0..up_to(1_101, mut t)]
+        4 => { let all = if t.bool() { 255u8 } else { 0 }; out = [all for _ in 0..up_to(1_101, mut t)] }
+        _ => if out.len() > 0 {
+            for _ in 0..1 + t.pick(4) {
+                let i = t.pick(out.len())
+                out[i] = if t.bool() { a_byte(mut t) } else { out[i] ^ (1 << t.pick(8)).to_u8() }
+            }
         }
-        let bytes = w.finish()
-        match t.pick(3) {
-            0 => for _ in 0..1 + t.pick(4) { bytes[t.pick(bytes.len())] = t.pick(256).to_u8() }
-            1 => bytes.truncate(t.pick(bytes.len()))
-            _ => bytes = [t.pick(256).to_u8() for _ in 0..t.pick(200)]
-        }
-        let at: u64 = 0
+    }
+    out
+}
+/// What the room does with a world, a term and a list that came in a packet, whatever is in them.
+fn lives_with<W: World + std.Storable>(w: W, other: W) {
+    let (words, into, shown) = ("", World.fresh(other), World.fresh(w))
+    let _ = World.differs(w, other, mut words)
+    World.nudge(mut shown, w, other, -0.9, 1.0e300)
+    World.nudge(mut shown, other, w, -0.9, 0.0)
+    World.become(mut into, w)
+    assert bytes_of(into) == bytes_of(w)
+}
+fn lives_with_term(x: Term, mut t: std.Tape) {
+    let (there, settled) = (any_of(63, mut t), any_of(32, mut t))
+    let _ = x.over(settled, there) || x.before.enough(x.rule.of(there) | x.before.members)
+    assert owner(number_above(x.num, 8, 127)) == 8 && x.rule.enough(x.rule.members) && x.start >= x.cut && rank(x.num, x.start) >= rank(x.line, 0)
+}
+fn lives_with_list(l: List, mut t: std.Tape) {
+    let (i, w) = (t.pick(l.chairs.len()), World.fresh(l))
+    let life = w.next_life(i, [any_of(63, mut t), one(w.place(i), any_of(7, mut t))])
+    assert life > 0 && life < 128 && w.mark() < 1 << 24
+    w.sit(i, Who { name: "Ada", ids: ["a"], start: 1 }, life, any_of(8, mut t))
+    w.ban("b")
+    assert (try List.of(bytes_of(w))).is_ok()
+}
+
+fn hostile_packets<P: Pad + Copy + Default>(mut t: std.Tape) {
+    let (w, before): (Bits, Vec<Seat<P>>) = (Bits.new(), a_row(1 + up_to(7, mut t), mut t))
+    let kind = t.pick(6)
+    Head { kind, why: t.pick(32), game: any_of(32, mut t) }.write(mut w)
+    if kind == KNOCK { Knock { shape: any_of(32, mut t), house: t.bool(), visit: any_of(8, mut t) }.write(mut w) }
+    if kind == PLAYER { a_said<P>(mut t).write(mut w) }
+    if kind == ROOM { a_word(before, mut t).write(before, mut w) }
+    if kind == PIECE { a_piece(mut t).write(mut w) }
+    let bytes = w.finish()
+    if kind == PIECE { for _ in 0..up_to(1_083, mut t) { bytes.push(a_byte(mut t)) } }
+    bytes = spoiled(bytes, mut t)
+    for from in [0u64, 48] {
+        if from > bytes.len() * 8 { continue }
+        let at = from
         let _ = try Head.read(bytes, mut at)
-        at = 0
+        at = from
         let _ = try Knock.read(bytes, mut at)
-        at = 0
-        let _ = try Said.read<net.lab.Press>(bytes, mut at)
-        at = 0
-        let _ = try Word.read<net.lab.Press>(bytes, mut at, { _ => .Some(before.clone()) })
-        at = 0
-        let _ = try Piece.read(bytes, mut at)
-        let _ = try List.of(bytes)
-        let _ = try unpack<net.lab.Toy, net.lab.Press>(bytes, 4)
+        at = from
+        let said: Said<P> = Said.read(bytes, mut at) ?? a_said(mut t)
+        let voices: Vec<Voice> = [Voice { place: up_to(15, mut t), life: any_of(7, mut t), state: said.state, first: said.first, hears: said.hears, speaks: said.speaks, adrift: t.bool(), fit: said.fit } for _ in 0..up_to(9, mut t)]
+        at = from
+        let word: Word<P> = Word.read(bytes, mut at, { _ => .Some(before.clone()) }) ?? a_word(before, mut t)
+        assert said.pads.len() < 64 && word.rows.len() < 128 && word.rows.all({ row => row.len() == before.len() })
+        let term = word.term ?? a_term(word.num, mut t)
+        lives_with_term(term, mut t)
+        for turn in 0..3u64 { let _ = pick(term.rule, voices, t.bool(), word.num, turn) }
+        at = from
+        let p = Piece.read(bytes, mut at) ?? a_piece(mut t)
+        assert p.index < p.total && p.total < 486
+    }
+}
+test "hostile: no bytes end a reader" (seed: u64, mut t: std.Tape) {
+    for _ in 0..2 {
+        hostile_packets<net.lab.Press>(mut t)
+        hostile_packets<Full>(mut t)
+        hostile_packets<Mixed>(mut t)
+        // A list and a world whose sum is right, as if somebody had made them to harm.
+        let every = bytes_of(an_every(mut t))
+        let (list, at): (List, u64) = (List.of(spoiled(bytes_of(a_list(mut t)), mut t)) ?? a_list(mut t), 0)
+        lives_with_list(list, mut t)
+        let world = World.read<Every>(spoiled(every, mut t), mut at) ?? an_every(mut t)
+        lives_with(world, an_every(mut t))
+        let term = a_term(a_number(mut t), mut t)
+        let toy = net.lab.Toy.new(up_to(9, mut t))
+        let bytes = spoiled(Parcel.pack<net.lab.Toy, net.lab.Press>(Parcel { tick: term.start, term, settled: term.cut, last: a_row(3, mut t), world: World.fresh(toy) }), mut t)
+        let _ = try unpack<net.lab.Toy, net.lab.Press>(bytes, 3)
+        if bytes.len() < 4 { continue }
+        let x = unpack<net.lab.Toy, net.lab.Press>(with_sum(bytes), 3) ?? Parcel { tick: term.start, term, settled: term.cut, last: nobody(3), world: World.fresh(toy) }
+        lives_with(x.world, toy)
+        lives_with_term(x.term, mut t)
+        assert x.last.len() == 3 && x.settled <= x.tick && x.term.start <= x.tick
     }
 }
