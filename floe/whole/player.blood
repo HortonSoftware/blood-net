@@ -1,0 +1,43 @@
+/// A player whose hands are a script, in real time and over real sockets of this PC.
+namespace floe.whole
+
+/// Kim, and Robin beside them if `--friend` was said.
+fn both(kim: Place, robin: Place, valve: view Shared<Mutex<pretend.Valve>>, p: Plan) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    scope {
+        let friend = fork { if p.friend { a_friend(valve, robin, p.seconds) } }
+        play_a_while(kim, p, "Kim", 1)
+        (move friend).join_ok()
+    }
+}
+fn a_friend(valve: view Shared<Mutex<pretend.Valve>>, at: Place, seconds: u64) needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    // As soon as somebody can join Kim's lobby Robin accepts the invitation.
+    let _ = wait_for(20_000) { => valve.with_mutex { mut v => v.lobbies(1).any({ l => v.lobby(l).joinable }) } }
+    valve.with_mutex { mut v => v.accept(2, 1) }
+    provide { net.Shelf.Forget, net.Ways.None, pretend.Steam(valve.share(), 2), steam.Live(480), net.Lines(net.game("floe", floe.RULES)), screen.Acted(at.stage.share()), floe.Prize.None } {
+        play_a_while(at, Plan { seconds: seconds - std.num.min(seconds, 5) }, "Robin", 2)
+    }
+}
+/// The whole game for so long. `seed` 0: the hands are those of the machine, that is the keys that are posted to its window. Else they come out of dice.
+fn play_a_while(at: Place, p: Plan, name: str, seed: u64) needs { net.Net, net.Shelf, screen.Screen, floe.Prize, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
+    let end = std.sys.Clock.now() + p.seconds * 1_000_000_000
+    net.play(floe.rules.World.new(net.Net.now())) { mut room =>
+        let (g, told, turn): (floe.Game, Vec<str>, u64) = (floe.Game.new(true), [], 0)
+        if seed > 0 { room.admit(.Friends) }
+        if p.join != "" { room.join(p.join) }
+        while std.sys.Clock.now() < end {
+            turn += 1
+            if seed > 0 { at.stage.with_mutex { mut s => s.hands = [blind(turn, seed)] } }
+            if !screen.Screen.next() || !g.frame(mut room) { break }
+            at.seen.with_mutex { mut s => s.note(room) }
+            for d in room.doors() { if d.link != "" && !told.contains(d.link) { std.sys.Stdio.eprintln("${d.way} ${d.link}"); told.push(d.link.clone()) } }
+        }
+        std.sys.Stdio.eprintln("$name ${at.seen.with_mutex { mut s => s.written() }}")
+    }
+}
+/// Hands that do something else every 24 pictures, and an Enter now and then, which begins a match.
+fn blind(turn: u64, seed: u64) -> screen.Hands {
+    let h = floe.rules.stir(turn / 24 ^ seed << 32)
+    let (way, yes, button) = ((h % 40).to_u8(), turn % 120 == 0, (h >> 8) % 3 == 0)
+    if way >= 32 { return screen.Hands { yes, button } }
+    screen.Hands { x: floe.rules.way_x(way) * 127 / 256, y: floe.rules.way_y(way) * 127 / 256, yes, button }
+}

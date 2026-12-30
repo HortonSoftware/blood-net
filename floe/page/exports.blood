@@ -1,0 +1,71 @@
+/// What page.js calls. A page has no loop of its own: the browser asks for one picture after the other, and everything that
+/// lasts lies in one box between two calls.
+namespace floe.page
+
+linear struct Kept { game: floe.Game, room: net.Room<floe.rules.World, floe.rules.Pad, floe.rules.Cue>, ways: Shared<Mutex<net.Table>>, web: Shared<Mutex<web.Desk>>, witness: floe.Witness }
+
+/// Makes a game and gives back its number. 0: that was not possible.
+@export("start")
+pub fn start() -> u64 {
+    provide { web.page.Js, web.page.Browser, page.Page } {
+        let ways = net.game("floe", floe.RULES)
+        let desk = web.at(page.address())
+        provide { net.Ways.None, web.Live(desk.share()), net.Lines(ways.share()), page.Live } {
+            let kept = Kept { game: floe.Game.new(false), room: net.open(floe.rules.World.new(net.Net.now())), ways, web: desk, witness: floe.Witness {} }
+            match std.hot.try_box_new(kept) { .Ok(number) => number, .Err(back) => { (move back).end(); 0 } }
+        }
+    }
+}
+/// Everything that belongs to one picture.
+@export("frame")
+pub fn frame(game: u64) {
+    let .Some(k) = std.hot.try_box_take<Kept>(game) else { return () }
+    provide { web.page.Js, web.page.Browser, net.Ways.None, web.Live(k.web.share()), net.Lines(k.ways.share()), page.Live, floe.Prize.None } {
+        let _ = k.game.frame(mut k.room)
+        k.witness.look(k.room)
+        if std.hot.try_box_put(game, move k) is .Some(back) { (move back).end() }
+    }
+}
+/// The page is being closed: goodbye to the others, so that nobody has to wait for this player.
+@export("leave")
+pub fn leave(game: u64) {
+    let .Some(k) = std.hot.try_box_into_inner<Kept>(game) else { return () }
+    provide { web.page.Js, web.page.Browser, net.Ways.None, web.Live(k.web.share()), net.Lines(k.ways.share()) } { (move k).end() }
+}
+/// For tests, one number about a running game. 0: how things stand (0 alone, 1 open, 2 seeking, 3 joining, 4 joined, 5 retrying, 6 out). 1: how many
+/// people are here. 2: the phase, from 0 for the lobby to 4 for a match that is won. 3: the last tick that is sure. 4: 1 if the rules have ever
+/// computed something else on another machine. 5: how many sums the witness has. 6: where this player's animal is, in pixels to the right of the middle,
+/// and 1,000 more. 7: the tick in which it dashed last. 8: 1 if there is a link to copy. From 16 on: the tick of the witness's first sum, that sum, the tick of the next.
+@export("tell")
+pub fn tell(game: u64, what: u32) -> u64 {
+    let .Some(k) = std.hot.try_box_take<Kept>(game) else { return 0 }
+    let n: u64 = match what {
+        0 => match k.room.status() { .Alone => 0, .Open => 1, .Seeking => 2, .Joining => 3, .Joined => 4, .Retrying => 5, .Out(_) => 6 }
+        1 => [p.seat for p in k.room.players() if p.here].len()
+        2 => match k.room.world().phase { .Lobby => 0, .Ready => 1, .Play => 2, .Over => 3, .Won => 4 }
+        3 => k.room.sure().tick.to_u64()
+        4 => if k.room.trouble() == "" { 0 } else { 1 }
+        5 => k.witness.seen.len()
+        6 => { let w = k.room.world(); if k.room.me() < floe.rules.SEATS { (w.animals[k.room.me()].x / floe.rules.PIXEL + 1_000).to_u64() } else { 0 } }
+        7 => { let w = k.room.world(); if k.room.me() < floe.rules.SEATS { w.animals[k.room.me()].dashed.to_u64() } else { 0 } }
+        _ => {
+            let i = (what.to_u64() - std.num.min(what.to_u64(), 16)) / 2
+            if i >= k.witness.seen.len() { 0 } else if what % 2 == 0 { k.witness.seen[i].0.to_u64() } else { k.witness.seen[i].1 }
+        }
+    }
+    provide { web.page.Js, web.page.Browser, net.Ways.None, web.Live(k.web.share()), net.Lines(k.ways.share()) } {
+        if what == 8 { n = if k.room.doors().any({ d => d.link != "" }) { 1 } else { 0 } }
+        if std.hot.try_box_put(game, move k) is .Some(back) { (move back).end() }
+    }
+    n
+}
+/// For tests: the known match as this browser computes and paints it. `known(0)`: what 36,000 ticks of it have to come to.
+@export("known")
+pub fn known(ticks: u32) -> u64 { if ticks == 0 { floe.KNOWN } else { floe.known_match(ticks) } }
+
+fn Kept.end(move k: Kept) needs { net.Net } {
+    let Kept { room, ways, web, .. } = move k
+    room.close()
+    Shared.release_mutex(move ways)
+    Shared.release_mutex(move web)
+}

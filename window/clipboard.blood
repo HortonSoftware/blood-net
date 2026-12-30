@@ -1,0 +1,39 @@
+/// Text to and from the clipboard, as UTF-16 (CF_UNICODETEXT, 13).
+namespace window
+
+fn copy(window: u64, text: str) -> screen.Sent needs { User32, Kernel32, Memory } {
+    let units = wide_text(text)
+    let bytes: Vec<u8> = []
+    for u in units { bytes.push((u & 255).to_u8()); bytes.push((u >> 8).to_u8()) }
+    let size = std.ffi.CSize.from_u64(bytes.len())
+    let memory = Kernel32.alloc(2, size)
+    if memory == 0 { return .Failed }
+    let at = Kernel32.lock(memory)
+    if at != 0 { let _ = Memory.put(at, bytes, size); let _ = Kernel32.unlock(memory) }
+    let done = at != 0 && User32.open_clipboard(window) != 0 && {
+        let put = User32.empty_clipboard() != 0 && User32.set_clipboard(13, memory) != 0
+        let _ = User32.close_clipboard()
+        put
+    }
+    if !done { let _ = Kernel32.free(memory) } // from `set_clipboard` on the memory belongs to Windows
+    if done { .Copied } else { .Failed }
+}
+/// What lies there, at most 1,000 bytes, up to its closing 0.
+fn clipboard(window: u64) -> Vec<u16> needs { User32, Kernel32, Memory } {
+    let units: Vec<u16> = []
+    if User32.open_clipboard(window) == 0 { return units }
+    let memory = User32.get_clipboard(13)
+    if memory != 0 {
+        let many = std.num.min(Kernel32.size(memory).to_u64(), 1_000)
+        let bytes: Vec<u8> = Vec.filled(many, 0)
+        let at = Kernel32.lock(memory)
+        if at != 0 { let _ = Memory.take(mut bytes, at, std.ffi.CSize.from_u64(many)); let _ = Kernel32.unlock(memory) }
+        for i in 0..many / 2 {
+            let u = bytes[i * 2].to_u16() | (bytes[i * 2 + 1].to_u16() << 8)
+            if u == 0 { break }
+            units.push(u)
+        }
+    }
+    let _ = User32.close_clipboard()
+    units
+}
