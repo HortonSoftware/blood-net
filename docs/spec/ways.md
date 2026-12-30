@@ -544,7 +544,7 @@ The lobby is the door of a match, never the match. A lobby that is gone, or Stea
 
 A machine makes one if it holds the room (`Sign.host` is `.None`), `guests` is not `Nobody`, it is in no lobby and on its way into none, an `open` has come since the last `dial`, and Steam is signed in.
 
-1. `Matchmaking.CreateLobby(kind, places)`. `Invited` is private (0), `Friends` friends only (1), `Everybody` public (2). When the sign changes later: `SetLobbyType`, and `SetLobbyJoinable(false)` as long as `guests` is `Nobody`: then nobody gets in, invited or not *(read)*.
+1. `Matchmaking.CreateLobby(kind, places)`. `Invited` is private (0), `Friends` friends only (1), `Everybody` public (2). When the sign changes later: `SetLobbyType`, and `SetLobbyJoinable(false)` as long as `guests` is `Nobody`: then nobody gets in, invited or not *(read)*. Whoever sits alone all at once writes nothing here as long as somebody who sat with them is in the lobby: if it was they who left, it is the lobby of those who stay.
 2. Two answers come, in either order: `LobbyCreated_t` (513, `result` 1) as the answer to the call, `LobbyEnter_t` (504, `answer` 1) by itself. 0.2 s.
 3. `SetLobbyData` four times, then the status. A new lobby is joinable by itself *(read)*.
 
@@ -1822,13 +1822,13 @@ A round, in this order. Four people fit into a match.
 | 3 | Join Game with the game running | Cem plays alone against bots and presses "Join Game" on Ben: `accept(3, 2)` | Cem sits with them, and Cem's own lobby is gone |
 | 4 | and closed | Dora's game is closed, and Dora presses "Join Game" on Ann: `accept(4, 1)`. The text comes on Steam's command line in one round, on the ordinary one in the next | Dora sits with them, and the lobby has no free place |
 | 5 | achievements | they play a match to its end | the name stands once for the winner in `Valve.unlocked`, and for nobody else |
-| 6 | Steam closing in mid-match | in the next match Ben's Steam is closed for 10 s | the match goes on, nobody's picture stands still, and then packets come over Steam again |
-| 7 | identity | Dora leaves. Eve comes with a program that says it is Ben's (`pretend.Claims`) | Eve sits there with Eve's id and name, and Ben still has a seat |
+| 6 | Steam closing in mid-match | in the next match somebody's Steam is closed for 10 s, in each round somebody else's | the match goes on for all four, nothing comes to them over Steam meanwhile, then packets do again, all are in one lobby, and their worlds are the same |
+| 7 | identity | Dora leaves. Eve comes with a program that says it is Ben's (`pretend.Claims`) and knows no way but Steam | Eve sits there with Eve's id and name, and Ben still has a seat |
 | 8 | kick | Ann removes Eve | Eve reads "You were removed from this match.", and gets in again |
-| 9 | and ban | Ann bans Eve. Eve tries again, and then Gil, who plays Eve's copy (`borrowed`) | both read "You cannot join this match.", and 5 s later neither has a seat |
+| 9 | and ban | Ann bans Eve. Eve comes back by the link, by the lobby, by a call of her own to each of the three, and by the text of a start with the program that says it is Ben's. Then Gil comes, who plays Eve's copy (`borrowed`) | each time "You cannot join this match.", each call ends with `Banned`, and nobody ever saw Eve sit there. Gil may sit there until Steam has said whose copy it is, and not after |
 | 10 | quick match | Fay and Hal press "Anybody", two games with nobody else in them | they sit in one match |
-| 11 | public lobbies | Ida's program asks `Net.rooms()` | Fay's and Hal's match stands there with 2 of 4 seats. Ann's does not, and none of the strangers' |
-| 12 | dedicated server tickets | a server's room stands. Ida goes to its link, and so does Jon, whose ticket is no good (`bad`) | Ida sits there, and Jon reads "Steam could not confirm who you are." |
+| 11 | public lobbies | Jon presses "Anybody" and is alone. Ida's program asks `Net.rooms()`, and she goes to the match that it names | Jon's match stands there with 1 of 4 seats. Ann's does not, nor Fay's and Hal's, whose door is for friends since they are two, and none of the strangers'. Ida sits with Jon |
+| 12 | dedicated server tickets | a server's room stands. Ida goes to its link, then Kai with the ticket that Ida has used, Jon with one that Steam never made, and Lea, first with her own and later with the one of that visit | Ida and Lea sit there. Kai, Jon and the second time Lea read "Steam could not confirm who you are." With his own ticket Jon gets in |
 
 Then everybody closes their game. `Valve.broken` is empty, `clean` is true for all of them, and of every settled tick that two players of a match had, both had the same world.
 
