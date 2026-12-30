@@ -1,0 +1,111 @@
+/// Who somebody is where no Steam vouches for them, and packets that nobody between two players can read or change.
+/// The ciphers are those of `std.crypto`, which nobody has audited. For a game among friends, not for secrets.
+namespace net
+
+/// What a program shows of itself: 128 bytes that anybody may see and pass on. They prove nothing until a sealed packet
+/// follows, which only the holder of `start` can make.
+@derive(Copy)
+pub struct Badge {
+    /// Theirs tomorrow too. The public half of an Ed25519 key.
+    pub key: [u8; 32]
+    /// The public half of an X25519 key that was made when this program started.
+    pub start: [u8; 32]
+    /// `key` signs "blood-net badge 1" and `start`.
+    pub sign: [u8; 64]
+}
+pub const BADGE: u64 = 128
+/// `.None`: not 128 bytes, or `key` has not signed `start`.
+pub fn Badge.read(bytes: [u8]) -> Option<Badge> {
+    if bytes.len() != BADGE { return .None }
+    let (key, start, sign): ([u8; 32], [u8; 32], [u8; 64]) = ([0; 32], [0; 32], [0; 64])
+    let _ = std.slice.copy_bytes(mut key, bytes[..32])
+    let _ = std.slice.copy_bytes(mut start, bytes[32..64])
+    let _ = std.slice.copy_bytes(mut sign, bytes[64..])
+    if std.crypto.ed25519_verify_bytes(key, signed(start), sign) is .Valid { .Some(Badge { key, start, sign }) } else { .None }
+}
+pub fn Badge.write(b: Badge) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(BADGE)
+    out.push_bytes(b.key)
+    out.push_bytes(b.start)
+    out.push_bytes(b.sign)
+    out.into_vec()
+}
+/// "key:" and 64 hex letters: what stands in `Who.ids`.
+pub fn Badge.id(b: Badge) -> str { "key:${std.enc.hex_32(b.key)}" }
+
+priv fn signed(start: [u8; 32]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("blood-net badge 1")
+    out.push_bytes(start)
+    out.into_vec()
+}
+
+/// This program's own half. Each way that needs one makes its own, so that no two ways ever count alike under one secret.
+pub struct Keys { pub badge: Badge, priv secret: [u8; 32], priv count: u64 }
+/// Takes this player's key from the shelf ("key", 32 bytes), or makes one and keeps it there.
+pub fn new_keys() -> Keys needs { Shelf, std.sys.Random } {
+    let kept = Shelf.get("key")
+    if kept.len() != 32 {
+        kept = draw(32)
+        let _ = Shelf.put("key", kept)
+    }
+    let (seed, secret): ([u8; 32], [u8; 32]) = ([0; 32], [0; 32])
+    let _ = std.slice.copy_bytes(mut seed, kept)
+    let _ = std.slice.copy_bytes(mut secret, draw(32))
+    let start = std.crypto.x25519_public(secret)
+    Keys { secret, count: 0, badge: Badge { key: std.crypto.ed25519_public(seed), start, sign: std.crypto.ed25519_sign_bytes(seed, signed(start)) } }
+}
+
+/// Bytes that sealing adds: the count in front and the tag behind.
+pub const SEAL: u64 = 24
+/// How far behind the newest packet an older one may come. One further behind, or one that came before, is thrown away.
+pub const LATE: u64 = 1_024
+
+/// What two starts share, for one line in both directions.
+pub struct Seal { mine: [u8; 32], theirs: [u8; 32], newest: u64 = 0, seen: Vec<u64> }
+/// `.None`: their half is no key. Both ends come to the same two secrets, one for each direction.
+pub fn Keys.seal(k: Keys, theirs: Badge) -> Option<Seal> {
+    let shared: Option<[u8; 32]> = try std.crypto.x25519_shared(k.secret, theirs.start)
+    let secret = shared?
+    let is_first = std.slice.cmp(k.badge.start, theirs.start) is .Less
+    let salt = std.bytes.Bytes.new()
+    salt.push_str("blood-net seal 1")
+    if is_first { salt.push_bytes(k.badge.start); salt.push_bytes(theirs.start) } else { salt.push_bytes(theirs.start); salt.push_bytes(k.badge.start) }
+    let root = std.crypto.hkdf_sha256_extract(salt.view_of(), secret)
+    let (up, down) = (std.crypto.hmac_sha256(root, std.bytes.of_str("up")), std.crypto.hmac_sha256(root, std.bytes.of_str("down")))
+    .Some(Seal { mine: if is_first { up } else { down }, theirs: if is_first { down } else { up }, seen: Vec.filled(LATE / 64, 0) })
+}
+/// Count (8 bytes), sealed bytes, tag (16). `k` counts for all its lines together, so no count comes twice under one secret.
+pub fn Keys.wrap(mut k: Keys, line: Seal, plain: [u8]) -> Vec<u8> {
+    k.count += 1
+    let out = std.bytes.Bytes.with_capacity(plain.len() + SEAL)
+    out.push_u64_le(k.count)
+    let sealed = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_seal(line.mine, nonce(k.count), [], plain, mut sealed) catch { _ => return [] }
+    out.push_bytes(sealed.view_of())
+    out.into_vec()
+}
+/// `false`: not theirs, damaged, or here before. Then `into` is left as it was.
+pub fn Seal.unwrap(mut s: Seal, bytes: [u8], mut into: Vec<u8>) -> bool {
+    if bytes.len() < SEAL { return false }
+    let count = std.bytes.load_u64_le(bytes, 0)
+    if count == 0 || (s.newest >= LATE && count <= s.newest - LATE) || s.is_seen(count) { return false } // `count + LATE` could end the program
+    let plain = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_open(s.theirs, nonce(count), [], bytes[8..], mut plain) catch { _ => return false }
+    s.mark(count)
+    into = plain.into_vec()
+    true
+}
+priv fn nonce(count: u64) -> [u8; 12] {
+    let n: [u8; 12] = [0; 12]
+    for i in 0..8 { n[i + 4] = ((count >> (i.to_u32() * 8)) & 255).to_u8() }
+    n
+}
+priv fn Seal.is_seen(s: Seal, count: u64) -> bool { count <= s.newest && s.seen[count % LATE / 64] >> (count % 64).to_u32() & 1 == 1 }
+priv fn Seal.mark(mut s: Seal, count: u64) {
+    if count > s.newest {
+        if count - s.newest >= LATE { for w in mut s.seen { w = 0 } } else { for c in s.newest + 1..count { s.seen[c % LATE / 64] &= ~(1u64 << (c % 64).to_u32()) } }
+        s.newest = count
+    }
+    s.seen[count % LATE / 64] |= 1u64 << (count % 64).to_u32()
+}

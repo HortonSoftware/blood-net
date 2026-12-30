@@ -1,0 +1,36 @@
+/// What Valve's library has to tell, fetched and copied: no C code ever calls into Blood.
+namespace steam.valve
+
+/// Copies out what C owns.
+pub shareable extern service Memory { fn copy(@ptr mut into: [u8], from: u64, n: std.ffi.CSize) -> u64 = "memcpy" }
+
+/// One record of Valve's, by its number.
+pub struct Record { pub number: i32, pub bytes: Vec<u8> }
+pub enum Letter { Answer(SteamAPICallCompleted), Other(Record) }
+
+pub fn next_letter(pipe: i32) -> Option<Letter> needs { Dispatch, Memory } {
+    let envelope: Vec<u8> = Vec.filled(CallbackMsg.size(Pack.here()), 0)
+    if !Dispatch.get_next_callback(pipe, mut envelope) { return .None }
+    let m = CallbackMsg.read(envelope, 0, Pack.here())
+    let size = m.cub_param.to_u64()
+    let bytes: Vec<u8> = Vec.filled(size, 0)
+    if size > 0 { let _ = Memory.copy(mut bytes, m.pub_param, std.ffi.CSize.from_u64(size)) }
+    Dispatch.free_last_callback(pipe)
+    if m.callback == SteamAPICallCompleted.NUMBER && size == SteamAPICallCompleted.size(Pack.here()) { return .Some(.Answer(SteamAPICallCompleted.read(bytes, 0, Pack.here()))) }
+    .Some(.Other(Record { number: m.callback, bytes }))
+}
+/// The answer to a call of ours, once Valve says that it is there. `.None`: Steam could not ask its servers.
+pub fn answer(pipe: i32, done: SteamAPICallCompleted) -> Option<Vec<u8>> needs { Dispatch } {
+    let (bytes, failed) = (Vec<u8>.filled(done.param.to_u64(), 0), false)
+    if Dispatch.get_api_call_result(pipe, done.async_call, mut bytes, done.param.to_i32(), done.callback, mut failed) && !failed { .Some(bytes) } else { .None }
+}
+/// The bytes of one message, the message back to Valve, and the number of its line.
+pub fn take(message: u64, mut into: Vec<u8>) -> u32 needs { Memory, SteamNetworkingMessageFns } {
+    let head: Vec<u8> = Vec.filled(16, 0) // where the bytes are, how many, which line: the same on every system
+    let _ = Memory.copy(mut head, message, std.ffi.CSize.from_u64(16))
+    let size = std.bytes.load_u32_le(head, 8).to_u64()
+    into = Vec.filled(size, 0)
+    if size > 0 { let _ = Memory.copy(mut into, std.bytes.load_u64_le(head, 0), std.ffi.CSize.from_u64(size)) }
+    SteamNetworkingMessageFns.release(message)
+    std.bytes.load_u32_le(head, 12)
+}

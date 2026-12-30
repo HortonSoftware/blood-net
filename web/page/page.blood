@@ -1,0 +1,65 @@
+/// A page in a browser. `provide { web.page.Js, web.page.Browser, web.Live(kept.web.share()), net.Lines(kept.table.share()) }` in every function that
+/// the browser calls: the layers are made new for each call, and what lasts lies in the two shares.
+namespace web.page
+
+/// The functions of web.js. Text and bytes go over as a place in memory and a length.
+pub shareable extern service Js {
+    fn call(n: u32, address: [u8]) = "web_call"
+    fn hang_up(n: u32) = "web_hang_up"
+    fn tell(n: u32, bytes: [u8]) -> i32 = "web_tell"
+    /// The oldest thing that happened: one byte for its kind, four for its number, then its bytes. 0: nothing. Never more than fits: see `ROOM`.
+    fn next(mut into: [u8]) -> i32 = "web_next"
+    fn begin(n: u32, offers: i32, stun: [u8]) = "web_begin"
+    /// `sdp` is the other side's description.
+    fn meet(n: u32, offers: i32, sdp: [u8]) = "web_meet"
+    fn reach(n: u32, link: [u8]) = "web_reach"
+    fn send(n: u32, bytes: [u8]) -> i32 = "web_send"
+    fn drop(n: u32) = "web_drop"
+    fn show(code: [u8]) = "web_show"
+    /// Nanoseconds since the page was opened, and milliseconds since 1970.
+    fn now() -> u64 = "web_now"
+    fn wall() -> i64 = "web_wall"
+    fn draw(mut into: [u8]) = "web_draw"
+    fn get(name: [u8], mut into: [u8]) -> i32 = "web_get"
+    fn put(name: [u8], bytes: [u8]) -> i32 = "web_put"
+}
+/// Enough for a browser's description of a line. web.js throws away what is longer.
+const ROOM: u64 = 16_384
+
+/// All that a page needs besides the ways themselves.
+pub layer Browser = { Pipes, Clock, Random, Shelf }
+
+pub layer Pipes: web.Pipes needs { Js } {
+    fn call(n: u32, address: str) { Js.call(n, std.bytes.of_str(address)) }
+    fn hang_up(n: u32) { Js.hang_up(n) }
+    fn tell(n: u32, bytes: [u8]) -> bool { Js.tell(n, bytes) == 1 }
+    fn next(mut into: Vec<u8>) -> Option<web.Heard> { hear(mut into) }
+    fn begin(n: u32, offers: bool, stun: Vec<str>) { Js.begin(n, if offers { 1 } else { 0 }, std.bytes.of_str(std.text.join(stun, " "))) }
+    fn meet(n: u32, card: [u8]) { offer_or_answer(n, card) }
+    fn reach(n: u32, link: str) { Js.reach(n, std.bytes.of_str(link)) }
+    fn reachable() -> str { "" }
+    fn send(n: u32, bytes: [u8]) -> bool { Js.send(n, bytes) == 1 }
+    fn drop(n: u32) { Js.drop(n) }
+    fn show(code: str) { Js.show(std.bytes.of_str(code)) }
+}
+priv fn hear(mut _into: Vec<u8>) -> Option<web.Heard> needs { Js } { .None } // STUB: reads kind and number; a description becomes a card with `web.card_of`
+priv fn offer_or_answer(_n: u32, _card: [u8]) needs { Js } {} // STUB: `web.sdp_of`, then `Js.meet`
+
+pub layer Clock: std.sys.Clock needs { Js } {
+    fn now() -> u64 { Js.now() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: Js.wall() * 1_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    /// A page never waits.
+    fn sleep(_d: std.time.Duration) {}
+}
+pub layer Random: std.sys.Random needs { Js } {
+    fn bytes(n: u64) -> Vec<u8> { let out: Vec<u8> = Vec.filled(n, 0); Js.draw(mut out); out }
+}
+pub layer Shelf: net.Shelf needs { Js } {
+    fn get(name: str) -> Vec<u8> {
+        let into: Vec<u8> = Vec.filled(ROOM, 0)
+        let long = Js.get(std.bytes.of_str(name), mut into)
+        into[..std.num.clamp(long, 0, 16_384).to_u64()].to_vec()
+    }
+    fn put(name: str, bytes: [u8]) -> bool { Js.put(std.bytes.of_str(name), bytes) == 1 }
+}

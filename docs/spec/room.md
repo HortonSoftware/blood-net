@@ -4,13 +4,13 @@
 
 The package holds the room, the core that plays ahead and goes back, and the change of the room from one machine to another. How packets get from one machine to the other is `ways.md`. The game is `game.md`.
 
-There is a stub in `F/spec/net`: the package `net` with the exact public interface, all packet formats, all limits and the derives, and a sample package `game` that uses every public name. `blood check` accepts both. Where this text and the stub differ in a signature, the stub is right. In the stub only playing alone is written out; the lead ran a whole match against bots with it, 3,000 pictures without a fault, native and in Chrome (measured by the lead, `docs/spec/findings-lead.md`). All that is said here about several machines is proven code from `F/room-moves` or marked as new.
+There is a stub: the package `net` with the exact public interface, all packet formats, all limits and the derives. It lies in the repository as `net/`, and in `F/spec/net` together with a sample package `game` that uses every public name. `blood check` accepts both. Where this text and the stub differ in a signature, the stub is right. In the stub only playing alone is written out; the lead ran a whole match against bots with it, 3,000 pictures without a fault, native and in Chrome (measured by the lead, `docs/spec/findings-lead.md`). All that is said here about several machines is proven code from `F/room-moves` or marked as new.
 
 The stub also has a made-up network (`net/lab`) and 79 tests, two more are in the sample game. They pass `blood check`, and nobody has run them. Those for several machines fail until the core is written; that is what they are for. Where a test and this text differ, the text is right.
 
 **Marks.** *measured*: somebody ran it, with the place where it is written. *read*: read in a source, with the place. *checked*: `blood check` accepts or refuses it, in `F/spec/net`. *reckoned*: arithmetic from measured numbers. *new*: not in the proven code, nobody has run it; part 11 names the test. *assumed*: nobody knows yet; the list at the end of part 11 names the test.
 
-F is the folder `from` in the working folder of the build, `C:/Users/Stephen/AppData/Local/blood-net/from`, as in `BUILDING.md` there: what is left of the trials. `moves` is `F/reports/room-moves.md` with its code in `F/room-moves`. `breaker` is somebody who tried to break that code: `F/reports/room-breaker.md`, and a name such as `p-deaf4` is a file in `F/room-breaker/out`. Sections 1 and 2 of that report were there when this was finished; 11.4 says for each of its cases what answers it. `lead` is `docs/spec/findings-lead.md`.
+F is the folder `from` in the working folder of the build, `C:/Users/Stephen/AppData/Local/blood-net/from`, as in `BUILDING.md` there: what is left of the trials. `moves` is `F/reports/room-moves.md` with its code in `F/room-moves`. `breaker` is somebody who tried to break that code: `F/reports/room-breaker.md`, and a name such as `p-deaf4` is a file in `F/room-breaker/out`. 11.4 says for each case that they found what answers it. `lead` is `docs/spec/findings-lead.md`.
 
 Contents: changes in `Net` · 1 the interface · 2 states · 3 packets · 4 time · 5 coming, staying, going · 6 the change of the room · 7 a busy game · 8 picture and sound · 9 what a world is made of · 10 limits and costs · 11 tests, and what is new or assumed · 12 where everything comes from.
 
@@ -61,7 +61,7 @@ What no signature shows. The room relies on all of it:
 1. **Lines between all.** The ways connect every two machines of a match by themselves, from `Sign.seated`, as early as they can: Steam needs seconds before its relay is warm (read, `steam-map.md`). A newcomer gets a line to each of them, first to the one in `Sign.host`, because only the holder answers a knock, and a link may lead to any machine of the match. They keep those lines open although two guests speak to each other only twice a second.
 2. **`Came` comes first.** Before the first packet of a peer, and from then on `who` knows their `start`. Once a second the room asks `who` again about everybody, because a way may learn a second id, a name or an owner later.
 3. **A line that carries only one way is no line.** The way finds that out with its own greeting. The room survives such a line, but it cannot always go on through one (part 6).
-4. **Nothing arrives damaged.** Steam, WebRTC and TLS see to it. Plain UDP needs its own check, because its 16-bit sum is weak and may be missing. When 5 of 100 player packets were spoiled, 11 of 100 matches did not get whole again (measured, breaker, `p-dirt`).
+4. **Nothing arrives damaged.** Steam, WebRTC and TLS see to it. Plain UDP needs its own check, because its 16-bit sum is weak and may be missing. When 5 of 100 player packets were spoiled, 11 of 100 matches did not get whole again (measured, breaker, `p-dirt0`).
 5. **`send` never waits** for more bytes to fill a packet, and never queues behind a full line: it returns `false`.
 6. **`next` is the pulse.** The game or its stand-in calls it at least every 16 ms (assumed for Windows), a page at every beat. A way may do its own work in there.
 7. **The ways decide who may come in**, by the sign. Whoever is in `seated` always may. The room decides who gets a seat.
@@ -628,10 +628,12 @@ The script around it calls `frame` in three cases: for each picture, for each be
 | `Out(why)` | For 300 steps after a match refused this player or sent them out. Ends earlier when they call `admit`, `invite`, `seek`, `join` or `leave`, or when somebody sits down here. Not for a refusal while a search is on | `why.told()` |
 | `Seeking` | `seek` was called and nobody else has a seat, also while the room is on its way to a match that was found | Looking for other players ... |
 | `Joining` | A `join` is under way: knocking, or taking the list and the world | On the way to the other match ... |
-| `Retrying` | Somebody else has a seat, and nothing has come forward here for 60 steps | The line is down. Trying to get back in ... |
-| `Joined` | Somebody else has a seat | You are in the match. |
-| `Open` | Nobody else has a seat, and the door is not `Nobody` | Others can come in. |
+| `Retrying` | Somebody else has a seat or another machine holds the room, and nothing has come forward here for 60 steps | The line is down. Trying to get back in ... |
+| `Joined` | Somebody else has a seat, or another machine holds the room | You are in the match. |
+| `Open` | This machine holds the room, nobody else has a seat, and the door is not `Nobody` | Others can come in. |
 | `Alone` | Otherwise | You are playing alone. |
+
+"Another machine holds the room" is for a player who is alone on a server without a player: nobody else has a seat there, but they are a guest, and have to read when that server falls silent.
 
 "Come forward" means: for a guest a tick is newly confirmed, for the holder a tick is newly settled. A guest whose line is down does not make the holder `Retrying`: `Player.here` of that seat becomes false. `Retrying` is the moment for a game to offer "Play on without them", which is `leave` (6.8).
 
@@ -705,7 +707,7 @@ Code: `net/packet.blood`, `net/parcel.blood`, `net/list.blood`, `net/term.blood`
 
 - A packet has at most 1,100 bytes. Fields are packed bit by bit, the lowest bit first. Bits left over in the last byte are 0.
 - **Who speaks is not in the packet.** The way says it: `who(peer).start`. The list of players turns the start into a place and a life. So nobody can speak for somebody else.
-- **Read everything first, then take it.** A packet that is too short, has 8 or more bits left over, or has an impossible value in any field is dropped whole and changes nothing, not even "heard".
+- **Read everything first, then take it.** A packet that is too short or longer than 1,100 bytes, has 8 or more bits left over or one of them set, or has an impossible value in any field is dropped whole and changes nothing, not even "heard". The readers in `packet.blood` see to all of this themselves, also to the length of a piece (3.7).
 - No number from a packet is used as an index, a length or a shift before it was checked. `Bits.put` cuts off what does not fit.
 - At most 256 packets are fetched in one step; the rest waits for the next one. Of the room's words that wait, the newest is taken first (new): it has everything that the older ones have, and those are then late and drop out at once. Any order is safe, because the network may bring them in any order.
 - Answers to strangers (`NO`, `STRANGER`, the list) go out at most once in 20 steps for each peer.
@@ -738,7 +740,7 @@ A late `NO` with `Full` does nothing to somebody who has a seat by now, because 
 
 | Field | Bits | Meaning | What the holder does |
 |---|---|---|---|
-| shape | 32 | `World.shape` and `Pad.shape` mixed: the names, kinds and widths of all fields | Another one: `NO` with `Differs`. A liar gets in and finds out by the sums (part 5.6) |
+| shape | 32 | `World.shape` and `Pad.shape` mixed: the names, kinds and widths of all fields, also of those in the forms of an enum, and whether a number of a pad has a sign. How shapes and sums are computed belongs to format 1: whoever changes that gives `FORMAT` the next number | Another one: `NO` with `Differs`. A liar gets in and finds out by the sums (part 5.6) |
 | house | 1 | A program without a player | It gets place 8 and no seat |
 | visit | 8 | Which visit of this start it is: one more for each match that this program goes to | The same as at their chair: the list again. A later one: they left, forgot what they promised, and come anew (part 5.3). An earlier one, or the one that has ended: a late knock, no answer. After 255 comes 0; later means 1 to 127 further on |
 
@@ -764,7 +766,7 @@ Without the visit a machine that left and came back at once would get its old li
 | count | 6 | 0 to 63 pads | - | - | - |
 | pads | each 1 bit, or 1 and its changes | What it holds down from tick `first` on. Each as the change from the one before, the first from `Default` | A tick 128 or more ahead: ignored | A tick that is closed: nothing | Their own presses, any value: see 1.9 |
 
-**One wrong packet must not count for ever** (new). A packet is measured by the highest (num, state, first) that its sender has said before, and whatever is below that looks late. So a single packet that says too much, spoiled or false, would make the room deaf to every true one after it: with 5 of 100 player packets spoiled, 11 of 100 matches never got whole again (measured, breaker, `p-dirt`). Here 24 packets in a row that look late prove the opposite (`DOUBT`): the last of them counts and is the new measure. Only `heir` is never taken back. The agreement does not suffer from it, because all is as if the packets before had been lost.
+**One wrong packet must not count for ever** (new). A packet is measured by the highest (num, state, first) that its sender has said before, and whatever is below that looks late. So a single packet that says too much, spoiled or false, would make the room deaf to every true one after it: with 5 of 100 player packets spoiled, 11 of 100 matches never got whole again (measured, breaker, `p-dirt0`). Here 24 packets in a row that look late prove the opposite (`DOUBT`): the last of them counts and is the new measure. Only `heir` is never taken back. The agreement does not suffer from it, because all is as if the packets before had been lost.
 
 A pad that changed has one bit for each of its fields and the whole field if that bit is 1. For `{ x: i8, y: i8, push: bool, choice: u32 }` that is 1 bit when nothing changed, 13 when one axis moved, 21 when both did.
 
@@ -798,7 +800,7 @@ The rows for one guest begin with the tick after the last one it said it has. So
 
 **The world as bytes** is what the derive writes: numbers with their lowest byte first, `bool` one byte, a list and a text 4 bytes length and what is in it, `Option` and an enum one byte for the form and its fields, `net.Mark` nothing. Every not-a-number is written as the same one. A length that is longer than the bytes that are left is refused, so no lie reserves memory.
 
-**The list** has the same form: the door, the host's place, a count of changes, the number of the match that this one came out of (6.8) or 0, for each place life, taken, start, visit, ids and name, then the bans. `List.of` refuses more than 9 chairs, 3 ids for one person, 80 bytes for an id, 128 for a name, 32 bans.
+**The list** has the same form: the door, the host's place, a count of changes, the number of the match that this one came out of (6.8) or 0, for each place life, taken, start, visit, ids and name, then the bans. `List.of` refuses more than 9 chairs, 3 ids for one person, 80 bytes for an id, 128 for a name, 32 bans, and a host at a place without a chair. `List.sit` and `List.ban` keep to the same limits, so nobody else has to look after them.
 
 ## 3.8 `NO` and `STRANGER`: 48 bits, 6 bytes
 
@@ -928,9 +930,7 @@ At 120 ms round trip a guest is 7 ticks for the way and 2 to 5 for the margin ah
 
 **Gone after 24 steps**, 0.4 s, in which nothing came forward. A silence of 300 ms never replaced a room in 1,200 tries, one of 500 ms did in 118 of 120 (measured, moves). It is shorter than the 60 ticks ahead, so there is time to change the room before anybody stands still.
 
-**Patience** (new). The proven code waits 24 steps for the one it said yes to, then names another. At 400 ms round trip an answer needs longer than that: 0 of 60 matches of three went on after a crash, and with one far player among four a single goodbye set off 272 new numbers in two minutes (measured, breaker, `p-distance`, `p-evening2`). With 5 or 6 players one of them at 300 ms is enough for that (`p-onefar`).
-
-The same can happen without anybody far away, when all lines are long. A new room needs three ways: the naming, the yes to it, its first word. In the breaker's larger random matches a way takes up to 9 steps, so that is 27, and after 24 somebody names another. 11 of 20,000 of these matches stood still for good although enough healthy machines were there: "the room settles nothing" (measured, `s-full`). Nine of the eleven have ways of 5.3 steps and more on average, which only one such match in ten has (reckoned from the seeds, `F/spec/tools/draws.ts`). So patience is the likely reason; nobody has looked into one of them yet (11.10). So:
+**Patience** (new). The proven code waits 24 steps for the one it said yes to, then names another. A new room needs three ways: the naming, the yes to it, its first word. When they take longer than the 24 steps, the names overtake each other. After a crash of the holder, with four players 400 ms apart, 30 of 30 matches stood still for good (measured, breaker, `p-distance`). With one of four that far away it was 23 of 40, at 500 ms all 40 (`p-onefar`). So:
 
     tries      how often this machine has said yes since a tick was last settled
     patience   min(24 << (tries - 1), 192) steps, from the last yes
@@ -1100,7 +1100,7 @@ A dedicated server is in no list of open matches (`ways.md`), so quick match nev
 
 | | | Basis |
 |---|---|---|
-| a | Two halves of a match never both go on as that match | proven in the model: 3 players with 3 numbers, 4 with 2 (moves), and with goodbyes 3 players, 2 numbers, two who leave (`lead`, point 24); 112 million random stories of up to 4 players in it; 38,000 random matches of the code with 35,501 changes of the room, 33,283,496 worlds compared, none wrong (moves; run a second time by the breaker, `h-none`); 20,000 harder ones with up to 8 players, 57,194,084 worlds compared, none wrong (breaker, `s-full`; 11 of these matches stood still, see 4.6) |
+| a | Two halves of a match never both go on as that match | proven in the model: 3 players with 3 numbers, 4 with 2 (moves), and with goodbyes 3 players, 2 numbers, two who leave (`lead`, point 24); 112 million random stories of up to 4 players in it; 38,000 random matches of the code with 35,501 changes of the room, 33,283,496 worlds compared, none wrong (moves; run a second time by the breaker, `h-none`); 20,000 harder ones with up to 8 players, 57,194,084 worlds compared, none wrong (breaker, `s-full`; what it reports about 11 of them is the endless asking of 6.4) |
 | b | A settled tick is never taken back. A confirmed one is taken back only on the old holder, on whoever was cut off together with it, and, from five players on, on a survivor whose yes came too late | the same matches. The late yes: in 1 to 4 of 100 crashes, up to 39 ticks in 100 matches (breaker, `p-lateyes`) |
 | c | A holder that slept comes back as a guest | 29,930 sleeping holders (moves) |
 | d | A broken line between two guests who both reach the holder changes nothing | 1,000 matches, equal to the last bit (moves) |
@@ -1128,6 +1128,8 @@ The price of (a): when more than half are gone at once, nobody goes on by itself
 ## 6.3 The rules that were proven
 
 These are the rules of `peer.blood`, `server.blood` and `client.blood` in `F/room-moves/rollback`. Take the code, do not write it anew. Where a rule here is wider than the code, it says *new*.
+
+**0. Nobody.** Life 0 and a place above 8 are nobody: they have no say, cannot be named, and nothing is waited for from them.
 
 **1. A number.** `number_above(top, place, life)`: one more than the highest count it has heard of, then the life and the place of whoever is to hold the room. Whoever names somebody says yes to that number in the same moment.
 
@@ -1179,14 +1181,16 @@ It names itself under a new number when a tick of the present one is settled and
 - somebody used a higher number, or
 - the rule should have other members, or another chief.
 
-Who should be in the rule (new; the proven code drops everybody who does not stand in the present number at this moment, and with one far player it changed its mind after each number without end: breaker, `p-evening2`):
+Who should be in the rule (new):
 
 - Whoever is in it stays while they were heard in the last 60 steps, their (state, first) grew in the last 120, the list still has that life, and they have not given their word away.
 - Whoever comes in must also stand in the present number.
 
 Any rule that has the holder in it is safe; the model walks through all of them. Players notice nothing of it.
 
-That this comes to an end is more than tidiness. With one of 4 players 400 ms away, a single goodbye used up 136 numbers in the first minute and all 8,000 that the proven code has within an hour, and nobody noticed. Then the holder crashed, and the others stood still for good, 0 of 5 went on; the same with one of 6 at 333 ms (measured, breaker, `p-night`, `p-spent`). Here a number may count to 2,097,000, but the cure is that nobody asks again without a reason: the test "rule: a slow member does not set off new numbers" plays these very matches.
+**Why not like the proven code.** It wants only those who stand in the present number at this moment. A slow member does so later than enough others settle the first tick. So at that moment it is not wanted, and a new number begins; by then it stands in the one before and is wanted again, and so on without end. It takes nobody far away: it is enough that the round trip of the slowest member and that of the others are together longer than the 24 steps between two numbers. In two matches told step by step, with ways of 3 to 9 steps, a new number came every 28 or 32 steps until the end (measured, breaker, `tale-9286`, `tale-2814`). So did it in 96 of the 2,542 larger random matches that went on (`s-why`).
+
+Every picture moves meanwhile, so nobody notices. But the numbers run out. With one of 4 players 400 ms away, a single goodbye used up 136 of them in the first minute and all 8,000 that the proven code has within an hour. Then the holder crashed, and the others stood still for good, 0 of 5 went on; the same with one of 6 at 333 ms (measured, breaker, `p-night`, `p-spent`). Here a number may count to 2,097,000, but the cure is that nobody asks again without a reason: the test "rule: a slow member does not set off new numbers" plays these very matches, and the referee of the random ones looks for it too.
 
 ## 6.5 Who is named, and with what lines
 
@@ -1218,7 +1222,7 @@ In both cases every member in its number counts, and the home comes before the k
 In the proven code whoever leaves waits until the others can do without it. That is why two players stood still for good, 200 of 200 times, when the goodbye fell into a silence of 10 steps (breaker, `p-goodbye`), and why a page that is closed cannot say goodbye at all. Now a machine that leaves gives its word to another one.
 
 1. **To whom.** A guest: to the machine it last said yes to, as a rule the holder. The holder: to whomever `pick` finds among all who stand in its number; if nobody was heard in the last 8 steps, to the one heard last. It names that machine under a new number and says yes to it itself.
-2. **What it says.** Its last words are its ordinary packet with `heir`, and from then on `num`, `state` and `first` never change. The holder also sends its heir the ticks it lacks. It says so to everybody in every step, until the heir answers `NO` with `Goodbye`, "I have your word", at most 30 steps. `play` waits for that at the end, at most half a second. Then the room calls `part(peer, .Goodbye)` for everybody of that match who has no chair in its new one. A page says it three times at once and is gone. Whoever leaves while they are stuck says the same, though as a rule nobody hears it.
+2. **What it says.** Its last words are its ordinary packet with `heir`, and from then on `num`, `state` and `first` never change. The holder also sends its heir the ticks it lacks. It says so to everybody in every step, until the heir answers `NO` with `Goodbye`, "I have your word", at most 30 steps. `play` waits for that at the end, at most half a second by the clock, because a sleep may last twice as long as it was asked to. Then the room calls `part(peer, .Goodbye)` for everybody of that match who has no chair in its new one. A page says it three times at once and is gone. Whoever leaves while they are stuck says the same, though as a rule nobody hears it.
 3. **It stops for good.** After its last words it closes no tick and says yes to nothing.
 4. **The heir takes the word** when its own `agreed` is at least the leaver's `num`, and it knows at least as much, `rank(term.num, confirmed)` at least the leaver's `rank(state, first)`. From then on its packets carry that life in `speaks`.
 5. **What the word is worth.** Whenever the heir says yes, the leaver has said yes. When the heir's packet has `num == state`, the leaver has the ticks that the heir has, in rule 6 and in `had` of rule 5. While the two differ, the leaver has nothing new.
@@ -1236,7 +1240,8 @@ The chair of whoever left is free from the next change of the list on, and their
 
 | What happens | What follows | Basis |
 |---|---|---|
-| The holder crashes, 3 to 8 players | The match goes on, after 43 to 55 steps at 120 ms. No picture stands still up to 200 ms round trip | measured, breaker, `p-distance` with 3 and 4 players, `p-stand` with up to 8 |
+| The holder crashes, 3 or 4 players | The match goes on, after 43 to 55 steps at 120 ms. No picture stands still up to 200 ms round trip | measured, breaker, `p-distance` |
+| The holder crashes, 5 to 8 players | The same in 94 to 97 of 100 crashes. In the others the room changes twice, and a picture can stand still, for at most 45 steps | measured with 32 ticks ahead, breaker, `p-stand`: 600 crashes with 1, 5 and 20% loss, at most 72 steps. 28 more ticks ahead make 44 of that (reckoned) |
 | The holder says goodbye, 2 to 8 players | The match goes on, no picture stands still | measured: 1,200 hand-overs (moves), 2 to 8 players (breaker, `p-farewell`); in a silence: new |
 | Everybody leaves, one after another | Goes on with the rest until one is left | measured, 899 of 900 (breaker, `p-exodus`), also when all but one of 8 go in the same step, 60 of 60 (`p-atonce`) |
 | A guest crashes, leaves, or sleeps | The others go on | measured, moves |
@@ -1249,7 +1254,7 @@ The chair of whoever left is free from the next change of the list on, and their
 | Three players, one was silent for more than a second, and the holder crashes before they are in the rule again, about 20 steps after they are back | The same | the same (`p-away`, `p-hiccup`, `p-restart`) |
 | The holder crashes 10 steps after a third one joined two | Goes on in 15 of 40, 20 steps after it in 40 of 40 | measured, breaker, `p-third` |
 | All lines are dead for two seconds | Goes on after at most 116 steps | measured, breaker, `p-silence` |
-| The holder crashes, and a machine is 400 ms or more away | The proven code named one after another without end, from 300 ms on with 5 or more players (breaker, `p-onefar`). The same happens, rarely, when all lines are long (`s-full`, 4.6). With patience the second attempt is long enough | measured that it fails; the cure is new, reckoned |
+| The holder crashes, and a machine is 400 ms or more away | In the proven code 23 of 40 matches of four stood still for good at 400 ms, all 40 at 500 (breaker, `p-onefar`). With patience the second or third attempt is long enough (4.6) | measured that it fails; the cure is new, reckoned |
 
 ## 6.8 When too few are left: a new match (new)
 
@@ -1334,7 +1339,15 @@ fn stand_in‹A›(core: Shared<Mutex<Core<W, P, C>>>) needs { Net, std.tasks.Ta
 
 So nobody else stands still at all, with two players or with eight. On Windows a sleep of 8 ms may last up to 16 (assumed; socket waits do, `spike-transports.md`), so the stand-in takes over 50 to 66 ms after the last `step`: 3 or 4 ticks close late, once.
 
-**A game that is only slow.** It calls `step` every 40 ms: never busy, each call runs two or three ticks, the others get their words in bursts of three, and their presses are still in time because `margin` counts it. At 60 ms per picture the stand-in and the game take turns. That is safe because of the lock, and looks the same to the others.
+**A game that is only slow.** It calls `step` every 40 ms: never busy, each call runs two or three ticks, the others get their words in bursts of three, and their presses are still in time because `margin` counts it. At 60 ms per picture the stand-in and the game take turns, which looks the same to the others. The lock keeps the core whole. What it does not keep is the order in which the two of them hand in news and run errands, because both happen outside of it:
+
+**Two hands, one order** (new; the first point was shown by a test, the others by reading: review of the ground). One of the two may be held up inside a way for half a second, while Steam starts, and hand in or carry out something that is old by then. Packets do not mind (3.1). Three things do:
+
+- *News.* `Left(5, ..)` can be handed in before `Came(5)`, and then somebody who is gone for good stands among those with a line, and everything for that player goes to a dead number. No number comes twice. So a `Left` for a number that is not on the list is kept, at most 64 of them, until its `Came` is there, and then both are forgotten.
+- *Signs.* An older sign can go up after a newer one. So the core only notes that a sign is due. Whoever has let go of the lock puts it up: one thread at a time, always the sign as it is at that moment, and at the end that thread looks whether another one has become due. The other thread leaves it to them and goes on, so nobody waits for a way.
+- *A sign and a `dial`.* The next `open` ends the way to another match. So no sign goes up from the moment in which `join` is decided until it is over, also not one that was due before.
+
+`now` may be a little older than in the step before, because the game reads it before it waits for the lock. The core takes that for no time at all.
 
 **A debugger** that stops the whole program stops the stand-in too. Then the machine is silent, and with three or more players the room moves on after 0.4 s, as after a crash.
 
@@ -1362,6 +1375,8 @@ The game draws at any pace, the world has 60 states a second. `T` is the newest 
 
 So the picture is not a tick late, as it would be between the last two ticks: a press shows in the next picture. The draft is made anew for each picture and never becomes a real tick.
 
+While the world stands still because this machine is too far ahead (4.5), `part` stays where it is, and the picture with it. If it went on running from 0 to 1 without a new tick, everything smooth would tremble by one tick (found by reading, review of the ground).
+
 ## 8.2 What moves and what jumps
 
 ```blood
@@ -1382,7 +1397,7 @@ When a guess was wrong, the ticks run again and world `T` is suddenly a little d
     mistake = what the last picture showed - what it should have shown, by today's worlds
     picture = the picture of 8.1 + mistake * 0.85 ^ (ticks since the last picture)
 
-Only `smooth` numbers, and only if the mistake is at most N. After 6 ticks a third of it is left, after 15 a tenth. The next picture's mistake contains what is left of this one, so nothing has to be remembered but the last picture and its moment.
+Only `smooth` numbers, and only if the mistake is at most N. For an `i32` the fraction of what is left is cut off, not rounded: a mistake of 1 would never go away otherwise. After 6 ticks a third of it is left, after 15 a tenth. The next picture's mistake contains what is left of this one, so nothing has to be remembered but the last picture and its moment.
 
 Because the mistake is measured against today's worlds and not against yesterday's, an ordinary movement is no mistake, and an evenly moving thing stays even on a screen of 144 pictures a second.
 
@@ -1399,6 +1414,7 @@ After each step, for the ticks from the last one that was confirmed on:
 1. Each cue finds itself in the list of told ones: an equal one, in the same tick first, then in the nearest tick, at most 12 away. Each told cue is used only once, so two equal cues in a row stay two.
 2. What has no partner is new: the game hears it, unless its tick is more than 30 ticks old. Half a second late, a splash only confuses.
 3. What was told and whose tick is confirmed leaves the list, and so does what was told and never came true, 12 ticks after the word passed it.
+4. When a new room takes back ticks that counted as final (6.7), what was heard stays heard. A match with lower ticks, which is another match, is heard from its beginning.
 
 So a cue comes once, also when its tick runs ten times, moves by some ticks, or is run by the stand-in. What cannot be taken back is a cue of a guess that was wrong: a bump that did not happen. It is rare and short. **What must not be wrong** the game takes from `sure()`: scores, achievements, the end of a round, a save. Its world is about a tenth of a second old and nobody can take it back.
 
@@ -1476,7 +1492,11 @@ The price is that the usual loops do not work on marked things. `game/forms.bloo
 | `hits: Vec<u32>` | derive | hits: a change to a copy of this list would be lost without a word: make what is in it a struct with a field `mark: net.Mark`, or write `@net.World(value: true)` before the field and change it only through the world |
 | A `Map` or `Set`, also deep inside | derive | names: two equal maps can have different orders, and then two machines walk through them differently: keep a list, and let things name each other by a number |
 | A thing that holds things of its own kind | derive | Own: a thing cannot hold things of its own kind: keep them in one list, and let them name each other by a number |
-| `smooth` before a text | derive | name: only an `f32`, an `f64` or an `i32` can be smooth, or a struct of such numbers |
+| `smooth` before a text, before an `Option`, an enum or a struct in which no such number is, and with an N that is not above 0 | derive | name: only an `f32`, an `f64` or an `i32` can be smooth, or a struct of such numbers |
+| A bare list in an `Option` | derive | the same as for `hits: Vec<u32>` |
+| A thing with a mark itself in an `Option` or in a form of an enum | derive | foe: Blood cannot look at a thing with a mark that is itself in an `Option` or in a form of an enum: keep it in a list, which may be empty, or write `@net.World(value: true)` above it and only ever replace it as a whole |
+| A list of marks | derive | all: there is nothing in it: a world has at least one byte for everything |
+| An enum with more than 256 forms, a `Set`, an `OrderedMap` | derive | its own sentence each |
 | A struct with nothing but a mark | derive | OnlyMark: there is nothing in it: a world has at least one byte for everything |
 | A function or a handle in the world | Blood | no impl of `net.World` for `fn(u64) -> u64` |
 | A fraction in a pad | derive | x: a pad holds whole numbers and `bool`s: a stick is two `i8`, an angle a `u16` |
@@ -1651,8 +1671,8 @@ No test opens a socket, needs Steam or a browser, makes a sound or waits for rea
 |---|---|
 | guess: every wrong guess is run again | Four players in four seats, 10% loss: all worlds equal, looked at 20 times |
 | wrong: a machine whose world is spoiled gets the room's, and the second time the field is named | 5.6 |
-| rule: a slow member does not set off new numbers | 6.4: the two matches of the trial, 4 players with one at 400 ms and 6 with one at 333 ms, one goodbye, two minutes: at most 6 new numbers, and none in the second minute |
-| patience: a match over 400 ms goes on after a crash | 4.6: three players 400 ms apart, and four of whom one is 400 or 500 ms away |
+| rule: a slow member does not set off new numbers | 6.4: the two matches of the trial, 4 players with one at 400 ms and 6 with one at 333 ms, and 7 players with ordinary ways of 5 steps and one of 9. One goodbye, two minutes: at most 6 new numbers, and none in the second minute |
+| patience: a match over 400 ms goes on after a crash | 4.6: three and four players 400 ms apart, and four of whom one is 400 or 500 ms away |
 | gone: a silence of a third of a second changes nothing | 4.6 |
 | still: a crash of the holder stops nobody's picture | 3 and 4 players at 120 ms: never more than 2 steps without a tick |
 | still: a goodbye of the holder stops nobody's picture | The same with 2, 3 and 4 |
@@ -1682,7 +1702,7 @@ No test opens a socket, needs Steam or a browser, makes a sound or waits for rea
 |---|---|
 | line: two players who lose each other but not the room notice nothing | moves: two runs, with and without the cut, end in the same world at the same tick |
 | sleep: a room that slept finds out that it is not the room any more and plays on | moves: 60 to 460 steps, with a full and with an empty queue |
-| late: whatever the old room said comes once more after the change and does nothing | moves: 200 packets |
+| late: whatever the old room said comes once more after the change and does nothing | moves: 200 packets, 3 players. Now 4 to 6 players, two crashes in a row, and 30 old packets in every step from the first crash on (breaker, `p-ghosts`: 40 of 40 go on) |
 | again: the room crashes again and again and the match goes on until two are left | moves: from five down. Then the last guest stands still, and nobody opens a match |
 | two: the room crashes and the guest stands still | moves, and now: `Retrying` after 60 steps, and nothing else for 3,600 |
 | two: the guest crashes or leaves and the room goes on without a frame lost | moves |
@@ -1694,7 +1714,7 @@ No test opens a socket, needs Steam or a browser, makes a sound or waits for rea
 | lines: whoever reaches both sides is named, and is sent the tick that it lacks | breaker, `p-middle`: 2 of 200 |
 | lines: all are dead for two seconds | the same match goes on, within 130 steps |
 | goodbye: all but one of eight leave in the same step | breaker, `p-atonce` |
-| hostile: no packet ends a machine, and the match is whole afterwards | Every kind of packet with changed bytes, cut or made up, from members and from strangers, into a running match of three. 300 quiet steps later `whole()`. Without the rule of 3.5 it is not, in one match of nine (breaker, `p-dirt`) |
+| hostile: no packet ends a machine, and the match is whole afterwards | Every kind of packet with changed bytes, cut or made up, from members and from strangers, into a running match of three. 300 quiet steps later `whole()`. Without the rule of 3.5 it is not, in one match of nine (breaker, `p-dirt0`) |
 | door: each refusal says its reason | Another format, another shape, banned, closed, full, each with 30% loss: `Out` with that reason, and the match the player was in goes on |
 | door: two who knock at each other end in one match | 5.1 |
 | door: a place where they are already changes nothing | `Refused(NoAnswer)` in the first 60 steps: no `Out`. After 300 steps: `Out(NoAnswer)` |
@@ -1715,6 +1735,12 @@ No test opens a socket, needs Steam or a browser, makes a sound or waits for rea
 | numbers: a match that has used them all goes on | It begins with the count 2,096,990: nothing ends, and a newcomer is refused |
 | room: any number of calls a second sends 60 packets a second | `Room.step` 20, 60, 144 and 240 times a second, with a `Net` that counts |
 | memory: a thousand matches need no more than two hundred | A room without a player; `std.perf.heap_bytes()` after 200 and after 1,000 matches: at most 64 KB apart |
+| busy: whoever left while a way held the game up is gone | 7.2. The game's `Came(5)` is held up, the stand-in hands in `Left(5, ..)` meanwhile: nobody is on the list afterwards |
+| busy: of two signs the newer one stays up | 7.2. The first `open` is held up, meanwhile somebody sits down: the last sign that the way saw has them on it |
+| busy: no sign goes up after a `dial` | 7.2. The stand-in has a sign due when `join` is called: the way sees no `open` until the join is over |
+| busy: the stand-in comes after 50 ms and then every 8 | 7.2, 4.9. With `BUSY` at 200 ms, and with a look every 200 ms, it has to fail: count the words that go out, not the ticks at the end |
+| picture: while the world stands still the picture does too | 8.1. A guest whose room is silent, 200 pictures after its 60 ticks are used up: all alike |
+| pick: a program without a player is the best home, but not one that may be stopped | 6.5, point 3. Also: after a crash the better home of two who know the same |
 
 ## 11.3 The random matches
 
@@ -1724,7 +1750,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 
 - 2 to 8 players, 0 to 2 more seats, at most 8. The machines get a home by chance: page, program, and in one of eight matches a program without a player.
 - Each direction has its own way: 1 to 3 steps and up to 6 more. In one of eight matches one machine is far away, 12 to 18 steps in each direction.
-- 0 to 900 steps with trouble, then 900 quiet ones: all lines are whole, everybody is awake, nothing happens any more. After 500 of them whoever is still `Retrying` presses "Play on without them".
+- 0 to 900 steps with trouble, then 1,000 quiet ones: all lines are whole, everybody is awake, nothing happens any more. After 600 of them whoever is still `Retrying` presses "Play on without them". By then every match that can go on has to have done so: 192 steps of patience at the most, the change itself, and once more if two were named.
 - During the trouble something happens every 10 to 100 steps, drawn once for each match.
 
 **What can happen.** The program counts in how many matches each kind struck.
@@ -1776,10 +1802,12 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | `trouble()` says something, and no world was spoiled in this match | trouble without a cause |
 | A packet above 1,100 bytes; two of one kind from one machine to another in one step | too much was sent |
 | At the end somebody who runs is in no match that goes on | stands still for good |
+| In the quiet end the holder begins a fourth number with the same rule and the same chief | asks without end |
+| 600 quiet steps are over, and somebody is still `Retrying` although their match can go on: `Term.over` is false for the lives of those who run and are in it, with the words they were given | goes on too late |
 | At the end the members of one match do not agree about the holder, the list or the last settled world | did not come together |
 | At the end two taken chairs belong to one start, or somebody who runs has no chair | the list is wrong |
 
-**The program** is `net.lab.main`, built as `out/rooms.exe`.
+**The program** is `rooms.main` in `tools/rooms`, built as `out/rooms.exe`; what its words do are functions in `net/lab/main.blood`. It is a package of its own because Blood lets no package that others depend on hold a program that provides the PC, and because an `@export` in `net` would force `allow_ffi` on every game (both seen while building).
 
 | Words | What it does |
 |---|---|
@@ -1790,7 +1818,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | `known` | The known match, 11.6 |
 | `time` | A match with 1,000 things, 10.3 |
 
-It writes first how many matches each kind of trouble struck, and how many changes of the room there were. The last line is the proof:
+It writes first how many matches each kind of trouble struck, how many changes of the room there were, and how long after the trouble all played on: the middle and the longest (275 steps in the proven code; measured, breaker, `s-full`). The last line is the proof:
 
     100000 matches, N worlds compared, 0 differ, C changes of the room, P new matches by a press, R by a restart, K kinds of trouble, each in at least 5000 matches
 
@@ -1892,43 +1920,19 @@ Four more of the breaker's 18 are among the bugs with a line: half is enough (ra
 
 ## 11.5 The model of the agreement
 
-`F/model/agree`, made by the lead out of the one of moves, on Blood's own package `verify`. It becomes the package `agree`, beside `net`. It has no time and no network: anybody may name anybody at any moment, any packet may arrive at any later moment, twice or never, and whoever crashed simply does nothing any more. So what holds in it holds at any timing. It looks for two things that must never be: two halves go on; somebody who said yes has to go back.
+The package `agree` is there, in the repository, and nobody has to build it (made and run by the lead, point 27). It proves the rules of part 6, not the code. There is no time and no network in it: anybody may name anybody at any moment, any packet may arrive at any later moment, twice or never, and whoever crashed does nothing any more. So what holds in it holds at any timing. It looks for two things that must never be: two halves go on; somebody who said yes has to go back.
 
-What it knows: `Name`, `Yes`, `Say` (the newest packet of a machine arrives again), `Begin`, `Close`, `Hear`, `Learn` (a tick is known to be settled), `Give` and `Take` (6.6). Old words of its own holder count for a guest also after its yes to the holder's newer number (6.3, rule 8).
+`agree.main` walks every case with three players, two numbers, one tick and two who leave, and every case with four players, one number, one tick and one who leaves. Then it tells ten million random stories of four players with three numbers, three ticks and two who leave. On 29 December, after 3 minutes and 20 seconds (measured, `lead`, point 27):
 
-| Players, numbers, ticks, how many leave | Result |
-|---|---|
-| 3, 2, 1, 0 | holds, every case: 820,376 states, 15 s |
-| 3, 2, 1, 1 | holds, every case: 4,332,493 states, 77 s |
-| 3, 2, 1, 2 | holds, every case: 7,722,360 states, 158 s |
-| 4, 1, 1, 1 | holds, every case: 1,776,478 states, 77 s |
-| 3 or 4, 3, 3, 1 or 2 | 112,000,000 random stories, none goes wrong |
+    never two matches in all 7722360 cases with three players, in all 1776478 with four, and in 10000000 random stories: the match moved in 4050754, with the word of somebody who had left in 1491588
 
-(measured, `lead`, point 24, and `F/model`.) The first model, without goodbyes, also held with 3, 3, 1 (12.5 million states) and 4, 2, 1 (25.1 million; measured, moves).
+The first model, without goodbyes, also held with 3 players, 3 numbers and with 4 players, 2 numbers: 12.5 and 25.1 million cases (measured, moves). Nine mistakes planted in the new one are all found; its bugs and its checks are in `tools/accept/agree.blood`.
 
-A *story* is up to 400 random acts through the same rules (`storm.blood`). It proves nothing, but it needs no memory, and one program plays 28,000 in a second. How much it is worth shows how fast it finds a mistake that was planted. All nine are found:
+- **It knows** rules 1 to 8 of 6.3 and the given words of 6.6.
+- **It does not know** times and patience, who is named (6.5), when to ask again (6.4), and a new match (6.8): none of these can make two matches out of one. And it takes for granted what 5.8 has to see to, that whoever starts again is somebody new. The small tests and the random matches are for all that.
+- **Whoever wants to change a rule** changes it in `agree/agree.blood` first and lets `agree.main` run. Then comes the code.
 
-| Mistake | First found by story | Steps in the shortest |
-|---|---|---|
-| `half`: half is enough | 3 | 3 |
-| `owntick`: begins although somebody who said yes knows more | 6 | 4 |
-| `oldroom`: words of the old room still count | 10 | 5 |
-| `stillhere`: whoever left goes on acting | 55 | 5 |
-| `knowsless`: the heir takes a word although it knows less | 65 | 6 |
-| `nobefore`: `before` of a new term is the new rule | 68 | 11 |
-| `always`: the heir's ticks count for whoever left although it has said yes to something newer | 103 | 7 |
-| `promisedless`: the heir takes a word although it has said yes to less | 457 | 6 |
-| `forgets`: whoever names itself forgets an older yes | one in 100,000 | 11 |
-
-(3 players, 3 numbers, 3 ticks, one who leaves; `forgets` with nobody who leaves.)
-
-What has to be done:
-
-1. **Two tests.** "agree: every case of a small match" walks 3, 1, 2, 1. "agree: stories find every planted mistake" plays the first 1,000 stories for each of the first eight, and for `forgets` story number 16,507,249 of 3, 3, 3, 0 (it goes wrong: measured, `many-3330-forgets-11.txt`).
-2. **The program** `agree.main` ends with 0 only if it says `proved`, or "none went wrong" for stories. Today it always does.
-3. **One large walk at a time.** A state takes about 350 bytes, so 7.7 million are 2.7 GB. At most 13 million states, and never two walks side by side.
-
-The model proves the rules, not the code. The scenes of 11.2 tie the two together: each asks the real core for one of its rules.
+The scenes of 11.2 tie the two together: each asks the real core for one of the rules.
 
 ## 11.6 The known match
 
@@ -1941,7 +1945,7 @@ It was the same in a release build, a dev build and as WebAssembly in bun (measu
 - "known: the match of seed 7": the rules alone.
 - "known: over a made-up network": four real machines play it over a line of 50 ms, with 50 ms back. Each of them has to come to the same number. So the room changes nothing in a match (`core`).
 
-A changed number means that Blood computes differently or that somebody changed the rules. Decision 25: a new version of Blood comes in only if it does not change. In a browser the same function is exported from `net/lab/page.blood`: `@export("known") fn known() -> u64`, as in `F/spike-rollback/rollback/wasm.blood`.
+A changed number means that Blood computes differently or that somebody changed the rules. Decision 25: a new version of Blood comes in only if it does not change. In a browser the same function is exported from `rooms.page` in `tools/rooms`: `@export("known") fn known() -> u64`, as in `F/spike-rollback/rollback/wasm.blood`.
 
 ## 11.7 Other checks
 
@@ -1950,7 +1954,7 @@ A changed number means that Blood computes differently or that somebody changed 
       2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on. A picture stood still for A steps in the middle and B at most after a crash, for C and D after a goodbye. The room's word was missing for E and F, and for G and H
 
   It ends with 0 only if every match went on, A is at most 15 (a quarter of a second, line 3 of the plan), C is 0, B is at most 60 and D at most 2: a guest that slows down a little leaves out one tick now and then. Expected are 0 for A to D, and 43 to 55 steps for E (4.5, 6.7). It also plays 5 to 8 players and writes their numbers before that line.
-- **What the compiler refuses**: the folder `refused` of the stub goes to `tools/refused`, outside of `workspace.blood`. `accept.refused.main` copies it beside `net` into `out/refused`, runs `blood check` there, and passes if every line of `messages.txt` that begins with `[` comes out word for word: 18 of 18 (checked by hand). A new version of Blood may word them differently; then part 9.6 has to follow.
+- **What the compiler refuses**: the folder `refused` of the stub goes to `tools/refused`, outside of `workspace.blood`. `accept.refused.main` copies it beside `net` into `out/refused`, runs `blood check` there, and passes if every line of `messages.txt` that begins with `[` comes out word for word: 22 of 22 (run; the 18 of part 9.6 and four that came while building). The folder has a `package.blood` of its own, and `accept.clean` knows that it lies outside of the workspace on purpose. A new version of Blood may word them differently; then part 9.6 has to follow.
 - **The guard for rules**: `blood test --engine vm --tag rules`. Every game tags that one test with `rules`. For what it does not see, `accept.refused.main` looks into Floe's rules too: the words `target_os` and `to_bits` must not stand there.
 - **A page.** `net` has none of its own, so these belong to the game (`game.md`), with `tools/browser`. (a) A page holds the room and is hidden for 60 s: the others get 60 ticks a second all the time; and when a program is in the match, the room moves there. (b) A page that holds the room is closed: the others go on without 24 silent steps, so its last words arrived. (c) No call into the page takes longer than 100 ms, from its start to the end of a match. (d) The match with 1,000 things: the middle value of a step below 3 ms.
 
@@ -1962,9 +1966,9 @@ A changed number means that Blood computes differently or that somebody changed 
 |---|---|---|
 | 1 | "100,000 random matches on a bad made-up network (...) with 0 differing worlds" | `rooms match 0 100000`, 11.3 |
 | 1 | "at least 12 bugs planted on purpose, each found by a test" | is there: `accept.bugs.main`. `room_bugs()` brings the 29 of 11.4 and one for each row of the table after them |
-| 2 | "The known match gives the same result in the release build, the dev build, Chrome and Edge" | `accept.known.main`, new in `tools/accept/known.blood`. It starts `rooms known` and `rooms-dev known`, opens `known.wasm` in both browsers, writes the four numbers, and ends with 0 only if all are 14074086621384593480. Floe's own known match (`floe.KNOWN`, `game.md`) goes through the same program, in the same four |
+| 2 | "The known match gives the same result in the release build, the dev build, Chrome and Edge" | `accept.known.main`, new in `tools/accept/known.blood`. It starts `rooms known` and `rooms-dev known`, opens `known.wasm` in both browsers, writes the four numbers, and ends with 0 only if all are 14074086621384593480. Floe's own known match has a check of its own beside it (`whole --prove known`, `game.md` 7.4) |
 | 3 | "From three players on the match goes on: after a crash with a freeze of at most 0.25 s (...), after a goodbye with none" | `rooms still 1000`, 11.7 |
-| 3 | "There are never two matches" | `rooms cut 0 20000`, 11.3: the code keeps the rule. Beside it, without a piece of its own, the model shows that the rule holds at any timing: every case of 3, 2, 1, 2, and ten million stories, about six minutes on one processor |
+| 3 | "There are never two matches" | `rooms cut 0 20000`, 11.3: the code keeps the rule. That the rule itself holds at any timing shows `agree.main`, which is there already (`tools/accept/agree.blood`) |
 | 7 | "Its memory does not grow over 1,000 matches" | the game's, with `floe.house` seen from outside. The test "memory: ..." of 11.2 looks at the room alone |
 | 11 | "All tests" | is there: `blood test` without any filter, with all of 11.2 and 11.5 in it. The two of 11.7 that need a command of their own stand beside it |
 
@@ -1974,23 +1978,22 @@ namespace accept
 
 fn room_checks() -> Vec<Check> {
     [
-        blood(1, [], .Build, "the program of the random matches", "build net.lab.main -o out/rooms.exe", .Ends)
-        blood(2, [], .Build, "the same as a dev build", "build net.lab.main --dev -o out/rooms-dev.exe", .Ends)
-        blood(3, [], .Build, "the model of the agreement", "build agree.main -o out/agree.exe", .Ends)
-        page(2, [], "the known match for browsers", "net.lab.page -o out/known.wasm")
-        program(1, ["100,000 random matches on a bad made-up network (loss, delay, duplicates, cut lines, late joins, sleeping and crashing machines) with 0 differing worlds"], .Think, "random matches", "rooms match 0 100000", .Ends)
-        blood(2, ["The known match gives the same result in the release build, the dev build, Chrome and Edge"], .Play, "the known match, four times", "run accept.known.main", .Ends)
-        program(3, ["From three players on the match goes on: after a crash with a freeze of at most 0.25 s (middle value at 120 ms round trip), after a goodbye with none"], .Think, "how long a picture stands still", "rooms still 1000", .Ends)
-        program(3, ["There are never two matches"], .Think, "matches cut in two", "rooms cut 0 20000", .Ends)
-        program(3, [], .Think, "every case of the agreement", "agree 3 2 1 2 none 13000000", .Ends)
-        program(3, [], .Think, "ten million stories of the agreement", "agree 4 3 3 2 none 10000000 1", .Ends)
-        blood(11, [], .Think, "what the compiler refuses", "run accept.refused.main", .Ends)
-        blood(11, [], .Think, "rules take nothing from outside", "test --engine vm --tag rules", .Passes(1))
+        blood(1, [], .Build, "the program of the random matches", "build rooms.main -o out/rooms.exe", .Ends(BUILT))
+        blood(2, [], .Build, "the same as a dev build", "build rooms.main --dev -o out/rooms-dev.exe", .Ends(BUILT))
+        page(2, "the known match for browsers", "rooms.page -o out/known.wasm")
+        program(1, ["100,000 random matches on a bad made-up network (loss, delay, duplicates, cut lines, late joins, sleeping and crashing machines) with 0 differing worlds"], .Think, "random matches", "rooms match 0 100000", .Ends("100000 matches, "))
+        blood(2, ["The known match gives the same result in the release build, the dev build, Chrome and Edge"], .Play, "the known match, four times", "run accept.known.main", .Ends("release build 14074086621384593480, dev build 14074086621384593480, Chrome 14074086621384593480, Edge 14074086621384593480"))
+        program(3, ["From three players on the match goes on: after a crash with a freeze of at most 0.25 s (middle value at 120 ms round trip), after a goodbye with none"], .Think, "how long a picture stands still", "rooms still 1000", .Ends("2000 crashes and 2000 goodbyes with 3 and 4 players, and every time the match went on"))
+        program(3, ["There are never two matches"], .Think, "matches cut in two", "rooms cut 0 20000", .Ends("20000 matches cut in two"))
+        blood(11, [], .Think, "what the compiler refuses", "run accept.refused.main", .Ends("22 of 22 mistakes are refused, word for word; neither target_os nor to_bits in the "))
+        blood(11, [], .Think, "rules take nothing from outside", "test --engine vm --tag rules", .Passes(3)) // the known match, Floe, the small game of the guide
     ]
 }
 ```
 
-The whole file with both functions is `F/spec/net/for-accept/room.blood` (checked beside a copy of `tools/accept` of 6:19 PM). A check has 30 minutes. The random matches need about ten of them (11.3). For the planted bugs nobody knows yet: the room brings about 60, each means two runs of a test, and four go at a time (11.10).
+`.Ends("..")` asks for these words in the last line, and the program writes them only when all of it was done (`tools/accept/judge.blood`). A build proves nothing and names no piece.
+
+The whole file with both functions is `F/spec/net/for-accept/room.blood` (checked beside a copy of `tools/accept` of 6:50 PM). A check has 30 minutes. The random matches need about ten of them (11.3). For the planted bugs nobody knows yet: the room brings about 60, each means two runs of a test, and four go at a time (11.10).
 
 ## 11.9 New: nobody has run it yet
 
@@ -2028,14 +2031,14 @@ The whole file with both functions is `F/spec/net/for-accept/room.blood` (checke
 | A browser still sends what a page hands over in `pagehide` | 11.7, a page, (b), in Chrome and Edge |
 | Reading a packet costs a few microseconds | `rooms time` reads 256 of the largest rows |
 | 100,000 random matches take ten minutes, and the planted bugs of all parts together less than the 30 that a check may take | `accept.main` writes how long each check took. If the bugs take too long, `WORKERS` in `tools/accept/bugs.blood` is the number to raise |
-| With patience that doubles no match stands still any more. With the proven code 11 of 20,000 did (4.6): the seeds 2814, 4967, 5546, 5871, 8791, 9286, 13580, 18402, 18666, 19399 and 19621 of `storm full none` in `F/room-breaker/rollback` | First let the breaker's program tell the shortest of them, `tale full none 5546 600`: after 70 steps with trouble it stands still for 700. That shows the rule that was missing. If it is another one than patience, it needs a rule here and a scene. Then 20,000 matches of 11.3: none ends with "stands still for good" or "did not come together" |
+| No match asks without end (6.4), and with patience that doubles (4.6) none stands still although enough are there | 20,000 matches of 11.3: none ends with "asks without end", "stands still for good" or "did not come together". With the proven code 4 of 100 did the first (breaker, `s-why`) |
 | Players 400 to 600 ms away can play | `rooms still` with 24 to 36 steps: it writes how many matches go on and after how long |
 | `STALL`, `REPEAT`, `TOLD`, `OUT`, `PARTING`, `STEADY`, `KEEP_SEAT`, `HOST_GONE`, `GIVE_UP`, `TURN`, `TOGETHER`, `STRANGERS` | They are matters of taste or of rare cases. The random matches show that they do no harm; Floe's ten-minute matches show whether they annoy |
 | `blood build` takes what `blood check` takes | Blood has a known fault there: a check can pass where a build is refused (issue 552, read in `spike-transports.md`). `net` as it stood at 4:10 PM was built inside Floe, natively and for browsers, and ran 3,000 pictures alone against bots (measured, `lead`). What came later was only checked, and no test was ever built. So do that first |
 
 # 12. Where everything comes from
 
-Three states. **There**: the file in `F/spec/net/net` is complete, passes `blood check` and was never run; take it as it is, run its tests, mend what they find. **Take**: proven code exists; move it and change what is said here. **New**: write it. M is `F/room-moves/rollback`; a number after a file is a line in it.
+Three states. **There**: the file in `net/` (the same as in `F/spec/net/net`) is complete, passes `blood check` and was never run; take it as it is, run its tests, mend what they find. **Take**: proven code exists; move it and change what is said here. **New**: write it. M is `F/room-moves/rollback`; a number after a file is a line in it.
 
 ## 12.1 The files of `net`
 
@@ -2062,13 +2065,13 @@ Three states. **There**: the file in `F/spec/net/net` is complete, passes `blood
 | `lab/storm.blood` | One random match | Take | M `lab.blood` 255 to 417; `F/room-breaker/rollback/storm.blood` 27, 137, 151; the kinds that 11.3 has beyond them are new |
 | `lab/referee.blood` | Watches a random match | Take | M `lab.blood` 84 (`right`), 94 (`follow`), 118 (`check`), for the first four sentences of 11.3; the others are new |
 | `lab/main.blood` | `rooms.exe`: `match`, `cut`, `tale`, `still`, `known`, `time` | Take | M `main.blood` 23 (`hunt`), 36 (`story`), `measure.blood` 63 (`still`) |
-| `lab/page.blood` | `known` for browsers | Take | `F/spike-rollback/rollback/wasm.blood` |
+| `tools/rooms` (package `rooms`) | `rooms.main`, the program around `lab/main.blood`, and `rooms.page`, `known` for browsers | There | `F/spike-rollback/rollback/wasm.blood` |
 
 Beside `net`:
 
 | What | Comes from |
 |---|---|
-| Package `agree` | `F/model/agree`, whole; its `package.blood` then asks for `verify` with `source: .Blood`. New: its two tests and its way to end (11.5) |
+| Package `agree`, `tools/accept/agree.blood` | There, in the repository: 11.5 |
 | `tools/refused` | `F/spec/net/refused`: 4 files and `messages.txt` |
 | In `tools/accept`: `room.blood` with `room_checks()` and `room_bugs()`, `known.blood`, `refused.blood` | The first is ready: `F/spec/net/for-accept/room.blood`; each bug of the core goes in with its rule. The other two are new: 11.7, 11.8 |
 | The sample `F/spec/net/game` | It is not taken over. It is the pattern for Floe: the marks, `World.tame`, `rules_tests.blood`, the three calls of a page |
@@ -2125,7 +2128,7 @@ What is moved keeps its order of lines: the model and 38,000 matches speak for t
 | A | Run what is there: `bits`, `packet`, `pad`, `parcel`, `list`, `term`, `pick`, `world`, `cue`, `picture`, `busy`, `known`. Then plant the first 17 bugs | nothing | their 31 tests pass, and each bug is found |
 | B | `core.blood`, `agree.blood`, `desk.blood`. One pair of hands: they share one state | nothing; A may mend files under it | the scenes and matches of 11.2 pass, and each row of 11.4 is found |
 | C | `storm.blood`, `referee.blood`, `lab/main.blood` | the names of 6.2 | the referee finds the bugs that random matches found before; then 1,000 matches without a wrong one, for the lead 100,000 |
-| D | The package `agree` | nothing | its two tests pass |
-| E | `tools/refused` with `accept.refused`, `lab/page.blood` with `accept.known` | nothing | 18 of 18; four equal numbers |
+| D | The package `agree` | - | is there (11.5) |
+| E | `tools/refused` with `accept.refused`, `tools/rooms` with `accept.known` | nothing | 22 of 22; four equal numbers |
 
 In B this order shows something early: two machines and no trouble ("guess: ..."), the door, a late one, then the scenes of 6.3 one by one, then goodbye, then 6.8.

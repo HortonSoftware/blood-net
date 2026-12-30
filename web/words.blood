@@ -1,0 +1,60 @@
+/// What a game and the meeting server say to each other. The first byte of a message is its kind, numbers are little-endian.
+namespace web
+
+/// The version of all this. The server answers another one with `NO` and `OlderGame` or `NewerGame`.
+pub const MEETING: u8 = 1
+/// No message is larger.
+pub const MESSAGE: u64 = 1_200
+
+pub enum Ask {
+    /// 1, `MEETING`, badge (128), code (10 letters, or 10 zeros for a new room), ticket (32, or zeros). 172 bytes. The first message of a connection, and only
+    /// the first: whoever leaves a room closes the socket.
+    Enter { badge: Vec<u8>, code: str, ticket: Vec<u8> }
+    /// 2, member (2), what they get: at most `MESSAGE - 3` bytes, sealed, for the server only bytes.
+    Pass { to: u16, bytes: Vec<u8> }
+    /// 3, and 1 or 0. Only the keeper's counts.
+    Door { open: bool }
+    /// 4, member (2). Only the keeper's counts.
+    Out { who: u16 }
+}
+pub enum Answer {
+    /// 1, `MEETING`, your number (2), code (10), your ticket (32), then the STUN servers as text with a space between: "stun:203.0.113.5:3478". Comes again when
+    /// the code has changed.
+    Room { me: u16, code: str, ticket: Vec<u8>, stun: Vec<str> }
+    /// 2, and a `Why`. The server closes the socket after it. To a wrong code it comes a second later than to anything else.
+    No { why: net.Why }
+    /// 3, member (2), badge (128). One for everybody who is there already, whoever has been there the longest first, and one for each who comes. So everybody
+    /// knows who keeps the room: the first of those who are left.
+    Member { who: u16, badge: Vec<u8> }
+    /// 4, member (2).
+    Gone { who: u16 }
+    /// 5, member (2), what they passed.
+    From { who: u16, bytes: Vec<u8> }
+}
+pub fn Ask.write(_a: Ask) -> Vec<u8> { [] } // STUB
+pub fn Ask.read(_bytes: [u8]) -> Option<Ask> { .None } // STUB
+pub fn Answer.write(_a: Answer) -> Vec<u8> { [] } // STUB
+pub fn Answer.read(_bytes: [u8]) -> Option<Answer> { .None } // STUB
+
+/// Whether a page may call this link, which another player has told it: "https://203.0.113.7:4434/WORD?PASS#FINGERPRINT", an address and no name, and 64 hex digits.
+/// For an address in a home the browser would ask this player for leave, and knock at their own router. Only a page that came from this PC, as in tests, may call
+/// this PC.
+pub fn may_reach(own: str, link: str) -> bool {
+    if !link.starts_with("https://") { return false }
+    let hash = std.text.find(link, "#") ?? return false
+    if link.len() != hash + 65 || std.text.find_byte_from(link, hash + 1, { b => !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) }) is .Some(_) { return false }
+    let slash = std.text.find(link[8..], "/") ?? return false
+    let place: Option<std.sys.SocketAddr> = try std.sys.SocketAddr.parse(link[8..8 + slash])
+    let ip = (place ?? return false).ip()
+    is_public(ip) || (own.starts_with("http://127.0.0.1:") && ip.text() == "127.0.0.1")
+}
+/// Whether it means the same machine everywhere in the internet.
+fn is_public(ip: std.sys.IpAddr) -> bool {
+    match ip {
+        .V4(four) => {
+            let o = four.octets()
+            !(o[0] == 0 || o[0] == 10 || o[0] == 127 || o[0] >= 224 || (o[0] == 100 && o[1] & 0xC0 == 64) || (o[0] == 169 && o[1] == 254) || (o[0] == 172 && o[1] & 0xF0 == 16) || (o[0] == 192 && o[1] == 168))
+        }
+        .V6(six) => six.hi >> 61 == 1
+    }
+}

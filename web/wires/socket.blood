@@ -1,0 +1,68 @@
+/// What comes and goes on the one UDP socket of this program: direct lines to browsers and to other PCs over WebRTC, and pages that come in over WebTransport. The
+/// first byte tells them apart (RFC 9443).
+namespace web.wires
+
+/// `shown`: the address under which pages find this program, or "": then none can come in by themselves, and nothing answers them. `made`: when the `Host` was made.
+pub linear struct Direct { socket: udp.Socket, host: webtransport.Host, shown: str, made: std.time.Timestamp }
+/// Lines of pages at once, against floods. That a match is full says the room alone.
+const PAGES: u64 = 32
+const DAY: i64 = 86_400_000_000_000
+
+/// `word`: what the link of a page has after the address. `.None`: this port is taken, or this machine has no network.
+pub fn open_direct(port: u16, shown: str, word: str, wall: std.time.Timestamp) -> Option<Direct> needs { std.sys.Net, std.sys.Random } {
+    let made: Option<webtransport.Host> = try webtransport.Host.new(entropy(), wall, word, PAGES)
+    let host = (move made)?
+    match move udp.open_socket(port, shown) {
+        .Some(socket) => .Some(Direct { socket: move socket, host: move host, shown: shown.clone(), made: wall })
+        .None => { (move host).wipe(); .None }
+    }
+}
+pub fn Direct.close(move s: Direct) needs { std.sys.Net } {
+    let Direct { socket, host, .. } = move s
+    (move host).wipe()
+    (move socket).close()
+}
+/// Where pages reach this program: "https://203.0.113.7:4434/ABCDEFGHJK#FINGERPRINT", or "".
+pub fn Direct.link(s: Direct) -> str needs { std.sys.Net } {
+    if s.shown == "" { return "" }
+    let place = if s.shown.contains(":") { "[${s.shown}]" } else { s.shown.clone() }
+    s.host.link("$place:${s.socket.port()}")
+}
+/// A link is good for 12 days. So there is a new `Host` with another link after 10 days, as soon as no page is in, and after 11 in any case. `pages`: who is in.
+/// `true`: it is done, and their lines have ended.
+pub fn Direct.renew(mut s: Direct, pages: [u64], now: u64, wall: std.time.Timestamp) -> bool needs { std.sys.Net, std.sys.Random } {
+    let age = wall.ns - s.made.ns
+    if s.shown == "" || age < 10 * DAY || (age < 11 * DAY && !pages.is_empty()) { return false }
+    let made: Option<webtransport.Host> = try webtransport.Host.new(entropy(), wall, net.new_code(), PAGES)
+    match move made {
+        .Some(fresh) => {
+            let last: Vec<webtransport.Packet> = []
+            for who in pages { s.host.drop(who) }
+            s.host.flush(std.time.Instant { ns: now }, mut last)
+            for p in last { let _ = s.socket.send(p.to, p.data) }
+            std.mem.swap(mut s.host, mut fresh)
+            (move fresh).wipe()
+            s.made = wall
+            true
+        }
+        .None => false
+    }
+}
+/// Hands on everything that has come.
+pub fn Direct.take(mut s: Direct, mut peers: Map<u32, rtc.Peer>, now: u64) needs { std.sys.Net } {
+    for _ in 0..10_000 {
+        let .Some(from) = s.socket.receive() else { return () }
+        if webtransport.is_ours(s.socket.came) { if s.shown != "" { s.host.take(std.time.Instant { ns: now }, from, s.socket.came) }; continue }
+        let .V4(ip) = from.ip() else { continue } // `rtc` knows IPv4 only
+        let taken = false
+        for n in peers.keys() { if !taken { let _ = peers.modify(n) { mut p => taken = p.receive(now / 1_000_000, ip.addr, from.port().to_u32(), s.socket.came) } } }
+    }
+}
+/// Sends what is due.
+pub fn Direct.flush(mut s: Direct, mut peers: Map<u32, rtc.Peer>, now: u64) needs { std.sys.Net } {
+    let (pages, lines): (Vec<webtransport.Packet>, Vec<rtc.Packet>) = ([], [])
+    s.host.flush(std.time.Instant { ns: now }, mut pages)
+    for n in peers.keys() { let _ = peers.modify(n) { mut p => p.flush(now / 1_000_000, mut lines) } }
+    for p in pages { let _ = s.socket.send(p.to, p.data) }
+    for p in lines { let _ = s.socket.send(std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: p.ip }, p.port.to_u16()), p.data) }
+}

@@ -1,0 +1,65 @@
+/// meeting --folder PAGE [--port 8787] [--keep FOLDER] [--stun HOST:PORT]...
+///
+/// It listens on 127.0.0.1 only. Whatever gives it an address for others, a tunnel or a web server with a certificate, runs on this machine as well.
+namespace meeting.server
+
+/// `keep`: where its secret lies, in the file "secret"; "": in the folder that this system has for the programs of this user.
+pub struct Plan { port: u16 = 8787, folder: str = "", keep: str = "", stun: Vec<str> = [] }
+/// `.None`: the command line says something that this program does not know.
+pub fn plan(args: Vec<str>) -> Option<Plan> { if args.is_empty() { .None } else { .Some(Plan {}) } } // STUB
+
+/// Connections that finished the handshake of a WebSocket.
+service Joined { fn take(move conn: http.DetachedConn); }
+layer Joined.On(out: view std.sync.Sink<http.DetachedConn>): Joined needs { std.sys.Net } {
+    fn take(move conn: http.DetachedConn) { match move out.try_send(move conn) { .Ok(_) => {}, .Err(.Full(back)) | .Err(.Closed(back)) => back.close() } }
+}
+/// The files of the page as they were when the program started. No path from outside ever reaches the disk.
+struct Files { all: Vec<(str, str, Vec<u8>)> } // path, kind, bytes
+fn files(_folder: str) -> Option<Files> needs { std.sys.Fs } { .None } // STUB: "/" is index.html; .js, .wasm, .html and nothing else
+layer Door(files: view Files): http.Exchange needs { Joined } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/meet", 1)?; for i in 0..files.all.len() { b.add(.Get, files.all[i].0, (i + 2).to_u32())? } }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { answer(files, meta.route_id.to_u64(), req.header("sec-websocket-key") ?? "") }
+    fn on_upgrade(_meta: http.RequestMeta, _flight: http.FlightId, move conn: http.DetachedConn) -> Option<http.DetachedConn> { Joined.take(move conn); .None }
+}
+fn answer(files: Files, route: u64, key: str) -> http.Outcome {
+    if route >= 2 { return .Reply(http.Response.bytes(200, files.all[route - 2].2.clone()).with_content_type(files.all[route - 2].1)) }
+    let accept = http.websocket_accept_key(key)
+    if accept.is_empty() { return .Reply(http.Response.text(400, "This address is for the game.")) }
+    let head = http.ResponseHead.new(101)
+    let _ = try head.headers.set("Connection", "Upgrade")
+    let _ = try head.headers.set("Upgrade", "websocket")
+    let _ = try head.headers.set("Sec-WebSocket-Accept", accept)
+    .Upgrade { head }
+}
+/// 32 bytes, the same at every start. So the tickets that it gave out before are still good.
+fn secret() -> Vec<u8> needs { net.Shelf, std.sys.Random } {
+    let kept = net.Shelf.get("secret")
+    if kept.len() == 32 { return kept }
+    let made = net.draw(32)
+    let _ = net.Shelf.put("secret", made)
+    made
+}
+/// The second thread. Every 2 ms: each socket that `Hall.due` names is read until nothing is left, the hall hears it, and what it says goes out.
+fn attend(_joined: std.sync.Channel<http.DetachedConn>, mut _hall: meeting.Hall) needs { std.sys.Clock, std.sys.Net, std.sys.Random } {} // STUB
+
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let plan = plan(std.os.args()) ?? Plan {}
+        let .Some(all) = files(plan.folder) else { std.sys.Stdio.eprintln("There is no page in \"${plan.folder}\"."); return 1 }
+        let (server, handle) = http.BoundServer.bind(http.ServerConfig { port: plan.port, drain_ms: 200 })?
+        defer handle.release()
+        std.sys.Stdio.eprintln("The page is at http://127.0.0.1:${handle.port()}/")
+        let joined: std.sync.Channel<http.DetachedConn> = std.sync.Channel.unbounded()
+        defer (move joined).close_drain { move conn => conn.close() }
+        let out = joined.sink()
+        defer (move out).release()
+        scope {
+            let secret = provide { net.Shelf.Folder(if plan.keep == "" { net.folder("blood-net-meeting") } else { plan.keep.clone() }) } { secret() }
+            let hall = fork { let h = meeting.Hall.new(secret, plan.stun); attend(joined, mut h); handle.shutdown() } // STUB: the addresses of `stun` instead of their names
+            let ended: Option<()> = provide { Joined.On(out), Door(all), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } { try (move server).run() }
+            joined.close()
+            (move hall).join_ok()
+            if ended is .Some(_) { 0 } else { 1 }
+        }
+    }
+}

@@ -1,0 +1,152 @@
+/// What lies over the scene: the name of the game, big words, the signs that show how to play, and the menus.
+namespace floe
+
+/// "Floe" cut out of ice: light above, blue at the foot, and it bobs. `x`, `y`: its top left corner.
+fn paint_title(mut p: screen.Picture, x: i32, y: i32, times: i32, tick: u32) {
+    let at = x
+    for (i, sign) in [(0u32, "F"), (1, "l"), (2, "o"), (3, "e")] {
+        let bob = wave(tick / 6 + i * 4) / 200
+        for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 4)] { p.write(sign, at + dx, y + dy + bob, screen.ink(NIGHT), times) }
+        for deep in 1..4i32 { p.write(sign, at, y + 4 - deep + bob, screen.ink(SIDE[if deep < 3 { 1 } else { 0 }]), times) }
+        p.write(sign, at, y + bob, screen.ink(ICE[0]), times)
+        at += p.width(sign) * times + times
+    }
+}
+
+/// The big words. 3, 2, 1 and "Go!" stand on the ice, dark, between the four places where the animals start. "Draw" and who has
+/// won stand above the floe on a plate of their own.
+fn paint_big(mut p: screen.Picture, w: rules.World, sight: Sight, names: [str]) {
+    let (x, y) = middle(p)
+    match w.phase {
+        .Ready => on_ice(mut p, "${3 - std.num.min(w.clock / 40, 2)}", x, y - 22, 4)
+        .Play => if w.clock < GO { on_ice(mut p, "Go!", x, y - 19, 3) }
+        .Over => if w.winner == rules.NOBODY && w.clock > 20 { above(mut p, "Draw", x, y) }
+        .Won => if w.winner != rules.NOBODY { above(mut p, if w.winner.to_u64() == sight.me { "You win!" } else { "${cut(p, names[w.winner.to_u64()], 56)} wins!" }, x, y) }
+        _ => {}
+    }
+}
+const GO: u32 = 40 // ticks that "Go!" and the names stay when a round has begun
+fn on_ice(mut p: screen.Picture, text: str, x: i32, y: i32, times: i32) {
+    for (dx, dy) in [(-2i32, 0i32), (2, 0), (0, -2), (0, 2), (-1, -1), (1, -1), (-1, 1), (1, 1)] { p.write_middle(text, x + dx, y + dy, screen.ink(SNOW), times) }
+    p.write_middle(text, x, y, screen.ink(NIGHT), times)
+}
+/// `y`: the middle of the floe.
+fn above(mut p: screen.Picture, text: str, x: i32, y: i32) {
+    let top = std.num.max(y - 98, 3)
+    plate(mut p, x, top - 2, p.width(text) * 2 + 14, 20)
+    p.write_middle(text, x, top + 1, screen.ink(SNOW), 2)
+}
+/// A dark piece of glass without corners, `x` is its middle: what lies on it can be read anywhere.
+fn plate(mut p: screen.Picture, x: i32, y: i32, wide: i32, high: i32) {
+    p.tint(x - wide / 2 + 1, y, wide - 2, high, screen.ink(NIGHT), 225)
+    p.tint(x - wide / 2, y + 1, 1, high - 2, screen.ink(NIGHT), 225)
+    p.tint(x - wide / 2 + wide - 1, y + 1, 1, high - 2, screen.ink(NIGHT), 225)
+}
+
+/// The one line at the foot of the floe: what goes wrong now, else what was told last, else on whom everybody waits. When there is
+/// nothing to say after a match: "Again?" and the button.
+fn paint_foot(mut p: screen.Picture, m: Menu, f: Facts, view: screen.View, by: screen.By, tick: u32) {
+    let (wide, high) = (p.wide.to_i32(), p.high.to_i32())
+    let (x, y) = middle(p)
+    let (end, room) = (if wide >= high { high - 4 } else { y + 104 }, std.num.min(wide - 20, 220))
+    // Beside or above an open menu, never under it.
+    if m.open && wide >= high { x = (146 + wide) / 2; room = wide - 162 } else if m.open && !(m.page is .Join) { end = m.sheet(p, f, view).top - 4 }
+    let lines = wrap(p, if f.trouble != "" { f.trouble } else if m.told != "" { m.told } else { f.waits }, room)
+    if lines.len() == 0 {
+        if !f.again { return }
+        let long = p.width("Again?") + if by is .Keys { 35 } else { 21 }
+        plate(mut p, x, end - 17, long + 12, 17)
+        p.write("Again?", x - long / 2, end - 12, screen.ink(SNOW))
+        sign_button(mut p, x + long / 2 - if by is .Keys { 15 } else { 7 }, end - if by is .Keys { 13 } else { 9 }, by, tick / 30 % 2 == 0)
+        return
+    }
+    let long: i32 = 0
+    for line in lines { long = std.num.max(long, p.width(line)) }
+    let top = end - lines.len().to_i32() * screen.LINE - 4
+    plate(mut p, x, top, long + 12, end - top)
+    for i in 0..lines.len() { p.write_middle(lines[i], x, top + 4 + i.to_i32() * screen.LINE, screen.ink(SNOW)) }
+}
+
+/// How to play, beside this player's own animal until they have done it: first walking, then the button.
+fn paint_signs(mut p: screen.Picture, x: i32, y: i32, knows: u8, by: screen.By, tick: u32) {
+    if knows & 1 == 0 { sign_stick(mut p, x, y, by, tick) } else if knows & 2 == 0 { sign_button(mut p, x, y, by, tick / 24 % 2 == 0) }
+}
+fn sign_stick(mut p: screen.Picture, x: i32, y: i32, by: screen.By, tick: u32) {
+    let way = (tick / 30 % 4).to_i32() // right, down, left, up
+    if by is .Keys {
+        for (k, dx, dy) in [(0i32, 7i32, 0i32), (1, 0, 0), (2, -7, 0), (3, 0, -7)] { key(mut p, x + dx - 3, y + dy, 7, k == way) }
+        return
+    }
+    let (dx, dy) = ([3i32, 0, -3, 0][way.to_u64()], [0i32, 3, 0, -3][way.to_u64()])
+    p.disc(x, y, 7, screen.ink(NIGHT))
+    p.disc(x, y, 6, screen.ink(SIDE[0]))
+    p.disc(x + dx, y + dy, 4, screen.ink(SNOW))
+}
+/// The space bar, the lower button of a gamepad, or a round button under a thumb.
+fn sign_button(mut p: screen.Picture, x: i32, y: i32, by: screen.By, down: bool) {
+    if by is .Keys { key(mut p, x - 14, y, 29, down); return }
+    p.disc(x, y + if down { 1 } else { 0 }, 7, screen.ink(NIGHT))
+    p.disc(x, y + if down { 1 } else { 0 }, 6, screen.ink(if down { FOAM } else { SNOW }))
+    if by is .Gamepad { p.write_middle("A", x, y - 3 + if down { 1 } else { 0 }, screen.ink(NIGHT)) }
+}
+fn key(mut p: screen.Picture, x: i32, y: i32, wide: i32, down: bool) {
+    let drop = if down { 1 } else { 0 }
+    p.bar(x, y + drop, wide, 8 - drop, screen.ink(NIGHT))
+    p.bar(x + 1, y + 1 + drop, wide - 2, 4, screen.ink(if down { FOAM } else { SNOW }))
+    if !down { p.bar(x + 1, y + 5, wide - 2, 2, screen.ink(SIDE[0])) }
+}
+
+fn Menu.paint(m: Menu, mut p: screen.Picture, f: Facts, view: screen.View, by: screen.By) {
+    let spots = m.spots(p, f, view)
+    let home = m.page is .Home && !f.playing
+    if spots.len() > 0 && !home {
+        let s = m.sheet(p, f, view)
+        let last = spots[spots.len() - 1]
+        plate(mut p, s.x + s.wide / 2, s.top, s.wide, last.y + last.high + 5 - s.top)
+        p.write(heading(m, f), s.x + 6, s.top + 5, screen.ink(FOAM))
+        if m.page is .Invite {
+            if f.code != "" { p.write_middle(spaced(f.code), s.x + s.wide / 2, s.top + 20, screen.ink(SNOW), 2) }
+            else { let y = s.top + 18; for line in wrap(p, f.state, s.wide - 12) { p.write(line, s.x + 6, y, screen.ink(FOAM)); y += screen.LINE } }
+        }
+    }
+    for i in 0..spots.len() {
+        let s = spots[i]
+        let marked = m.open && s.at == std.num.min(m.at, m.rows(f).len() - 1)
+        let begins = home && !m.open && s.row == .Play
+        let light = marked || begins
+        // A soft key: no corners, light if it is the one.
+        p.tint(s.x + 1, s.y, s.wide - 2, s.high, screen.ink(if light { SNOW } else { NIGHT }), if light { 235 } else { 120 })
+        p.tint(s.x, s.y + 1, 1, s.high - 2, screen.ink(if light { SNOW } else { NIGHT }), if light { 235 } else { 120 })
+        p.tint(s.x + s.wide - 1, s.y + 1, 1, s.high - 2, screen.ink(if light { SNOW } else { NIGHT }), if light { 235 } else { 120 })
+        let (ink, line) = (screen.ink(if light { NIGHT } else { SNOW }), s.y + (s.high - 7) / 2)
+        let text = if s.row is .Place && m.text != "" { tail(p, m.text, s.wide - 12) } else { cut(p, word(s.row, f, view.touch), s.wide - 10) }
+        p.write(text, s.x + 5, line, ink)
+        if s.row is .Place && m.open && marked { p.bar(s.x + 6 + p.width(text), line - 1, 1, 9, ink) }
+        // What begins the match from here: Enter, or the gamepad's button with the three lines.
+        if begins && by is .Keys { enter(mut p, s.x + s.wide - 14, line, ink) }
+        if begins && by is .Gamepad { for k in 0..3i32 { p.bar(s.x + s.wide - 14, line + k * 3, 8, 1, ink) } }
+        let right = s.x + s.wide - 6
+        match s.row {
+            .Sound => squares(mut p, right, line, f.taste.sound, ink)
+            .Music => squares(mut p, right, line, f.taste.music, ink)
+            .Goal => p.write("${rules.goal_of(f.goal)}", right - 6, line, ink)
+            .Bots => { let kind = ["Normal", "Easy", "Hard", "None"][std.num.min(f.bots, 3).to_u64()]; p.write(kind, right - p.width(kind), line, ink) }
+            _ => {}
+        }
+    }
+}
+/// A code in two halves: "ABCDE 23456". That is how one reads it out, and nobody has to type the gap.
+fn spaced(code: str) -> str { if code.len() == net.CODE { "${code[..net.CODE / 2]} ${code[net.CODE / 2..]}" } else { code.clone() } }
+fn heading(m: Menu, f: Facts) -> str {
+    match m.page { .Home => "Floe", .Invite => "Invite", .Friends => "Steam friends", .Join => "Join", .Settings => "Settings", .Person { seat } => word(.Person { seat }, f, false) }
+}
+/// Four small squares, the first `n` of them full.
+fn squares(mut p: screen.Picture, right: i32, y: i32, n: i32, ink: u32) { for k in 0..4i32 { if k < n { p.bar(right - 28 + k * 7, y + 1, 5, 5, ink) } else { p.frame(right - 28 + k * 7, y + 1, 5, 5, ink) } } }
+/// The sign on the Enter key.
+fn enter(mut p: screen.Picture, x: i32, y: i32, ink: u32) { p.bar(x + 8, y, 1, 5, ink); p.bar(x + 1, y + 4, 7, 1, ink); p.dot(x + 2, y + 3, ink); p.dot(x + 2, y + 5, ink); p.dot(x + 3, y + 2, ink); p.dot(x + 3, y + 6, ink) }
+/// The end of a text that is too long for `wide` pixels.
+fn tail(p: screen.Picture, text: str, wide: i32) -> str {
+    let from: u64 = 0
+    while from < text.len() && p.width(text[from..text.len()]) > wide { from += 1 }
+    text[from..text.len()].clone()
+}

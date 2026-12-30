@@ -1,0 +1,48 @@
+/// Several programs in one test. Each runs on a thread of its own, but only when it is its turn, and the clock stands still meanwhile: a run is the same every time.
+namespace pretend
+
+pub struct Town { time: Shared<Mutex<Time>>, go: Vec<Shared<std.sync.Channel<u64>>>, done: Shared<std.sync.Channel<u64>> }
+/// The clock, and who takes part. Programs go by number, 0 is nobody.
+struct Time { now: u64 = 0, playing: Vec<u64> = [], step: u64 = 16_666_667 }
+
+/// `count` programs, numbered from 1.
+pub fn Town.new(count: u64) -> Town { Town { time: Shared.new_mutex(Time {}), go: [turns() for _ in 0..count + 1], done: turns() } }
+priv fn turns() -> Shared<std.sync.Channel<u64>> { Shared.new(std.sync.Channel.new<u64>(1)) }
+/// The test calls it after the `fork` in which `who` runs, and waits until `who` stands before their first turn.
+pub fn Town.enter(t: Town, who: u64) { let _ = t.done.with { c => (try c.recv()).ok() }; t.time.with_mutex { mut x => x.playing.push(who) } }
+/// The next `Town.turn` of `who` is `false`.
+pub fn Town.close(t: Town, who: u64) { t.time.with_mutex { mut x => x.playing.retain({ p => p != who }) }; let _ = t.go[who].with { c => c.send(0) } }
+/// Lets everybody play for so long: one turn each every 16.67 ms.
+pub fn Town.wait(t: Town, ms: u64) {
+    for _ in 0..ms * 60 / 1000 {
+        let playing = t.time.with_mutex { mut x => x.now += x.step; x.playing.clone() }
+        for who in playing { let _ = t.go[who].with { c => c.send(1) }; let _ = t.done.with { c => (try c.recv()).ok() } }
+    }
+}
+/// The whole computer of `who` stands still for so long, as when it sleeps. The others play on.
+pub fn Town.sleep(t: Town, who: u64, ms: u64) { t.time.with_mutex { mut x => x.playing.retain({ p => p != who }) }; t.wait(ms); t.time.with_mutex { mut x => x.playing.push(who) } }
+pub fn Town.now(t: Town) -> u64 { t.time.with_mutex { mut x => x.now } }
+/// A program calls it once for each picture. `false`: it shall end.
+pub fn Town.turn(t: Town, who: u64) -> bool { let _ = t.done.with { c => c.send(who) }; t.go[who].with { c => (try c.recv()).ok() is .Some(1) } }
+pub fn Town.end(move t: Town) {
+    let Town { time, go, done } = move t
+    Shared.release_mutex(move time)
+    for g in move go { put_away(move g) }
+    put_away(move done)
+}
+priv fn put_away(move c: Shared<std.sync.Channel<u64>>) { Shared.release_with(move c) { move c => let _ = std.sync.Channel.into_vec(move c) } }
+
+/// The town's clock, for the programs in it.
+pub layer Clock(move time: Shared<Mutex<Time>>): std.sys.Clock {
+    fn now() -> u64 { time.with_mutex { mut x => x.now } }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_800_000_000_000_000_000 + time.with_mutex({ mut x => x.now }).to_i64() } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+pub fn Town.clock(t: Town) -> Shared<Mutex<Time>> { t.time.share() }
+/// Chance that is the same in every run: each program gets another `seed`.
+pub layer Dice(seed: u64): std.sys.Random {
+    let rng: Mutex<std.rand.Rng> = dice(seed)
+    fn bytes(n: u64) -> Vec<u8> { rng.with { mut r => [r.below(256).to_u8() for _ in 0..n] } }
+}
+priv fn dice(seed: u64) -> Mutex<std.rand.Rng> { Mutex.new(std.rand.seeded(seed)) }

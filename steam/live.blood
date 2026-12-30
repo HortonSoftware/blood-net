@@ -1,0 +1,128 @@
+/// Steam as one way into a room, for somebody's own game: `steam.Live(480)`, with the game's own number in place of Valve's example.
+namespace steam
+
+/// What a game wants of Steam besides other players. A build without Steam, such as the one for browsers, says `steam.Own.None`.
+pub shareable service Own {
+    /// Marks an achievement as reached; again is harmless. Only for what is settled: a guess of the room may still be taken back.
+    fn unlock(achievement: str);
+}
+pub layer Own.None: Own { fn unlock(_achievement: str) {} }
+
+/// This player's Steam, from the start of the `provide` block to its end. It stands left of the window, so that Steam's own window can lie over the
+/// game. No Steam, no relay, Steam closed in mid-match: the door says so and all else goes on.
+pub layer Live(app: u32): net.Ways, Own needs { net.Ways, Client, std.sys.Clock } {
+    let desk: Mutex<Desk> = open_desk(app)
+    defer shut_desk(desk)
+    fn open(tag: str, sign: net.Sign) { let now = std.sys.Clock.now(); desk.with { mut d => d.open(tag, sign, now) }; net.Ways.open(tag, sign) }
+    fn knows(text: str) -> Option<str> { if place_in(text) is .Some(_) { .Some(text.clone()) } else { net.Ways.knows(text) } }
+    fn dial(place: str) -> u8 { let now = std.sys.Clock.now(); if place_in(place) is .Some(goal) { desk.with { mut d => d.dial(goal, now) }; WAY } else { net.Ways.dial(place) } }
+    fn leave(place: str) { if place_in(place) is .Some(goal) { desk.with { mut d => d.leave(goal) } } else { net.Ways.leave(place) } }
+    fn wish() -> Option<str> { let own = desk.with { mut d => (try d.wishes.remove(0)).ok() }; if own is .Some(_) { own } else { net.Ways.wish() } }
+    fn shut(why: net.Why) { let now = std.sys.Clock.now(); desk.with { mut d => d.shut(why, now) }; net.Ways.shut(why) }
+    fn send(on: net.Line, bytes: [u8]) -> bool { if on.way == WAY { desk.with { mut d => d.send(on.id, bytes) } } else { net.Ways.send(on, bytes) } }
+    fn next(mut into: Vec<u8>) -> Option<net.Tiding> { next_of(desk, app, mut into) }
+    fn renew(on: net.Line) { if on.way == WAY { let now = std.sys.Clock.now(); desk.with { mut d => d.renew(on.id, now) } } else { net.Ways.renew(on) } }
+    fn close(on: net.Line, why: net.Why) { if on.way == WAY { desk.with { mut d => d.close(on.id, why) } } else { net.Ways.close(on, why) } }
+    fn proof(on: Option<net.Line>) -> Vec<net.Proof> { let own = desk.with { mut d => d.proof(on) }; own.append_move(net.Ways.proof(on)); own }
+    fn places() -> Vec<str> { let own = desk.with { mut d => d.places() }; own.append_move(net.Ways.places()); own }
+    fn doors() -> Vec<net.Door> { let own = [desk.with { mut d => d.door() }]; own.append_move(net.Ways.doors()); own }
+    fn invite(friend: str) { desk.with { mut d => d.invite(friend) }; net.Ways.invite(friend) }
+    fn friends() -> Vec<net.Friend> { let now = std.sys.Clock.now(); let own = desk.with { mut d => d.friends(now) }; own.append_move(net.Ways.friends()); own }
+    fn rooms() -> Vec<net.Found> { let now = std.sys.Clock.now(); let own = desk.with { mut d => d.rooms(now) }; own.append_move(net.Ways.rooms()); own }
+    fn unlock(achievement: str) { desk.with { mut d => d.unlock(achievement) } }
+}
+
+const WAY: u8 = 1
+
+/// All that one session has going on.
+struct Desk {
+    trouble: Option<NoSteam> = .None, starting: bool = false, look_again: u64 = 0
+    me: u64 = 0, name: str = "", relay: i32 = 0, since: u64 = 0
+    tag: str = "", sign: net.Sign = net.Sign {}
+    /// The lobby we are in, the one that was asked for by `dial`, and the numbers of calls that are not answered yet.
+    lobby: u64 = 0, goal: u64 = 0, creating: u64 = 0, entering: u64 = 0
+    /// Lobbies that let us in when we no longer wanted to: they are left at once.
+    strays: Vec<u64> = []
+    lines: Vec<Wire> = [], tries: Vec<Try> = [], given: u64 = 0
+    tidings: Vec<net.Tiding> = [], wishes: Vec<str> = [], mail: Vec<(net.Line, Vec<u8>)> = []
+    window: bool = false, listed: Vec<net.Friend> = [], listed_at: u64 = 0, found: Vec<net.Found> = [], searched_at: u64 = 0, searching: u64 = 0, reach: i32 = 1
+    unlocked: Vec<str> = [], others: u64 = 0
+}
+/// One connection of Valve's. `told`: the ways above know of it.
+struct Wire { id: u64, handle: u32, who: u64, ours: bool, since: u64, state: i32 = 1, taken: bool = false, told: bool = false, closing: bool = false, ticket: u32 = 0, owner: u64 = 0 }
+/// Whom we want a line to, and when to call them again.
+struct Try { who: u64, since: u64, next: u64, wait: u64 }
+
+fn open_desk(app: u32) -> Mutex<Desk> needs { Client } { let d = Desk {}; d.started(Client.start(.Player, app)); Mutex.new(d) }
+// The only place that sleeps: for 100 ms, so that the goodbyes leave this PC before Steam is closed.
+fn shut_desk(desk: view Mutex<Desk>) needs { Client, std.sys.Clock } {
+    desk.with { mut d => if d.trouble is .None { d.shut(.Goodbye, 0); std.sys.Clock.sleep(std.time.millis(100)); Client.stop() } }
+}
+
+/// Starting may take Steam a moment. So the desk is free meanwhile, and the room's other thread goes on without Steam.
+fn next_of(desk: view Mutex<Desk>, app: u32, mut into: Vec<u8>) -> Option<net.Tiding> needs { net.Ways, Client, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if desk.with({ mut d => d.shall_start(now) }) { let no = Client.start(.Player, app); desk.with { mut d => d.started(no) } }
+    let own = desk.with { mut d => d.next(mut into, now) }
+    if own is .Some(_) { own } else { net.Ways.next(mut into) } // STUB: one of its own and one from below in turn
+}
+
+fn Desk.shall_start(mut d: Desk, _now: u64) -> bool needs { Client } { d.trouble is .Some(.NotRunning) && !d.starting && Client.is_running() } // STUB
+fn Desk.started(mut d: Desk, no: Option<NoSteam>) needs { Client } { d.trouble = no; if no is .None { d.me = Client.me(); d.name = Client.name(d.me) } } // STUB
+fn Desk.open(mut d: Desk, tag: str, sign: net.Sign, _now: u64) needs { Client } { d.tag = tag.clone(); d.sign = sign.clone() } // STUB
+fn Desk.dial(mut _d: Desk, _goal: Place, _now: u64) needs { Client } {} // STUB
+fn Desk.leave(mut _d: Desk, _goal: Place) needs { Client } {} // STUB
+fn Desk.shut(mut d: Desk, _why: net.Why, _now: u64) needs { Client } { d.lines = [] } // STUB
+fn Desk.send(mut d: Desk, id: u64, bytes: [u8]) -> bool needs { Client } {
+    let .Some(i) = d.lines.find_index({ l => l.id == id && l.told }) else { return false }
+    Client.waiting(d.lines[i].handle) <= QUEUE && Client.send(d.lines[i].handle, bytes, false) == 1
+}
+fn Desk.next(mut d: Desk, mut into: Vec<u8>, now: u64) -> Option<net.Tiding> needs { Client } { // STUB
+    if d.trouble is .Some(_) || d.starting { return .None }
+    while Client.word() is .Some(word) { d.hear(move word, now) }
+    d.run(now)
+    if d.tidings.len() > 0 { return (try d.tidings.remove(0)).ok() }
+    while Client.receive(mut into) is .Some(_) {}
+    .None
+}
+fn Desk.hear(mut d: Desk, move word: Word, _now: u64) needs { Client } { match move word { .Other(_) => d.others += 1, .Gone => d.trouble = .Some(.Closed), _ => {} } } // STUB
+/// What is due: calls again, patience at an end, the lobby kept like the sign, the search.
+fn Desk.run(mut _d: Desk, _now: u64) needs { Client } {} // STUB
+fn Desk.renew(mut _d: Desk, _id: u64, _now: u64) needs { Client } {} // STUB
+fn Desk.close(mut _d: Desk, _id: u64, _why: net.Why) needs { Client } {} // STUB
+fn Desk.proof(mut d: Desk, on: Option<net.Line>) -> Vec<net.Proof> needs { Client } { if on is .None && d.me != 0 { [net.Proof { id: "steam:${d.me}", name: d.name.clone() }] } else { [] } } // STUB
+fn Desk.places(mut d: Desk) -> Vec<str> { if d.lobby != 0 { ["steam:${d.lobby}"] } else { [] } }
+fn Desk.door(mut d: Desk) -> net.Door { net.Door { way: "Steam", open: d.trouble is .None && d.relay == 100, state: if d.trouble is .Some(no) { no.told() } else { "Friends can join." } } } // STUB
+fn Desk.invite(mut _d: Desk, _friend: str) needs { Client } {} // STUB
+fn Desk.friends(mut d: Desk, _now: u64) -> Vec<net.Friend> needs { Client } { d.listed.clone() } // STUB
+fn Desk.rooms(mut d: Desk, _now: u64) -> Vec<net.Found> needs { Client } { d.found.clone() } // STUB
+fn Desk.unlock(mut d: Desk, achievement: str) needs { Client } {
+    if d.trouble is .Some(_) || d.unlocked.contains(achievement) { return }
+    if Client.unlock(achievement) { d.unlocked.push(achievement.clone()) }
+}
+
+/// More than this waiting in front of a line: the next packet is left out, not queued.
+const QUEUE: u64 = 8_800
+
+/// Where a place of this way leads: a lobby, or a server with the word that opens it.
+@derive(Copy, Eq, Show)
+pub enum Place { Lobby(u64), Server { id: u64, word: [u8; 10] } }
+/// "steam:DIGITS" for a lobby and "steam:DIGITS/WORD" for a server, by the kind of number that Steam gave it. Nothing else.
+pub fn place_in(_text: str) -> Option<Place> { .None } // STUB
+/// The place that a friend's text or a command line asks for: the word after the first "+connect_lobby", if it is all digits, or after the first "+join", if it
+/// begins with "steam:" or "web:". Anybody can make a link that starts a friend's game with a text of their choice, so nothing else in it is ever looked at.
+pub fn wish_in(_text: str) -> Option<str> { .None } // STUB
+
+/// The sentence at the door.
+pub fn NoSteam.told(n: NoSteam) -> str {
+    match n {
+        .ByHand => "Start the game from Steam to play with friends there."
+        .NoFile => "This copy of the game came without Steam."
+        .WrongFile => "The file steam_api64.dll beside the game is of another version."
+        .NotRunning => "Steam is not running. Start it and it will be found."
+        .Refused => "Steam does not open this game for this account."
+        .TooOld => "Steam is too old for this game. Let it update, then start the game again."
+        .OtherGame => "Steam takes this for another game."
+        .Closed => "Steam was closed. The match goes on without it."
+    }
+}

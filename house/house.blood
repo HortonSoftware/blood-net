@@ -1,0 +1,63 @@
+namespace house
+
+/// What the command line of a server says:
+///
+///     floe-server [--rooms 4] [--port 4433] [--address 203.0.113.7] [--meeting https://play.example.org] [--steam] [--folder FOLDER]
+pub struct Plan {
+    /// 1 to 64.
+    pub rooms: u32 = 1
+    /// The first of the UDP ports. Each room has two: one for people who come by address, the next one for pages. 0: nobody comes in by address.
+    pub port: u16 = 0
+    pub address: str = ""
+    pub meeting: str = ""
+    pub steam: bool = false
+    pub folder: str = "."
+    /// Which room this process holds. 0: it is the parent.
+    pub room: u32 = 0
+}
+/// `Err`: a sentence about what is wrong with the command line.
+pub fn plan(_args: Vec<str>) -> std.Result<Plan, str> { .Ok(Plan {}) } // STUB
+/// The folder in which one room keeps its key: "FOLDER/room-2".
+pub fn Plan.own_folder(p: Plan) -> str { "${p.folder}/room-${p.room}" }
+/// Where people reach this room by address: with `--port 4433` room 1 has 4433, room 2 has 4435.
+pub fn Plan.own_port(p: Plan) -> u16 { if p.port == 0 { 0 } else { p.port + (p.room.to_u16() - 1) * 2 } }
+/// Where pages reach this room directly: the port after that. 0, any, as long as nobody was told an address.
+pub fn Plan.page_port(p: Plan) -> u16 { if p.port == 0 || p.address == "" { 0 } else { p.own_port() + 1 } }
+
+/// The parent. Starts this same program once for each room with `--room N` behind its own arguments, all of them in one job (`own_group`), and
+/// starts one again that has ended: after 1 second, then 2, 4 and so on up to 60, and after 1 second again once a room has stood for 10 minutes. On Ctrl+C, which
+/// the rooms get as well, it waits 5 seconds for their goodbyes and returns. If it ends in any other way, the system ends the rooms with it.
+pub fn keep(_p: Plan) -> u8 needs { std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio } { 0 } // STUB
+
+/// What a child does: it holds one room as long as it lives.
+///
+///     house.hold(plan) { mut life =>
+///         net.play(World.new(), seats: 4, player: false) { mut room =>
+///             room.admit(.Everybody)
+///             while life.goes_on(room.players().len()) { life.tell(room.doors()); room.step(Pad.default()) }
+///         }
+///     }
+pub fn hold<R>(p: Plan, work: (mut Life) -> R from { work }) -> R needs { std.sys.Signals } {
+    let stop: Option<std.sys.SignalWatcher> = try std.sys.Signals.open([.Int, .Term])
+    let life = Life { room: p.room, stop: move stop }
+    let out = work(mut life)
+    let Life { stop, .. } = move life
+    if move stop is .Some(s) { let _ = try (move s).close() }
+    out
+}
+pub linear struct Life { room: u32, stop: Option<std.sys.SignalWatcher>, told: Vec<str> = [], due: u64 = 0 }
+/// Waits until the next tick is due. `false`: Ctrl+C was pressed; or nobody is here and this process holds more than 512 MB, which it never should: then a fresh
+/// one takes over. `players`: how many have a seat.
+pub fn Life.goes_on(mut l: Life, players: u64) -> bool needs { std.sys.Clock, std.sys.Signals } { // STUB
+    if l.stop is .Some(s) { let told: Option<Option<std.sys.Signal>> = try std.sys.Signals.try_recv(s); if told is .Some(.Some(_)) { return false } }
+    l.due = std.num.max(l.due + 8_333_333, std.sys.Clock.now())
+    std.sys.Clock.sleep(std.time.millis(8))
+    players > 0 || (std.perf.rss_bytes() ?? 0) < MEMORY
+}
+const MEMORY: u64 = 512 * 1024 * 1024
+/// Writes down how others get in, whenever that has changed: "room 2  Steam: steam:90071992547409921/ABCDEFGHJK".
+pub fn Life.tell(mut l: Life, doors: Vec<net.Door>) needs { std.sys.Stdio } {
+    let now = ["${d.way}: ${if d.link != "" { d.link } else { d.state }}" for d in doors]
+    if now != l.told { for line in now { let _ = try std.sys.Stdio.write_out("room ${l.room}  $line\n") } }
+    l.told = now
+}

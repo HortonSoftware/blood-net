@@ -1,0 +1,70 @@
+namespace net
+
+/// A few small things that are still there when the program starts again: "key", which proves who this player is, "ticket" for their last room on the meeting
+/// server, "last", where their match can be found, and "secret" of the meeting server itself. `name` is lower-case letters. At most 64 KB each.
+pub shareable service Shelf {
+    /// Empty if there is nothing.
+    fn get(name: str) -> Vec<u8>;
+    /// `false`: it could not be kept. The game goes on without.
+    fn put(name: str, bytes: [u8]) -> bool;
+}
+/// Files in `folder`. In `main`: `net.Shelf.Folder(net.folder("floe"))`. The first program that opens a folder has it until it ends. A second one that runs
+/// beside it finds nothing and keeps nothing, so that two games on one PC are two players.
+pub layer Shelf.Folder(folder: str): Shelf needs { std.sys.Fs } {
+    let ours: Mutex<Vec<std.sys.Fs.Lock>> = take_folder(folder) // one, or none
+    defer give_back(move ours)
+    fn get(name: str) -> Vec<u8> { if ours.with({ mut l => l.is_empty() }) { [] } else { read_small(folder, name) } }
+    fn put(name: str, bytes: [u8]) -> bool { !ours.with({ mut l => l.is_empty() }) && (try std.sys.Fs.write_atomic("$folder/$name", bytes)).is_ok() }
+}
+priv fn take_folder(folder: str) -> Mutex<Vec<std.sys.Fs.Lock>> needs { std.sys.Fs } {
+    let all: Vec<std.sys.Fs.Lock> = []
+    if !folder.is_empty() && (try std.sys.Fs.make_dir_all(folder)).is_ok() {
+        match move (try std.sys.Fs.try_lock_path("$folder/in-use")) { .Ok(.Some(lock)) => all.push(move lock), .Ok(.None) => {}, .Err(_) => {} }
+    }
+    Mutex.new(move all)
+}
+priv fn give_back(move ours: Mutex<Vec<std.sys.Fs.Lock>>) needs { std.sys.Fs } { for lock in move (move ours).into_inner() { (move lock).release() } }
+priv fn read_small(folder: str, name: str) -> Vec<u8> needs { std.sys.Fs } {
+    let bytes: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded("$folder/$name", 65_536)
+    if move bytes is .Some(b) { (move b).into_vec() } else { [] }
+}
+/// This player's own folder for a game. On Windows %LOCALAPPDATA%/GAME, on macOS ~/Library/Application Support/GAME, elsewhere
+/// ~/.local/share/GAME. "" if the system names none: then nothing is kept.
+pub fn folder(game: str) -> str needs { std.sys.Env } {
+    let (home, below) = match std.os.target() {
+        .Windows => (std.sys.Env.var_non_empty("LOCALAPPDATA"), "")
+        .MacOs => (std.sys.Env.var_non_empty("HOME"), "/Library/Application Support")
+        _ => (std.sys.Env.var_non_empty("HOME"), "/.local/share")
+    }
+    if home is .Some(h) { "$h$below/$game" } else { "" }
+}
+/// Remembers until the program ends. For tests.
+pub layer Shelf.Forget: Shelf {
+    let kept: Mutex<Map<str, Vec<u8>>> = Mutex.new(Map.new())
+    fn get(name: str) -> Vec<u8> { kept.with { mut k => k.get_cloned(name) ?? [] } }
+    fn put(name: str, bytes: [u8]) -> bool { kept.with { mut k => k.insert(name.clone(), bytes.to_vec()) }; true }
+}
+
+/// Random bytes. A machine without them ends the program: no key and no line would be safe there.
+pub fn draw(n: u64) -> Vec<u8> needs { std.sys.Random } {
+    let drawn: Option<Vec<u8>> = try std.sys.Random.bytes(n)
+    assert drawn is .Some(_)
+    drawn ?? []
+}
+/// `CODE` letters to read aloud and type: 23 letters without I, L and O, and the digits 2 to 9. 820 million million of them.
+pub fn new_code() -> str needs { std.sys.Random } {
+    let code = ""
+    while code.len() < CODE { for b in draw(16) { if b < 248 && code.len() < CODE { code.push_byte(LETTERS.byte((b % 31).to_u64())) } } }
+    code
+}
+pub const LETTERS: str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+pub const CODE: u64 = 10
+/// A code as people type it: lower case, spaces and "-" are fine. `.None`: not `CODE` letters of `LETTERS`.
+pub fn code_in(typed: str) -> Option<str> {
+    if typed.len() > 64 { return .None }
+    let code = ""
+    for b in std.bytes.of_str(typed.upper()) { if b != ' ' && b != '-' { if !std.bytes.of_str(LETTERS).contains(b) { return .None }; code.push_byte(b) } }
+    if code.len() == CODE { .Some(code) } else { .None }
+}
+/// The same as a number that is never 0.
+pub fn draw_number() -> u64 needs { std.sys.Random } { std.num.max(std.bytes.load_u64_le(draw(8), 0), 1) }
