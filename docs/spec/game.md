@@ -894,7 +894,7 @@ If a bound does not hold after a change, the numbers of 1.4 and 1.8 are turned, 
 | File in `floe/whole/` | Shows |
 |---|---|
 | `alone_tests` | a match against bots from Enter to a winner, the next one, and back to the lobby. With Steam, with Steam missing and without it the same hands play the same match |
-| `friends_tests` | on made-up time over the Steam stand-in: a friend who accepts is in the match; a link is pasted; one press plays on without the others when the line is down for good; whoever leaves meanwhile is alone |
+| `friends_tests` | on made-up time over the Steam stand-in: a friend who accepts is in the match; a link is pasted; two who open the link of their last match meet there, also when nobody is there yet, or when both already wait there; one press plays on without the others when the line is down for good; whoever leaves meanwhile is alone |
 | `game_tests` | on made-up time, up to four people over Steam, links and servers: a press is in the picture of the same frame, also for a guest; what is held down (6.1) never reaches the wrong match; who is first at the table; who leaves, is sent out or is not let in; the achievement |
 | `address_tests` | two whole games in one program over real UDP: the copied link brings the other one in, and a match goes to its winner |
 | `window_tests` | a real hidden window, with keys and with a made-up gamepad |
