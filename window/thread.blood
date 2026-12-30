@@ -3,7 +3,7 @@
 namespace window
 
 /// What the window's thread needs to begin. `game` is the number of the game's thread.
-struct Order { title: str, wide: i32, high: i32, game: u32 }
+struct Order { title: str, game: u32 }
 
 // Messages of Windows, winuser.h.
 const DESTROYED: u32 = 0x0002
@@ -12,6 +12,7 @@ const NO_FOCUS: u32 = 0x0008
 const CLOSE: u32 = 0x0010
 const ERASE: u32 = 0x0014
 const LEAST_SIZE: u32 = 0x0024
+const NEW_RESOLUTION: u32 = 0x007E
 const KEY_DOWN: u32 = 0x0100
 const KEY_UP: u32 = 0x0101
 const CHARACTER: u32 = 0x0102
@@ -28,8 +29,22 @@ const MADE: u32 = 0x8000
 /// To the window: show yourself; end.
 const SHOW: u32 = 0x8001
 const END: u32 = 0x8002
+/// The last number that is ours. Behind it come those that programs agree on among each other.
+const LAST: u32 = 0xBFFF
+/// In the place of a window: only what was posted to the thread itself.
+const THREAD: u64 = 0xFFFF_FFFF_FFFF_FFFF
+/// In what Windows says of a key: it was down before.
+const AGAIN: i64 = 0x4000_0000
 
 const STYLE: u32 = 0x02CF_0000 | 0x0400_0000 // WS_OVERLAPPEDWINDOW and WS_CLIPCHILDREN, then WS_CLIPSIBLINGS
+const FRAME: i64 = 0x00CF_0000 // WS_OVERLAPPEDWINDOW: the bar with the title, the frame and the three buttons
+const MAXIMISED: i64 = 0x0100_0000
+const MINIMISED: i64 = 0x2000_0000
+const VISIBLE: i64 = 0x1000_0000
+// Of SetWindowPos: the window keeps its layer among the others and is not brought to the front, SWP_NOZORDER and SWP_NOACTIVATE. The second one also
+// says that the frame is another now, SWP_FRAMECHANGED and SWP_NOOWNERZORDER.
+const QUIETLY: u32 = 0x0014
+const NEW_FRAME: u32 = 0x0234
 const CLASS_STYLE: u32 = 0x0020 // CS_OWNDC
 const ANYWHERE: i32 = -2_147_483_648 // CW_USEDEFAULT
 const LEAST_WIDE: i32 = 480
@@ -38,15 +53,17 @@ const LEAST_HIGH: i32 = 320
 /// The window's thread from its first to its last step.
 priv fn keep_window(order: Order) -> u32 needs { User32, Kernel32, Memory, Own } {
     let own = Kernel32.module(0)
+    // Letters steer here, by their place on the board. Where somebody writes Chinese or Japanese they would open a little window of their own instead.
+    let _ = User32.no_input_method(0)
+    let name = kept(wide_text("blood-net"))
     let class = Class {
         size: 80, style: CLASS_STYLE, procedure: Own.procedure(), class_extra: 0, window_extra: EXTRA, instance: own
-        icon: User32.icon(own, 1), cursor: User32.cursor(0, 32512), background: 0, menu: 0, name: kept(wide_text("blood-net")), small_icon: 0
+        icon: User32.icon(own, 1), cursor: User32.cursor(0, 32512), background: 0, menu: 0, name, small_icon: 0
     }
-    let known = User32.register(class)
-    let frame = Rect { left: 0, top: 0, right: order.wide, bottom: order.high }
-    let _ = User32.outside(mut frame, STYLE, 0, 0, User32.dpi())
-    let window = if known == 0 { 0 } else { User32.create(0, known.to_u64(), wide_text(order.title), STYLE, ANYWHERE, ANYWHERE, frame.right - frame.left, frame.bottom - frame.top, 0, 0, own, 0) }
-    if window != 0 { let _ = User32.set_long(window, GAME, order.game.to_i64()) }
+    let _ = User32.register(class) // it says no if this program had a window before, and then the class is there
+    let window = User32.create(0, name, wide_text(order.title), STYLE, ANYWHERE, ANYWHERE, ANYWHERE, ANYWHERE, 0, 0, own, 0)
+    let _ = Kernel32.free(name)
+    if window != 0 { settle(window); let _ = User32.set_long(window, GAME, order.game.to_i64()) }
     let _ = User32.post_thread(order.game, MADE, window, 0)
     if window == 0 { return 1 }
     let letter = Letter { window: 0, what: 0, a: 0, b: 0, time: 0, at: Point { x: 0, y: 0 }, _private: 0 }
@@ -55,6 +72,30 @@ priv fn keep_window(order: Order) -> u32 needs { User32, Kernel32, Memory, Own }
         let _ = User32.dispatch(letter)
     }
     0
+}
+
+/// Gives a new window its size. It stays where Windows has put it, a little beside the one before, so that a second player on the same PC finds both. Only
+/// if it would hang over an edge of the desk it moves in.
+priv fn settle(window: u64) needs { User32 } {
+    let work = monitor_of(window).work
+    let times = first_times(work.right - work.left, work.bottom - work.top)
+    let frame = Rect { left: 0, top: 0, right: 320 * times, bottom: 180 * times }
+    let _ = User32.outside(mut frame, STYLE, 0, 0, User32.dpi(window))
+    let (wide, high) = (frame.right - frame.left, frame.bottom - frame.top)
+    let corner = Point { x: 0, y: 0 } // of its inside, on the desk
+    let _ = User32.to_screen(window, mut corner)
+    let left = std.num.max(std.num.min(corner.x + frame.left, work.right - wide), work.left)
+    let top = std.num.max(std.num.min(corner.y + frame.top, work.bottom - high), work.top)
+    let _ = User32.place(window, 0, left, top, wide, high, QUIETLY)
+}
+/// How many times 320 by 180 a new window shows: as often as it goes into four fifths of the desk, twice at least.
+fn first_times(wide: i32, high: i32) -> i32 { std.num.max(std.num.min(wide * 4 / 5 / 320, high * 4 / 5 / 180), 2) }
+/// The monitor on which the window is, or most of it.
+fn monitor_of(window: u64) -> Monitor needs { User32 } {
+    let none = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    let monitor = Monitor { size: 40, all: none, work: none, flags: 0 }
+    let _ = User32.monitor_info(User32.monitor(window, 2), mut monitor)
+    monitor
 }
 
 /// Room for four numbers of ours at the window itself: the procedure has nowhere else to keep something.
@@ -67,9 +108,11 @@ const BEFORE: i32 = 8 // where the window was before it filled the screen: left 
 pub fn window_proc(window: u64, what: u32, a: u64, b: i64) -> i64 needs { User32, Memory } {
     match what {
         KEY_DOWN | ALT_DOWN => {
-            let again = b & 0x4000_0000 != 0
-            if !again && (a == 0x7A || (a == 0x0D && what == ALT_DOWN)) { fill_or_not(window) } else if !again { tell(window, KEY_DOWN, a, b) }
-            if what == ALT_DOWN { User32.usual(window, what, a, b) } else { 0 }
+            let again = b & AGAIN != 0
+            let with_alt = what == ALT_DOWN
+            // F11, Alt and Enter: the whole screen. Alt and the space bar open the window's own menu, and that is no press of the button.
+            if again {} else if a == 0x7A || (a == 0x0D && with_alt) { fill_or_not(window) } else if a != 0x20 || !with_alt { tell(window, KEY_DOWN, a, b) }
+            if with_alt { User32.usual(window, what, a, b) } else { 0 }
         }
         KEY_UP | ALT_UP => {
             tell(window, KEY_UP, a, b)
@@ -83,13 +126,17 @@ pub fn window_proc(window: u64, what: u32, a: u64, b: i64) -> i64 needs { User32
             let _ = Memory.put(b.to_u64() + 24, two(LEAST_WIDE, LEAST_HIGH), std.ffi.CSize.from_u64(8))
             0
         }
+        // The screen has another scale now: the window takes the place that Windows proposes. If it fills the screen, it goes on doing so.
         NEW_DPI => {
-            let bytes: [u8; 16] = [0; 16]
-            let _ = Memory.take(mut bytes, b.to_u64(), std.ffi.CSize.from_u64(16))
-            let (left, top, right, bottom) = (four(bytes, 0), four(bytes, 4), four(bytes, 8), four(bytes, 12))
-            let _ = User32.place(window, 0, left, top, right - left, bottom - top, 0x0014)
+            if has_frame(window) {
+                let bytes: [u8; 16] = [0; 16]
+                let _ = Memory.take(mut bytes, b.to_u64(), std.ffi.CSize.from_u64(16))
+                let (left, top, right, bottom) = (four(bytes, 0), four(bytes, 4), four(bytes, 8), four(bytes, 12))
+                let _ = User32.place(window, 0, left, top, right - left, bottom - top, QUIETLY)
+            } else { fill(window) }
             0
         }
+        NEW_RESOLUTION => { if !has_frame(window) { fill(window) }; User32.usual(window, what, a, b) }
         SHOW => { let _ = User32.show(window, 1); 0 }
         END => { let _ = User32.destroy(window); 0 }
         DESTROYED => { User32.quit(0); 0 }
@@ -103,27 +150,34 @@ priv fn tell(window: u64, what: u32, a: u64, b: i64) needs { User32 } {
     if game != 0 { let _ = User32.post_thread(game.to_u32(), OURS + what, a, b) }
 }
 
-/// The whole screen without a frame, or back to where the window was.
+/// The whole screen without a frame, or back to where the window was. One that is not shown stays so.
 priv fn fill_or_not(window: u64) needs { User32 } {
     let style = User32.get_long(window, -16)
-    let framed = style & 0x00CF_0000 != 0
-    if framed {
-        let was = Placement { size: 44, flags: 0, show: 0, min: Point { x: 0, y: 0 }, max: Point { x: 0, y: 0 }, normal: Rect { left: 0, top: 0, right: 0, bottom: 0 } }
-        let screen = Monitor { size: 40, all: was.normal, work: was.normal, flags: 0 }
-        if User32.get_placement(window, mut was) == 0 || User32.monitor_info(User32.monitor(window, 2), mut screen) == 0 { return }
+    if style & MINIMISED != 0 { return }
+    let was = Placement { size: 44, flags: 0, show: 0, min: Point { x: 0, y: 0 }, max: Point { x: 0, y: 0 }, normal: Rect { left: 0, top: 0, right: 0, bottom: 0 } }
+    if style & FRAME != 0 {
+        if User32.get_placement(window, mut was) == 0 { return }
         let _ = User32.set_long(window, BEFORE, both(was.normal.left, was.normal.top))
         let _ = User32.set_long(window, BEFORE + 8, both(was.normal.right, was.normal.bottom))
         let _ = User32.set_long(window, BEFORE + 16, was.show.to_i64())
-        let _ = User32.set_long(window, -16, style & ~0x00CF_0000)
-        let _ = User32.place(window, 0, screen.all.left, screen.all.top, screen.all.right - screen.all.left, screen.all.bottom - screen.all.top, 0x0220)
+        // Over a window that counts as maximised Windows would leave the bar with the clock.
+        let _ = User32.set_long(window, -16, style & ~(FRAME | MAXIMISED))
+        fill(window)
     } else {
         let (a, b) = (User32.get_long(window, BEFORE), User32.get_long(window, BEFORE + 8))
-        let _ = User32.set_long(window, -16, style | 0x00CF_0000)
-        let normal = Rect { left: first(a), top: second(a), right: first(b), bottom: second(b) }
-        let _ = User32.set_placement(window, Placement { size: 44, flags: 0, show: User32.get_long(window, BEFORE + 16).to_u32(), min: Point { x: 0, y: 0 }, max: Point { x: 0, y: 0 }, normal })
-        let _ = User32.place(window, 0, 0, 0, 0, 0, 0x0227)
+        was.normal = Rect { left: first(a), top: second(a), right: first(b), bottom: second(b) }
+        was.show = if style & VISIBLE == 0 { 0 } else { User32.get_long(window, BEFORE + 16).to_u32() }
+        let _ = User32.set_long(window, -16, style | FRAME)
+        // Twice: on the way back to a screen with another scale Windows changes the size in between.
+        for _ in 0u64..2 { let _ = User32.set_placement(window, was) }
+        let _ = User32.place(window, 0, 0, 0, 0, 0, NEW_FRAME | 3) // only the frame: SWP_NOMOVE and SWP_NOSIZE
     }
 }
+priv fn fill(window: u64) needs { User32 } {
+    let all = monitor_of(window).all
+    let _ = User32.place(window, 0, all.left, all.top, all.right - all.left, all.bottom - all.top, NEW_FRAME)
+}
+fn has_frame(window: u64) -> bool needs { User32 } { User32.get_long(window, -16) & FRAME != 0 }
 
 /// Two numbers in the space of one, and back.
 priv fn both(low: i32, high: i32) -> i64 { (low.to_u32().to_u64() | (high.to_u32().to_u64() << 32)).to_i64() }
@@ -147,7 +201,7 @@ priv fn wide_text(text: str) -> Vec<u16> {
     units.push(0)
     units
 }
-/// A copy that stays where it is until the program ends.
+/// A copy in memory of Windows, which stays where it is until it is given back.
 priv fn kept(units: [u16]) -> u64 needs { Kernel32, Memory } {
     let bytes: Vec<u8> = []
     for u in units { bytes.push((u & 255).to_u8()); bytes.push((u >> 8).to_u8()) }
