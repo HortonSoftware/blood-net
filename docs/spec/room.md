@@ -619,7 +619,7 @@ A match for one is ROOM with one seat taken. It closes a tick with the player's 
 
 | From | What triggers it | To | What the player sees |
 |---|---|---|---|
-| start | `play`, `open` | ROOM | "You are playing alone." |
+| start | `play`, `open` | ROOM; the first step puts up a sign, also at a closed door: by it the ways know which game this is and who sits here, for the list of open matches and the way back after a crash | "You are playing alone." |
 | ROOM, alone | `admit`, `invite` | ROOM; the sign goes up | "Others can come in." as soon as a way in is open |
 | ROOM, alone | `seek` | ROOM; the sign says `Everybody` and `seek` | "Looking for other players ..." |
 | ROOM, alone and seeking | `wish()` gives the place of a match that a way has found | KNOCKING beside it | the same. If that match refuses, the search goes on and nothing is said (5.9) |
@@ -728,7 +728,7 @@ Without the visit a machine that left and came back at once would get its old li
 | state | 1 or 33 | The term it stands in. One bit when it is `num` | Above `num`: dropped | as `num` | Ticks count as settled that are not |
 | hears | 9 | One bit for each place: a packet of theirs came in the last 90 steps or, once it has been adrift for 24, in the last 8 | A bit for an empty chair is ignored | - | An attempt is lost |
 | adrift | 1 | Nothing came forward for it | - | Counts for 8 steps | No use alone: enough others must be adrift too |
-| heir | 1 or 5 | It is gone; its word belongs to the machine at this place | Place above 8: dropped. An empty chair: ignored | The same again and again. It counts from the second packet in a row on (6.6) | It gives away only its own word |
+| heir | 1 or 12 | It is gone; its word belongs to whoever lives this life at this place: 4 bits for the place, 7 for the life | Place above 8, life 0: dropped. A life that I do not know there: ignored | The same again and again. It counts from the second packet in a row on (6.6) | It gives away only its own word |
 | speaks | 1 or 64 | Whose words it holds besides its own, 7 bits for each place. Nobody's while its list is of another history (5.8) | Lives that have no say do not count | - | Few can look like enough. Not defended |
 | fit | 2 | How well it can hold the room: 0 not at all, because it has no world of this match or stands in another history without its list (5.8); 1 it may be stopped at any moment, or its world was wrong twice (5.6); 2 a page; 3 a program | - | - | A worse holder |
 | listed | 1 | It has the list that the room spoke of last | - | - | It harms only itself |
@@ -1213,6 +1213,7 @@ In the proven code whoever leaves waits up to 90 steps until the others can do w
    - An heir that lacks ticks which it may still take says yes to the leaver's number only when it has them: after its yes they would count no more. This happens when somebody comes or goes, the holder asks everybody again, and leaves before that has gone round. Without it everybody stood still for one to seven seconds in 4 to 5 of 100 such matches *(measured: build-room-core)*. A yes may always come late, so the model has it.
    - Two packets in a row have to say goodbye before anybody believes it: a single one may be spoiled. The first words that somebody hears of a stay are never its last ones: those are late ones of the stay before. Whoever has said yes to somebody who left is adrift at once.
    - Two may leave in the same moment. If the heir has left without the word, it is for the lowest place with a say in the leaver's number that has not left without it as well.
+   - The last words name a person, by place and life, not a chair (new). Whoever was cut off for a second may still know the one before at that place, who has left too. With the place alone they took a word whose heir sat there and was well, waited, named themselves and began: two rooms for good after one second of silence, on real cores and in the model *(measured: the review of agree, M3 in storm-found.md)*. So "the heir has left without the word" counts only if the life that I know there is the one named, and somebody new takes no word that was meant for the one before them.
    - Whether somebody left without the word is seen in their last words: `state` is the leaver's number or an older one, `speaks` has nobody at the leaver's place, and the leaver had a say in that number or the one before. Everybody else counts as one who had it: whoever left out of a newer number may have used the word and forgotten it, a word without a say is forgotten at once, and of two lives of one place `speaks` shows only one. Without any of the three a word is used twice, and two halves go on *(measured: build-agree)*. The price: such a word is lost, and whoever is left may have to press (6.8).
 5. **What the word is worth.** Whenever the heir says yes, the leaver has said yes. When the heir's packet has `num == state`, the leaver has the ticks that the heir has, in rule 6 and in `had` of rule 5. While the two differ, the leaver has nothing new.
 6. **The end of it.** The heir forgets a word when neither the rule nor the rule before has that life. If the heir leaves, all words it has go on to its own heir.
@@ -1652,6 +1653,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | goodbye: whoever has left says yes to nobody any more | 6.6, point 3 |
 | goodbye: whoever has gone is not named | 6.5. With `fit` 0 and with `fit` 3: with 0 alone another rule keeps them from being named |
 | goodbye: the word of somebody whose heir has left too is for the lowest place that is left | 6.6, point 4 |
+| goodbye: a word for somebody new is for nobody else | 6.6, point 4. And the other way round: somebody new takes no word that was meant for the one before |
 | goodbye: a word that was used and forgotten is for nobody | 6.6, point 4. The scene stands below this table |
 | goodbye: one packet alone takes nobody's chair or word | 6.6, point 4 |
 | goodbye: late last words do not count for the next stay | 6.6, point 4 |
@@ -1670,10 +1672,10 @@ These have to be there at the end. The files have more small ones beside them, f
 test "goodbye: a word that was used and forgotten is for nobody" {
     let s = scene(3, 2)
     let (m, t) = (s.num(), s.first())
-    for _ in 0..3 { s.says(1, net.Said { heir: .Some(0), ..farewell(m, m, t) }); s.steps(1) }
+    for _ in 0..3 { s.says(1, net.Said { heir: .Some((0, s.life(0))), ..farewell(m, m, t) }); s.steps(1) }
     let later = s.names(s.names(m, 0), 0)
     let heir = net.number_above(later, 1, s.life(1) + 1)
-    for _ in 0..3 { s.says(0, net.Said { heir: .Some(1), ..farewell(heir, later, t + 200) }); s.steps(1) }
+    for _ in 0..3 { s.says(0, net.Said { heir: .Some((1, s.life(1))), ..farewell(heir, later, t + 200) }); s.steps(1) }
     s.steps(300)
     assert s.core().given.len() == 0 && !s.core().room
 }
@@ -1896,6 +1898,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | More than one tick in a step only after a change of the room | 4.7 | - | pace: after a second without any line nobody is ahead for long |
 | The heir takes the word although it knows less | 6.6, point 4 | the model after 6 steps | goodbye: the heir counts the word only when it knows as much |
 | The heir takes it although it has said yes to less | 6.6, point 4 | the model after 6 | goodbye: the heir counts the word only when it has said yes to as much |
+| The heir is known by its place alone | 6.6, point 4 | the model after 23 | goodbye: a word for somebody new is for nobody else |
 | The heir's ticks count for whoever left also while `num` is not `state` | 6.6, point 5 | the model after 7 | goodbye: the heir's ticks count for whoever left, but not beside a yes to something else |
 | Whoever has left goes on saying yes | 6.6, point 3 | the model after 5 | goodbye: whoever has left says yes to nobody any more |
 | The successor is not sent the ticks it lacks | 4.2 | a small test, seed 5 | begin: the others send what the successor lacks |
@@ -2006,7 +2009,7 @@ program(3, ["From three players on the match goes on: after a crash with a freez
 program(3, ["There are never two matches"], .Think, "matches cut in two", "rooms cut 0 20000", .Ends("20000 matches cut in two"))
 ```
 
-`.Ends("..")` asks for these words in the last line, and the program writes them only when all of it was done (`tools/accept/judge.blood`). A build proves nothing and names no piece. A check has 30 minutes. The random matches need about ten of them (11.3).
+`.Ends("..")` asks for these words in the last line, and the program writes them only when all of it was done (`tools/accept/judge.blood`). A build proves nothing and names no piece. A check has 30 minutes; only all tests and all planted bugs together have three hours each. The random matches need about ten of them (11.3).
 
 ## 11.9 Assumed: what only a test can tell
 

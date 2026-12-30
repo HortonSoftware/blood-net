@@ -1,12 +1,16 @@
-/// Pretend browsers and a pretend internet around the real meeting server: `meeting.Hall` runs in here as it does in the program, without its sockets.
+/// Pretend browsers and a pretend internet around the real meeting server: `meeting.Hall` runs in here as it does in the program, without its sockets. They have the bad manners of
+/// the real ones: a description takes up to a second, what came before `drop` still comes out after it, and Chrome holds calls over WebTransport back when others have failed.
+/// Whatever no browser and no server would have put up with goes into `broken`, a sentence for each time.
 namespace pretend
 
-/// Programs go by number. A test turns the switches while they run.
+/// Programs go by number, 1 to 254. Whoever has a public address is a game on a PC, everybody else a page. A test turns the switches while they run, and a tenth of a second later at
+/// the latest they count.
 pub struct Web {
     pub hall: meeting.Hall
-    /// Whose socket to the server is down, and whether the server itself is.
+    /// Who has no network to the server, and whether the server itself is down. When it is up again it has forgotten everything but its secret.
     pub cut: Vec<u64> = [], pub down: bool = false
-    /// Pairs that find no direct line, as about three of ten do; and lines that die without a word.
+    /// Pairs that find no direct line, as about three of ten do, and whose lines break. And pairs whose lines over WebRTC die without a word: nobody ever hears that they are gone, and
+    /// there is no road for new ones either.
     pub apart: Vec<(u64, u64)> = [], pub dead: Vec<(u64, u64)> = []
     /// Who has a public address, and the word in their link. A test puts another word there, as a new certificate does.
     pub public: Vec<(u64, str)> = []
@@ -14,29 +18,441 @@ pub struct Web {
     pub hidden: Vec<u64> = []
     /// Milliseconds one way, and how many of 100 a direct line loses.
     pub socket: u64 = 60, pub direct: u64 = 30, pub lost: u64 = 14
-    /// How many tries for a direct line there were between two, of both kinds.
-    pub tries: Vec<(u64, u64)> = []
-    /// All bytes that went through the server, to look for what must not be readable there.
+    /// Every try for a direct line: over WebRTC between which two, once the second one has the card, and over WebTransport who called with which link.
+    pub tries: Vec<(u64, u64)> = [], pub reaches: Vec<(u64, str)> = []
+    /// What went through the server, to look for what must not be readable there: the first 20,000 messages.
     pub seen: Vec<Vec<u8>> = []
-    priv now: u64 = 0
+    pub broken: Vec<str> = []
+    priv secret: Vec<u8>, dice: std.rand.Rng, now: u64 = 0, beats: u64 = 0, beat: Option<u64> = .None, given: u64 = 0
+    tabs: Vec<Tab> = [], plugs: Vec<Plug> = [], beams: Vec<Beam> = [], coming: Vec<(u64, Coming)> = []
+    /// What stands behind the `#` in whose page.
+    addresses: Vec<(u64, str)> = []
 }
-pub fn Web.new(secret: [u8]) -> Web { Web { hall: meeting.Hall.new(secret, []) } }
+/// A page from its loading to its end, or one run of a game on a PC. `list`: what it has not taken yet, and how much of that are packets. `sockets`, `lines`, `guests`: the highest
+/// numbers so far. `made`: how many lines over WebRTC it has asked for. `failed`: when its calls over WebTransport came to nothing. `looked`: when it took something last, or wanted to,
+/// and `awake`: since when it does so at least once a second.
+struct Tab {
+    who: u64, list: Vec<(web.Heard, Vec<u8>)> = [], packets: u64 = 0, sockets: u32 = 0, lines: u32 = 0, guests: u32 = 0, made: u64 = 0, hidden: bool = false, failed: Vec<u64> = []
+    looked: u64 = 0, awake: u64 = 0
+}
+/// A socket to the server. `guest`: its number in the hall, 0: it is not there. `ours`: the program has it. `over`: it has ended, and that stands in the list. `mute`: nothing gets
+/// through any more. `said`: how many messages it took. `out`, `back`: when the last one that is under way arrives there, and here.
+@derive(Copy) struct Plug { id: u64, who: u64, n: u32, guest: u64 = 0, up: bool = false, ours: bool = true, over: bool = false, mute: bool = false, said: u64 = 0, out: u64 = 0, back: u64 = 0 }
+/// One end of a direct line, from the first try on. `theirs`: the other one, 0: not known. `heard`: when the road to it was there last. `lost`: it leads to an address where nobody is.
+@derive(Copy) struct Beam { id: u64, who: u64, n: u32, side: Side, theirs: u64 = 0, up: bool = false, over: bool = false, mute: bool = false, lost: bool = false, heard: u64 = 0 }
+/// Over WebRTC one offers and the other answers. Over WebTransport a page calls and a program is called.
+@derive(Copy, Eq) enum Side { Offers, Answers, Calls, Called }
+/// What will happen. The number is that of a plug or of a beam. A message without bytes is the end.
+enum Coming { Rings(u64), Stands(u64), There(u64, Vec<u8>), Back(u64, Vec<u8>), Card(u64), Checks(u64, u64), Opens(u64), Lands(u64, Vec<u8>), Knocks(u64, str, u64), Ends(u64) }
+
+const Web.MILLI: u64 = 1_000_000
+const Web.SECOND: u64 = 1_000_000_000
+
+pub fn Web.new(secret: [u8]) -> Web { Web { hall: meeting.Hall.new(secret, []), secret: secret.to_vec(), dice: std.rand.seeded(7) } }
+
+// ---- What a test does and asks ----
+
 /// The server ends and starts again: with the same secret, and nothing else that it knew.
-pub fn Web.restart(mut _w: Web) {} // STUB
-/// `who` opens this link, in the page that runs or in the next one.
-pub fn Web.open(mut _w: Web, _who: u64, _link: str) {} // STUB
+pub fn Web.restart(mut w: Web) {
+    w.hall = meeting.Hall.new(w.secret, [])
+    for i in 0..w.plugs.len() { if w.plugs[i].guest != 0 { w.plugs[i].guest = 0; w.brings(i, []) } }
+}
+/// The page of `who` is loaded, for the first time or again, or their game starts. Whatever ran before is gone, and the address of the page is the same.
+pub fn Web.loads(mut w: Web, who: u64) {
+    w.ends(who)
+    let _ = w.tab(who)
+}
+/// The page is closed or thrown away, or the game has ended, without a goodbye. The system closes their sockets. Of their direct lines nobody hears a word, but of those that a page had
+/// over WebTransport.
+pub fn Web.ends(mut w: Web, who: u64) {
+    for i in 0..w.plugs.len() { if w.plugs[i].who == who { w.hangs_up(i) } }
+    for b in [b for b in w.beams if b.who == who] { if b.side == .Calls && b.up { w.tells_other(b) } }
+    w.beams.retain({ b => b.who != who })
+    w.tabs.retain({ t => t.who != who })
+}
+/// `who` opens this link, in the page that runs or in the next one. The one that they are at already is no news.
+pub fn Web.open(mut w: Web, who: u64, link: str) {
+    let code = if (try std.text.find(link, "#")).ok() is .Some(at) { link[at + 1..].clone() } else { "" }
+    if w.address(who) == code { return }
+    w.moves(who, code)
+    if code != "" && w.tabs.any({ t => t.who == who }) { w.pushes(who, .Link, std.bytes.of_str(code)) }
+}
+/// What the page of `who` has behind its `#`.
+pub fn Web.address(w: Web, who: u64) -> str { for a in w.addresses { if a.0 == who { return a.1.clone() } }; "" }
+/// The socket that `who` has now carries nothing any more, and nobody hears of it. A new one does.
+pub fn Web.mutes(mut w: Web, who: u64) { for p in mut w.plugs { if p.who == who && p.ours { p.mute = true } } }
+/// `who` has another address from now on, like a phone between Wi-Fi and mobile. Their sockets end, and their direct lines lead nowhere. Both ends notice that as late as ever.
+pub fn Web.roams(mut w: Web, who: u64) {
+    for i in 0..w.plugs.len() { if w.plugs[i].who == who { w.plugs[i].mute = true; w.is_over(i) } }
+    let mine = [b.id for b in w.beams if b.who == who]
+    for b in mut w.beams { if mine.contains(b.id) || mine.contains(b.theirs) { b.lost = true } }
+}
+/// The system ends the sockets of `who`, as a phone does with a page that nobody looks at, and the server hears of it.
+pub fn Web.unplugs(mut w: Web, who: u64) { for i in 0..w.plugs.len() { if w.plugs[i].who == who && w.plugs[i].ours && !w.plugs[i].over { w.goes_there(i, []); w.is_over(i) } } }
+/// Somebody whom nobody knows comes to the program `to` over WebTransport, with this pass. The number of their line there.
+pub fn Web.intrudes(mut w: Web, to: u64, pass: str) -> u32 { w.lets_in(to, 0, pass) }
+/// The link under which pages find `who`, without a pass; "": they do not.
+pub fn Web.link_of(w: Web, who: u64) -> str {
+    for p in w.public { if p.0 == who { return "https://203.0.113.$who:4434/${p.1}#${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("$who ${p.1}")))}" } }
+    ""
+}
+/// How many direct lines stand between these two at both ends, over WebRTC and over WebTransport.
+pub fn Web.lines(w: Web, a: u64, b: u64) -> (u64, u64) {
+    let (rtc, transport) = (0u64, 0u64)
+    for x in w.beams {
+        let stands = x.up && !x.over && !x.mute && !x.lost && w.beams.any({ y => y.id == x.theirs && y.up && !y.over && (x.who == a && y.who == b || x.who == b && y.who == a) })
+        if stands && x.side == .Offers { rtc += 1 }
+        if stands && x.side == .Calls { transport += 1 }
+    }
+    (rtc, transport)
+}
+/// The numbers of all direct lines that `who` has not dropped, tries too, but not those that have ended by themselves.
+pub fn Web.lines_of(w: Web, who: u64) -> Vec<u32> { [b.n for b in w.beams if b.who == who && !b.over] }
+/// How many sockets to the server `who` has.
+pub fn Web.sockets_of(w: Web, who: u64) -> u64 { w.plugs.count({ p => p.who == who && p.ours && !p.over }) }
+
+/// Everything at a glance, for whoever looks into a run that failed.
+pub fn Web.state(w: Web) -> str {
+    let text = "web: rooms ${w.hall.rooms()} down ${w.down} cut ${w.cut} apart ${w.apart} dead ${w.dead} broken ${w.broken} tries ${w.tries.len()} reaches ${w.reaches.len()}\n"
+    for p in w.plugs { text.push("  socket ${p.n} of ${p.who}: guest ${p.guest} up ${p.up} ours ${p.ours} over ${p.over} mute ${p.mute}\n") }
+    for b in w.beams {
+        let does = match b.side { .Offers => "offers", .Answers => "answers", .Calls => "calls", .Called => "is called" }
+        text.push("  line ${b.n} of ${b.who}: $does up ${b.up} over ${b.over} mute ${b.mute} as ${b.id} to ${b.theirs}\n")
+    }
+    text
+}
+
+// ---- What a program asks ----
 
 /// The browser of program `me`, or the sockets of a game on a PC: for `web.Live` there is no difference.
-pub layer Browser(move web: Shared<Mutex<Web>>, me: u64): web.Pipes needs { std.sys.Clock, std.sys.Random } { // STUB
-    fn call(_n: u32, _address: str) {}
-    fn hang_up(_n: u32) {}
-    fn tell(_n: u32, _bytes: [u8]) -> bool { false }
-    fn next(mut _into: Vec<u8>) -> Option<web.Heard> { web.with_mutex { mut w => if w.hidden.contains(me) { w.now += 1 } }; .None }
-    fn begin(_n: u32, _offers: bool, _stun: Vec<str>) {}
-    fn meet(_n: u32, _card: [u8]) {}
-    fn reach(_n: u32, _link: str) {}
-    fn reachable() -> str { "" }
-    fn send(_n: u32, _bytes: [u8]) -> bool { false }
-    fn drop(_n: u32) {}
-    fn show(_code: str) {}
+pub layer Browser(move web: Shared<Mutex<Web>>, me: u64): web.Pipes needs { std.sys.Clock, std.sys.Random } {
+    fn call(n: u32, address: str) { let now = std.sys.Clock.now(); web.with_mutex { mut w => w.passes(now); w.calls(me, n, address) } }
+    fn hang_up(n: u32) { let now = std.sys.Clock.now(); web.with_mutex { mut w => w.passes(now); if w.plug(me, n) is .Some(i) { w.hangs_up(i) } } }
+    fn tell(n: u32, bytes: [u8]) -> bool { let now = std.sys.Clock.now(); web.with_mutex { mut w => w.passes(now); w.tells(me, n, bytes) } }
+    fn next(mut into: Vec<u8>) -> Option<web.Heard> { let now = std.sys.Clock.now(); web.with_mutex { mut w => w.passes(now); w.takes(me, mut into) } }
+    fn begin(n: u32, offers: bool, _stun: Vec<str>) { let now = std.sys.Clock.now(); web.with_mutex { mut w => w.passes(now); w.begins(me, n, offers) } }
+    fn meet(n: u32, card: [u8]) { let now = std.sys.Clock.now(); web.with_mutex { mut w => w.passes(now); w.meets(me, n, card) } }
+    fn reach(n: u32, link: str) { let now = std.sys.Clock.now(); web.with_mutex { mut w => w.passes(now); w.reaches_for(me, n, link) } }
+    fn reachable() -> str { web.with_mutex { mut w => w.link_of(me) } }
+    fn send(n: u32, bytes: [u8]) -> bool { let now = std.sys.Clock.now(); web.with_mutex { mut w => w.passes(now); w.sends(me, n, bytes) } }
+    fn drop(n: u32) { let now = std.sys.Clock.now(); web.with_mutex { mut w => w.passes(now); w.drops(me, n) } }
+    fn show(code: str) { web.with_mutex { mut w => w.moves(me, code) } }
+}
+
+fn Web.blames(mut w: Web, who: u64, what: str) { if w.broken.len() < 20 { w.broken.push("${w.now / Web.MILLI} ms: $who $what") } }
+fn Web.tab(mut w: Web, who: u64) -> u64 {
+    if w.tabs.find_index({ t => t.who == who }) is .Some(i) { return i }
+    w.tabs.push(Tab { who })
+    // A page that is loaded finds what stands in its address, and a page that nobody looks at says so.
+    let code = w.address(who)
+    if code != "" { w.pushes(who, .Link, std.bytes.of_str(code)) }
+    w.tabs.len() - 1
+}
+fn Web.moves(mut w: Web, who: u64, code: str) { w.addresses.retain({ a => a.0 != who }); w.addresses.push((who, code.clone())) }
+fn Web.plug(w: Web, who: u64, n: u32) -> Option<u64> { w.plugs.find_index({ p => p.who == who && p.n == n && p.ours }) }
+fn Web.beam(w: Web, who: u64, n: u32) -> Option<u64> { w.beams.find_index({ b => b.who == who && b.n == n }) }
+
+/// Something for the program. A page that does not look for a while finds the newest packets, and everything else.
+fn Web.pushes(mut w: Web, who: u64, heard: web.Heard, move bytes: Vec<u8>) {
+    let Some(i) = w.tabs.find_index({ t => t.who == who }) else { return }
+    if is_a_packet(heard, bytes) {
+        w.tabs[i].packets += 1
+        if w.tabs[i].packets > 1_024 {
+            if w.tabs[i].list.find_index({ x => is_a_packet(x.0, x.1) }) is .Some(oldest) { let _ = w.tabs[i].list.try_remove(oldest) }
+            w.tabs[i].packets -= 1
+        }
+    }
+    w.tabs[i].list.push((heard, move bytes))
+}
+priv fn is_a_packet(heard: web.Heard, bytes: [u8]) -> bool { heard is .Packet(_) || heard is .Told(_) && !bytes.is_empty() && bytes[0] == 5 }
+fn Web.takes(mut w: Web, who: u64, mut into: Vec<u8>) -> Option<web.Heard> {
+    let i = w.tab(who)
+    if w.now > w.tabs[i].looked + Web.SECOND { w.tabs[i].awake = w.now }
+    w.tabs[i].looked = w.now
+    let (heard, bytes) = w.tabs[i].list.try_remove(0)?
+    if is_a_packet(heard, bytes) { w.tabs[i].packets -= 1 }
+    match heard {
+        .Down(n) => if w.plug(who, n) is .Some(p) { w.plugs[p].ours = false }
+        .Shut(n) => w.beams.retain({ b => b.who != who || b.n != n })
+        _ => {}
+    }
+    into = move bytes
+    .Some(heard)
+}
+
+fn Web.calls(mut w: Web, who: u64, n: u32, address: str) {
+    let i = w.tab(who)
+    if n <= w.tabs[i].sockets { w.blames(who, "gives the number $n to a second socket") }
+    if w.plugs.count({ p => p.who == who && p.ours }) >= 2 { w.blames(who, "opens a third socket") }
+    if !address.ends_with("/meet") || !(address.starts_with("wss://") || address.starts_with("ws://127.0.0.1:")) { w.blames(who, "calls '$address'") }
+    w.tabs[i].sockets = n
+    w.given += 1
+    w.plugs.push(Plug { id: w.given, who, n })
+    let id = w.given
+    w.later(if w.cut.contains(who) { 5 } else { 3 * w.socket }, .Rings(id))
+}
+fn Web.hangs_up(mut w: Web, i: u64) {
+    if !w.plugs[i].ours { return }
+    w.plugs[i].ours = false
+    if !w.plugs[i].mute && !w.plugs[i].over { w.goes_there(i, []) }
+}
+fn Web.goes_there(mut w: Web, i: u64, move bytes: Vec<u8>) {
+    let at = std.num.max(w.now + w.socket * Web.MILLI, w.plugs[i].out)
+    w.plugs[i].out = at
+    let id = w.plugs[i].id
+    w.comes(at, .There(id, move bytes))
+}
+fn Web.tells(mut w: Web, who: u64, n: u32, bytes: [u8]) -> bool {
+    let .Some(i) = w.plug(who, n) else { w.blames(who, "speaks on socket $n, which it does not have"); return false }
+    if w.plugs[i].over { return false }
+    if !w.plugs[i].up { w.blames(who, "speaks on socket $n before it stands"); return false }
+    w.plugs[i].said += 1
+    match web.Ask.read(bytes) {
+        .None => w.blames(who, "says something that is no message: ${bytes.len()} bytes")
+        .Some(.Enter { .. }) => if w.plugs[i].said != 1 { w.blames(who, "enters for the second time") }
+        .Some(_) => if w.plugs[i].said == 1 { w.blames(who, "speaks before it has entered") }
+    }
+    w.notes(bytes)
+    if !w.plugs[i].mute { w.goes_there(i, bytes.to_vec()) }
+    true
+}
+fn Web.notes(mut w: Web, bytes: [u8]) { if w.seen.len() < 20_000 { w.seen.push(bytes.to_vec()) } }
+
+fn Web.numbers(mut w: Web, who: u64, n: u32) -> u64 {
+    let i = w.tab(who)
+    if n <= w.tabs[i].lines || n >= 0x8000_0000 { w.blames(who, "gives the number $n to a second line") }
+    w.tabs[i].lines = std.num.max(w.tabs[i].lines, n)
+    w.given += 1
+    i
+}
+fn Web.begins(mut w: Web, who: u64, n: u32, offers: bool) {
+    let i = w.numbers(who, n)
+    let id = w.given
+    w.tabs[i].made += 1
+    w.beams.push(Beam { id, who, n, side: if offers { .Offers } else { .Answers } })
+    if w.tabs[i].made > 500 { w.falls(id) } else if offers { let ms = 50 + w.dice.below(950); w.later(ms, .Card(id)) }
+}
+fn Web.meets(mut w: Web, who: u64, n: u32, card: [u8]) {
+    let .Some(i) = w.beam(who, n) else { return w.blames(who, "has a card for line $n, which it does not have") }
+    if w.beams[i].over || w.beams[i].theirs != 0 { return }
+    // "card", the number of the end that wrote it, and that of the one for which it is; 0: for whoever answers.
+    let words = std.text.from_utf8_lossy(card).split(" ")
+    let (theirs, mine) = if words.len() == 4 && words[0] == "card" { ((try std.num.parse_u64(words[1])).ok() ?? 0, (try std.num.parse_u64(words[2])).ok() ?? 0) } else { (0u64, 0u64) }
+    let (id, offers) = (w.beams[i].id, w.beams[i].side == .Offers)
+    if theirs == 0 || offers && mine != id || !offers && mine != 0 { return w.blames(who, "takes for line $n a card that is not for it") }
+    w.beams[i].theirs = theirs
+    if offers { return w.later(2 * w.direct, .Checks(id, 0)) }
+    for b in w.beams { if b.id == theirs { w.tries.push((b.who, who)); break } }
+    let ms = 50 + w.dice.below(950)
+    w.later(ms, .Card(id))
+}
+fn Web.reaches_for(mut w: Web, who: u64, n: u32, link: str) {
+    let i = w.numbers(who, n)
+    let id = w.given
+    w.beams.push(Beam { id, who, n, side: .Calls })
+    if w.link_of(who) != "" { return w.falls(id) } // a program on a PC calls nobody
+    if !web.may_reach("https://play.example.org", link) { w.blames(who, "calls '$link'"); return w.falls(id) }
+    w.reaches.push((who, link.clone()))
+    // Chrome counts the calls of the last five minutes that came to nothing.
+    let now = w.now
+    w.tabs[i].failed.retain({ f => now - f < 300 * Web.SECOND })
+    let failed = w.tabs[i].failed.len()
+    let held = if failed == 0 { 0 } else { std.num.min(10 << std.num.min(failed - 1, 13), 60_000) * (50 + w.dice.below(101)) / 100 }
+    w.later(held, .Knocks(id, link.clone(), 0))
+}
+fn Web.sends(mut w: Web, who: u64, n: u32, bytes: [u8]) -> bool {
+    let .Some(i) = w.beam(who, n) else { w.blames(who, "sends on line $n, which it does not have"); return false }
+    let b = w.beams[i]
+    if b.over { return false }
+    if !b.up { w.blames(who, "sends on line $n before it stands"); return false }
+    if bytes.is_empty() || bytes.len() > 1_200 { w.blames(who, "sends ${bytes.len()} bytes"); return false }
+    if !b.mute && w.is_there(b) && w.dice.below(100) >= w.lost { let ms = w.direct + w.dice.below(8); w.later(ms, .Lands(b.theirs, bytes.to_vec())) }
+    true
+}
+fn Web.drops(mut w: Web, who: u64, n: u32) {
+    let .Some(i) = w.beam(who, n) else { return }
+    let .Some(b) = w.beams.try_remove(i) else { return }
+    if b.over { return }
+    if b.side == .Calls && !b.up { let t = w.tab(who); let now = w.now; w.tabs[t].failed.push(now) }
+    if b.up { w.tells_other(b) }
+}
+/// The other end hears that this one is gone, if there is a road.
+fn Web.tells_other(mut w: Web, b: Beam) { if !b.mute && w.is_there(b) { w.later(w.direct, .Ends(b.theirs)) } }
+
+// ---- What happens by itself ----
+
+fn Web.later(mut w: Web, ms: u64, move what: Coming) { let at = w.now + ms * Web.MILLI; w.comes(at, move what) }
+fn Web.comes(mut w: Web, at: u64, move what: Coming) {
+    let i = w.coming.len()
+    w.coming.push((at, move what))
+    while i > 0 && w.coming[i - 1].0 > at { w.coming.swap(i - 1, i); i -= 1 }
+}
+/// Everything that is due by now, in the order of time.
+fn Web.passes(mut w: Web, now: u64) needs { std.sys.Random } {
+    let beat = w.beat ?? now
+    loop {
+        let first = if w.coming.is_empty() { std.u64.MAX } else { w.coming[0].0 }
+        if std.num.min(first, beat) > now { break }
+        if first < beat {
+            w.now = std.num.max(w.now, first)
+            if w.coming.try_remove(0) is .Some((_, what)) { w.happens(what) }
+        } else {
+            w.now = std.num.max(w.now, beat)
+            beat += 100 * Web.MILLI
+            w.looks()
+        }
+    }
+    w.beat = .Some(beat)
+    w.now = std.num.max(w.now, now)
+}
+/// Whether a direct road leads from one to the other.
+fn Web.is_road(w: Web, a: u64, b: u64) -> bool { !w.apart.contains((a, b)) && !w.apart.contains((b, a)) && !w.dead.contains((a, b)) && !w.dead.contains((b, a)) }
+/// Whether the other end of this line is there and can be reached.
+fn Web.is_there(w: Web, b: Beam) -> bool { !b.lost && w.beams.any({ x => x.id == b.theirs && !x.over && w.is_road(b.who, x.who) }) }
+
+/// Ten times a second: the switches, the server's own round, and lines that have lost their road.
+fn Web.looks(mut w: Web) {
+    w.beats += 1
+    for i in 0..w.tabs.len() {
+        let (who, hidden) = (w.tabs[i].who, w.hidden.contains(w.tabs[i].who))
+        if hidden != w.tabs[i].hidden { w.tabs[i].hidden = hidden; w.pushes(who, .Hidden(hidden), []) }
+    }
+    for i in 0..w.plugs.len() { if w.cut.contains(w.plugs[i].who) { w.plugs[i].mute = true; w.is_over(i) } }
+    if w.down { w.restart() } else {
+        // A browser answers the server's ping by itself.
+        if w.beats % 150 == 0 { for p in w.plugs { if p.guest != 0 && !p.mute { w.hall.alive(p.guest, w.now) } } }
+        let out: Vec<meeting.Post> = []
+        w.hall.tick(w.now, mut out)
+        w.posts(out)
+    }
+    w.plugs.retain({ p => p.ours || p.guest != 0 })
+    for i in 0..w.beams.len() {
+        let b = w.beams[i]
+        if !b.up || b.over || b.mute { continue }
+        if b.side != .Calls && b.side != .Called && w.beams.any({ x => x.id == b.theirs && (w.dead.contains((b.who, x.who)) || w.dead.contains((x.who, b.who))) }) { w.beams[i].mute = true; continue }
+        // Chrome gives a line over WebTransport up after 6 s without a word, the program after 9, and one over WebRTC takes much longer.
+        let patience = match b.side { .Calls => 6u64, .Called => 9, _ => 25 }
+        if w.is_there(b) { w.beams[i].heard = w.now } else if w.now - b.heard > patience * Web.SECOND { w.falls(b.id) }
+    }
+}
+/// The program hears that its socket has ended.
+fn Web.is_over(mut w: Web, i: u64) {
+    let p = w.plugs[i]
+    if p.ours && !p.over { w.plugs[i].over = true; w.pushes(p.who, .Down(p.n), []) }
+}
+/// The program hears that its line has ended.
+fn Web.falls(mut w: Web, id: u64) {
+    let .Some(i) = w.beams.find_index({ b => b.id == id }) else { return }
+    if w.beams[i].over { return }
+    w.beams[i].over = true
+    let (who, n) = (w.beams[i].who, w.beams[i].n)
+    w.pushes(who, .Shut(n), [])
+}
+fn Web.opens(mut w: Web, id: u64) {
+    let .Some(i) = w.beams.find_index({ b => b.id == id }) else { return }
+    if w.beams[i].over || w.beams[i].up { return }
+    w.beams[i].up = true
+    w.beams[i].heard = w.now
+    let (who, n) = (w.beams[i].who, w.beams[i].n)
+    w.pushes(who, .Open(n), [])
+}
+/// A page has come in over WebTransport. The program has to look at its pass.
+fn Web.lets_in(mut w: Web, to: u64, theirs: u64, pass: str) -> u32 {
+    let i = w.tab(to)
+    w.tabs[i].guests += 1
+    w.given += 1
+    let n = 0x7FFF_FFFF + w.tabs[i].guests
+    w.beams.push(Beam { id: w.given, who: to, n, side: .Called, theirs, up: true, heard: w.now })
+    w.pushes(to, .Guest(n), std.bytes.of_str(pass))
+    n
+}
+/// What the hall has to say, and to whom.
+fn Web.posts(mut w: Web, out: Vec<meeting.Post>) {
+    for p in out {
+        let .Some(i) = w.plugs.find_index({ x => x.guest == p.to }) else { continue }
+        if !p.bytes.is_empty() { w.brings(i, p.bytes.clone()) }
+        if !p.last { continue }
+        // Whoever stands still cannot say ENTER within 5 s.
+        let (who, now) = (w.plugs[i].who, w.now)
+        if p.bytes.is_empty() && !w.plugs[i].mute && w.tabs.any({ t => t.who == who && now <= t.looked + Web.SECOND && now >= t.awake + 6 * Web.SECOND }) { w.blames(who, "made the server hang up") }
+        w.plugs[i].guest = 0
+        w.brings(i, [])
+    }
+}
+fn Web.brings(mut w: Web, i: u64, move bytes: Vec<u8>) {
+    w.notes(bytes)
+    let at = std.num.max(w.now + w.socket * Web.MILLI, w.plugs[i].back)
+    w.plugs[i].back = at
+    let id = w.plugs[i].id
+    w.comes(at, .Back(id, move bytes))
+}
+fn Web.happens(mut w: Web, what: Coming) needs { std.sys.Random } {
+    let out: Vec<meeting.Post> = []
+    match what {
+        .Rings(id) => {
+            let .Some(i) = w.plugs.find_index({ p => p.id == id && p.ours && !p.over }) else { return }
+            if w.down || w.cut.contains(w.plugs[i].who) { return w.is_over(i) }
+            if w.hall.open(w.now) is .Some(guest) { w.plugs[i].guest = guest; w.later(w.socket, .Stands(id)) } else { w.is_over(i) }
+        }
+        .Stands(id) => {
+            let .Some(i) = w.plugs.find_index({ p => p.id == id && p.ours && !p.over && !p.mute }) else { return }
+            w.plugs[i].up = true
+            let (who, n) = (w.plugs[i].who, w.plugs[i].n)
+            w.pushes(who, .Up(n), [])
+        }
+        .There(id, bytes) => {
+            let .Some(i) = w.plugs.find_index({ p => p.id == id && p.guest != 0 }) else { return }
+            let guest = w.plugs[i].guest
+            if bytes.is_empty() { w.plugs[i].guest = 0; w.hall.gone(guest, w.now, mut out) } else { w.hall.heard(guest, bytes, w.now, mut out) }
+            w.posts(out)
+        }
+        .Back(id, bytes) => {
+            let .Some(i) = w.plugs.find_index({ p => p.id == id && p.ours && !p.over && !p.mute }) else { return }
+            if bytes.is_empty() { return w.is_over(i) }
+            let (who, n) = (w.plugs[i].who, w.plugs[i].n)
+            w.pushes(who, .Told(n), bytes.clone())
+        }
+        .Card(id) => {
+            let .Some(i) = w.beams.find_index({ b => b.id == id && !b.over }) else { return }
+            let b = w.beams[i]
+            let places: Vec<u8> = Vec.filled(150, 7)
+            let text = "card $id ${if b.side == .Offers { 0 } else { b.theirs }} ${std.enc.hex_str(places)}"
+            w.pushes(b.who, .Card(b.n), std.bytes.of_str(text))
+        }
+        .Checks(id, times) => {
+            // Both know the other one's card. A browser goes on knocking for 15 s.
+            let .Some(i) = w.beams.find_index({ b => b.id == id && !b.over }) else { return }
+            let b = w.beams[i]
+            if w.is_there(b) { let later = w.direct + w.dice.below(60); w.later(w.direct, .Opens(id)); w.later(later, .Opens(b.theirs)) }
+            else if times < 30 { w.later(500, .Checks(id, times + 1)) }
+            else { w.falls(id); w.falls(b.theirs) }
+        }
+        .Opens(id) => w.opens(id)
+        .Lands(id, bytes) => {
+            let .Some(i) = w.beams.find_index({ b => b.id == id && !b.over && !b.mute }) else { return }
+            w.opens(id)
+            let (who, n) = (w.beams[i].who, w.beams[i].n)
+            w.pushes(who, .Packet(n), bytes.clone())
+        }
+        .Knocks(id, link, times) => {
+            let .Some(i) = w.beams.find_index({ b => b.id == id }) else { return }
+            let who = w.beams[i].who
+            for p in w.public.clone() {
+                if !link.starts_with("https://203.0.113.${p.0}:4434/") || !w.tabs.any({ t => t.who == p.0 }) || !w.is_road(who, p.0) { continue }
+                // Somebody is there. With another word or another certificate they let nobody in.
+                let (words, hash) = (link.split("#")[0].split("?"), link.split("#")[1].clone())
+                if "${words[0]}#$hash" != w.link_of(p.0) { return w.later(2 * w.direct, .Ends(id)) }
+                let _ = w.lets_in(p.0, id, if words.len() > 1 { words[1].clone() } else { "" })
+                w.beams[i].theirs = w.given
+                return w.later(w.direct, .Opens(id))
+            }
+            // Nobody answers. The first packet goes out again and again, and after 10 s it is over.
+            if times < 4 { return w.later([1_000u64, 2_000, 4_000, 3_000][times], .Knocks(id, link.clone(), times + 1)) }
+            let t = w.tab(who)
+            let now = w.now
+            w.tabs[t].failed.push(now)
+            w.falls(id)
+        }
+        .Ends(id) => w.falls(id)
+    }
 }

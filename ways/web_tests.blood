@@ -1,0 +1,1389 @@
+/// `web.Live` between the real `net.Lines` and the real `meeting.Hall`, on made-up time. The browsers, the games on a PC and everything between them are `pretend.Web`.
+namespace ways
+
+/// Some people around one meeting server, each with a page or a game on a PC. They take their turns by hand, one after the other every 16.67 ms, and what one of them knows is kept
+/// from turn to turn, as in a page. So a test can look at everything, and do anything in between. They go by number, 0 is nobody. `step`: the ms from one turn to the next.
+/// `answers`: how many ms a room takes to let somebody in. `story`: what the test did, and when.
+struct Cafe { town: pretend.Town, internet: Shared<Mutex<pretend.Web>>, pals: Vec<Pal>, rounds: Vec<Round> = [Round {}], turns: u64 = 0, step: u64 = 17, answers: u64 = 100, story: Vec<str> = [] }
+struct Pal {
+    address: str, table: Shared<Mutex<net.Table>>, desk: Shared<Mutex<web.Desk>>, shelf: Shared<Mutex<Map<str, Vec<u8>>>>
+    runs: bool = false, awake: bool = true, chance: u64
+    /// The numbers of all its starts, and what the last one proves of itself.
+    starts: Vec<u64> = [], ids: Vec<str> = []
+    /// Which match it is in and since when, what its sign says of it now, and the last sign that came from whoever holds it.
+    round: u64 = 0, joined: u64 = 0, sign: str = "", last: net.Sign = net.Sign {}
+    /// When its player set out for another one, 0: they did not. When it says goodbye to its last one, 0: it has, and how many ms that takes after the new sign.
+    out: u64 = 0, old: u64 = 0, goodbye: u64 = 0, lingers: u64 = 200
+    /// Whom it knows, everything that its room was told ("2 came", "2 lost", "2 left: Goodbye", "refused: Full", "hidden"), what somebody has said in words, and everything that must
+    /// not happen.
+    met: Vec<Mate> = [], news: Vec<str> = [], words: Vec<str> = [], wrong: Vec<str> = []
+}
+/// Everybody sends their number and their count of turns to all that they know, in every turn. `last` is the highest count that came, and `holes` are those below it that did not.
+struct Mate { peer: net.Peer, pal: u64, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
+/// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested.
+struct Round { host: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [] }
+enum Does { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut, Door, Me, Renew, Strays(str), Returns(str), Say(str), Forge(Vec<u8>), Tell(web.Ask) }
+
+const PLAY: str = "https://play.example.org"
+
+/// No browser: each program of a cafe brings its own.
+layer Unplugged: web.Pipes {
+    fn call(_n: u32, _address: str) {}
+    fn hang_up(_n: u32) {}
+    fn tell(_n: u32, _bytes: [u8]) -> bool { false }
+    fn next(mut _into: Vec<u8>) -> Option<web.Heard> { .None }
+    fn begin(_n: u32, _offers: bool, _stun: Vec<str>) {}
+    fn meet(_n: u32, _card: [u8]) {}
+    fn reach(_n: u32, _link: str) {}
+    fn reachable() -> str { "" }
+    fn send(_n: u32, _bytes: [u8]) -> bool { false }
+    fn drop(_n: u32) {}
+    fn show(_code: str) {}
+}
+/// Under every test, as only whoever holds a service may put a layer over it.
+bundle Offline = { net.Ways.None, net.Shelf.Forget, net.Net.Alone, Unplugged, std.sys.Clock.Fixed, std.sys.Random.Fixed }
+
+fn Cafe.new(count: u64) -> Cafe {
+    let pals: Vec<Pal> = Vec.new()
+    for i in 0..count + 1 { pals.push(Pal { address: PLAY, table: net.game("floe", 3), desk: web.at(PLAY), shelf: Shared.new_mutex(Map.new()), chance: 1_000_000_000 * i }) }
+    Cafe { town: pretend.Town.new(0), internet: Shared.new_mutex(pretend.Web.new([7; 32])), pals }
+}
+/// Ends all programs that still run, and wants to see nothing left behind, and nothing asked for that no browser and no server would have put up with.
+fn Cafe.end(move c: Cafe) needs { Offline } {
+    for me in 1..c.pals.len() { if c.pals[me].runs { c.closes(me) } }
+    c.wait(1_000)
+    let _ = c.outsider(0, []) // whatever is still under way arrives when somebody looks
+    c.internet.with_mutex { mut w => w.ends(0) }
+    let (broken, rooms) = c.internet.with_mutex { mut w => (w.broken.clone(), w.hall.rooms()) }
+    assert c.sure(broken.is_empty() && rooms == 0, "broken $broken, and $rooms rooms are left")
+    for me in 1..c.pals.len() {
+        assert c.sure(c.numbers(me).is_empty() && c.sockets(me) == 0, "$me has left lines ${c.numbers(me)} and ${c.sockets(me)} sockets")
+        assert c.sure(c.pals[me].wrong.is_empty(), "$me: ${c.pals[me].wrong}")
+    }
+    let Cafe { town, internet, pals, .. } = move c
+    Shared.release_mutex(move internet)
+    for p in move pals { let Pal { table, desk, shelf, .. } = move p; Shared.release_mutex(move table); Shared.release_mutex(move desk); Shared.release_mutex(move shelf) }
+    (move town).end()
+}
+fn Cafe.now(c: Cafe) -> u64 { c.town.now() }
+/// Everybody who runs and does not sleep has a turn in every step, for so long.
+fn Cafe.wait(mut c: Cafe, ms: u64) needs { Offline } {
+    for _ in 0..if c.step == 17 { ms * 60 / 1_000 } else { ms / c.step } {
+        c.town.wait(c.step)
+        c.turns += 1
+        for me in 1..c.pals.len() { if c.pals[me].runs && c.pals[me].awake { for place in c.does(me, .Turn) { c.dials(me, place) }; c.plays(me) } }
+    }
+}
+/// One thing that the program of `me` asks of its lines.
+fn Cafe.does(mut c: Cafe, me: u64, what: Does) -> Vec<str> needs { Offline } {
+    c.pals[me].chance += 1
+    provide {
+        pretend.Clock(c.town.clock()), pretend.Dice(c.pals[me].chance), pretend.Drawer(c.pals[me].shelf.share()), net.Ways.None
+        pretend.Browser(c.internet.share(), me), web.Live(c.pals[me].desk.share())
+    } {
+        match what {
+            // As if every line that the way has ever given out were quiet.
+            .Renew => { for id: u64 in 1..200 { net.Ways.renew(net.Line { way: 2, id }) }; return [] }
+            // What a guest's lines ask when they take the room of their match for one of somebody else, and when they go back to it.
+            .Strays(place) => { net.Ways.leave(place); return [] }
+            .Returns(place) => { let _ = net.Ways.dial(place); net.Ways.open("", c.pals[me].last.clone()); return [] }
+            // What a changed program could say: a word of the way itself to everybody in the room, and a message to the server.
+            .Forge(word) => { c.pals[me].desk.with_mutex { mut d => for i in 0..d.visits.len() { for k in 0..d.visits[i].members.len() { let _ = d.say(i, k, word) } } }; return [] }
+            .Tell(ask) => { let n = c.pals[me].desk.with_mutex { mut d => d.visits[0].n }; assert web.Pipes.tell(n, ask.write()); return [] }
+            _ => {}
+        }
+        provide { net.Lines(c.pals[me].table.share()) } { c.asks(me, what) }
+    }
+}
+fn Cafe.asks(mut c: Cafe, me: u64, what: Does) -> Vec<str> needs { net.Net } {
+    let (said, turns, now): (Vec<str>, u64, u64) = ([], c.turns, c.now())
+    match what {
+        .Turn => {
+            let into: Vec<u8> = []
+            for _ in 0..256 {
+                let .Some(news) = net.Net.next(mut into) else { break }
+                let (who, before) = (if news is .Came(p) { c.with_start(net.Net.who(.Some(p)).start) } else { 0 }, c.pals[me].news.len())
+                c.pals[me].hears(news, into, who, now)
+                if c.pals[me].news.len() > before { let word = c.pals[me].news[before].clone(); c.tells("  $me: $word") }
+            }
+            let word = std.bytes.Bytes.with_capacity(8)
+            word.push_u64_le(me * 1_000_000_000 + turns)
+            // Of whoever has no seat yet not everything is taken.
+            let new = [i for i in 0..c.pals.len() if c.pals[i].round != c.pals[me].round || now < std.num.max(c.pals[i].joined, c.pals[me].joined) + 500_000_000]
+            for m in mut c.pals[me].met { if new.contains(m.pal) { m.holes = []; m.last = 0 }; if m.stands { let _ = net.Net.send(m.peer, word.view_of()) } }
+            if net.Net.wish() is .Some(place) { said.push(place) }
+        }
+        .Open(sign) => net.Net.open(sign)
+        .Dial(place) => if net.Net.dial(place) { said.push("yes") }
+        .Part(peer, why) => { net.Net.part(peer, why); c.pals[me].met.retain({ m => m.peer != peer }) }
+        .Shut => { net.Net.shut(.Goodbye); c.pals[me].forgets() }
+        .Door => { let d = net.Net.doors()[0].clone(); assert d.way == "Link" && d.open == (d.state == "Whoever has the link can join."); said = [d.state.clone(), d.link.clone()] }
+        .Me => { let who = net.Net.who(.None); said.push("${who.start}"); for id in who.ids { said.push(id.clone()) } }
+        .Renew | .Strays(_) | .Returns(_) | .Forge(_) | .Tell(_) => {}
+        .Say(words) => for m in c.pals[me].met { let _ = net.Net.send(m.peer, std.bytes.of_str(words)) }
+    }
+    said
+}
+fn Cafe.with_start(c: Cafe, start: u64) -> u64 { for i in 1..c.pals.len() { if c.pals[i].starts.contains(start) { return i } }; 0 }
+fn Pal.forgets(mut p: Pal) { p.met = []; p.sign = ""; p.out = 0; p.goodbye = 0 }
+fn Pal.hears(mut p: Pal, news: net.News, bytes: [u8], who: u64, now: u64) {
+    match news {
+        .Came(peer) => {
+            p.must(who != 0, "somebody came whom nobody started")
+            if p.met.find_index({ m => m.peer == peer }) is .Some(i) {
+                p.must(!p.met[i].stands && p.met[i].pal == who, "$who came for the second time")
+                p.met[i].stands = true
+            } else { p.met.push(Mate { peer, pal: who, since: now }) }
+            p.news.push("$who came")
+        }
+        .Packet(peer) => {
+            let .Some(i) = p.met.find_index({ m => m.peer == peer && m.stands }) else { return p.must(false, "a packet of ${peer.id}, who is not here") }
+            if bytes.len() != 8 { if !p.words.contains(std.text.from_utf8_lossy(bytes)) { p.words.push(std.text.from_utf8_lossy(bytes)) }; return }
+            let n = std.bytes.load_u64_le(bytes, 0)
+            p.must(n / 1_000_000_000 == p.met[i].pal, "${p.met[i].pal} brought what ${n / 1_000_000_000} has said")
+            p.met[i].hears(n % 1_000_000_000)
+        }
+        .Lost(peer) => { let they = p.whose(peer); p.news.push("$they lost"); for m in mut p.met { if m.peer == peer { m.stands = false } } }
+        .Left(peer, why) => { let they = p.whose(peer); p.news.push("$they left: ${why_of(why)}"); p.met.retain({ m => m.peer != peer }) }
+        .Refused(why) => { p.must(p.out != 0, "refused, but nobody had asked"); p.news.push("refused: ${why_of(why)}"); p.out = 0; p.sign = "" }
+        .Hidden(on) => p.news.push(if on { "hidden" } else { "shown" })
+    }
+}
+fn Pal.must(mut p: Pal, ok: bool, otherwise: str) { if !ok && p.wrong.len() < 20 && !p.wrong.contains(otherwise) { p.wrong.push(otherwise.clone()) } }
+fn Pal.whose(p: Pal, peer: net.Peer) -> u64 { for m in p.met { if m.peer == peer { return m.pal } }; 0 }
+fn Mate.hears(mut m: Mate, n: u64) {
+    m.got += 1
+    if m.last == 0 { m.last = n; return }
+    if n > m.last { for x in m.last + 1..n { m.holes.push(x) }; m.last = n } else { m.holes.retain({ x => x != n }) }
+}
+priv fn why_of(why: net.Why) -> str { "$why".replace("Why.", "") }
+
+// ---- What the rooms do ----
+
+/// The page of `me` is loaded, or their game starts, also once more after its end. They are alone, behind a shut door.
+fn Cafe.starts(mut c: Cafe, me: u64) needs { Offline } {
+    Shared.release_mutex(std.mem.replace(mut c.pals[me].table, net.game("floe", 3)))
+    Shared.release_mutex(std.mem.replace(mut c.pals[me].desk, web.at(c.pals[me].address)))
+    c.internet.with_mutex { mut w => w.loads(me) }
+    c.pals[me].forgets()
+    c.pals[me].news = []
+    c.pals[me].runs = true
+    c.pals[me].awake = true
+    let own = c.does(me, .Me)
+    let start: Option<u64> = try std.num.parse_u64(own[0])
+    c.pals[me].starts.push(start ?? 0)
+    c.pals[me].ids = own[1..].to_vec()
+    c.tells("$me starts")
+    c.is_alone(me, .Nobody)
+}
+/// It ends without a goodbye. Its seat is kept, and whoever is next holds the match.
+fn Cafe.dies(mut c: Cafe, me: u64) {
+    c.tells("$me dies")
+    c.internet.with_mutex { mut w => w.ends(me) }
+    c.pals[me].forgets()
+    c.pals[me].runs = false
+    c.hands_on(c.pals[me].round, me)
+}
+/// The page is closed, or the game: it says goodbye to everybody.
+fn Cafe.closes(mut c: Cafe, me: u64) needs { Offline } {
+    c.tells("$me closes")
+    if c.pals[me].goodbye != 0 { c.says_goodbye(me) }
+    let _ = c.does(me, .Shut)
+    c.internet.with_mutex { mut w => w.ends(me) }
+    c.pals[me].runs = false
+    c.gives_up_seat(c.pals[me].round, me)
+}
+fn Cafe.gives_up_seat(mut c: Cafe, round: u64, me: u64) { c.rounds[round].seated.retain({ x => x != me }); c.hands_on(round, me) }
+/// Somebody else holds this match now, if `me` did.
+fn Cafe.hands_on(mut c: Cafe, round: u64, me: u64) {
+    if c.rounds[round].host != me { return }
+    c.rounds[round].host = 0
+    for x in c.rounds[round].seated { if x != me && c.pals[x].runs && c.pals[x].awake && c.pals[x].round == round && c.rounds[round].host == 0 { c.rounds[round].host = x } }
+}
+/// A match of `me` alone.
+fn Cafe.is_alone(mut c: Cafe, me: u64, guests: net.Guests) {
+    c.rounds.push(Round { host: me, seated: [me], guests })
+    c.pals[me].round = c.rounds.len() - 1
+}
+/// Starts, and lets others in.
+fn Cafe.hosts(mut c: Cafe, me: u64) needs { Offline } {
+    c.starts(me)
+    c.door(me, .Invited)
+}
+/// Who may come into the match of `me` from now on.
+fn Cafe.door(mut c: Cafe, me: u64, guests: net.Guests) { c.tells("the door of $me: $guests"); c.rounds[c.pals[me].round].guests = guests }
+/// What the door says to the player of `me`, and the link of their room there.
+fn Cafe.state_of(mut c: Cafe, me: u64) -> str needs { Offline } { c.does(me, .Door)[0].clone() }
+fn Cafe.link(mut c: Cafe, me: u64) -> str needs { Offline } { c.does(me, .Door)[1].clone() }
+/// `me` opens this link: in the page that runs, or by loading it.
+fn Cafe.opens(mut c: Cafe, me: u64, link: str) needs { Offline } {
+    c.tells("$me opens $link")
+    c.internet.with_mutex { mut w => w.open(me, link) }
+    if !c.pals[me].runs { c.starts(me) }
+}
+fn Cafe.dials(mut c: Cafe, me: u64, place: str) needs { Offline } {
+    if c.pals[me].goodbye != 0 { c.says_goodbye(me) }
+    c.tells("$me dials '$place'")
+    c.pals[me].out = c.now()
+    if c.does(me, .Dial(place.clone())).is_empty() { c.pals[me].news.push("no place"); c.pals[me].sign = ""; c.pals[me].out = 0 }
+}
+/// Loads the pages of all of these with the link of `host`, one after the other, and waits until they are in.
+fn Cafe.joins(mut c: Cafe, all: Vec<u64>, host: u64) needs { Offline } {
+    for me in all {
+        let link = c.link(host)
+        c.opens(me, link)
+        for _ in 0..100 { if c.pals[me].round != c.pals[host].round { c.wait(100) } }
+        assert c.sure(c.pals[me].round == c.pals[host].round, "$me did not get in")
+    }
+}
+fn Cafe.tells(mut c: Cafe, what: str) { c.story.push("${c.now() / 1_000_000} ms: $what") }
+/// What the sign of `me` has to say. Whoever does not know the one who holds the match knows only what they knew.
+fn Cafe.sign_of(mut c: Cafe, me: u64) -> Option<net.Sign> {
+    let (r, host): (u64, Option<net.Peer>) = (c.pals[me].round, .None)
+    if c.rounds[r].host != me {
+        for m in c.pals[me].met { if m.pal == c.rounds[r].host { host = .Some(m.peer) } }
+        if host is .None { return .None }
+    }
+    let seated: Vec<str> = []
+    for x in c.rounds[r].seated { for id in c.pals[x].ids { seated.push(id.clone()) } }
+    c.pals[me].last = net.Sign { guests: c.rounds[r].guests, seats: c.rounds[r].seats, taken: c.rounds[r].seated.len(), seated, banned: c.rounds[r].banned.clone(), host }
+    .Some(c.pals[me].last.clone())
+}
+/// After every turn: a goodbye that is due, the answer of the match for which this player has set out, and the sign, if it has to say something new.
+fn Cafe.plays(mut c: Cafe, me: u64) needs { Offline } {
+    if c.pals[me].goodbye != 0 && c.pals[me].goodbye <= c.now() { c.says_goodbye(me) }
+    if c.pals[me].out != 0 { c.knocks(me) }
+    if c.pals[me].out != 0 && c.now() > c.pals[me].out + 37_000_000_000 { c.pals[me].news.push("nobody answered"); c.pals[me].out = 0; c.pals[me].sign = "" }
+    if c.pals[me].out == 0 { c.puts_up_sign(me) }
+}
+fn Cafe.puts_up_sign(mut c: Cafe, me: u64) needs { Offline } {
+    let .Some(sign) = c.sign_of(me) else { return }
+    let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.banned} ${sign.host}"
+    if text != c.pals[me].sign { let _ = c.does(me, .Open(sign)); c.pals[me].sign = text }
+}
+/// Whoever has set out knocks at everybody who is not in the same match. Only the one that holds the other one answers, and not while they are on the way themselves.
+fn Cafe.knocks(mut c: Cafe, me: u64) needs { Offline } {
+    for m in c.pals[me].met.clone() {
+        let (q, theirs) = (m.pal, c.pals[m.pal].round)
+        if !m.stands || theirs == c.pals[me].round || c.now() < std.num.max(m.since, c.pals[me].out) + c.answers * 1_000_000 { continue }
+        if c.rounds[theirs].host != q || c.pals[q].out != 0 || !c.pals[q].met.any({ x => x.pal == me && x.stands }) { continue }
+        let no: Option<net.Why> = if c.rounds[theirs].banned.any({ b => c.pals[me].ids.contains(b) }) { .Some(.Banned) } else if c.rounds[theirs].seated.contains(me) { .None }
+            else if c.rounds[theirs].guests is .Nobody { .Some(.Closed) } else if c.rounds[theirs].seated.len() >= c.rounds[theirs].seats { .Some(.Full) } else { .None }
+        c.pals[me].out = 0
+        c.tells("  $q answers $me: ${if no is .Some(why) { why_of(why) } else { "match $theirs" }}")
+        if no is .Some(why) { c.pals[me].news.push("no: ${why_of(why)}"); c.pals[me].sign = ""; return }
+        if !c.rounds[theirs].seated.contains(me) { c.rounds[theirs].seated.push(me) }
+        // The old one hears of it a little later. Until then their seat there is taken.
+        c.pals[me].old = c.pals[me].round
+        c.pals[me].round = theirs
+        c.pals[me].joined = c.now()
+        c.pals[me].goodbye = c.now() + c.pals[me].lingers * 1_000_000
+        c.puts_up_sign(q)
+        return
+    }
+}
+fn Cafe.says_goodbye(mut c: Cafe, me: u64) needs { Offline } {
+    let old = c.pals[me].old
+    c.pals[me].goodbye = 0
+    for m in c.pals[me].met.clone() { if c.rounds[old].seated.contains(m.pal) && !c.rounds[c.pals[me].round].seated.contains(m.pal) { let _ = c.does(me, .Part(m.peer, .Goodbye)) } }
+    c.gives_up_seat(old, me)
+}
+/// Leaves its match to be alone. The goodbye comes before the new sign or after it.
+fn Cafe.leaves(mut c: Cafe, me: u64, goodbye_first: bool) needs { Offline } {
+    c.tells("$me leaves")
+    c.pals[me].old = c.pals[me].round
+    c.is_alone(me, .Nobody)
+    if !goodbye_first { c.puts_up_sign(me) }
+    c.says_goodbye(me)
+    if goodbye_first { c.puts_up_sign(me) }
+}
+/// The one that holds the match removes somebody and bans them. They are alone then.
+fn Cafe.bans(mut c: Cafe, me: u64, other: u64) needs { Offline } {
+    let r = c.pals[me].round
+    c.tells("$me bans $other")
+    c.rounds[r].seated.retain({ x => x != other })
+    for id in c.pals[other].ids { c.rounds[r].banned.push(id.clone()) }
+    for m in c.pals[me].met.clone() { if m.pal == other { let _ = c.does(me, .Part(m.peer, .Banned)) } }
+    if c.pals[other].runs && c.pals[other].awake { c.leaves(other, false) } else { c.is_alone(other, .Nobody) }
+}
+
+// ---- What a test does to the networks and looks at ----
+
+/// Whether `me` was told just this since the last look. If not, how everything stands is printed.
+fn Cafe.heard(mut c: Cafe, me: u64, want: Vec<str>) -> bool { let got = std.mem.take(mut c.pals[me].news); c.sure(got == want, "$me was told $got and not $want") }
+fn Cafe.sure(c: Cafe, ok: bool, otherwise: str) -> bool { if !ok { let _ = dbg("$otherwise\n${c.state()}") }; ok }
+/// Whom `me` can speak to now, in order.
+fn Cafe.knows(c: Cafe, me: u64) -> Vec<u64> { let all = [m.pal for m in c.pals[me].met if m.stands]; all.sort(); all }
+/// How many packets of `from` did not come. What the direct line has lost comes over the server a tenth of a second later: 20 turns are enough for that. And how many have come.
+fn Cafe.missing(c: Cafe, me: u64, from: u64) -> u64 { let n: u64 = 0; for m in c.pals[me].met { if m.pal == from { n += m.holes.count({ h => h + 20 < m.last }) } }; n }
+/// While somebody had no line at all, packets were lost. From now on none may be missing again.
+fn Cafe.counts_anew(mut c: Cafe) { for p in mut c.pals { for m in mut p.met { m.holes = []; m.last = 0 } } }
+fn Cafe.got(c: Cafe, me: u64, from: u64) -> u64 { for m in c.pals[me].met { if m.pal == from { return m.got } }; 0 }
+/// How many direct lines these two have, over WebRTC and over WebTransport.
+fn Cafe.direct(c: Cafe, a: u64, b: u64) -> (u64, u64) { c.internet.with_mutex { mut w => w.lines(a, b) } }
+/// Whether all of these are in one match, know each other and nobody else, have one room on the server, and miss nothing of what any other one says.
+fn Cafe.together(mut c: Cafe, all: Vec<u64>) -> bool needs { Offline } {
+    let link = c.link(all[0])
+    for a in all {
+        let (others, there) = ([x for x in all if x != a], c.link(a))
+        let address = c.internet.with_mutex { mut w => w.address(a) }
+        if !c.sure(c.knows(a) == others && c.pals[a].round == c.pals[all[0]].round, "$a knows ${c.knows(a)} and not $others") { return false }
+        if !c.sure(there == link && link == "$PLAY/#$address", "$a has the link '$there' and the address '$address', and ${all[0]} has '$link'") { return false }
+        for b in others { if !c.sure(c.missing(a, b) == 0, "$a misses ${c.missing(a, b)} packets of $b") { return false } }
+    }
+    true
+}
+
+
+/// Everything at a glance, for whoever looks into a run that failed.
+fn Cafe.state(c: Cafe) -> str {
+    let text = "after ${c.now() / 1_000_000} ms\n"
+    for me in 1..c.pals.len() {
+        let r = c.pals[me].round
+        text.push("$me runs ${c.pals[me].runs} awake ${c.pals[me].awake} out ${c.pals[me].out / 1_000_000} in match $r of ${c.rounds[r].seated} held by ${c.rounds[r].host}")
+        text.push(" | ${c.pals[me].ids} | sign ${c.pals[me].sign} | wrong ${c.pals[me].wrong} | news ${c.pals[me].news} | knows")
+        for m in c.pals[me].met { text.push(" ${m.pal}(${m.peer.id} ${m.stands} got ${m.got} last ${m.last} missing ${m.holes.len()})") }
+        text.push("\n")
+        c.pals[me].desk.with_mutex { mut d => for v in d.visits {
+            let aim = match v.aim { .Match => "its match", .Dial => "a dial", .Quest => "a wish", .Leaving => "a goodbye" }
+            text.push("  in the room ${v.code} for $aim as ${v.me} over socket ${v.n}, there")
+            for m in v.members { text.push(" ${m.number}(${d.met[m.met].key[..8]} line ${m.line} known ${m.known} heard ${m.heard} deaf ${m.deaf > d.age})") }
+            text.push("\n")
+        } }
+    }
+    text.push(c.internet.with_mutex { mut w => w.state() })
+    for what in c.story { text.push(what); text.push("\n") }
+    text
+}
+
+test "two pages meet by a link" {
+    provide { Offline } {
+        let c = Cafe.new(3)
+        c.hosts(1)
+        c.wait(1_500)
+        let link = c.link(1)
+        assert c.sure(c.state_of(1) == "Whoever has the link can join." && link.len() == PLAY.len() + 2 + net.CODE, "the door of 1: ${c.state_of(1)} $link")
+        assert c.together([1]) // the address of its page leads there as well
+        c.opens(2, link)
+        c.wait(4_000)
+        assert c.heard(1, ["2 came"]) && c.heard(2, ["1 came"]) && c.together([1, 2])
+        assert c.sure(c.direct(1, 2) == (1, 0), "a direct line")
+        // The third one types the code, as somebody has read it out.
+        c.starts(3)
+        c.wait(100)
+        let code = link[PLAY.len() + 2..].clone()
+        c.dials(3, " ${code[..5].lower()}-${code[5..]} ")
+        c.wait(4_000)
+        assert c.heard(1, ["3 came"]) && c.heard(2, ["3 came"]) && c.heard(3, ["1 came", "2 came"]) && c.together([1, 2, 3])
+        assert c.sure(c.direct(1, 3) == (1, 0) && c.direct(2, 3) == (1, 0), "a direct line for each pair")
+        c.wait(20_000)
+        assert c.together([1, 2, 3])
+        (move c).end()
+    }
+}
+
+/// 1 holds a match, and 2 has come by its link. They have stood long enough for a direct line. `public`: 1 is a game on a PC with an address of its own.
+fn Cafe.of_two(public: bool) -> Cafe needs { Offline } {
+    let c = Cafe.new(5)
+    if public { c.internet.with_mutex { mut w => w.public.push((1, "FIRST")) } }
+    c.hosts(1)
+    c.wait(1_000)
+    c.joins([2], 1)
+    c.wait(4_000)
+    let lines = c.direct(1, 2)
+    assert c.sure(lines == (1, if public { 1 } else { 0 }), "between 1 and 2 stand $lines direct lines")
+    assert c.heard(1, ["2 came"]) && c.heard(2, ["1 came"]) && c.together([1, 2])
+    c
+}
+/// Nothing gets through between these two directly, and new tries come to nothing, or it does again.
+fn Cafe.parts(c: Cafe, a: u64, b: u64, on: bool) { c.internet.with_mutex { mut w => w.apart.retain({ p => p != (a, b) }); if on { w.apart.push((a, b)) } } }
+/// `me` has no network to the server, or has one again.
+fn Cafe.cuts(c: Cafe, me: u64, on: bool) { c.internet.with_mutex { mut w => w.cut.retain({ x => x != me }); if on { w.cut.push(me) } } }
+/// The numbers of all direct lines that the program of `me` has not dropped, tries too, and those over WebTransport that came to it from pages.
+fn Cafe.numbers(c: Cafe, me: u64) -> Vec<u32> { c.internet.with_mutex { mut w => w.lines_of(me) } }
+fn Cafe.guests(c: Cafe, me: u64) -> Vec<u32> { [n for n in c.numbers(me) if n >= 0x8000_0000] }
+/// The sockets to the server that `me` has now, and how many it had up to now.
+fn Cafe.sockets(c: Cafe, me: u64) -> u64 { c.internet.with_mutex { mut w => w.sockets_of(me) } }
+fn Cafe.calls(c: Cafe, me: u64) -> u32 { c.pals[me].desk.with_mutex { mut d => d.sockets } }
+/// The numbers and keys of everybody whom `me` has a relayed line to.
+fn Cafe.members(c: Cafe, me: u64) -> Vec<(u16, str)> { c.pals[me].desk.with_mutex { mut d => [(m.number, d.met[m.met].key.clone()) for m in d.visits[0].members if m.line != 0] } }
+/// Somebody who is no player and has a program of their own making. It says all this to the server, or with nothing to say calls it for the first time. What has come for it.
+fn Cafe.outsider(mut c: Cafe, me: u64, says: Vec<web.Ask>) -> Vec<web.Answer> needs { Offline } {
+    c.pals[me].chance += 1
+    let answers: Vec<web.Answer> = []
+    provide { pretend.Clock(c.town.clock()), pretend.Dice(c.pals[me].chance), pretend.Browser(c.internet.share(), me) } {
+        if me != 0 && c.sockets(me) == 0 { web.Pipes.call(1, "wss://play.example.org/meet") }
+        for ask in says { let _ = web.Pipes.tell(1, ask.write()) }
+        let into: Vec<u8> = []
+        while web.Pipes.next(mut into) is .Some(heard) { if heard is .Told(_) && web.Answer.read(into) is .Some(a) { answers.push(a) } }
+    }
+    answers
+}
+/// The socket of `other` dies, and they are back as the newest member of their room. Now the server listens to `me`, whose program was changed and wants to be rid of them.
+fn Cafe.throws_out(mut c: Cafe, me: u64, other: u64) needs { Offline } {
+    c.tells("$me throws $other out of the room")
+    c.internet.with_mutex { mut w => w.mutes(other) }
+    c.wait(9_000)
+    for m in c.members(me) { if m.1 == c.pals[other].ids[0] { let _ = c.does(me, .Tell(.Out { who: m.0 })) } }
+}
+/// Whether `me` offers and the other one answers, of two.
+fn Cafe.offers(c: Cafe, me: u64) -> bool { c.pals[me].desk.with_mutex { mut d => d.offers(0) } }
+/// How many tries there were up to now, over WebRTC and over WebTransport.
+fn Cafe.tries(c: Cafe) -> (u64, u64) { c.internet.with_mutex { mut w => (w.tries.len(), w.reaches.len()) } }
+
+test "the relayed line carries on when there is no direct one" {
+    provide { Offline } {
+        let c = Cafe.new(2)
+        c.parts(1, 2, true)
+        c.hosts(1)
+        c.wait(1_000)
+        c.joins([2], 1)
+        c.wait(40_000)
+        assert c.heard(1, ["2 came"]) && c.heard(2, ["1 came"]) && c.together([1, 2]) && c.got(1, 2) > 2_300 && c.got(2, 1) > 2_300
+        assert c.sure(c.direct(1, 2) == (0, 0) && c.tries().0 >= 3, "tries, but no direct line")
+        (move c).end()
+    }
+}
+
+test "the relayed line carries on when the direct one dies without a word" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.internet.with_mutex { mut w => w.dead = [(1, 2)] }
+        c.wait(30_000)
+        assert c.sure(c.direct(1, 2) == (0, 0), "the direct line is dead") && c.heard(1, []) && c.heard(2, []) && c.together([1, 2])
+        // When there is a road again, there is a line again, and only one.
+        c.internet.with_mutex { mut w => w.dead = [] }
+        c.wait(130_000)
+        assert c.sure(c.direct(1, 2) == (1, 0), "a new direct line") && c.heard(1, []) && c.heard(2, []) && c.together([1, 2])
+        for me: u64 in 1..3 { let lines = c.numbers(me); assert c.sure(lines.len() == 1, "$me has lines $lines") }
+        (move c).end()
+    }
+}
+
+test "a page behind another tab says so" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.internet.with_mutex { mut w => w.hidden = [2] }
+        c.wait(200)
+        assert c.heard(2, ["hidden"]) && c.heard(1, [])
+        c.internet.with_mutex { mut w => w.hidden = [] }
+        c.wait(200)
+        assert c.heard(2, ["shown"]) && c.together([1, 2])
+        (move c).end()
+    }
+}
+
+test "a direct line is tried again until it stands, and not too often" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        c.step = 100
+        c.parts(1, 2, true)
+        c.wait(60_000)
+        assert c.sure(c.direct(1, 2) == (0, 0), "no direct line is left")
+        // For an hour every line is called quiet by both of them every 5 s.
+        let before = c.tries()
+        for _ in 0..720 { c.wait(5_000); for me: u64 in 1..3 { let _ = c.does(me, .Renew) } }
+        let (rtc, transport) = (c.tries().0 - before.0, c.tries().1 - before.1)
+        assert c.sure(rtc >= 25 && rtc <= 40 && transport >= 30 && transport <= 40, "in an hour $rtc tries over WebRTC and $transport over WebTransport")
+        assert c.together([1, 2]) && c.heard(1, []) && c.heard(2, [])
+        c.parts(1, 2, false)
+        for _ in 0..130 { if c.direct(1, 2).0 == 0 { c.wait(1_000) } }
+        // It has proven itself after ten seconds. So the next one comes as soon as this one is quiet, and does not wait for the end of a long pause. One is enough, though both ask.
+        c.wait(11_000)
+        c.parts(1, 2, true)
+        c.wait(5_000)
+        c.parts(1, 2, false)
+        c.wait(3_000)
+        assert c.sure(c.direct(1, 2).0 == 2, "a new line beside the one that was quiet")
+        c.wait(130_000)
+        assert c.sure(c.direct(1, 2) == (1, 1), "both lines")
+        // When all is well the word of the others is not enough for another one.
+        let well = c.tries()
+        for _ in 0..12 { c.wait(5_000); for me: u64 in 1..3 { let _ = c.does(me, .Renew) } }
+        assert c.sure(c.direct(1, 2) == (1, 1) && c.tries() == well, "still one of each")
+        // Something still comes from the one who answers, but nothing gets there any more, and no new line comes about. The old one is no reason to begin with the short pauses each time.
+        let offers: u64 = if c.offers(1) { 1 } else { 2 }
+        c.internet.with_mutex { mut w => w.dead = [(1, 2)] }
+        for _ in 0..600 { c.pals[offers].desk.with_mutex { mut d => for x in mut d.directs { if x.line != 0 && x.is_rtc() { x.heard = d.age } } }; c.wait(1_000) }
+        assert c.sure(c.tries().0 - well.0 >= 8 && c.tries().0 - well.0 <= 13, "in ten minutes ${c.tries().0 - well.0} tries beside a line that is good one way")
+        (move c).end()
+    }
+}
+
+test "a page is back on its way to a server soon after the road is" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        c.step = 100
+        for whole in [false, true] {
+            for seconds in [30u64, 120, 480, 900] {
+                c.parts(1, 2, true)
+                if whole { c.cuts(2, true) }
+                c.wait(seconds * 1_000)
+                assert c.sure(c.direct(1, 2) == (0, 0), "no direct line is left")
+                c.parts(1, 2, false)
+                c.cuts(2, false)
+                let begun = c.now()
+                while c.direct(1, 2).1 == 0 && c.now() < begun + 200_000_000_000 { c.wait(100) }
+                let took = (c.now() - begun) / 1_000_000
+                assert c.sure(took <= if whole { 10_000 } else { 110_000 }, "after $seconds s without a road, also to the meeting server: $whole, it took $took ms")
+                c.wait(20_000)
+                assert c.sure(c.knows(1) == [2] && c.knows(2) == [1] && c.direct(1, 2).1 == 1, "they are together again")
+            }
+        }
+        (move c).end()
+    }
+}
+
+
+test "whoever comes back has one line to a server, not two" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        // A phone goes from Wi-Fi to mobile. It notices after 6 s that its line is gone, and the program after 9.
+        for _ in 0..3 {
+            c.wait(20_000)
+            let old = c.guests(1)
+            c.internet.with_mutex { mut w => w.roams(2) }
+            let begun = c.now()
+            while c.direct(1, 2).1 == 0 && c.now() < begun + 200_000_000_000 { c.wait(17) }
+            let (took, new) = ((c.now() - begun) / 1_000_000, c.guests(1))
+            assert c.sure(took < 8_000 && old.len() == 1 && new.len() == 1 && new != old, "after $took ms $new for $old")
+            c.counts_anew()
+            c.wait(20_000)
+            assert c.sure(c.guests(1) == new && c.direct(1, 2).1 == 1, "the new line stays") && c.together([1, 2])
+        }
+        assert c.heard(1, []) && c.heard(2, [])
+        (move c).end()
+    }
+}
+
+test "a pass is good for three minutes" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        let (_, link) = c.internet.with_mutex { mut w => w.reaches[0].clone() }
+        let pass = link.split("?")[1].split("#")[0].clone()
+        assert c.sure(pass.len() == 16 && link.starts_with("https://203.0.113.1:4434/FIRST?"), "the link is $link")
+        // Whoever has it is taken for 2, whom it names. Their line goes for this one, as if they had come back.
+        c.wait(160_000)
+        let n = c.internet.with_mutex { mut w => w.intrudes(1, pass) }
+        c.wait(100)
+        assert c.sure(c.guests(1) == [n], "the pass is still good")
+        c.wait(20_000)
+        // Now three minutes are over.
+        let own = c.guests(1)
+        for wrong in [pass.clone(), "ABCDEFGHJKMNPQRS", "", "${pass}A"] {
+            let n = c.internet.with_mutex { mut w => w.intrudes(1, wrong) }
+            c.wait(100)
+            assert c.sure(!c.guests(1).contains(n) && c.guests(1) == own, "'$wrong' is no pass")
+        }
+        (move c).end()
+    }
+}
+
+test "a server whose link changed is found again" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        c.wait(120_000)
+        // No road, and the page calls with the link that it has. Meanwhile the server gets another certificate, and the road is there again.
+        c.parts(1, 2, true)
+        let before = c.tries().1
+        while c.tries().1 == before { c.wait(17) }
+        c.internet.with_mutex { mut w => w.public = [(1, "SECOND")] }
+        c.parts(1, 2, false)
+        let begun = c.now()
+        while c.direct(1, 2).1 == 0 && c.now() < begun + 200_000_000_000 { c.wait(17) }
+        let (took, reaches) = ((c.now() - begun) / 1_000_000, c.internet.with_mutex { mut w => w.reaches.clone() })
+        assert c.sure(took < 8_000 && reaches.len() == before + 2, "after $took ms, and with ${reaches.len()} calls instead of $before")
+        assert c.sure(reaches[before].1.contains("/FIRST?") && reaches[before + 1].1.contains("/SECOND?"), "$reaches")
+        assert c.together([1, 2]) && c.heard(1, []) && c.heard(2, [])
+        (move c).end()
+    }
+}
+
+test "nobody is called any more after a goodbye" {
+    provide { Offline } {
+        // A try has failed and the pause before the next one runs, in which one of them says goodbye. The other one stays in the room, and stands still or hears it. Of two one offers:
+        // both take a turn.
+        for (me, awake) in [(1u64, false), (2, false), (1, true), (2, true)] {
+            let (c, other) = (Cafe.of_two(false), 3 - me)
+            c.parts(1, 2, true)
+            c.wait(60_000)
+            while !c.numbers(me).is_empty() { c.wait(17) }
+            c.pals[other].awake = awake
+            let r = c.pals[me].round
+            c.gives_up_seat(r, other)
+            for m in c.pals[me].met.clone() { let _ = c.does(me, .Part(m.peer, .Removed)) }
+            c.parts(1, 2, false)
+            for _ in 0..130 { c.wait(100); assert c.sure(c.numbers(me).is_empty() && c.members(me).is_empty(), "$me has begun another line to $other") }
+            assert c.heard(me, [])
+            c.pals[other].awake = true
+            c.leaves(other, false)
+            c.wait(20_000)
+            assert c.sure(c.knows(1).is_empty() && c.knows(2).is_empty() && c.direct(1, 2) == (0, 0), "they have parted")
+            (move c).end()
+        }
+        // The page has a line to the server, and its next link waits, because the server has just got another certificate.
+        let c = Cafe.of_two(true)
+        c.wait(20_000)
+        c.internet.with_mutex { mut w => w.public = [(1, "SECOND")] }
+        c.wait(2_000)
+        let before = c.tries().1
+        assert c.sure(c.direct(1, 2).1 == 1, "the line stands")
+        c.leaves(2, true)
+        c.wait(120_000)
+        assert c.sure(c.tries().1 == before && c.direct(1, 2) == (0, 0), "${c.tries().1} calls and not $before")
+        assert c.heard(1, ["2 left: Goodbye"])
+        (move c).end()
+    }
+}
+
+test "a try that comes to nothing leaves nothing behind" {
+    provide { Offline } {
+        let c = Cafe.of_two(true)
+        c.parts(1, 2, true)
+        c.wait(60_000)
+        // Of a try over WebRTC nothing is left after 8 s, at both ends, and nothing of one over WebTransport after 10, when the browser gives up.
+        let since: Vec<(u64, u32, u64)> = []
+        for _ in 0..3_000 {
+            c.wait(100)
+            for me: u64 in 1..3 {
+                for n in c.numbers(me) {
+                    if !since.any({ s => s.0 == me && s.1 == n }) { since.push((me, n, c.now())) }
+                    let most: u64 = if me == 1 { 8_200 } else { 10_400 }
+                    assert c.sure(!since.any({ s => s.0 == me && s.1 == n && c.now() - s.2 > most * 1_000_000 }), "$me still has line $n")
+                }
+            }
+        }
+        let (rtc, transport) = c.tries()
+        assert c.sure(rtc >= 8 && transport >= 3 && since.len() >= 8, "$rtc and $transport tries, and ${since.len()} numbers")
+        c.parts(1, 2, false)
+        c.wait(130_000)
+        for me: u64 in 1..3 { let lines = c.numbers(me); assert c.sure(lines.len() == 2, "$me has lines $lines") }
+        (move c).end()
+    }
+}
+
+test "the meeting server stops for half a minute and nobody loses their place" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.joins([3], 1)
+        c.wait(4_000)
+        // 1 and 2 have nothing but the server between them. The match has begun, and its door is shut.
+        c.parts(1, 2, true)
+        c.wait(30_000)
+        c.door(1, .Nobody)
+        c.wait(1_000)
+        let link = c.link(1)
+        for p in mut c.pals { p.news = [] }
+        c.internet.with_mutex { mut w => w.down = true }
+        c.wait(30_000)
+        assert c.sure(c.knows(1) == [3] && c.knows(2) == [3] && c.knows(3) == [1, 2], "whoever has a direct line goes on")
+        assert c.sure(c.state_of(1) == "Nobody can join just now.", "the door of 1: ${c.state_of(1)}")
+        c.internet.with_mutex { mut w => w.down = false }
+        c.wait(8_000)
+        c.counts_anew()
+        c.wait(2_000)
+        assert c.heard(1, ["2 lost", "2 came"]) && c.heard(2, ["1 lost", "1 came"]) && c.heard(3, []) && c.together([1, 2, 3]) && c.sure(c.link(1) == link, "the old link is good")
+        // The server has heard again that nobody else may come in.
+        c.opens(4, link)
+        c.wait(4_000)
+        assert c.heard(4, ["refused: Closed"])
+        (move c).end()
+    }
+}
+
+test "the meeting server reads nothing" {
+    provide { Offline } {
+        let c = Cafe.new(3)
+        c.parts(1, 2, true)
+        c.hosts(1)
+        c.wait(1_000)
+        c.joins([2, 3], 1)
+        c.wait(3_000)
+        let words = "the big fish waits behind the ice"
+        let _ = c.does(1, .Say(words.clone()))
+        c.wait(2_000)
+        for me: u64 in 2..4 { assert c.sure(c.pals[me].words == [words.clone()], "$me has read ${c.pals[me].words}") }
+        // In their greetings stand the name of the game, their ids and their place. None of it can be read on the way, and nothing of what anybody says.
+        let (seen, packets) = c.internet.with_mutex { mut w => (w.seen.clone(), w.seen.count({ m => !m.is_empty() && m[0] == 5 })) }
+        assert c.sure(packets > 500, "$packets packets went over the server")
+        for secret in [words.clone(), "key:", "web:", "floe", c.pals[1].ids[0][4..].clone(), c.pals[2].ids[0][4..].clone()] {
+            for m in seen { assert c.sure((try std.text.find(std.text.from_utf8_lossy(m), secret)).ok() is .None, "'$secret' could be read") }
+        }
+        (move c).end()
+    }
+}
+
+test "a ban over the meeting server makes the old link useless" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.joins([3], 1)
+        c.wait(4_000)
+        let old = c.link(1)
+        assert c.together([1, 2, 3])
+        c.bans(1, 3)
+        c.wait(6_000)
+        let new = c.link(1)
+        assert c.sure(new != old && new.starts_with("$PLAY/#"), "$new follows $old") && c.together([1, 2])
+        for p in mut c.pals { p.news = [] }
+        // The old link leads nowhere with another key. Their own one is known here, with the old link and with the new one.
+        c.opens(3, old)
+        c.opens(4, old)
+        c.wait(5_000)
+        assert c.heard(3, ["refused: Banned"]) && c.heard(4, ["refused: NoSuchRoom"])
+        c.dials(3, new)
+        c.wait(5_000)
+        assert c.heard(3, ["refused: Banned"]) && c.heard(1, []) && c.heard(2, [])
+        c.joins([4], 1)
+        c.wait(5_000)
+        assert c.together([1, 2, 4]) && c.heard(1, ["4 came"])
+        (move c).end()
+    }
+}
+
+test "a page that was loaded again is back in its place, also through a shut door" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.joins([3], 1)
+        c.wait(4_000)
+        c.door(1, .Nobody)
+        c.wait(1_000)
+        let (round, link) = (c.pals[1].round, c.link(1))
+        // A guest, then the one that holds the match. Their pages end without a goodbye, and the address still has the code. The third one says goodbye, and nobody has understood it.
+        for me in [2u64, 1, 3] {
+            for p in mut c.pals { p.news = [] }
+            if me == 3 { let _ = c.does(me, .Shut) }
+            c.dies(me)
+            c.wait(1_000)
+            c.starts(me)
+            c.wait(4_000)
+            assert c.sure(c.pals[me].round == round && c.pals[me].news.len() == 2, "$me is back") && c.sure(c.link(me) == link, "$me is in the same room")
+        }
+        // It goes by the ticket and not by the address. Somebody new stands before a shut door, also while somebody with a seat is away.
+        c.dies(3)
+        c.wait(1_000)
+        c.opens(4, link)
+        c.wait(3_000)
+        assert c.heard(4, ["refused: Closed"])
+        c.starts(3)
+        c.wait(60_000)
+        for me: u64 in 1..4 { assert c.sure(c.knows(me) == [x for x: u64 in 1..4 if x != me], "$me knows ${c.knows(me)}") }
+        // Whoever has left that room by mistake still has their seat, and their ticket is good.
+        let (guest, place): (u64, str) = (if c.rounds[round].host == 1 { 2 } else { 1 }, "web:${link[PLAY.len() + 2..]}")
+        c.internet.with_mutex { mut w => w.down = true }
+        c.wait(1_000)
+        let _ = c.does(guest, .Strays(place.clone()))
+        c.wait(1_000)
+        c.internet.with_mutex { mut w => w.down = false }
+        let _ = c.does(guest, .Returns(place))
+        c.wait(10_000)
+        c.counts_anew()
+        c.wait(2_000)
+        assert c.together([1, 2, 3])
+        (move c).end()
+        // Somebody gets in, and in the same moment the page of whoever has let them in is gone. That is no room any more in which somebody waits alone.
+        let c = Cafe.new(2)
+        c.hosts(1)
+        c.wait(1_000)
+        c.opens(2, c.link(1))
+        for _ in 0..300 { if c.pals[2].round != c.pals[1].round { c.wait(17) } }
+        c.dies(1)
+        c.starts(1)
+        c.wait(5_000)
+        assert c.together([1, 2])
+        (move c).end()
+    }
+}
+
+test "whoever leaves a room says goodbye there first" {
+    provide { Offline } {
+        // They have only the server between them. The goodbye comes before the new sign, after it, or with the first words of another match.
+        for how in ["first", "last", "elsewhere"] {
+            let c = Cafe.new(4)
+            c.parts(1, 2, true)
+            c.hosts(1)
+            c.wait(1_000)
+            c.joins([2], 1)
+            c.wait(3_000)
+            assert c.heard(1, ["2 came"]) && c.together([1, 2])
+            if how == "elsewhere" {
+                c.hosts(3)
+                c.wait(1_000)
+                let there = c.link(3)
+                c.dials(2, there)
+                c.wait(4_000)
+                assert c.together([2, 3])
+            } else {
+                c.leaves(2, how == "first")
+                c.wait(1_000)
+                assert c.sure(c.internet.with_mutex { mut w => w.address(2) } == "", "the address of 2 is empty again")
+            }
+            assert c.sure(c.pals[1].news == ["2 left: Goodbye"], "goodbye $how") && c.heard(1, ["2 left: Goodbye"])
+            (move c).end()
+        }
+    }
+}
+
+test "a link that is opened while its sender is away leads in when they are back" {
+    provide { Offline } {
+        // The player of 1 looks into the chat, and their page stands still. The phone ends its socket, and the room goes with its only member. Or the browser holds it, and nobody answers.
+        for (ends, seconds) in [(true, 40u64), (true, 550), (false, 40), (false, 550)] {
+            let c = Cafe.new(3)
+            c.hosts(1)
+            c.wait(1_000)
+            let link = c.link(1)
+            if ends { c.internet.with_mutex { mut w => w.unplugs(1) } }
+            c.pals[1].awake = false
+            c.wait(5_000)
+            c.opens(2, link)
+            c.wait(16_000)
+            assert c.heard(2, [if ends { "refused: NoSuchRoom" } else { "refused: NoAnswer" }])
+            // Whoever wanted to go there is somewhere else in the game by now.
+            c.leaves(2, false)
+            c.step = 100
+            c.wait(seconds * 1_000)
+            c.step = 17
+            assert c.heard(2, [])
+            c.pals[1].awake = true
+            c.wait(8_000)
+            assert c.heard(1, ["2 came"]) && c.heard(2, ["1 came"]) && c.together([1, 2]) && c.sure(c.link(1) == link, "the same link")
+            (move c).end()
+        }
+    }
+}
+
+test "a door that opens again has its old link, also after the page was loaded anew" {
+    provide { Offline } {
+        let c = Cafe.new(2)
+        c.hosts(1)
+        c.wait(1_000)
+        let link = c.link(1)
+        assert c.sure(link.starts_with("$PLAY/#"), "the link is '$link'")
+        // Somebody shuts the door and opens it again.
+        c.door(1, .Nobody)
+        c.wait(2_000)
+        assert c.sure(c.link(1) == "" && c.state_of(1) == "Nobody can join just now.", "a shut door has no link")
+        c.door(1, .Invited)
+        c.wait(1_000)
+        assert c.sure(c.link(1) == link, "${c.link(1)} is not $link")
+        // The page is loaded anew. Its address still has the code: that is no way to somebody else.
+        c.dies(1)
+        c.hosts(1)
+        c.wait(1_000)
+        assert c.sure(c.link(1) == link, "${c.link(1)} is not $link") && c.heard(1, [])
+        c.joins([2], 1)
+        c.wait(3_000)
+        assert c.together([1, 2])
+        // That of a match with somebody else in it stays theirs.
+        c.leaves(1, false)
+        c.wait(1_000)
+        c.door(1, .Invited)
+        c.wait(1_000)
+        assert c.sure(c.link(1) != link && c.link(1) != "" && c.link(2) == link, "1 has ${c.link(1)}, and 2 has ${c.link(2)}")
+        c.dies(1)
+        c.hosts(1)
+        c.wait(1_000)
+        assert c.sure(c.link(1) != link && c.link(1) != "", "after another start 1 has ${c.link(1)}")
+        (move c).end()
+    }
+}
+
+test "whoever waits alone is back in their room 30 s after their line has died without a word" {
+    provide { Offline } {
+        let c = Cafe.new(2)
+        c.hosts(1)
+        c.wait(1_000)
+        let link = c.link(1)
+        c.internet.with_mutex { mut w => w.mutes(1) }
+        c.wait(30_000)
+        c.opens(2, link)
+        c.wait(4_000)
+        assert c.heard(2, ["1 came"]) && c.heard(1, ["2 came"]) && c.together([1, 2]) && c.sure(c.link(1) == link, "the same link")
+        (move c).end()
+    }
+}
+
+test "a ban reaches the meeting server although the machine that held the match is gone" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.joins([3], 1)
+        c.wait(4_000)
+        let old = c.link(2)
+        c.bans(1, 3)
+        c.wait(1_000)
+        // The PC of 1 loses its power before it has told the server. For 45 s the server takes it for the one that keeps the room, and listens to nobody else.
+        c.internet.with_mutex { mut w => w.mutes(1) }
+        c.pals[1].awake = false
+        c.wait(55_000)
+        assert c.sure(c.link(2) != old && c.link(2) != "", "the room of 2 still has the code that 3 knows")
+        c.opens(4, old)
+        c.wait(3_000)
+        assert c.heard(4, ["refused: NoSuchRoom"])
+        (move c).end()
+    }
+}
+
+test "of two direct lines that are well only the newer one stays" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        let old = c.numbers(1)
+        // For five seconds nothing gets through: time enough to ask for another line, and not enough to lose this one.
+        c.parts(1, 2, true)
+        c.wait(5_000)
+        c.parts(1, 2, false)
+        c.wait(3_000)
+        assert c.sure(c.direct(1, 2) == (2, 0), "the new one stands beside the old one")
+        c.wait(15_000)
+        assert c.sure(c.direct(1, 2) == (1, 0) && c.numbers(1) != old, "only the new one is left") && c.together([1, 2]) && c.heard(1, []) && c.heard(2, [])
+        (move c).end()
+    }
+}
+
+test "two friends who open a link while the page of its sender stands still are both led in" {
+    provide { Offline } {
+        let c = Cafe.new(3)
+        c.hosts(1)
+        c.wait(1_000)
+        let link = c.link(1)
+        c.pals[1].awake = false
+        c.wait(2_000)
+        for me: u64 in 2..4 { c.opens(me, link) }
+        c.wait(17_000)
+        // They see each other there, and that is not what they wanted.
+        for me: u64 in 2..4 { assert c.heard(me, ["refused: NoAnswer"]); c.leaves(me, false) }
+        c.wait(40_000)
+        c.pals[1].awake = true
+        c.wait(8_000)
+        assert c.together([1, 2, 3]) && c.sure(c.pals[2].news.len() == 2 && c.pals[3].news.len() == 2, "everybody came once")
+        (move c).end()
+    }
+}
+
+test "a page that stood still for over a minute is heard again" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.pals[2].awake = false
+        c.wait(70_000)
+        assert c.heard(1, ["2 lost", "2 left: Silent"])
+        c.pals[2].awake = true
+        c.wait(8_000)
+        c.counts_anew()
+        c.wait(2_000)
+        assert c.sure(c.pals[1].news == ["2 came"], "1 hears 2 again") && c.together([1, 2])
+        (move c).end()
+    }
+}
+
+test "whoever is in a room with others calls the server anew 5 s after their line to it has died" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.parts(1, 2, true)
+        c.wait(30_000)
+        c.internet.with_mutex { mut w => w.mutes(2) }
+        c.wait(7_000)
+        assert c.heard(1, ["2 lost", "2 came"]) && c.heard(2, ["1 lost", "1 came"])
+        c.counts_anew()
+        c.wait(2_000)
+        assert c.together([1, 2])
+        (move c).end()
+    }
+}
+
+test "whoever is thrown out by their other self stays away until their player comes back" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        // Somebody has copied the folder of 2 to another PC, with the key and the ticket in it, and plays there as well.
+        let folder = c.pals[2].shelf.with_mutex { mut s => s.clone() }
+        Shared.release_mutex(std.mem.replace(mut c.pals[3].shelf, Shared.new_mutex(move folder)))
+        let link = c.link(1)
+        c.opens(3, link)
+        for _ in 0..30 { c.wait(1_000); assert c.sure(c.sockets(2) + c.sockets(3) == 1, "2 has ${c.sockets(2)} sockets and 3 has ${c.sockets(3)}") }
+        assert c.sure(c.sockets(3) == 1 && c.pals[2].news.is_empty(), "3 is there now, and that is no news for 2")
+        // The player of 2 loads the page again.
+        c.dies(2)
+        c.starts(2)
+        c.wait(2_000)
+        for _ in 0..30 { c.wait(1_000); assert c.sure(c.sockets(2) == 1 && c.sockets(3) == 0, "2 has ${c.sockets(2)} sockets and 3 has ${c.sockets(3)}") }
+        assert c.sure(c.link(2) == link, "2 is in the same room again")
+        (move c).end()
+    }
+}
+
+test "whoever holds the match opens another room when they are thrown out of theirs, and the others follow" {
+    provide { Offline } {
+        for shut in [false, true] {
+            let c = Cafe.of_two(false)
+            c.joins([3], 1)
+            c.wait(4_000)
+            if shut { c.door(1, .Nobody); c.wait(1_000) }
+            for p in mut c.pals { p.news = [] }
+            let old = c.link(1)
+            c.throws_out(2, 1)
+            c.wait(10_000)
+            c.counts_anew()
+            c.wait(2_000)
+            assert c.sure(c.link(1) != old, "1 still has the link $old") && c.together([1, 2, 3]) && c.heard(1, []) && c.heard(2, []) && c.heard(3, [])
+            // Nobody else finds the new door open.
+            c.opens(4, c.link(1))
+            c.wait(4_000)
+            assert c.sure(c.knows(4).len() == if shut { 0 } else { 3 }, "4 knows ${c.knows(4)}") && (!shut || c.heard(4, ["refused: Closed"]))
+            (move c).end()
+        }
+    }
+}
+
+test "whoever got into the match over a direct line gets into its room as well, also through a shut door" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        let (round, link) = (c.pals[1].round, c.link(1))
+        // 3 has come by, but the match was full. For a while their direct line to 1 stays. Between 2 and 3 there is nothing but the server.
+        c.parts(2, 3, true)
+        c.rounds[round].seats = 2
+        c.answers = 5_000
+        c.hosts(3)
+        c.wait(1_000)
+        c.opens(3, link)
+        c.wait(8_000)
+        c.answers = 100
+        assert c.heard(3, ["1 came", "2 came", "no: Full"]) && c.sure(c.direct(1, 3).0 == 1, "between 1 and 3 stand ${c.direct(1, 3)} direct lines")
+        // The server starts again, and as long as 1 and 2 cannot reach it, it knows no such room. 3 has no ticket for it: they were never in a match there. They come once more, and there
+        // is a seat now.
+        c.cuts(1, true)
+        c.cuts(2, true)
+        c.internet.with_mutex { mut w => w.down = true }
+        c.wait(1_000)
+        c.internet.with_mutex { mut w => w.down = false }
+        c.wait(11_000)
+        c.rounds[round].seats = 4
+        c.opens(3, link)
+        c.wait(5_000)
+        assert c.sure(c.pals[3].round == round && c.knows(3) == [1], "3 knows ${c.knows(3)}")
+        c.door(1, .Nobody)
+        c.wait(5_000)
+        c.cuts(1, false)
+        c.cuts(2, false)
+        c.wait(15_000)
+        c.counts_anew()
+        c.wait(2_000)
+        assert c.together([1, 2, 3])
+        // Now all of them are there, and the server lets in nobody else.
+        c.opens(4, link)
+        c.wait(4_000)
+        assert c.heard(4, ["refused: Closed"])
+        (move c).end()
+    }
+}
+
+test "whoever stood at the door for so long that a guest closed the line to them is heard by that guest once they have a seat" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.hosts(3)
+        c.wait(1_000)
+        // Two open each other's link at the same time. Neither answers the other one while they are on the way themselves. After 30 s 2 has had enough of 3, who is in the room and in no
+        // match of theirs.
+        let (link, other) = (c.link(1), c.link(3))
+        c.dials(1, other)
+        c.wait(1_000)
+        c.dials(3, link)
+        c.wait(35_000)
+        assert c.sure(c.pals[2].news.contains("3 left: NotInvited"), "2 was told ${c.pals[2].news}")
+        // 1 has given up and lets 3 in.
+        c.wait(8_000)
+        c.counts_anew()
+        c.wait(2_000)
+        assert c.together([1, 2, 3])
+        (move c).end()
+    }
+}
+
+test "whoever shows a copy of somebody's badge opens nothing and keeps no room" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        let link = c.link(1)
+        // 4 and 5 are no players. They have the code and have seen the badges: 1 sees 4 as another 2, and 2 sees 5 as another 1. What a player tells one of them the other one passes on.
+        for (me, whose) in [(4u64, 2u64), (5, 1)] {
+            let badge = c.pals[whose].desk.with_mutex { mut d => d.keys[0].badge.write() }
+            let _ = c.outsider(me, [])
+            c.wait(300)
+            let _ = c.outsider(me, [.Enter { badge, code: link[PLAY.len() + 2..].clone(), ticket: [] }])
+        }
+        let passed: u64 = 0
+        for _ in 0..300 {
+            c.wait(17)
+            for (me, other, player) in [(4u64, 5u64, 2u16), (5, 4, 1)] {
+                for a in c.outsider(me, []) { if a is .From { bytes, .. } { passed += 1; let _ = c.outsider(other, [.Pass { to: player, bytes: bytes.clone() }]) } }
+            }
+        }
+        assert c.sure(passed > 20 && c.members(1).len() == 1 && c.members(2).len() == 1, "after $passed words 1 has lines to ${c.members(1)} and 2 to ${c.members(2)}")
+        // Now both players go, and of those who are left 4 has been there the longest. It has never had a seat, so it throws nobody out.
+        c.joins([3], 1)
+        c.wait(2_000)
+        c.dies(1)
+        c.dies(2)
+        c.wait(500)
+        let _ = c.outsider(4, [.Out { who: 5 }])
+        c.wait(2_000)
+        assert c.sure(c.link(3) == link && c.calls(3) == 1, "3 has been thrown out of its room")
+        for me: u64 in 4..6 { c.internet.with_mutex { mut w => w.ends(me) } }
+        (move c).end()
+    }
+}
+
+test "a member who sends one card and one link after the other uses nothing up" {
+    provide { Offline } {
+        // Of two one offers, and only the other one takes cards.
+        let c = Cafe.of_two(false)
+        let liar: u64 = if c.offers(1) { 1 } else { 2 }
+        let (number, card) = c.pals[liar].desk.with_mutex { mut d => (d.directs[0].number, d.directs[0].card.clone()) }
+        let hash = std.enc.hex_32(std.crypto.sha256(card))
+        for n: u32 in 1..600 {
+            let word: Vec<u8> = [18]
+            word.push_u32_le(number + n)
+            word.push_bytes(card)
+            let _ = c.does(liar, .Forge(word))
+            // Nobody is at the one address, and the other one is somebody's own router.
+            for place in ["203.0.113.9:4434", "192.168.1.1:443"] {
+                let word: Vec<u8> = [19]
+                word.push_str("https://$place/WORD?ABCDEFGHJKMNPQRS#$hash")
+                let _ = c.does(liar, .Forge(word))
+            }
+            c.wait(100)
+        }
+        let made = c.internet.with_mutex { mut w => [t.made for t in w.tabs if t.who != liar] }
+        assert c.sure(made[0] > 5 && made[0] <= 16, "in a minute the other one has begun ${made[0]} lines")
+        assert c.sure(c.tries().1 >= 2 && c.tries().1 <= 4, "and called ${c.tries().1} times") && c.together([1, 2])
+        (move c).end()
+        // Whoever answers can ask for another line instead.
+        let c = Cafe.of_two(false)
+        liar = if c.offers(1) { 2 } else { 1 }
+        for _ in 0..600 { let _ = c.does(liar, .Forge([17])); c.wait(100) }
+        let made = c.internet.with_mutex { mut w => [t.made for t in w.tabs if t.who != liar] }
+        assert c.sure(made[0] > 2 && made[0] <= 9, "in a minute the other one has begun ${made[0]} lines") && c.together([1, 2])
+        (move c).end()
+    }
+}
+
+test "the door says why nobody can come in" {
+    provide { Offline } {
+        let c = Cafe.new(5)
+        let ready = "Whoever has the link can join."
+        // Neither of these two ever calls anybody.
+        c.pals[1].address = ""
+        c.pals[2].address = "http://play.example.org"
+        for (me, says, refused) in [(1u64, "The game was started without a meeting server.", "no place"), (2, "The address of the meeting server is not safe.", "refused: WayDown")] {
+            c.hosts(me)
+            c.wait(1_000)
+            assert c.sure(c.state_of(me) == says, "the door of $me: ${c.state_of(me)}")
+            c.dials(me, "web:ABCDEFGHJK")
+            c.wait(100)
+            assert c.heard(me, [refused.clone()]) && c.sure(c.calls(me) == 0, "$me has called")
+        }
+        // A page that computes wrongly.
+        c.starts(3)
+        c.pals[3].desk.with_mutex { mut d => d.right = .Some(false) }
+        c.door(3, .Invited)
+        c.wait(1_000)
+        assert c.sure(c.state_of(3).starts_with("This page was built wrongly"), "the door of 3: ${c.state_of(3)}")
+        c.dials(3, "web:ABCDEFGHJK")
+        c.wait(100)
+        assert c.heard(3, ["refused: Differs"]) && c.sure(c.calls(3) == 0, "3 has called")
+        // The server is away, and comes back.
+        c.internet.with_mutex { mut w => w.down = true }
+        c.hosts(4)
+        c.wait(50)
+        assert c.sure(c.state_of(4) == "The meeting server is opening the room.", "the door of 4: ${c.state_of(4)}")
+        c.wait(1_000)
+        assert c.sure(c.state_of(4) == "The meeting server cannot be reached. The game keeps trying.", "the door of 4: ${c.state_of(4)}")
+        c.dials(4, "web:ABCDEFGHJK")
+        c.wait(16_000)
+        assert c.heard(4, ["refused: WayDown"])
+        c.internet.with_mutex { mut w => w.down = false }
+        c.wait(7_000)
+        assert c.sure(c.state_of(4) == ready, "the door of 4: ${c.state_of(4)}")
+        // The server makes no room for this game. It is asked again a minute later.
+        c.hosts(5)
+        c.wait(50)
+        c.internet.with_mutex { mut w => w.pushes(5, .Told(1), web.Answer.write(.No { why: .OlderGame })) }
+        c.wait(50)
+        assert c.sure(c.state_of(5) == net.Why.OlderGame.told(), "the door of 5: ${c.state_of(5)}")
+        c.wait(50_000)
+        assert c.sure(c.calls(5) == 1, "5 has called again already")
+        c.wait(15_000)
+        assert c.sure(c.state_of(5) == ready, "the door of 5: ${c.state_of(5)}")
+        // All seats are taken.
+        c.rounds[c.pals[5].round].seats = 1
+        c.wait(100)
+        assert c.sure(c.state_of(5) == "The match is full." && c.link(5) != "", "the door of 5: ${c.state_of(5)}")
+        (move c).end()
+    }
+}
+
+test "the way stops asking for a room after ten minutes, at the next dial, and when others play with this one" {
+    provide { Offline } {
+        let c = Cafe.new(3)
+        c.step = 100
+        c.hosts(1)
+        c.starts(2)
+        c.wait(1_000)
+        let link = c.link(1)
+        // Somebody has mistyped a code.
+        c.dials(2, "web:ABCDEFGHJK")
+        c.wait(3_000)
+        assert c.heard(2, ["refused: NoSuchRoom"])
+        c.wait(590_000)
+        let asked = c.calls(2)
+        assert c.sure(asked >= 90 && asked <= 130, "2 has asked $asked times")
+        c.wait(15_000)
+        asked = c.calls(2)
+        c.wait(60_000)
+        assert c.sure(c.calls(2) == asked && c.sockets(2) == 0, "2 still asks")
+        // Another code instead of that of 3, whose page stands still: when it goes on, 2 is not led there any more.
+        c.hosts(3)
+        c.wait(1_000)
+        let other = c.link(3)
+        c.internet.with_mutex { mut w => w.unplugs(3) }
+        c.pals[3].awake = false
+        c.wait(1_000)
+        c.dials(2, other)
+        c.wait(3_000)
+        c.dials(2, "web:ABCDEFGHJK")
+        c.wait(3_000)
+        c.pals[3].awake = true
+        c.wait(20_000)
+        assert c.heard(2, ["refused: NoSuchRoom", "refused: NoSuchRoom"]) && c.heard(3, [])
+        // The next link is the right one.
+        c.dials(1, "web:ABCDEFGHJK")
+        c.wait(20_000)
+        assert c.sure(c.calls(1) > 3 && c.calls(2) > asked + 3, "both ask")
+        c.opens(2, link)
+        c.wait(5_000)
+        let (first, second) = (c.calls(1), c.calls(2))
+        c.wait(60_000)
+        assert c.sure(c.calls(1) == first && c.calls(2) == second && c.sockets(1) == 1 && c.sockets(2) == 1, "somebody still asks") && c.together([1, 2])
+        (move c).end()
+    }
+}
+
+test "nobody ever has a third socket" {
+    provide { Offline } {
+        let c = Cafe.of_two(false)
+        c.joins([3], 1)
+        c.hosts(4)
+        c.wait(4_000)
+        // 1 has to open another room for the match, and 2 goes after them. The old one is not left yet, because 3 is still in it, when the player of 2 sets out for 4.
+        c.throws_out(2, 1)
+        for _ in 0..600 { if c.sockets(2) < 2 { c.wait(17) } }
+        assert c.sure(c.sockets(2) == 2, "2 has not gone after 1")
+        let link = c.link(4)
+        c.dials(2, link)
+        for _ in 0..240 { c.wait(17); assert c.sure(c.sockets(2) <= 2, "2 has ${c.sockets(2)} sockets") }
+        assert c.sure(c.pals[2].round == c.pals[4].round && c.link(2) == link, "2 has not come to 4")
+        c.wait(11_000)
+        assert c.sure(c.sockets(2) == 1, "the last room is the only one")
+        (move c).end()
+    }
+}
+
+// ---- Whatever happens ----
+
+/// What has been done to somebody, or between two, and until when: a number of `strikes`.
+@derive(Copy) struct Trouble { until: u64, what: u64, a: u64, b: u64 }
+
+/// One thing goes wrong, or somebody does something.
+fn Cafe.strikes(mut c: Cafe, mut dice: std.rand.Rng, mut all: Vec<Trouble>) needs { Offline } {
+    let n = c.pals.len() - 1
+    let (what, a) = (dice.below(22), 1 + dice.below(n))
+    let (b, r) = (1 + (a + dice.below(n - 1)) % n, c.pals[a].round)
+    let link = if c.pals[b].runs && c.pals[b].awake { c.link(b) } else { "" }
+    let (runs, plays) = (c.pals[a].runs, c.pals[a].runs && c.pals[a].awake && c.pals[a].out == 0 && c.pals[a].goodbye == 0)
+    match what {
+        0 => { c.tells("$a has no network to the server"); c.cuts(a, true) }
+        1 => { c.tells("no road between $a and $b"); c.parts(a, b, true) }
+        2 => { c.tells("the lines of $a and $b die without a word"); c.internet.with_mutex { mut w => w.dead.push((a, b)) } }
+        3 => { c.tells("the server is down"); c.internet.with_mutex { mut w => w.down = true } }
+        4 => { c.tells("the server starts again"); c.internet.with_mutex { mut w => w.restart() } }
+        5 => { c.tells("the socket of $a dies without a word"); c.internet.with_mutex { mut w => w.mutes(a) } }
+        6 => { c.tells("the system ends the sockets of $a"); c.internet.with_mutex { mut w => w.unplugs(a) } }
+        7 => { c.tells("$a has another address"); c.internet.with_mutex { mut w => w.roams(a) } }
+        8 => if runs && c.pals[a].awake { c.tells("$a stands still"); c.pals[a].awake = false; c.hands_on(r, a) }
+        9 => if runs { c.dies(a); c.starts(a) }
+        10 => if runs { c.dies(a) }
+        11 => if runs { c.closes(a) }
+        12 | 13 | 14 => if link != "" && (plays || !runs) { c.opens(a, link) }
+        15 => if link != "" && runs && c.pals[a].awake && c.pals[a].goodbye == 0 { c.dials(a, link) } // also in the middle of another dial
+        16 => if plays { c.leaves(a, dice.below(2) == 0) }
+        17 => { let host = c.rounds[r].host; if host != 0 { c.door(host, if c.rounds[r].guests is .Nobody { .Invited } else { .Nobody }) } }
+        18 => { c.tells("$a has a new certificate"); let word = "WORD${c.now()}"; c.internet.with_mutex { mut w => for p in mut w.public { if p.0 == a { p.1 = word.clone() } } } }
+        19 => { c.tells("$a is behind another tab"); c.internet.with_mutex { mut w => w.hidden.push(a) } }
+        20 => if plays && c.rounds[r].host == a && c.pals[b].round == r && c.pals[b].out == 0 && c.pals[b].goodbye == 0 { c.bans(a, b) }
+        _ => if plays { c.dials(a, "web:ABCDEFGHJK") }
+    }
+    all.push(Trouble { until: c.now() + (500 + dice.below(if dice.below(3) == 0 { 90_000 } else { 9_000 })) * 1_000_000, what, a, b })
+}
+/// It is over.
+fn Cafe.mends(mut c: Cafe, x: Trouble) needs { Offline } {
+    let (a, b) = (x.a, x.b)
+    c.tells("over: ${x.what} of $a, $b")
+    match x.what {
+        0 => c.cuts(a, false)
+        1 => c.parts(a, b, false)
+        2 => c.internet.with_mutex { mut w => w.dead.retain({ p => p != (a, b) }) }
+        3 => c.internet.with_mutex { mut w => w.down = false }
+        8 => { c.pals[a].awake = true; let r = c.pals[a].round; if c.pals[a].runs && c.rounds[r].host == 0 { c.rounds[r].host = a } }
+        10 | 11 => if !c.pals[a].runs { c.hosts(a) }
+        19 => c.internet.with_mutex { mut w => w.hidden.retain({ h => h != a }) }
+        _ => {}
+    }
+}
+/// What is not as it should be long after the last trouble, or "": whoever plays in one match knows everybody there and nobody else, is in the same room as they, has at most one direct
+/// line of each kind to each, and hears everything. Only whoever is alone may still ask for the room of somebody who has gone.
+fn Cafe.fault(mut c: Cafe) -> str needs { Offline } {
+    let all = [i for i in 1..c.pals.len() if c.pals[i].runs]
+    for a in all {
+        let others = [x for x in all if x != a && c.pals[x].round == c.pals[a].round]
+        if c.knows(a) != others { return "$a knows ${c.knows(a)} and not $others" }
+        let aims = c.pals[a].desk.with_mutex { mut d => [v.aim for v in d.visits] }
+        let quests = aims.count({ x => x == .Quest })
+        let most: u64 = if others.is_empty() { 1 } else { 0 }
+        if aims.any({ x => x == .Dial || x == .Leaving }) || quests > most || aims.len() - quests > 1 || c.sockets(a) > aims.len() {
+            return "$a is in ${aims.len()} rooms, $quests of them for a wish, over ${c.sockets(a)} sockets"
+        }
+        for b in others {
+            let (rtc, transport) = c.direct(a, b)
+            if rtc > 1 || transport > 1 { return "between $a and $b stand $rtc and $transport direct lines" }
+            if c.missing(a, b) != 0 { return "$a misses ${c.missing(a, b)} packets of $b" }
+            if c.code(a) != c.code(b) { return "$a is in ${c.code(a)}, and $b in ${c.code(b)}" }
+        }
+    }
+    ""
+}
+/// The code of the room of its match.
+fn Cafe.code(c: Cafe, me: u64) -> str { c.pals[me].desk.with_mutex { mut d => for v in d.visits { if v.aim == .Match { return v.code.clone() } }; "" } }
+
+test "whoever shares a match over the meeting server finds everybody there, whatever happened before" (seed: u64) {
+    provide { Offline } {
+        let (dice, all): (std.rand.Rng, Vec<Trouble>) = (std.rand.seeded(seed), [])
+        let c = Cafe.new(3 + dice.below(2))
+        c.step = [17u64, 50, 100][dice.below(3)]
+        c.answers = 100 * dice.below(5)
+        for me in 1..c.pals.len() {
+            c.pals[me].lingers = 100 * dice.below(5)
+            if dice.below(3) == 0 { c.internet.with_mutex { mut w => w.public.push((me, "WORD")) } }
+            if dice.below(4) == 0 { c.starts(me) } else { c.hosts(me) }
+        }
+        let until = (60_000 + dice.below(240_000)) * 1_000_000
+        while c.now() < until {
+            c.strikes(mut dice, mut all)
+            c.wait(100 + dice.below(if dice.below(3) == 0 { 20_000 } else { 2_000 }))
+            let now = c.now()
+            for x in all.clone() { if x.until <= now { c.mends(x) } }
+            all.retain({ x => x.until > now })
+        }
+        for x in all { c.mends(x) }
+        c.wait(120_000)
+        c.counts_anew()
+        c.wait(5_000)
+        let fault = c.fault()
+        assert c.sure(fault == "", fault)
+        (move c).end()
+    }
+}

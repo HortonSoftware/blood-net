@@ -778,14 +778,16 @@ The names below are the names in the code, word for word. No name stands twice i
 
 ```
 .\b run floe.tools.main -- page
-.\b build --release --target wasm32-unknown-unknown --emit cdylib floe.page -o out/page/floe.wasm
-.\b build --release --target wasm32-unknown-unknown --emit cdylib stars.page -o out/stars/stars.wasm
+.\b build --release --target wasm32-unknown-unknown --emit cdylib --opt=z floe.page -o out/page/floe.wasm
+.\b build --release --target wasm32-unknown-unknown --emit cdylib --opt=z stars.page -o out/stars/stars.wasm
 .\b build meeting.server.main -o out/meeting.exe
 .\b build floe.house.main -o out/floe-server.exe
 .\b build floe.whole.main -o out/whole.exe
 ```
 
-  Without it the test says "out/whole.exe did not start: ... Build it first. If it was just built, Windows Defender may have taken it away." The test of a planted bug never needs one.
+  With `--opt=z` the page of Floe has 876 KB instead of 1,671. A call into it takes about a fifth longer, and over a slow mobile line the first picture comes about five seconds earlier *(measured: build-pages)*.
+
+  Without the program the test says "out/whole.exe did not start: ... Build it first. If it was just built, Windows Defender may have taken it away." The test of a planted bug never needs one.
 
 ### 7.2 The rules
 

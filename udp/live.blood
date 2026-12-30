@@ -61,8 +61,10 @@ const GAPS: [u64; 4] = [1_000_000_000, 2_000_000_000, 4_000_000_000, 5_000_000_0
 const QUIET: u64 = SECOND * 5 / 2
 /// So long somebody whom this player dialled is called again although they have no seat.
 const FAITH: u64 = 300 * SECOND
-/// How many starts of programs are remembered.
+/// How many starts of programs are remembered. Of those that have no line and are not called only the last few whole, of the others 40 bytes: a server that runs for
+/// weeks shall not grow with each player who was there once.
 const STARTS: u64 = 1_024
+const WHOLE: u64 = 16
 /// Two people with a seat hear of each other this often, and such word is good for so long. So many of them are taken from one machine at once.
 const INTRODUCE: u64 = 15 * SECOND
 const FRESH: u64 = 30 * SECOND
@@ -83,7 +85,7 @@ linear struct Desk {
     sign: net.Sign = net.Sign {}
     /// From a `dial` until the next `open` the sign is that of another match.
     visiting: bool = false
-    met: Vec<Met> = [], ends: Vec<End> = [], calls: Vec<Call> = [], homes: Vec<Home> = [], told: Vec<Told> = []
+    met: Vec<Met> = [], past: Vec<Past> = [], ends: Vec<End> = [], calls: Vec<Call> = [], homes: Vec<Home> = [], told: Vec<Told> = []
     /// Of the SHOWs with a new start, and of the new lines, also of a start that was let in before.
     shares: Shares = Shares {}, lines: Shares = Shares {}
     tidings: Vec<net.Tiding> = [], given: u64 = 0
@@ -98,6 +100,9 @@ linear struct Desk {
 /// One start of a program that was let in, or that this one called, and what the two share. All lines between the two are sealed with it, and it is kept when
 /// they are gone. So a packet from before opens nothing.
 struct Met { badge: net.Badge, key: str, seal: net.Seal, used: u64 }
+/// What is kept of a start whose place somebody else has taken: the SHA-256 of its badge, and the count of the newest packet that has opened. Whoever comes back
+/// with it is a stranger and gets a new seal, under which nothing opens that came before.
+@derive(Copy) struct Past { who: [u8; 32], last: u64 }
 /// One end of a line. `address` never changes: whoever moves to another one calls again. `mine` stands on what comes in, `theirs` on what goes out.
 @derive(Copy) struct End { id: u64, met: u64, address: std.sys.SocketAddr, mine: u64, theirs: u64, heard: u64 }
 /// `Dial`: this player wants to go there, and hears if it comes to nothing. `Once`: tried, and forgotten if nobody answers. `Again`: until a line stands or they do
@@ -270,24 +275,37 @@ priv fn Desk.take_cookie(mut d: Desk, from: std.sys.SocketAddr, session: u64, mo
 priv fn Desk.meet(mut d: Desk, badge: net.Badge) -> Option<u64> {
     if d.known(badge) is .Some(i) { d.met[i].used = d.now; return .Some(i) }
     let at = d.free_place()?
-    let seal = d.keys.seal(badge)?
+    let seal = d.new_seal(badge)?
     d.remember(at, badge, move seal)
     .Some(at)
 }
 fn Desk.known(d: Desk, b: net.Badge) -> Option<u64> { d.met.find_index({ m => m.badge.start == b.start && m.badge.key == b.key && m.badge.sign == b.sign }) }
-/// Where the next start is remembered: behind the others, or in the place of the one that was not needed for the longest time. `.None`: all have a line or are called.
+/// Where the next start is remembered: in the place of the one that was not needed for the longest time, or behind the others if they are few or all have a line or
+/// are called. `.None`: there are too many of those.
 fn Desk.free_place(d: Desk) -> Option<u64> {
-    if d.met.len() < STARTS { return .Some(d.met.len()) }
+    if d.met.len() < WHOLE { return .Some(d.met.len()) }
     let oldest: Option<u64> = .None
     for i in 0..d.met.len() {
         if oldest is .Some(o) && d.met[o].used <= d.met[i].used { continue }
         if !d.ends.any({ e => e.met == i }) && !d.calls.any({ c => c.met == .Some(i) }) { oldest = .Some(i) }
     }
-    oldest
+    if oldest is .None && d.met.len() < STARTS { .Some(d.met.len()) } else { oldest }
 }
 priv fn Desk.remember(mut d: Desk, at: u64, badge: net.Badge, move seal: net.Seal) {
+    let who = std.crypto.sha256(badge.write())
+    d.past.retain({ p => p.who != who })
     let fresh = Met { badge, key: badge.id(), seal: move seal, used: d.now }
-    if at == d.met.len() { d.met.push(move fresh) } else { d.met[at] = move fresh }
+    if at == d.met.len() { d.met.push(move fresh); return }
+    if d.past.len() >= STARTS { let _ = try d.past.remove(0) } // the oldest first
+    d.past.push(Past { who: std.crypto.sha256(d.met[at].badge.write()), last: d.met[at].seal.last() })
+    d.met[at] = move fresh
+}
+/// What this program and the holder of this badge share. If they were here before, it goes on where it stood.
+priv fn Desk.new_seal(d: Desk, badge: net.Badge) -> Option<net.Seal> {
+    let seal = d.keys.seal(badge)?
+    let who = std.crypto.sha256(badge.write())
+    if d.past.find_index({ p => p.who == who }) is .Some(i) { seal.go_on_after(d.past[i].last) }
+    .Some(move seal)
 }
 /// Somebody wants to come in. A stranger shall cost as little as possible: first the cookie, then their share, the seal and the word. The signature comes last.
 priv fn Desk.take_show(mut d: Desk, from: std.sys.SocketAddr, session: u64, proof: Vec<u8>, bytes: Vec<u8>, sealed: Vec<u8>) needs { std.sys.Net, std.sys.Random } {
@@ -295,7 +313,7 @@ priv fn Desk.take_show(mut d: Desk, from: std.sys.SocketAddr, session: u64, proo
     if !d.is_cookie(proof, from, session, badge.start) { return }
     let shown: Vec<u8> = []
     if d.known(badge) is .Some(i) {
-        // This badge was here before. To open it costs next to nothing, so it needs no share, and nobody who copied one can use that up.
+        // This badge was here a moment ago. To open it costs next to nothing, so it needs no share, and nobody who copied one can use that up.
         if !d.met[i].seal.unwrap(sealed, mut shown) { return }
         match d.refusal(badge, shown) { .Some(why) => { let no = d.keys.wrap(d.met[i].seal, in_ok(0, .Some(why))); d.answer(from, session, move no) }, .None => d.let_in(i, from, session) }
         return
@@ -303,7 +321,7 @@ priv fn Desk.take_show(mut d: Desk, from: std.sys.SocketAddr, session: u64, proo
     // Nothing in the badge is proven yet, and everybody gets a machine's key with its COOKIE. So whoever shows this one's own counts as a stranger although it may have a
     // seat, and so does whoever shows that of a server without a player.
     if !d.shares.take(from, badge.key != d.keys.badge.key && d.sign.seated.contains(badge.id()), d.now) { return }
-    let .Some(seal) = d.keys.seal(badge) else { return }
+    let .Some(seal) = d.new_seal(badge) else { return }
     if !seal.unwrap(sealed, mut shown) { return }
     let place = d.free_place()
     let no: Option<net.Why> = if d.refusal(badge, shown) is .Some(why) { .Some(why) } else if place is .None { .Some(.Busy) } else { .None }

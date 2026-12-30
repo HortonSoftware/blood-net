@@ -1,18 +1,189 @@
 namespace agree
 
 test "agree: every case of a small match" {
-    let states = Agree { players: 3, numbers: 1, ticks: 1, leaves: 1, fold: true }.every_case(2_000_000) catch { w => { assert w.what == ""; 0 } }
-    assert states > 50_000
+    let states = Agree { players: 3, numbers: 1, ticks: 1, leaves: 2, fold: true }.every_case(2_000_000) catch { w => { assert w.what == ""; 0 } }
+    assert states > 39_000
 }
 
-// These thousand and no others: each of eight mistakes that `tools/accept/agree.blood` plants shows in one of them at least.
+// These thousand and no others: each of the mistakes that `tools/accept/agree.blood` gives to this test shows in one of them at least.
 test "agree: a thousand stories, in many of which the match moves" {
-    let told = Agree { players: 3, numbers: 3, ticks: 3, leaves: 1, fold: false }.stories(8_000, 1_000) catch { w => { assert w.what == ""; Told {} } }
-    assert told.moved > 100 && told.by_heir > 10
+    let told = Agree { players: 4, numbers: 5, ticks: 4, leaves: 3, fold: false }.stories(64_000, 1_000) catch { w => { assert w.what == ""; Told {} } }
+    assert told.moved > 500 && told.by_heir > 200 && told.by_other > 300 && told.forgot > 50
 }
 
-// Of a hundred thousand random stories one shows that mistake. This is one of them.
+// The scenes: 0 has the room. In most of them all have a say and its first tick.
+const THREE: Agree = Agree { players: 3, numbers: 3, ticks: 3, leaves: 2, fold: false }
+const FOUR: Agree = Agree { players: 4, numbers: 3, ticks: 3, leaves: 3, fold: false }
+
+/// What comes out when all of this happens, one after the other. It ends at an act that the rules do not allow, and at one that breaks
+/// something.
+fn Agree.plays(m: Agree, from: State, acts: [Act]) -> (State, str) {
+    let s = from
+    for a in acts {
+        let .Some(after) = m.next(s, a) else { return (s, "not allowed: ${std.text.show(a)}") }
+        s = after
+        if s.broken() is .Some(why) { return (s, why) }
+    }
+    (s, "")
+}
+/// All have the first tick of the first room.
+fn Agree.runs(m: Agree) -> State {
+    let starts = m.starts()
+    let acts: Vec<Act> = [.Close { term: 0 }]
+    for who: u8 in 1..m.players { acts.push(.Hear { who, term: 0 }) }
+    m.plays(starts[starts.len() - 1], acts).0
+}
+
+// 1 says yes to 0, which has its room and asks again. It hears nothing more and names itself. By then 0 may have begun with its yes. So 1 may
+// not go over into the room of 2 any more, which began before that.
 test "agree: whoever names itself is still bound by an older yes" {
-    let told = Agree { players: 3, numbers: 3, ticks: 3, leaves: 0, fold: false }.stories(16_507_249, 1) catch { w => { assert w.what == ""; Told {} } }
-    assert told.stories == 1
+    let starts = THREE.starts()
+    let (s, why) = THREE.plays(starts[starts.len() - 1], [
+        .Name { who: 2, owner: 2, term: 1 }, .Yes { who: 0, term: 1 }, .Begin { term: 1, rule: 0 }, .Close { term: 1 },
+        .Name { who: 0, owner: 0, term: 2 }, .Yes { who: 1, term: 2 }, .Begin { term: 2, rule: 0 },
+        .Name { who: 1, owner: 1, term: 3 },
+    ])
+    assert why == ""
+    assert THREE.next(s, .Hear { who: 1, term: 1 }) is .None
+}
+
+// 0 says yes to 1, hears nothing from there and asks itself. 2 says yes to it. The room of 1 may have begun meanwhile: its words are under a
+// number between the two that 2 stood by, and may not count, because 0 may begin with the yes of 2 at any moment.
+test "agree: between two numbers only the words of whoever was agreed to count" {
+    let (s, why) = THREE.plays(THREE.runs(), [
+        .Name { who: 1, owner: 1, term: 1 }, .Yes { who: 0, term: 1 }, .Begin { term: 1, rule: 0 },
+        .Name { who: 0, owner: 0, term: 2 }, .Yes { who: 2, term: 2 },
+    ])
+    assert why == ""
+    assert THREE.next(s, .Hear { who: 2, term: 1 }) is .None
+}
+
+// 0 and 1 leave in the same moment, and each has given its word to the other. Both 2 and 3 would like to have them.
+test "agree: the word of somebody whose heir has left too is for one alone" {
+    let (s, why) = FOUR.plays(FOUR.runs(), [.Give { who: 1, to: 0 }, .Give { who: 0, to: 1 }])
+    assert why == ""
+    assert FOUR.next(s, .Take { who: 3, of: 1 }) is .None && FOUR.next(s, .Take { who: 3, of: 0 }) is .None
+    // It is 2 who gets them, and whoever 2 gives its own to gets all three.
+    let (_, all) = FOUR.plays(s, [.Take { who: 2, of: 1 }, .Take { who: 2, of: 0 }, .Give { who: 2, to: 3 }, .Take { who: 3, of: 2 }, .Name { who: 3, owner: 3, term: 1 }, .Begin { term: 1, rule: 8 }])
+    assert all == ""
+    // Only if 2 leaves without them as well they are for 3.
+    let (gone, _) = FOUR.plays(s, [.Give { who: 2, to: 3 }])
+    assert FOUR.next(gone, .Take { who: 3, of: 1 }) is .Some(_) && FOUR.next(gone, .Take { who: 3, of: 0 }) is .Some(_)
+}
+
+// 1 leaves and gives its word to 0. That one needs it for a room of its own, asks again, and has forgotten it. 2 was cut off meanwhile and
+// still stands in the first room. Then 0 leaves too, and its last words do not speak for 1.
+const FORGOTTEN: [Act; 9] = [
+    .Give { who: 1, to: 0 }, .Take { who: 0, of: 1 }, .Name { who: 0, owner: 0, term: 1 }, .Begin { term: 1, rule: 1 }, .Close { term: 1 },
+    .Name { who: 0, owner: 0, term: 2 }, .Begin { term: 2, rule: 1 }, .Close { term: 2 }, .Give { who: 0, to: 2 },
+]
+test "agree: a word that was used and forgotten is for nobody" {
+    let (s, why) = THREE.plays(THREE.runs(), FORGOTTEN)
+    assert why == ""
+    assert s.who[0].held == 0
+    assert THREE.next(s, .Take { who: 2, of: 1 }) is .None
+    // With that word 2 would have enough to go on from the first room.
+    s.who[2].held = 2
+    let (_, then) = THREE.plays(s, [.Name { who: 2, owner: 2, term: 3 }, .Begin { term: 3, rule: 4 }])
+    assert then == "two halves go on"
+}
+
+// 3 has no say yet. 2 leaves and gives it its word, then 3 leaves and gives both to 0. That one forgets the word of 3 at once, because it
+// counts nowhere, uses the word of 2 to settle a tick, and leaves too. Its last words do not speak for 3.
+test "agree: the word of somebody without a say is for the one that they named" {
+    let (s, why) = FOUR.plays(FOUR.starts()[3], [
+        .Give { who: 2, to: 3 }, .Take { who: 3, of: 2 }, .Give { who: 3, to: 0 }, .Take { who: 0, of: 3 }, .Close { term: 0 }, .Give { who: 0, to: 1 },
+    ])
+    assert why == ""
+    assert s.who[0].held == 4 && s.terms[0].in_force()
+    assert FOUR.next(s, .Take { who: 1, of: 3 }) is .None
+    // With it 1 would have the word of 2 as well, and enough to go on without that tick.
+    s.who[1].held = 4
+    let (_, then) = FOUR.plays(s, [.Name { who: 1, owner: 1, term: 1 }, .Begin { term: 1, rule: 0 }])
+    assert then == "two halves go on"
+}
+
+// 1 leaves and gives its word to 0. Somebody new, 3, comes to its chair and has a say in the next room, where 1 has one by the rule before.
+// Then 3 leaves too, and 0 has two words of one chair. It uses both to settle a tick, and leaves. Its last words show only the older one.
+test "agree: a word that is hidden behind another one of the same chair is for nobody" {
+    let (s, why) = FOUR.plays(FOUR.starts()[3], [
+        .Close { term: 0 }, .Hear { who: 1, term: 0 }, .Hear { who: 2, term: 0 }, .Hear { who: 3, term: 0 }, .Give { who: 1, to: 0 }, .Take { who: 0, of: 1 },
+        .Name { who: 0, owner: 0, term: 1 }, .Begin { term: 1, rule: 13 }, .Close { term: 1 },
+        .Hear { who: 2, term: 1 }, .Hear { who: 2, term: 1 }, .Hear { who: 3, term: 1 }, .Hear { who: 3, term: 1 },
+        .Give { who: 3, to: 0 }, .Take { who: 0, of: 3 }, .Close { term: 1 }, .Give { who: 0, to: 2 },
+    ])
+    assert why == ""
+    assert s.who[0].held == 10 && s.who[0].says().held == 2 && s.terms[1].settled() == 3
+    assert FOUR.next(s, .Take { who: 2, of: 3 }) is .None
+    // With it 2 would have enough to go on without the last tick.
+    s.who[2].held = 8
+    let (_, then) = FOUR.plays(s, [.Name { who: 2, owner: 2, term: 2 }, .Begin { term: 2, rule: 4 }])
+    assert then == "two halves go on"
+}
+
+// As long as the rule of the room before has that life, whoever has the word keeps it.
+test "agree: a word is forgotten once neither rule has that life" {
+    let (s, why) = THREE.plays(THREE.runs(), FORGOTTEN[0..5])
+    assert why == ""
+    assert s.who[0].held == 2
+    let (after, _) = THREE.plays(s, FORGOTTEN[5..7])
+    assert after.terms[2].phase == 2 && after.who[0].held == 0
+    // A guest that has the word forgets it as well when it goes over.
+    let (guest, so) = FOUR.plays(FOUR.runs(), [
+        .Give { who: 1, to: 2 }, .Take { who: 2, of: 1 },
+        .Name { who: 0, owner: 0, term: 1 }, .Yes { who: 2, term: 1 }, .Begin { term: 1, rule: 13 }, .Close { term: 1 }, .Hear { who: 2, term: 1 }, .Hear { who: 2, term: 1 },
+    ])
+    assert so == ""
+    assert guest.who[2].held == 2
+    let (over, last) = FOUR.plays(guest, [.Name { who: 0, owner: 0, term: 2 }, .Yes { who: 2, term: 2 }, .Begin { term: 2, rule: 13 }, .Hear { who: 2, term: 2 }])
+    assert last == ""
+    assert over.who[2].held == 0
+}
+
+// 2 says yes to 1, and then goes over into a newer room of 0. The older yes has arrived, and nothing newer. So 1 begins as well, and
+// nobody is hurt: its room never has enough to settle a tick.
+test "agree: a yes that has grown old counts as it was said" {
+    let (_, why) = THREE.plays(THREE.runs(), [
+        .Name { who: 1, owner: 1, term: 1 }, .Yes { who: 2, term: 1 },
+        .Name { who: 0, owner: 0, term: 2 }, .Yes { who: 2, term: 2 }, .Begin { term: 2, rule: 5 }, .Close { term: 2 }, .Hear { who: 2, term: 2 }, .Hear { who: 2, term: 2 },
+        .Begin { term: 1, rule: 0 }, .Close { term: 1 },
+    ])
+    assert why == ""
+}
+
+// The holder names 1 and leaves. 1 leaves in the same moment and names the holder. Whoever is left takes both words and goes on.
+test "agree: two who leave in the same moment lose no word" {
+    let (s, why) = THREE.plays(THREE.runs(), [
+        .Name { who: 0, owner: 1, term: 1 }, .Give { who: 0, to: 1 }, .Give { who: 1, to: 0 },
+        .Yes { who: 2, term: 1 }, .Take { who: 2, of: 0 }, .Take { who: 2, of: 1 },
+        .Name { who: 2, owner: 2, term: 2 }, .Begin { term: 2, rule: 4 }, .Close { term: 2 },
+    ])
+    assert why == ""
+    assert s.terms[2].in_force()
+    // So it is as well if 1 had not even heard of the newest room of the holder: then it never had the word of whoever stood there.
+    let (older, so) = THREE.plays(THREE.runs(), [
+        .Name { who: 0, owner: 0, term: 1 }, .Yes { who: 1, term: 1 }, .Yes { who: 2, term: 1 }, .Begin { term: 1, rule: 7 }, .Close { term: 1 }, .Hear { who: 2, term: 1 }, .Hear { who: 2, term: 1 },
+        .Give { who: 0, to: 1 }, .Give { who: 1, to: 0 }, .Take { who: 2, of: 0 },
+    ])
+    assert so == ""
+    assert older.who[1].term == 0 && older.who[2].held == 1
+}
+
+// 0 has crashed: here that is somebody who does nothing any more. 1 leaves before anybody has asked for another room.
+test "agree: a word is worth something only with somebody who is there" {
+    // Given to 0 it is lost: nobody else may have it, and 2 and 3 alone are not enough.
+    let (lost, why) = FOUR.plays(FOUR.runs(), [.Give { who: 1, to: 0 }, .Name { who: 2, owner: 2, term: 1 }, .Yes { who: 3, term: 1 }])
+    assert why == ""
+    for who: u8 in 2..4 { assert FOUR.next(lost, .Take { who, of: 1 }) is .None }
+    // Nor may the lowest place take what is for somebody else, as long as they have not left.
+    let (other, _) = FOUR.plays(FOUR.runs(), [.Give { who: 1, to: 3 }])
+    assert FOUR.next(other, .Take { who: 0, of: 1 }) is .None
+    assert FOUR.next(lost, .Begin { term: 1, rule: 0 }) is .None
+    // So whoever leaves waits for the first that asks and is heard (6.6, point 1).
+    let (s, so) = FOUR.plays(FOUR.runs(), [
+        .Name { who: 2, owner: 2, term: 1 }, .Yes { who: 1, term: 1 }, .Give { who: 1, to: 2 }, .Take { who: 2, of: 1 }, .Yes { who: 3, term: 1 },
+        .Begin { term: 1, rule: 12 }, .Close { term: 1 }, .Hear { who: 3, term: 1 }, .Hear { who: 3, term: 1 },
+    ])
+    assert so == ""
+    assert s.terms[1].in_force()
 }
