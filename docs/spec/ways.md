@@ -404,6 +404,8 @@ Banned people are remembered by the game, by their `Player.id`. In a page the sa
 
 A lock file, `in-use`, belongs to the first program that opens the folder (`std.sys.Fs.try_lock_path`; `LockFileEx` on Windows *(read: Blood's `std/sys`)*). A second one beside it is another player with a key for this one time. All its ways get the same key, because what it puts there stays until it ends: a room knows somebody by their key (`room.md` 3.1). If the first one crashes, the system lets go of the lock.
 
+What is there and cannot be read just now, because a scanner or a backup has the file, is not written over. `get` gives nothing then, and what is put under that name lasts until the program ends. So for one time this player is a stranger, or starts a game without their save, and the next time everything is there again. Written over is only what is missing, too long, or a key of the wrong length.
+
 ### Keys
 
 For ways where no Steam says who somebody is: the meeting server and plain UDP.
@@ -544,7 +546,7 @@ The lobby is the door of a match, never the match. A lobby that is gone, or Stea
 
 A machine makes one if it holds the room (`Sign.host` is `.None`), `guests` is not `Nobody`, it is in no lobby and on its way into none, an `open` has come since the last `dial`, and Steam is signed in.
 
-1. `Matchmaking.CreateLobby(kind, places)`. `Invited` is private (0), `Friends` friends only (1), `Everybody` public (2). When the sign changes later: `SetLobbyType`, and `SetLobbyJoinable(false)` as long as `guests` is `Nobody`: then nobody gets in, invited or not *(read)*.
+1. `Matchmaking.CreateLobby(kind, places)`. `Invited` is private (0), `Friends` friends only (1), `Everybody` public (2). When the sign changes later: `SetLobbyType`, and `SetLobbyJoinable(false)` as long as `guests` is `Nobody`: then nobody gets in, invited or not *(read)*. Whoever sits alone all at once writes nothing here as long as somebody who sat with them is in the lobby: if it was they who left, it is the lobby of those who stay.
 2. Two answers come, in either order: `LobbyCreated_t` (513, `result` 1) as the answer to the call, `LobbyEnter_t` (504, `answer` 1) by itself. 0.2 s.
 3. `SetLobbyData` four times, then the status. A new lobby is joinable by itself *(read)*.
 
@@ -1254,12 +1256,14 @@ For a server with a public address, and for people in one house. The caller type
 | State | `open` | Sentence |
 |---|---|---|
 | no `--port` | no | Nobody can come in by address: the game was started without --port. |
-| the port cannot be had: another program has it, or Windows keeps it for itself *(measured: review-udp)* | no | The port 4433 is not free. Try another one. |
+| the port cannot be had: another program has it, or Windows keeps it for itself *(measured: review-udp)*. It is tried again every 3 s, except while this program has a line or calls somebody | no | The port 4433 is not free. Try another one. |
 | `guests` is `Nobody` | no | Nobody can join just now. |
 | `taken` is not below `seats` | no | The match is full. |
+| the machine tells of no address, and `shown` is none | no | This PC has no address that others could type. |
+| it tells only of `127.0.0.1` | yes | This address leads only to this PC. It has no other to show. |
 | otherwise | yes | Whoever has the address can join. |
 
-`link` is `ADDRESS:PORT/WORD` with `shown`, or with the first address of this machine in its own network. Between two homes somebody has to open the port in the router; the game cannot.
+`link` is `ADDRESS:PORT/WORD` with `shown`, or with the first address of this machine in its own network. That is an IPv4 one: `std.sys.Net.local_addrs` tells of no others *(read)*, so a machine with IPv6 alone needs `shown` before it has a link that leads anywhere. Between two homes somebody has to open the port in the router; the game cannot.
 
 ### The handshake
 
@@ -1291,7 +1295,7 @@ After 5 s and four packets in a row without an answer: `Refused(.NoAnswer)`. Tha
 - **A line belongs to one address.** Whoever moves to another network calls again.
 - **Quiet** is a line on which nothing has come for 2.5 s, by the clock at the moment of the question. `net.Lines` calls `renew` after 3 s, and before it calls `next`: with the time of the turn before, the way found the line good and was asked again only 5 s later. So every change of network cost 8 s of silence, and costs 3.2 now *(measured: review-udp)*.
 - **Again.** When a line to somebody with a seat is quiet or gone, both sides call at the address where the other one was last, after 1, 2, 4 and then every 5 s, as long as they have the seat. Neither needs the word. Both have to call, because a router lets in only answers.
-- **The way's own words on a line**, sealed like everything: 16 MEET (below), and 17 CLOSE with one byte, a `Why`: this line ends now.
+- **The way's own words on a line**, sealed like everything: 16 MEET and 18 INSIDE (below), and 17 CLOSE with one byte, a `Why`: this line ends now.
 - **Two lines at most** between two starts: if both called, both carry everything; a third one takes the place of the quieter one.
 - **Seals are kept** for every start that has a line or is called, and for the last sixteen others. Of up to 1,024 starts before those, 40 bytes: the SHA-256 of the badge and the count of the newest packet. So a SHOW from before opens nothing, and a server does not grow by 500 bytes with each player who was there once *(measured: build-proofs)*.
 - What does not open or fit is dropped without an answer.
@@ -1308,11 +1312,14 @@ Two guests of one host have no line to each other yet, and the host passes nothi
 
 | Byte 0 | then |
 |---|---|
-| 16 MEET, on a line, sealed like everything | 4 or 6 (1), address (16, IPv4 in the first 4), port (2), key (32) |
+| 16 MEET, on a line, sealed like everything | 4 or 6 (1), address (16, IPv4 in the first 4), port (2), key (32). If the host hears both from one public address, also where the other one is inside their network: 4 or 6, address, port (19) |
+| 18 INSIDE, the answer to each MEET | where the one who sends it is inside its own network: 4 or 6, address, port (19) |
 
-The address is the one from which the host hears them. Both call it at the same time, from the socket on which they speak to the host, so that both routers have seen a packet go out before one comes in. About 7 of 10 pairs of homes can do that *(read: landscape, theirs)*; in one house and with public addresses it always works.
+The address is the one from which the host hears them. Both call it at the same time, from the socket on which they speak to the host, so that both routers have seen a packet go out before one comes in. About 7 of 10 pairs of homes can do that *(read: landscape, theirs)*; with public addresses it always works.
 
-**Whose MEET counts.** `Sign.host` is a number of `net.Lines` and says nothing to a way. So MEET counts from everybody who belongs here, for people whom the room's own list names (`Sign.seated`), and at most eight calls for each teller run at once. A liar in the match can make a program knock at eight wrong addresses, no more. A MEET about somebody who is reached already is kept for 30 s and used when that line goes quiet: so whoever has just moved is told of before the old line is silent. A pair that finds no line has what it has over other ways. One such pair is a guest in the host's own house and one outside: the host hears the first from an address of its own network, which leads the other nowhere.
+**Two in one house whose host is elsewhere.** Many routers send nothing back in that comes from behind them, so the address that the host hears leads the two nowhere. They call each other at both addresses. INSIDE goes only to somebody who belongs here and has sent a MEET, and the host hands it on only to those whom it hears from the same public address. So the host learns how a home is numbered, and whoever in the match sends a MEET although they are not the host, and nobody else. The first INSIDE of a line has the host introduce everybody once more at once.
+
+**Whose MEET counts.** `Sign.host` is a number of `net.Lines` and says nothing to a way. So MEET counts from everybody who belongs here, for people whom the room's own list names (`Sign.seated`), and at most nine calls for each teller run at once (eight, and the second address of the last one). A liar in the match can make a program knock at nine wrong addresses at once, no more. A MEET about somebody who is reached already is kept for 30 s and used when that line goes quiet: so whoever has just moved is told of before the old line is silent. A pair that finds no line has what it has over other ways. One such pair is a guest in the host's own house and one outside: the host hears the first from an address of its own network, which leads the other nowhere.
 
 ### What Blood gives, and the buffer
 
@@ -1408,7 +1415,7 @@ floe-server [--rooms 4] [--port 4433] [--address 203.0.113.7] [--meeting https:/
 | `house.plan(std.os.args())` | reads the command line into a `Plan`, or says in a sentence what is wrong with it |
 | `plan.own_folder()`, `own_port()`, `page_port()` | what belongs to one room |
 | `house.keep(plan, 480)` | the parent: it starts and restarts the rooms. `app` is the number of the game on Steam, given without its name: Blood refuses `app: 480` there (built) |
-| `house.hold(plan) { mut life => play(mut life) }` | what a child does: it holds one room as long as it lives. `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold` |
+| `house.hold(plan) { mut life => play(mut life) }` | what a child does: it holds one room as long as it lives. `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold`. It needs `std.sys.Threads` and `std.sys.Process` as well, for the thread that finds a room standing still |
 | `life.goes_on(players)` | waits until the next tick is due. `false`: Ctrl+C was pressed, or nobody is here and this process holds more than 512 MB |
 | `life.tell(room.doors())` | writes down how others get in, whenever that has changed |
 
@@ -1418,6 +1425,7 @@ In Blood a trap, such as a sum that overflows, ends the whole process. So a room
 
 - **The parent** holds no room. It starts itself once for each room with `--room N` behind its arguments, all children in one job, so that Windows ends them with it. With `--steam` it puts `SteamAppId` and `SteamGameId` around each room, both the number of the game that `keep` was given.
 - **A child that ends** is started again: after 1 s, then 2, 4 and so on up to 60, and after 1 s again once a room has stood for 10 minutes. The parent writes `room 2 ended with 101, again in 4 s`.
+- **A room that stands still ends itself** (`house/still.blood`). To its parent it looks well. So `hold` starts a second thread, which looks once a second whether `goes_on` was called since its last look. After ten looks in a row without it, it writes `room 2 stands still, so a fresh one takes its place` and ends the process with 102, and the parent does the rest. It counts looks and not the time, so a PC that slept loses no room, and it begins with the first `goes_on`, so a room may start as slowly as it likes. A room that stands still is gone for its players as after a crash of a host: they play on without it.
 - **Ctrl+C** reaches the parent and the rooms. A room says goodbye, the match goes on among its players, and the process ends. The parent waits 5 s for all. The rooms start with `stdout: .Inherit, stderr: .Inherit, own_group: true` and never `detached`: so they are in the parent's console, and Ctrl+C gets there. A child that inherits none of its three streams gets a hidden console of its own *(read: `std/sys/win_process/spawn.blood`)*.
 - **A room lives as long as its process.** One match follows the other in it, and its links stay the same, until somebody is banned: then the meeting server gives it a new code. A new process has a new word, a new code and a new Steam number, and prints them.
 - **The match of a room that fell over** goes on among its players as after any crash of a host. The new process does not go back into it: it opens a new room.
@@ -1462,6 +1470,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept. Newcomers wait in a queue, 16 badges a round. In a full room somebody without a seat goes for the next one | "a connection that sends too much loses only its own messages", "nobody goes because others stand before them in the queue", "sixteen strangers at the door keep no friend out" |
 | UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share. For new lines the same holds once more | "ten thousand first words leave nothing behind", "whoever has a seat gets in while strangers knock without end" |
 | WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Whoever has eight addresses can still keep newcomers out for as long as they go on, with seven they cannot; five are enough for somebody who can also write the addresses of others on packets *(measured: build-webtransport)*. Newcomers play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
+| WebRTC, from somebody with the link | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. Many small pieces of data in one packet still cost one look each for every piece *(before the mend one packet of 1,156 bytes held a program for 65 to 143 ms: look1-harm)* | "one packet about what was given up has every waiting piece looked at a few times, not a hundred", "one packet of news has every chunk under way looked at once, however much news is in it" |
 | Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second, from all strangers together 120. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at | "sixteen silent lines at the door, and the next one still gets in", "a crowd at the door takes nothing from those who play", "a way that floods does not starve the others" |
 
 **What nothing here helps against:**
@@ -1497,7 +1506,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | UDP, before the address is proven | 1,200 bytes | 170 |
 | WebTransport | as QUIC prescribes, at most three times as much. A megabyte of rubbish drew less than 50 KB *(measured)*. Neither a first packet nor a forged address nor any of 12,000 pieces of rubbish drew more than three times its size *(theirs: webtransport-review)* | |
 | A card for WebRTC, from somebody in the room of the meeting server | up to 12 places, and we knock at each | about 10 small packets for each place within the 8 s of a try *(calculated from the package's pace)*. The next try waits longer each time |
-| MEET, over UDP, from somebody in the match | one address | 4 packets of 1,200 bytes. At most eight such calls at once for each who tells |
+| MEET, over UDP, from somebody in the match | one address, or two | 4 packets of 1,200 bytes to each. At most nine such calls at once for each who tells |
 | The meeting server | everything there is TCP and TLS: nobody can write another address on it | |
 
 ### Somebody takes another's place
@@ -1582,6 +1591,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | **`net/shelf_tests.blood`** | |
 | two programs in one folder are two players | the lock. **Bug: it is not looked at** |
 | the key is the same at the next start | |
+| what cannot be read for a moment is not written over | the file is refused once; half a key and 70,000 bytes are written over. **Bugs:** it is written over after all; too much counts as "not just now" |
 | a code is read as people type it | lower case, spaces, "-"; not with an O, not with 9 letters |
 | **`steam/letters_tests.blood`** | |
 | every record that we read comes out of Valve's bytes | for each number in `steam.knows`, filled at Valve's places for both packings. Bug: two neighbours swapped |
@@ -1743,7 +1753,9 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a road that loses, doubles and delays | 10 of 100 lost, a minute. The line stands |
 | two players by address on 127.0.0.1, two players by address on ::1 | two tests |
 | two guests of one host find each other on 127.0.0.1 | the host goes, they still hear each other |
+| two in one home hear each other when their host outside goes, also behind a router that sends nothing back in | **Bugs:** nobody hears where the other one is inside; somebody elsewhere hears it too |
 | a port that is taken is told at the door on 127.0.0.1 | |
+| a port that is free again is had within three seconds, but not in the middle of a match | **Bugs:** it is tried once; it is taken while a line stands |
 | the port on the command line | `--port` as the first word and as the last. **Bug: it counts from 1** |
 | a new address of the router costs three seconds, not eight | `udp.Live` under the real `net.Lines`, as in a program, over a made-up router. **Bug: `renew` takes the time of the turn before** |
 | a goodbye to the old start of a server leaves the new one its place | then the guest's network is away for 70 s. **Bug: only the key is compared** |
@@ -1768,11 +1780,21 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | spoiled packets and cards disturb no line that stands on 127.0.0.1 | random. Bug: an empty packet is not looked for |
 | whatever a meeting server says, its socket is down once, and the next one stands, on 127.0.0.1 | random |
 | a program that runs for twelve days has a new link in time on 127.0.0.1 | the date is made up. Ten days and a second later if no page is in; with one in only after eleven days, and that page has heard it at once. **Bug: it waits until nobody is in** |
+| **`vendor/rtc`** | the author's tests, and these for what was changed here |
+| one packet about what was given up has every waiting piece looked at a few times, not a hundred | it counts the looks, not the time. Bugs: a message does not end where another begins, every FORWARD-TSN of a packet counts, every line of its list counts |
+| one packet of news has every chunk under way looked at once, however much news is in it | Bug: every SACK of a packet counts |
+| the turns that are over go to the last one named, and what is whole of them is handed over | Bug: the first one named counts |
+| two messages with the same turn, the first of them never whole, hold nothing up | Bug: the first one stops the search, and the program waits for ever |
+| a piece that begins another message, or comes after the end of one, is no part of this one | |
+| whoever sends their cookie again and again gets no longer packet for it | |
+| a message of the handshake in a thousand crumbs leaves only a few of them to look through | whoever then says it as everybody does is heard |
 | **`webtransport`**, **`webtransport/visits`** | come with the package: without a socket, and with the real Chrome and Edge on 127.0.0.1 |
 | **`house/house_tests.blood`**, beside those of the command line and of `Life` | |
 | a room of a server with Steam finds the number of the game around it | a child of a plan with `--steam` finds `SteamAppId` and `SteamGameId`, one without finds neither |
+| a room that stands still says so and makes place for a fresh one, but not while it starts or is only slow | the counting alone, and then the thread with a thousandth of a second between two looks and a console that hands on what is said. **Bugs:** nobody looks; a room that starts counts as standing still; the turns are not counted |
 | **`ways/program_tests.blood`** | |
 | a room that falls over takes no other with it on 127.0.0.1 | a server with two rooms, a player in each. The test ends one child by its number. The other player notices nothing, and a new room stands |
+| a room that stands still ends itself, and a fresh one takes its place, on 127.0.0.1 | the first process of the room stands still after its first turn, because the test has put a file into its folder. The parent reads 102, and the second process opens its door |
 | Ctrl+C lets every room say goodbye on 127.0.0.1 | |
 | only programs can open Steam | reads all manifests and sources: who names `steam.session` has an `entry` and no test, and none of the four calls stands anywhere else |
 
@@ -1813,13 +1835,13 @@ A round, in this order. Four people fit into a match.
 | 3 | Join Game with the game running | Cem plays alone against bots and presses "Join Game" on Ben: `accept(3, 2)` | Cem sits with them, and Cem's own lobby is gone |
 | 4 | and closed | Dora's game is closed, and Dora presses "Join Game" on Ann: `accept(4, 1)`. The text comes on Steam's command line in one round, on the ordinary one in the next | Dora sits with them, and the lobby has no free place |
 | 5 | achievements | they play a match to its end | the name stands once for the winner in `Valve.unlocked`, and for nobody else |
-| 6 | Steam closing in mid-match | in the next match Ben's Steam is closed for 10 s | the match goes on, nobody's picture stands still, and then packets come over Steam again |
-| 7 | identity | Dora leaves. Eve comes with a program that says it is Ben's (`pretend.Claims`) | Eve sits there with Eve's id and name, and Ben still has a seat |
+| 6 | Steam closing in mid-match | in the next match somebody's Steam is closed for 10 s, in each round somebody else's | the match goes on for all four, nothing comes to them over Steam meanwhile, then packets do again, all are in one lobby, and their worlds are the same |
+| 7 | identity | Dora leaves. Eve comes with a program that says it is Ben's (`pretend.Claims`) and knows no way but Steam | Eve sits there with Eve's id and name, and Ben still has a seat |
 | 8 | kick | Ann removes Eve | Eve reads "You were removed from this match.", and gets in again |
-| 9 | and ban | Ann bans Eve. Eve tries again, and then Gil, who plays Eve's copy (`borrowed`) | both read "You cannot join this match.", and 5 s later neither has a seat |
+| 9 | and ban | Ann bans Eve. Eve comes back by the link, by the lobby, by a call of her own to each of the three, and by the text of a start with the program that says it is Ben's. Then Gil comes, who plays Eve's copy (`borrowed`) | each time "You cannot join this match.", each call ends with `Banned`, and nobody ever saw Eve sit there. Gil may sit there until Steam has said whose copy it is, and not after |
 | 10 | quick match | Fay and Hal press "Anybody", two games with nobody else in them | they sit in one match |
-| 11 | public lobbies | Ida's program asks `Net.rooms()` | Fay's and Hal's match stands there with 2 of 4 seats. Ann's does not, and none of the strangers' |
-| 12 | dedicated server tickets | a server's room stands. Ida goes to its link, and so does Jon, whose ticket is no good (`bad`) | Ida sits there, and Jon reads "Steam could not confirm who you are." |
+| 11 | public lobbies | Jon presses "Anybody" and is alone. Ida's program asks `Net.rooms()`, and she goes to the match that it names | Jon's match stands there with 1 of 4 seats. Ann's does not, nor Fay's and Hal's, whose door is for friends since they are two, and none of the strangers'. Ida sits with Jon |
+| 12 | dedicated server tickets | a server's room stands. Ida goes to its link, then Kai with the ticket that Ida has used, Jon with one that Steam never made, and Lea, first with her own and later with the one of that visit | Ida and Lea sit there. Kai, Jon and the second time Lea read "Steam could not confirm who you are." With his own ticket Jon gets in |
 
 Then everybody closes their game. `Valve.broken` is empty, `clean` is true for all of them, and of every settled tick that two players of a match had, both had the same world.
 

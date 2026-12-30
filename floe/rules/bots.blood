@@ -13,31 +13,34 @@ struct Skill {
     asks: u64 // whether a dash that misses would end on ice: 0 never, 1 every other time, 2 always
     saves: u64 // itself by a dash when it hangs over the water already: 0 never, 1 every other time, 2 always
     throws: u64 // throws at one thought in so many, once it is lined up
+    daze: u32 // thinks nothing for so many ticks after a hard hit
 }
-const EASY: Skill = Skill { every: 24, off: 3, lead: 0, greed: 0, holds: false, dashes: 8, asks: 0, saves: 0, throws: 6 }
-const NORMAL: Skill = Skill { every: 12, off: 2, lead: 0, greed: 0, holds: true, dashes: 4, asks: 1, saves: 1, throws: 6 }
-const HARD: Skill = Skill { every: 6, off: 0, lead: 7, greed: 22, holds: true, dashes: 8, asks: 2, saves: 2, throws: 3 }
+const EASY: Skill = Skill { every: 36, off: 5, lead: 0, greed: 0, holds: false, dashes: 12, asks: 0, saves: 0, throws: 6, daze: 26 }
+const NORMAL: Skill = Skill { every: 24, off: 4, lead: 0, greed: 0, holds: true, dashes: 4, asks: 1, saves: 0, throws: 6, daze: 14 }
+const HARD: Skill = Skill { every: 12, off: 1, lead: 7, greed: 22, holds: true, dashes: 5, asks: 2, saves: 2, throws: 3, daze: 14 }
 /// As in `Pad.bots`. One person alone who wants none gets easy ones.
 fn World.skill(w: World) -> Skill { match w.bots { 0 => NORMAL, 2 => HARD, _ => EASY } }
 
-/// What the bot of seat `i` holds down in this tick. It makes a plan every few ticks and sticks to it in between.
-fn World.bot(mut w: World, i: u64) -> Pad {
-    // The seats take turns in equal steps, hard ones two at a time. If the steps differ, one seat wins more often than the others.
-    let every = w.skill().every
-    let at = w.tick.wrapping_add(i.to_u32() * std.num.max(every / 4, 3))
-    let now = at % every == 0
+/// What the bot of seat `i` holds down in this tick.
+fn World.bot(mut w: World, i: u64) -> Pad { w.bot_with(w.skill(), i) }
+/// It makes a plan every few ticks and sticks to it in between.
+fn World.bot_with(mut w: World, skill: Skill, i: u64) -> Pad {
+    // The seats take turns in equal steps. If the steps differ, one seat wins more often than the others.
+    let at = w.tick.wrapping_add(i.to_u32() * (skill.every / 4))
+    let now = at % skill.every == 0
     if w.animals[i].state is .Swims {
-        if now { w.plan_in_water(i) }
-    } else if !w.dazed(i) {
+        if now { w.plan_in_water(skill, i) }
+    } else if !w.dazed(skill, i) {
         // Whether it slides off it looks every 6 ticks, however slowly it thinks. Else it would walk into the water.
-        if at % 6 == 0 && w.slips(i) { w.save(i) } else if now { w.plan_on_ice(i) }
+        if at % 6 == 0 && w.slips(i) { w.save(skill, i) } else if now { w.plan_on_ice(skill, i) }
     }
     let pad = Pad { stick: w.animals[i].plan, button: w.animals[i].press > 0, ..Pad.default() }
     w.animals[i].press = less(w.animals[i].press)
     pad
 }
-/// As long as its eyes are squeezed after a hard hit, a bot thinks nothing. People need as long to see what happened to them.
-fn World.dazed(w: World, i: u64) -> bool { w.animals[i].hit > 30 && w.tick.wrapping_sub(w.animals[i].bumped) < 14 }
+/// As long as its eyes are squeezed after a hard hit, 14 ticks, a bot thinks nothing, an easy one a little longer. People need as long
+/// to see what happened to them.
+fn World.dazed(w: World, skill: Skill, i: u64) -> bool { w.animals[i].hit > 30 && w.tick.wrapping_sub(w.animals[i].bumped) < skill.daze }
 
 // ---- on the ice, the first that fits
 
@@ -49,12 +52,11 @@ fn World.slips(w: World, i: u64) -> bool {
 }
 /// Then back to the middle. If it is puffed up, it lets go and dashes there. If it hangs over the water already, a good one
 /// presses for one tick, to dash in the next.
-fn World.save(mut w: World, i: u64) {
+fn World.save(mut w: World, skill: Skill, i: u64) {
     w.animals[i].plan = way_of(-w.animals[i].x, -w.animals[i].y) + 1
-    w.animals[i].press = if w.animals[i].over > 0 && w.animals[i].puff == 0 && w.roll(2) < w.skill().saves { 1 } else { 0 }
+    w.animals[i].press = if w.animals[i].over > 0 && w.animals[i].puff == 0 && w.roll(2) < skill.saves { 1 } else { 0 }
 }
-fn World.plan_on_ice(mut w: World, i: u64) {
-    let skill = w.skill()
+fn World.plan_on_ice(mut w: World, skill: Skill, i: u64) {
     let (x, y) = (w.animals[i].x, w.animals[i].y)
     // 2. Whom to push. If nobody else stands: to the middle.
     let .Some(foe) = w.nearest(i, skill.greed) else { w.animals[i].plan = if far(x, y) > 12 * PIXEL { way_of(-x, -y) + 1 } else { 0 }; return }
@@ -83,14 +85,14 @@ fn World.plan_on_ice(mut w: World, i: u64) {
 // ---- in the water
 
 /// Swimmers go to where their ball will cross the nearest animal, and throw when it does.
-fn World.plan_in_water(mut w: World, i: u64) {
+fn World.plan_in_water(mut w: World, skill: Skill, i: u64) {
     let .Some(foe) = w.nearest(i, 0) else { w.animals[i].plan = 0; return }
     let (x, y, fx, fy) = (w.animals[i].x, w.animals[i].y, w.animals[foe].x, w.animals[foe].y)
     // How far from it a ball from here would pass.
     let beside = ((x.to_i64() * fy.to_i64() - y.to_i64() * fx.to_i64()) / std.num.max(far(x, y), 1).to_i64()).abs()
     if beside >= 10 * PIXEL.to_i64() { w.animals[i].plan = way_of(fx, fy) + 1; return }
     w.animals[i].plan = 0
-    if w.animals[i].wait == 0 && w.roll(w.skill().throws) == 0 { w.animals[i].press = 1 }
+    if w.animals[i].wait == 0 && w.roll(skill.throws) == 0 { w.animals[i].press = 1 }
 }
 
 /// The nearest animal that stands, apart from `i`. Or the one with the most fish among those within `greed` pixels.

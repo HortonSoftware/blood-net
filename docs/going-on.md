@@ -111,7 +111,7 @@ Then:
 out\mine-server.exe --rooms 4 --port 4433 --address 203.0.113.7 --meeting https://play.example.org
 ```
 
-It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. Ctrl+C says goodbye to everybody, and their matches go on among them. With `--steam`, and Valve's file beside the program, people come in over Steam as well; it asks once before it opens a session.
+It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints new links. Ctrl+C says goodbye to everybody, and their matches go on among them. With `--steam`, and Valve's file beside the program, people come in over Steam as well; it asks once before it opens a session.
 
 ## Every machine has to compute the same
 
