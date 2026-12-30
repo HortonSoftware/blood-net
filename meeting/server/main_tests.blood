@@ -159,6 +159,26 @@ test "a meeting server without a page or without its port says so and ends" {
     }
 }
 
+/// A system that tells the program to end as soon as it listens to that.
+priv layer Told(sig: std.sys.Signal): std.sys.Signals needs { std.sys.Signals, std.sys.Signals.TestControl } {
+    fn open(signals: Vec<std.sys.Signal>) -> std.sys.SignalWatcher fails { std.sys.IoError } { let w = std.sys.Signals.open(signals)?; std.sys.Signals.Test.inject(sig); w }
+    fn poll_fd(w: view std.sys.SignalWatcher) -> Option<std.os.BorrowedFd> { std.sys.Signals.poll_fd(w) }
+    fn try_recv(w: std.sys.SignalWatcher) -> Option<std.sys.Signal> fails { std.sys.IoError } { std.sys.Signals.try_recv(w)? }
+    fn wait(w: std.sys.SignalWatcher, within: Option<u64>) -> Option<std.sys.Signal> fails { std.sys.IoError } { std.sys.Signals.wait(w, within)? }
+    fn close(move w: std.sys.SignalWatcher) fails { std.sys.IoError } { std.sys.Signals.close(move w)? }
+}
+test "a meeting server ends in order when it is told to" {
+    provide { Here } {
+        make_page()
+        for told in [std.sys.Signal.Int, std.sys.Signal.Term] {
+            let ended = provide { Told(told) } { beside(Plan { folder: "page", port: 0, keep: "keep" }, { h => if h.wait_timeout(10 * SECOND) { "" } else { "it did not hear" } }) }
+            assert ended == (0, "") && std.sys.Signals.Test.open_count() == 0
+        }
+        let error: Option<str> = try std.sys.Stdio.Capture.stderr_text()
+        assert error == .Some("")
+    }
+}
+
 /// Somebody who comes over the program's port, as a browser does. `rx`: what they send right behind the handshake.
 priv fn dial(port: u16, rx: [u8]) -> Caller needs { std.sys.Clock, std.sys.Net } {
     let c = Caller { fd: fd_of(try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)), got: [] }

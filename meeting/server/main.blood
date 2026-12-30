@@ -135,10 +135,9 @@ fn serve(p: Plan, ready: http.ServerHandle -> ()) -> u8
     defer let_go(move joined)
     let out = joined.sink()
     defer (move out).release()
-    ready(handle)
     scope {
         let games = fork { attend(joined, meeting.Hall.new(secret, stun)) }
-        let ended: Option<()> = provide { Joined.On(out), Door(page), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } { until_told(move server) }
+        let ended: Option<()> = provide { Joined.On(out), Door(page), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } { until_told(move server, { => ready(handle) }) }
         joined.close()
         (move games).join_ok()
         if ended is .Some(_) { 0 } else { 1 }
@@ -146,12 +145,12 @@ fn serve(p: Plan, ready: http.ServerHandle -> ()) -> u8
 }
 /// Whoever finished their handshake while the program was ending.
 fn let_go(move joined: std.sync.Channel<http.DetachedConn>) needs { std.sys.Net } { (move joined).close_drain { move conn => conn.close() } }
-/// Ctrl+C, or what a system says to a service that shall end.
-fn until_told(move server: http.BoundServer) -> Option<()>
+/// Ctrl+C, or what a system says to a service that shall end. It is heard from before `ready` on.
+fn until_told(move server: http.BoundServer, ready: () -> ()) -> Option<()>
     needs { http.Exchange, http.Ticker, http.SseHub, http.WorkerLane, http.PipeLane, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Signals } {
     match move (try std.sys.Signals.open([.Int, .Term])) {
-        .Ok(signals) => { let ended: Option<()> = try (move server).run_on_signals(signals); let _ = try (move signals).close(); ended }
-        .Err(_) => try (move server).run()
+        .Ok(signals) => { ready(); let ended: Option<()> = try (move server).run_on_signals(signals); let _ = try (move signals).close(); ended }
+        .Err(_) => { ready(); try (move server).run() }
     }
 }
 
