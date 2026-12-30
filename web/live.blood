@@ -26,7 +26,7 @@ pub struct Desk {
     /// What was put on the shelf as "net-ticket". `lost`: the code of a room where this player's other self is now.
     kept: Vec<u8> = [], lost: str = ""
     /// `now` is the latest time that anybody named, for pauses and for what others count as well. `age` is for patience: it goes on by a tenth of a second at a time at the most, so
-    /// that a program which stood still does not take its own pause for the silence of others.
+    /// that a program which stood still does not take its own pause for the silence of others. It begins with ten seconds: whatever has a 0 here was long ago.
     now: u64 = 0, age: u64 = 10_000_000_000, due: u64 = 0, own_first: bool = false
 }
 /// Why this machine is in a room there. `Match`: it is that of its match. `Dial`: its player wants to go there. `Quest`: nobody was there or nobody answered when they did, and the way
@@ -45,8 +45,9 @@ struct Visit {
     me: u16 = 0, heard: u64 = 0, asked: u64 = 0
     /// Who else is there, and who has just gone: their numbers and keys.
     members: Vec<Member> = [], gone: Vec<(u16, str)> = []
-    /// What the server was told over this socket: the last DOOR and when, and whom to throw out.
-    door: Vec<u8> = [], said: u64 = 0, outs: Vec<u16> = []
+    /// What the server was told over this socket: the last DOOR and when, and whom to throw out. `anew`: somebody has come or gone since. The server listens to one member only, and
+    /// that may be another one now.
+    door: Vec<u8> = [], said: u64 = 0, outs: Vec<u16> = [], anew: bool = false
 }
 /// Somebody else in that room. `line`: the relayed line to them, 0: it does not stand. `since`: when they came or a line may stand again, `said`: when the last HERE went out,
 /// `heard`: something of theirs has opened. `deaf`: until then nothing is taken from them.
@@ -478,6 +479,7 @@ fn Desk.told(mut d: Desk, i: u64, answer: Answer) needs { net.Shelf, Pipes, std.
             let .Some(met) = d.meet(shown) else { return }
             d.goes(i, who)
             d.visits[i].members.push(Member { number: who, met, since: d.age })
+            d.visits[i].anew = true
             d.due = 0
         }
         .Gone { who } => d.goes(i, who)
@@ -488,6 +490,7 @@ fn Desk.goes(mut d: Desk, i: u64, who: u16) {
     let .Some(k) = d.visits[i].members.find_index({ m => m.number == who }) else { return }
     let m = d.visits[i].members[k]
     let _ = d.visits[i].members.try_remove(k)
+    d.visits[i].anew = true
     d.visits[i].gone.push((who, d.met[m.met].key.clone()))
     if d.visits[i].gone.len() > 32 { let _ = d.visits[i].gone.try_remove(0) }
     d.breaks(m.line, .Silent)
@@ -517,13 +520,15 @@ fn Desk.refused(mut d: Desk, i: u64, why: net.Why) needs { Pipes, std.sys.Random
         }
     }
 }
-/// Every machine of the match says whether the door is open and who has a seat, and whom to throw out. The server listens to one of them.
+/// Every machine of the match says whether the door is open and who has a seat, and whom to throw out, and all of it once more when somebody has come or gone. The server listens to
+/// one of them.
 fn Desk.speaks(mut d: Desk, i: u64) needs { Pipes } {
     // Whoever leaves a match is alone in their sign a moment before they are gone. That is no news of the match.
     if d.owns_room() && d.sign.guests is .Nobody && d.age - d.signed < SECOND { return }
     let seated = [m.number for m in d.visits[i].members if d.sign.seated.contains(d.met[m.met].key)]
     if d.sign.host is .None || d.sign.seated.contains(d.own) { seated.push(d.visits[i].me) }
     let door = Ask.Door { open: !(d.sign.guests is .Nobody), seated }.write()
+    if d.visits[i].anew && d.age - d.visits[i].said >= SECOND { d.visits[i].anew = false; d.visits[i].door = []; d.visits[i].outs = [] }
     if door != d.visits[i].door && d.age - d.visits[i].said >= SECOND / 10 && Pipes.tell(d.visits[i].n, door) { d.visits[i].door = door; d.visits[i].said = d.age }
     // The room tells them first, and 3 s are enough for that.
     for (key, since) in d.bans.clone() {
