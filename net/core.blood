@@ -257,7 +257,9 @@ fn Core.hear<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
     let at: u64 = 0
     let known = Head.read(bytes, mut at)?
     let .Some(start) = c.start_of(from) else { return () }
-    if c.line_to(start) != .Some(from) { return () }
+    let seat = c.seat_of(from)
+    // The start of somebody else here, or of this program, given for their own.
+    if seat is .None && c.list.chairs.any({ x => x.start == start && x.life > 0 }) { return () }
     let .Some(head) = known else { c.other_build(from, start, bytes[0].to_u64()); return () }
     if head.kind == KNOCK { c.knocked(from, start, head.game, Knock.read(bytes, mut at)?); return () }
     c.speaks_of(from, head.game)
@@ -267,9 +269,9 @@ fn Core.hear<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
     if head.game != c.game || c.comes_anew() { c.hear_there(from, start, head, bytes, mut at)?; return () }
     if c.stuck() && c.hear_unknown(from, start, head.kind, bytes, at)? { return () }
     if head.kind == PIECE && c.astray() { let x = Piece.read(bytes, mut at)?; c.hear_list(start, x, bytes[at / 8..bytes.len()]); return () }
-    let .Some(i) = c.seat_of(start) else { return () }
+    let .Some(i) = seat else { return () }
     let p = c.list.place(i)
-    if i == c.me || c.others[p].life == 0 { return () }
+    if c.others[p].life == 0 { return () }
     match head.kind {
         PLAYER => { let x: Said<P> = Said.read(bytes, mut at)?; c.hear_said(p, from, x) }
         ROOM => {
@@ -606,15 +608,31 @@ fn Core.head<W, P, C>(c: Core<W, P, C>, kind: u64) -> Bits {
 }
 fn Core.send<W, P, C>(mut c: Core<W, P, C>, to: Peer, move w: Bits) { c.errands.push(.Send { to, bytes: w.finish() }) }
 /// The line to whoever has chair `i`, if somebody else sits there and has one.
-fn Core.line<W, P, C>(c: Core<W, P, C>, i: u64) -> Option<Peer> { if i == c.me || !c.list.chairs[i].taken { .None } else { c.line_to(c.list.chairs[i].start) } }
-/// The line to this start of a program. The ways make one of all that end there. So a second one is somebody who gives a start for their
-/// own that they have heard, and only the first one counts, as long as it stands.
-fn Core.line_to<W, P, C>(c: Core<W, P, C>, start: u64) -> Option<Peer> { if c.peers.find_index({ x => x.who.start == start }) is .Some(k) { .Some(c.peers[k].peer) } else { .None } }
+fn Core.line<W, P, C>(c: Core<W, P, C>, i: u64) -> Option<Peer> { if i == c.me || !c.list.chairs[i].taken { .None } else { c.machine(c.list.chairs[i]) } }
+/// The machine of a chair (part 3.1): the newest line to its start on which one of its ids was proven. A start alone proves nothing, because
+/// whoever is greeted hears it. Only while there is no such line it is the first one on which no other id of the same kind was proven.
+fn Core.machine<W, P, C>(c: Core<W, P, C>, x: Chair) -> Option<Peer> {
+    let (sure, maybe): (Option<Peer>, Option<Peer>) = (.None, .None)
+    for n in c.peers {
+        if n.who.start != x.start { continue }
+        if x.ids.any({ id => n.who.ids.contains(id) }) { sure = .Some(n.peer) }
+        else if maybe is .None && !x.ids.any({ id => n.who.ids.any({ other => kind(other) == kind(id) }) }) { maybe = .Some(n.peer) }
+    }
+    if sure is .Some(_) { sure } else { maybe }
+}
+/// What stands before the colon of an id: "steam", "key".
+fn kind(id: str) -> str { std.text.split(id, ":")[0].clone() }
 fn Core.start_of<W, P, C>(c: Core<W, P, C>, peer: Peer) -> Option<u64> { if c.peers.find_index({ x => x.peer == peer }) is .Some(k) { .Some(c.peers[k].who.start) } else { .None } }
-/// The chair of a start of a program: the one that it has or, if it has none, the one that it had.
-fn Core.seat_of<W, P, C>(c: Core<W, P, C>, start: u64) -> Option<u64> {
-    let now = c.list.chairs.find_index({ x => x.start == start && x.taken })
-    if now is .Some(_) { now } else { c.list.chairs.find_index({ x => x.start == start && x.life > 0 }) }
+/// The chair of somebody else with a line: the one that they have or, if they have none, the one that they had.
+fn Core.seat_of<W, P, C>(c: Core<W, P, C>, peer: Peer) -> Option<u64> {
+    let .Some(start) = c.start_of(peer) else { return .None }
+    for taken in [true, false] {
+        for i in 0..c.list.chairs.len() {
+            let x = c.list.chairs[i]
+            if i != c.me && x.start == start && x.taken == taken && x.life > 0 && c.machine(x) == .Some(peer) { return .Some(i) }
+        }
+    }
+    .None
 }
 
 /// Once a second everybody with a line: by now the ways may know another id of theirs, or whose copy of the game it is. In between nothing.
