@@ -70,8 +70,8 @@ S_API void S_CALLTYPE SteamAPI_ManualDispatch_RunFrame(HSteamPipe pipe) {
 	{ NewUrlLaunchParameters_t t; tell(t); }
 	{ SteamNetConnectionStatusChangedCallback_t t; memset(&t, 0, sizeof t); t.m_hConn = 11; t.m_info.m_identityRemote.SetSteamID64(BEN); t.m_info.m_hListenSocket = 21; t.m_info.m_eState = k_ESteamNetworkingConnectionState_Connecting;
 	  t.m_eOldState = k_ESteamNetworkingConnectionState_None; tell(t);
-	  t.m_hConn = 12; t.m_info.m_hListenSocket = 0; t.m_info.m_eState = k_ESteamNetworkingConnectionState_ProblemDetectedLocally; t.m_info.m_eEndReason = k_ESteamNetConnectionEnd_Misc_Timeout; tell(t); }
-	{ SteamRelayNetworkStatus_t t; memset(&t, 0, sizeof t); t.m_eAvail = k_ESteamNetworkingAvailability_Current; t.m_bPingMeasurementInProgress = 1; t.m_eAvailNetworkConfig = k_ESteamNetworkingAvailability_Failed; tell(t); }
+	  t.m_hConn = 12; t.m_info.m_hListenSocket = 0; t.m_info.m_eState = k_ESteamNetworkingConnectionState_ProblemDetectedLocally; t.m_info.m_eEndReason = k_ESteamNetConnectionEnd_Misc_Timeout; strcpy(t.m_info.m_szEndDebug, "Timed out on steamid:76561197960265730"); tell(t); }
+	{ SteamRelayNetworkStatus_t t; memset(&t, 0, sizeof t); t.m_eAvail = k_ESteamNetworkingAvailability_Current; t.m_bPingMeasurementInProgress = 1; t.m_eAvailNetworkConfig = k_ESteamNetworkingAvailability_Failed; strcpy(t.m_debugMsg, "OK"); tell(t); }
 	{ IPCFailure_t t; t.m_eFailureType = 0; tell(t); }
 	{ SteamShutdown_t t; tell(t); }
 }

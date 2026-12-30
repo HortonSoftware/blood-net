@@ -2,7 +2,7 @@
 
 Everything below the room: the service `net.Net`, and Steam, browsers, plain UDP and WebTransport under it, with the programs that belong to them. What a room does with it is in `room.md`, the game is in `game.md`, who builds what in `parts.md`. Written for Blood 0.0.26.
 
-**How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)* or *(assumed)*. A name behind "measured" is the report of that trial, in `from/reports` of the working folder, `C:/Users/Stephen/AppData/Local/blood-net`; a name that begins with `build-` or `review-` is one in its folder `reports`. Everything without a mark is a decision. The interfaces are the files that are named at each part: every signature stands there with its comment, and only `net.Net` stands here as well. Where this text and a file in `main` differ in a name, a signature or a comment, the file is right. Where they differ in a rule, this text is, unless the file has a finer rule with a test for it. Numbers and sentences in quotes are exact: code and tests use them as they stand here.
+**How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)* or *(assumed)*. A name behind "measured" is the report of that trial, in `from/reports` of the working folder, `C:/Users/Stephen/AppData/Local/blood-net`; a name that begins with `build-`, `review-` or `mend-` is one in its folder `reports`. Everything without a mark is a decision. The interfaces are the files that are named at each part: every signature stands there with its comment, and only `net.Net` stands here as well. Where this text and a file in `main` differ in a name, a signature or a comment, the file is right. Where they differ in a rule, this text is, unless the file has a finer rule with a test for it. Numbers and sentences in quotes are exact: code and tests use them as they stand here.
 
 **Parts.** [0 The whole](#0-the-whole) · [1 The seam](#1-the-seam) · [2 Steam](#2-steam) · [3 The stand-in for Steam](#3-the-stand-in-for-steam) · [4 Browsers](#4-browsers) · [5 Plain UDP](#5-plain-udp) · [6 WebTransport](#6-webtransport) · [7 The server program](#7-the-server-program) · [8 Strangers](#8-strangers) · [9 Tests](#9-tests) · [10 Map](#10-map) · [11 Open questions](#11-open-questions)
 
@@ -433,10 +433,11 @@ Nothing in this part has met the real Steam. What Valve's pages and headers say 
 | `steam/valve/letters.blood` | fetches Valve's news and copies it |
 | `steam/client.blood` | the services `Client` and `Opener`, with every signature and what it promises |
 | `steam/real.blood` | `steam.Valve`: `Client` by Valve's functions |
+| `steam/aloud.blood` | what Steam says, in lines for a person at a terminal, see [What a person reads at the terminal](#what-a-person-reads-at-the-terminal) |
 | `steam/live.blood` | `steam.Live(app)`: the way for a player, and `steam.Own` |
 | `steam/serve.blood` | `steam.Serve(app, title)`: the way for a server |
 | `steam/look.blood` | what the first real session looks at. A test runs it over the stand-in |
-| `steam/session/` | the four calls that open and close a session |
+| `steam/session/` | the four calls that open and close a session, and the terminal |
 | `steam/first/` | the program of the first real session |
 
 `Client` is the only door to Steam: Valve's functions one by one, as far as the library uses them, in Blood's own types. Nothing in it decides anything. In a game `steam.Valve` stands behind it, in a test `pretend.Steam`. Two things that are easy to miss:
@@ -473,6 +474,8 @@ Nothing in this part has met the real Steam. What Valve's pages and headers say 
 | 11 | `NetworkingSockets.CreateListenSocketP2P(0, 0, none)`, `NetworkingSockets.CreatePollGroup()` | 0: `Refused` |
 
 From step 6 on a "no" also closes the session again with `Opener.close`.
+
+The door has one sentence for a no, and `Refused` stands for many things: Steam does not know the number of the game, nobody is signed in, other rights, no licence, no ear in step 11. So `Client.why` has what there is to know behind the last no: Valve's own answer and its text, up to 1,024 letters *(read: Valve's header)*, or what steps 7, 8 and 11 found. No player reads that, but whoever runs the program does.
 
 - Without step 1 and 2 the program ends at the first call: exception 0xc06d007e, exit code 101 *(measured: steam-binding)*.
 - `SteamAPI_InitFlat` says no if Steam does not run, if it does not know the game's number, if Steam runs under other rights than the game, or if the account does not own the game *(read: steam-map)*. The number is known when Steam itself starts the game, or from a file `steam_appid.txt` in the working folder. That file never goes to players.
@@ -779,21 +782,48 @@ A server needs Steam's own library on its PC. Where Steam is not installed, Valv
 
 `steam.Own.unlock(name)`: `UserStats.SetAchievement(name)`, then `UserStats.StoreStats()`. Once per name and start. If Steam says no, because it does not have this player's list yet, again every 5 s, twelve times. The names are made on Valve's site; game 480 has `ACH_WIN_ONE_GAME`. The game calls it only for what the room calls settled, never for a guess. In a page and in a build without Steam `steam.Own.None` stands there and does nothing.
 
+### What a person reads at the terminal
+
+When a first match over the real Steam does not come about, somebody has to find out why, and it is not the one who sits there. So a game that `steam-first` has started writes one line for each answer of Steam's that decided something, with the seconds since its start, and its player hands them on:
+
+```
+Steam 0.4 s  session: open
+Steam 0.4 s  Steam: online
+Steam 1.9 s  relay: 100
+Steam 2.2 s  new lobby: made, ..6840
+Steam 2.2 s  lobby ..6840: in
+Steam 2.3 s  people in lobby ..6840: 1
+Steam 41.7 s  people in lobby ..6840: 2
+Steam 42.0 s  line ..7203: called by ..5730
+Steam 42.4 s  line ..7203: stands, with ..5730
+Steam 97.8 s  line ..7203: broke, 5003, "..."
+```
+
+The numbers are examples, and "..." is where Valve's own words stand.
+
+- **Nothing in it says who somebody is.** No name, no code, no text of a friend, no address, and of every number of Steam's only the last four digits. That holds for Valve's own words too, which may have such a number in them.
+- Valve's numbers for a no have a word or two behind them where they say something about this game or this PC: 2, 3, 15, 16 and 25. An end that one of us gave has the name of its `Why`.
+- What it has just said about the same thing it does not say again: Steam tells much twice.
+- A server's console gets one kind of line only: why its Steam could not be opened. A thousand guests would fill it with the others.
+
+`steam/aloud.blood` makes the lines, `steam.Valve` hands them to `Opener.tell`, and `steam.session.Real` writes them if somebody is there to read them: in a game if the name `STEAM_FIRST` stands around it, which only `steam-first --start` sets, in a server after its yes. A game with a window has no terminal and cannot write into the one of the program that started it *(measured: mend-steam)*. So `steam-first` reads what the game writes, and writes it itself.
+
 ### The first real session
 
 Only a person can do this. Valve does not want automated accounts *(read: steam-facts)*, and friends see that "Spacewar" is played.
 
 1. From Valve's SDK 1.61, `redistributable_bin\win64\steam_api64.dll` goes into the folder `out` of the repository. It is nobody else's to give away.
-2. Steam runs, signed in, best with a second account.
+2. Steam runs, signed in. One account is enough.
 3. The one command: `tools\steam\first.cmd`
 
-It ends with "Put steam_api64.dll from Valve's SDK 1.61 into the folder out, then start this again." if the file is missing. Else it builds `steam.first`, writes `out\steam_appid.txt` with `480`, starts `out\steam-first.exe --steam` in that folder and takes the text file away again. The program asks, and goes on only after a typed `yes`:
+It ends with "Put steam_api64.dll from Valve's SDK 1.61 into the folder out, then start this again." if the file is missing. Else it builds `steam.first`, writes `out\steam_appid.txt` with `480`, starts `out\steam-first.exe --steam` in that folder and takes the text file away again. The program says which of the names stand around it that Steam is said to give a game, asks, and goes on only after a typed `yes`:
 
 ```
+Names around it   SteamAppId no, SteamGameId no, SteamClientLaunch no
 This opens a real session with Steam, under the account that is signed in. Its friends see that it plays.
 Type yes and Enter to go on. Anything else goes on without Steam.
 yes
-A session         open after 412 ms, for Ann
+A session         open after 412 ms, for ..5729, whose name can be read
 The relay         ready after 1893 ms
 20 lobbies        the slowest after 388 ms, all of them left again
                   "you are in" came before "it is there" 20 times
@@ -805,15 +835,21 @@ PASSED. Twice in a row counts: please start it once more, a minute from now.
 
 The numbers are examples. It makes 20 friends-only lobbies one after the other, writes the four keys into each, reads them back, leaves each, and ends. It invites and calls nobody, joins nothing, changes no status and unlocks nothing.
 
-It fails with "NOT PASSED: ..." and exit code 1 if the relay is not ready after 30 s, a lobby takes more than 5 s, a key comes back different, or a record that we read has another size than declared.
+It fails with "NOT PASSED: ..." and exit code 1 if Steam does not open, the relay is not ready after 30 s, a lobby takes more than 5 s, a key comes back different, or a record that we read has another size than declared. Behind that stands all that is known by then and may be the reason: Valve's own words for the no, how the relay stands, which records had another size, and that Steam is offline. Of numbers and names the same holds as in the part before. Three examples:
 
-What it prints replaces the assumed values in `pretend.Habits`. **What the real Steam does differently goes into the stand-in first, then into the code.** Then come two people in two homes. **`tools\steam\first.cmd floe.exe`** starts the game after the same `yes`: it runs `steam-first.exe --steam --start floe.exe`, which starts the game with the names around it that Steam gives a game (`SteamAppId`, `SteamGameId`, `SteamClientLaunch`), because the game itself has no terminal to ask at. Ten minutes over Steam, twice; then an accepted invitation, "Join Game", the host leaving, Steam closed in mid-match. Last, a server: `out\floe-server.exe --rooms 1 --steam --folder out\server` in a terminal, then `yes`. The folder keeps the yes, so it should be one that nobody else starts a server in, and none that goes to others. It prints `room 1  Steam: steam:NUMBER/CODE`, and with this link one of the two gets in.
+```
+NOT PASSED: Steam does not open this game for this account. Valve's answer is 1, "..."
+NOT PASSED: the relay was not ready after 30 seconds. It stands at 3, "...". Steam is offline.
+NOT PASSED: lobby 1 took more than 5 seconds. These messages have another size than in steam/valve/structs.blood, so nobody reads them: [513].
+```
+
+What it prints replaces the assumed values in `pretend.Habits`. **What the real Steam does differently goes into the stand-in first, then into the code.** Then come two people in two homes. **`tools\steam\first.cmd floe.exe`** starts the game after the same `yes`: it runs `steam-first.exe --steam --start floe.exe`, which starts the game with the names around it that Steam gives a game (`SteamAppId`, `SteamGameId`, `SteamClientLaunch`), because the game itself has no terminal to ask at. What Steam says to the game stands in that terminal until the game ends. Ten minutes over Steam, twice; then an accepted invitation, "Join Game", the host leaving, Steam closed in mid-match. Last, a server: `out\floe-server.exe --rooms 1 --steam --folder out\server` in a terminal, then `yes`. The folder keeps the yes, so it should be one that nobody else starts a server in, and none that goes to others. It prints `room 1  Steam: steam:NUMBER/CODE`, and with this link one of the two gets in.
 
 ### No test and no agent opens Steam
 
 1. **One small package has the four calls.** `steam.session` holds `SteamAPI_InitFlat`, `SteamAPI_Shutdown`, `SteamInternal_GameServer_Init_V2` and `SteamGameServer_Shutdown`, and nothing else. The symbols that `steam/package.blood` allows leave them out *(compared: all 480 names that `steam` uses are allowed, none of these four)*. `blood build` and `blood test` refuse a package that names a symbol which it does not allow; `blood check` says ok *(measured: build-standin)*. No test on the stand-in can see a mistake in these four. So they and what they take are called as Valve calls them, each on one line, and `b run records.main` compares them with Valve's headers. The names in `NAMES` and `interfaces()` as well.
 2. **Only programs name that package**, `steam.first`, `floe.pc`, `floe.house` and `stars.friends`, and they hold no tests. A package that does not list it among its `deps` cannot name it *(tried: `undeclared_dep`)*. The test "only programs can open Steam" reads all manifests and sources.
-3. **The program asks for leave.** `Real` opens only with a `Leave`, and only `leave()` and `leave_in()` can make one *(tried: `privacy_violation`)*. It is given if Steam itself started the program (`SteamGameId` and `SteamClientLaunch` are set *(assumed)*), or if the command line has `--steam`, input and output are a terminal, and somebody types `yes`. An agent and a test have no terminal. Nothing in this repository ever types it. A server has to start again without anybody there: `leave_in(folder)` asks once and keeps the answer in the server's own folder, in the file `steam-yes`. The file counts only with `yes` in it: whoever empties or deletes it has taken it back. No script and no test makes it. It is the one road to a session without a person, so it must not get into the repository: git passes it over, and `accept.clean` says no to it.
+3. **The program asks for leave.** `Real` opens only with a `Leave`, and only `leave()` and `leave_in()` can make one *(tried: `privacy_violation`)*. It is given if Steam itself started the program (`SteamGameId` and `SteamClientLaunch` are set *(assumed; `steam-first.exe`, started out of Steam's library, says whether it is so)*), or if the command line has `--steam`, input and output are a terminal, and somebody types `yes`. An agent and a test have no terminal. Nothing in this repository ever types it. A server has to start again without anybody there: `leave_in(folder)` asks once and keeps the answer in the server's own folder, in the file `steam-yes`. The file counts only with `yes` in it: whoever empties or deletes it has taken it back. No script and no test makes it. It is the one road to a session without a person, so it must not get into the repository: git passes it over, and `accept.clean` says no to it.
 4. **Tests replace the whole `Client`.** `pretend.Steam` does not know `Opener`.
 5. Valve's file is not in the repository, so there is nothing to open Steam with in a fresh copy.
 
@@ -1597,6 +1633,11 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | the start text is read whatever letters stand before it | |
 | a program is asked for Steam wherever that stands on its command line | also as its first words: `Env.arg(0)` is already what stands behind the program's name |
 | no number of Valve's is typed by hand | reads `steam/*.blood` and `pretend/steam.blood`: none of the numbers of a callback stands there |
+| **`steam/aloud_tests.blood`** | |
+| what Steam says reaches the terminal without a name, a code or a whole number of Steam's | every record that we read, with its line, and Valve's own words with numbers and addresses in them. **Bug: they go through as they are** |
+| Valve's own words are read where they stand in a record | both packings, and nothing out of a record of another size |
+| the terminal hears nothing twice in a row about the same thing | Bug: everything is told |
+| the first session says which of Steam's names stand around it | |
 | **`web/card_tests.blood`, `web/words_tests.blood`, `web/sums_tests.blood`** | |
 | a browser's description becomes a card and comes back | texts of a real Chrome and a real Edge. **Bug: names in `.local` are left out** |
 | cards and descriptions of any bytes are read or refused | |
@@ -1899,7 +1940,7 @@ The first three need `tools\steam\first.cmd` and one account, the others two acc
 |---|---|---|
 | Do all records have the size that we declare? How long does opening a session hold up its caller? | `first.cmd` prints both | the declarations; `Habits.start` |
 | Which of the two answers to a new lobby comes first, and can its data be read at once? | the same, 20 times | `entered_first`, `data` |
-| Which names does Steam set around a game that it starts? | the game added to Steam's library by hand, started there | `steam.session.leave` |
+| Which names does Steam set around a game that it starts? | `steam-first.exe` added to Steam's library by hand and started there, with nothing behind its name: its first line says it. It opens nothing then | `steam.session.leave`, and with it everybody who starts the finished game from Steam |
 | Does a private lobby let somebody in who only knows its number? | with 480 and with an own number | a sentence in part 2 and one in part 8 |
 | "Join Game" with the game closed, with and without the switch on Valve's site | an own number, one click each; the game shows its two command lines | `launch_text`, `wish_in` |
 | Does Steam's own file, too, let "no delay" packets wait? | 6,000 packets of 100 bytes at one blow on a line held to 10 KB/s: how many come later than 200 ms | only `Habits.choked`; the check in front of a line stays |

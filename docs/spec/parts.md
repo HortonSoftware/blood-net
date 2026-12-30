@@ -47,7 +47,7 @@ What a part needs has to be committed before it can be finished; most of it can 
 | `webtransport` | `webtransport/` | | its own | 8 | in `main` |
 | `meeting` | `meeting/`, `web/words.blood` | | `ways.md` 9, "Pure" | 5 | in `main`. Two rules for `hall` and `words` go to `web` |
 | `web` | `web/`: `live`, `card`, `pipes`, `sums`; `pretend/web.blood`; `ways/web_tests.blood` | `lines`, `meeting` | 3.4 | 5, 6, 8 | **open: 3.4. Nobody has begun, and `page`, `pages` and `proofs` need it: start it first** |
-| `standin` | `steam/`: `valve`, `letters_tests`, `client`, `real`, `look`, `session`, `first`; `pretend/`: `steam`, `talk`; `tools/steam` | | those that begin with "standin: " and "the talker" | 4 | in `main` |
+| `standin` | `steam/`: `valve`, `letters_tests`, `client`, `real`, `aloud`, `look`, `session`, `first`; `pretend/`: `steam`, `talk`; `tools/steam` | | those that begin with "standin: " and "the talker" | 4 | in `main` |
 | `steam` | `steam/live.blood`, `steam/serve.blood`, `ways/steam_tests.blood` | `standin`, `lines` | `ways.md` 9, "Steam, over the stand-in" | 4 | being built, f769990 |
 | `udp` | `udp/` | | `ways.md` 9, "Sockets" | 6 | in `main` as reviewed (eedf24e, `W/reports/review-udp.md`). The fixer is at work, 979c267 |
 | `wires` | `web/wires/` | `webtransport`, `udp/socket.blood` | `ways.md` 9, "Sockets" | 5, 6, 8 | in `main` |
