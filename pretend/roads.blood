@@ -6,15 +6,15 @@ namespace pretend
 /// Programs go by number, 0 is nobody.
 pub struct Roads {
     /// Its number among the ways, and how its places begin. "steam:": a program is in one at a time, and calls whoever has a seat. "web:": it can be in two for a while,
-    /// and a line goes through a place that both are in. "10.0.0.": addresses, and the last number is the program.
+    /// and a line goes through a place that both are in. "10.0.0.": addresses, and the last number is the program: 2, or 3002 once it was in its third network.
     way: u8, kind: str
     /// Who they are on this way.
     people: Vec<net.Proof>
     /// What a test turns while the programs run. `cut`: from the first to the second nothing gets through. `down`: for whom this way does not work at all. `dumb`: from
     /// whom everything gets lost, and this way does not notice. `flood`: to whom it brings a packet whenever they ask. `behind`: whose router lets no call in, so that at an
     /// address only they themselves can call. `wishes`: who wants to go where. `shut`: places that let nobody in. `lax`: it does not look at the bans. `lose`: so many packets from now on get lost, and `loss` of every 100. `delay` and `jitter`: how many ms
-    /// each one takes, and up to how many more.
-    pub cut: Vec<(u64, u64)> = [], pub down: Vec<u64> = [], pub dumb: Vec<u64> = [], pub flood: Vec<u64> = [], pub behind: Vec<u64> = [], pub wishes: Vec<(u64, str)> = [], pub shut: Vec<str> = [], pub lax: bool = false
+    /// each one takes, and up to how many more. `lasts`: it never ends a line by itself, however long that is silent, as plain UDP does not.
+    pub cut: Vec<(u64, u64)> = [], pub down: Vec<u64> = [], pub dumb: Vec<u64> = [], pub flood: Vec<u64> = [], pub behind: Vec<u64> = [], pub wishes: Vec<(u64, str)> = [], pub shut: Vec<str> = [], pub lax: bool = false, pub lasts: bool = false
     pub lose: u64 = 0, pub loss: u64 = 0, pub delay: u64 = 20, pub jitter: u64 = 0
     pub broken: Vec<str> = []
     /// Every packet that anybody sent, and when: one number over all of them, and how many there were.
@@ -35,6 +35,8 @@ struct Rider {
     /// `called`: addresses that it got to. Whoever is there is called again whenever there is no line, until `leave` or a goodbye. `last`: where it was sent last, because only that can be
     /// refused.
     trips: Vec<Trip> = [], called: Vec<str> = [], last: str = ""
+    /// How often it was given another address.
+    moved: u64 = 0
     /// When it looked in last, when it will have made a place of its own, and whether this way or the one below comes first the next time.
     awake: u64 = 0, makes: u64 = 0, turn: bool = false
     slips: Vec<Slip> = []
@@ -46,7 +48,7 @@ struct Slip { due: u64, what: net.Tiding, bytes: Vec<u8> = [] }
 /// A place, who is in it, and who has ever been, since they started.
 struct Inn { name: str, inside: Vec<u64>, known: Vec<u64> = [] }
 /// A line. Its two ends have the numbers `2 * id` and `2 * id + 1`. `through`: the place that it goes through, or "". `gone`: when it ends because one of them has left that place.
-/// `mute`: whatever this one says on it gets lost, and this way does not notice.
+/// `mute`: whatever this one says on it gets lost, and this way does not notice. `BOTH`: neither gets through.
 struct Track { id: u64, ends: Vec<Edge>, through: str, born: u64, alive: u64, gone: u64 = 0, mute: u64 = 0 }
 /// One end. `told`: its program has heard of it, `over`: and will hear that it has ended. When the program heard something last, when it greeted, when it asked for another line, and
 /// when a packet of a room came out here.
@@ -54,6 +56,7 @@ struct Edge { who: u64, run: u64, open: bool = true, told: bool = false, over: b
 /// Two programs: when the next try is, how many there were in a row, and whether one of them wants another line beside the one that stands.
 struct Pair { at: u64 = 0, tries: u64 = 0, again: bool = false }
 
+const BOTH: u64 = 1 << 32
 const Roads.MILLI: u64 = 1_000_000
 const Roads.SECOND: u64 = 1_000_000_000
 
@@ -68,7 +71,7 @@ pub fn Roads.new(way: u8, kind: str, move people: Vec<net.Proof>, seed: u64) -> 
 /// The program of `me` starts, also once more.
 pub fn Roads.starts(mut r: Roads, me: u64) {
     let run = r.riders[me].run + 1
-    r.riders[me] = Rider { runs: true, run, awake: r.now }
+    r.riders[me] = Rider { runs: true, run, awake: r.now, moved: r.riders[me].moved }
     for i in mut r.inns { i.inside.retain({ x => x != me }); i.known.retain({ x => x != me }) }
 }
 /// It ends without a goodbye. Its friends find out by the silence.
@@ -90,14 +93,18 @@ pub fn Roads.carries(r: Roads, a: u64, b: u64) -> bool {
 }
 /// The lines that stand between them now carry nothing of the first one any more, and this way does not notice.
 pub fn Roads.mutes(mut r: Roads, from: u64, to: u64) { for t in mut r.tracks { if t.joins(from, to) { t.mute = from } } }
+/// `me` is in another network now, with another address. On its lines nothing gets through any more, and this way does not notice.
+pub fn Roads.moves(mut r: Roads, me: u64) { r.riders[me].moved += 1; for t in mut r.tracks { if t.ends[0].who == me || t.ends[1].who == me { t.mute = BOTH } } }
 /// `me` goes to another match. Of the places it was in, it knows only those where it still is.
 pub fn Roads.starts_over(mut r: Roads, me: u64) { for i in mut r.inns { if !i.inside.contains(me) { i.known.retain({ x => x != me }) } } }
 /// The game that `who` plays belongs to `owner`: that is known from now on.
 pub fn Roads.lends(mut r: Roads, who: u64, owner: str) { r.people[who].owner = owner.clone() }
 /// This place is no more, and nobody was told.
 pub fn Roads.forgets(mut r: Roads, place: str) { r.inns.retain({ i => i.name != place }) }
-/// Whether `a` calls the address of `b` whenever there is no line.
-pub fn Roads.calls(r: Roads, a: u64, b: u64) -> bool { let there = Roads.address(b); r.riders[a].called.contains(there) || r.riders[a].trips.any({ t => t.place == there }) }
+/// Whether `a` calls the address of `b` whenever there is no line, or the one that `b` had when `a` got there.
+pub fn Roads.calls(r: Roads, a: u64, b: u64) -> bool { r.met_at(a, b) != "" }
+/// Whether this is the address of `who` now.
+pub fn Roads.is_at(r: Roads, who: u64, place: str) -> bool { r.address(who) == place }
 /// How many lines stand between them.
 pub fn Roads.lines(r: Roads, a: u64, b: u64) -> u64 { r.tracks.count({ t => t.joins(a, b) && t.ends[0].open && t.ends[1].open }) }
 /// Whether nobody has left anything behind.
@@ -127,7 +134,7 @@ fn Roads.bans(r: Roads, x: u64, y: u64) -> bool { let p = r.people[y].clone(); !
 fn Roads.door(r: Roads, x: u64, y: u64) -> Option<net.Why> {
     if r.riders[x].away { return .None }
     if r.bans(x, y) { return .Some(.Banned) }
-    if r.riders[x].sign.seated.contains(r.people[y].id) { return .None }
+    if r.riders[x].sign.includes(r.people[y].id) { return .None }
     if r.riders[x].sign.guests is .Nobody { return .Some(.Closed) }
     if r.riders[x].sign.taken >= r.riders[x].sign.seats { .Some(.Full) } else { .None }
 }
@@ -135,17 +142,23 @@ fn Roads.door(r: Roads, x: u64, y: u64) -> Option<net.Why> {
 fn Roads.turns_down(r: Roads, x: u64, y: u64) -> Option<net.Why> {
     if r.bans(x, y) { .Some(.Banned) } else if r.wants(x, y) { .None } else if r.kind == "10.0.0." { r.door(x, y) } else { .Some(.NotInvited) }
 }
-fn Roads.address(me: u64) -> str { "10.0.0.$me" }
-/// Who `x` is for `me`, and at which address `me` has met them.
-fn Roads.proves(r: Roads, me: u64, x: u64) -> net.Proof {
-    let there = Roads.address(x)
-    net.Proof { place: if r.riders[me].called.contains(there) || r.riders[me].trips.any({ t => t.place == there }) { there } else { "" }, ..r.people[x].clone() }
+fn Roads.address(r: Roads, me: u64) -> str { "10.0.0.${me + 1_000 * r.riders[me].moved}" }
+/// Whether `x` has or had this address.
+fn was_at(place: str, x: u64) -> bool { let n: Option<u64> = try std.num.parse_u64(place.replace("10.0.0.", "")); if n is .Some(k) { k % 1_000 == x } else { false } }
+/// The address at which `me` has met `x`, or is looking for them. "": none.
+fn Roads.met_at(r: Roads, me: u64, x: u64) -> str {
+    for place in r.riders[me].called { if was_at(place, x) { return place.clone() } }
+    let there = r.address(x)
+    if r.riders[me].trips.any({ t => t.place == there }) { there } else { "" }
 }
+/// Who `x` is for `me`, at which address `me` has met them, and where a line to them goes.
+fn Roads.proves(r: Roads, me: u64, x: u64) -> net.Proof { net.Proof { place: r.met_at(me, x), address: if r.kind == "10.0.0." { r.address(x) } else { "" }, ..r.people[x].clone() } }
 fn Roads.wants(r: Roads, a: u64, b: u64) -> bool {
     if !r.riders[a].up || r.bans(a, b) { return false }
-    let there = Roads.address(b)
+    let there = r.address(b)
     if r.riders[a].trips.any({ t => t.place == there }) || r.riders[a].called.contains(there) || r.inns.any({ i => i.inside.contains(a) && i.inside.contains(b) }) { return true }
-    r.kind != "web:" && !r.behind.contains(b) && r.riders[a].sign.seated.contains(r.people[b].id)
+    // Steam calls people only. A program without a player is found there where it stands.
+    !r.behind.contains(b) && match r.kind { "web:" => false, "steam:" => r.riders[a].sign.seated.contains(r.people[b].id), _ => r.riders[a].sign.includes(r.people[b].id) }
 }
 /// Everything that happens without anybody's doing, once for each moment.
 fn Roads.goes_on(mut r: Roads, now: u64) {
@@ -173,7 +186,7 @@ fn Roads.makes_place(mut r: Roads, me: u64) {
 }
 /// Who is at a place besides `me`.
 fn Roads.others_at(r: Roads, place: str, me: u64) -> Vec<u64> {
-    if r.kind == "10.0.0." { return [x for x in 1..r.riders.len() if x != me && Roads.address(x) == place] }
+    if r.kind == "10.0.0." { return [x for x in 1..r.riders.len() if x != me && r.address(x) == place] }
     for n in r.inns { if n.name == place { return [x for x in n.inside if x != me] } }
     []
 }
@@ -208,15 +221,17 @@ fn Roads.goes_out(mut r: Roads, me: u64, place: str) {
     r.riders[me].called.retain({ x => x != place })
     for n in mut r.inns { if n.name == place { n.inside.retain({ x => x != me }) } }
 }
-/// A line breaks after 10 s of silence, or 10 s after one of the two has left the place that it goes through.
+/// A line breaks after 10 s of silence, or 10 s after one of the two has left the place that it goes through. On a way where lines last, only an end whose program is no more goes by
+/// itself.
 fn Roads.wears(mut r: Roads, i: u64) {
     let (a, b) = (r.tracks[i].ends[0].who, r.tracks[i].ends[1].who)
     let current = r.tracks[i].ends.all({ e => e.open && r.riders[e.who].run == e.run })
     if current && r.reaches(a, b) && r.reaches(b, a) { r.tracks[i].alive = r.now }
     let through = r.tracks[i].through.clone()
     if through != "" && r.tracks[i].gone == 0 && !r.inns.any({ n => n.name == through && n.inside.contains(a) && n.inside.contains(b) }) { r.tracks[i].gone = r.now + 10 * Roads.SECOND }
-    if r.now - r.tracks[i].alive >= 10 * Roads.SECOND { r.breaks(i, .Silent) }
-    else if r.tracks[i].gone != 0 && r.now >= r.tracks[i].gone { r.breaks(i, .WayDown) }
+    if r.now - r.tracks[i].alive >= 10 * Roads.SECOND {
+        if r.lasts { for e in mut r.tracks[i].ends { if r.riders[e.who].run != e.run || !r.riders[e.who].runs { e.open = false } } } else { r.breaks(i, .Silent) }
+    } else if r.tracks[i].gone != 0 && r.now >= r.tracks[i].gone { r.breaks(i, .WayDown) }
 }
 /// The way itself ends a line, and tells both.
 fn Roads.breaks(mut r: Roads, i: u64, why: net.Why) { for side: u64 in 0..2 { r.hangs_up(i, side, why, 0) } }
@@ -294,7 +309,7 @@ fn Roads.shuts(mut r: Roads, me: u64, why: net.Why) {
     for i in 0..r.tracks.len() { for side: u64 in 0..2 { if r.tracks[i].ends[side].who == me && r.tracks[i].ends[side].open && r.tracks[i].ends[side].run == r.riders[me].run { r.closes(me, i, side, why) } } }
     for i in mut r.inns { i.inside.retain({ x => x != me }) }
     r.inns.retain({ i => !i.inside.is_empty() })
-    r.riders[me] = Rider { runs: true, run: r.riders[me].run, awake: r.riders[me].awake, turn: r.riders[me].turn }
+    r.riders[me] = Rider { runs: true, run: r.riders[me].run, awake: r.riders[me].awake, turn: r.riders[me].turn, moved: r.riders[me].moved }
 }
 /// The other end hears of it, if anything gets there. If not, the silence tells.
 fn Roads.closes(mut r: Roads, me: u64, i: u64, side: u64, why: net.Why) {
@@ -305,8 +320,7 @@ fn Roads.closes(mut r: Roads, me: u64, i: u64, side: u64, why: net.Why) {
 }
 /// After a goodbye, whoever says it, `me` does not call the other one's address any more.
 fn Roads.parts(mut r: Roads, me: u64, other: u64, why: net.Why) {
-    let there = Roads.address(other)
-    if !(why is .Silent | .WayDown | .Busy) { r.riders[me].called.retain({ x => x != there }) }
+    if !(why is .Silent | .WayDown | .Busy) { r.riders[me].called.retain({ x => !was_at(x, other) }) }
 }
 fn Roads.sends(mut r: Roads, me: u64, id: u64, bytes: [u8]) -> bool {
     let .Some((i, side)) = r.edge(me, id, "sent on") else { return false }
@@ -322,7 +336,7 @@ fn Roads.sends(mut r: Roads, me: u64, id: u64, bytes: [u8]) -> bool {
     if r.down.contains(me) { return false }
     let due = now + (r.delay + r.dice.below(r.jitter + 1)) * Roads.MILLI
     if r.lose > 0 { r.lose -= 1; return true }
-    if r.dice.below(100) < r.loss || r.tracks[i].mute == me || r.dumb.contains(me) || !r.reaches(me, to) || r.riders[to].run != run || r.riders[to].slips.len() > 5_000 { return true }
+    if r.dice.below(100) < r.loss || r.tracks[i].mute == me || r.tracks[i].mute == BOTH || r.dumb.contains(me) || !r.reaches(me, to) || r.riders[to].run != run || r.riders[to].slips.len() > 5_000 { return true }
     r.riders[to].slips.push(Slip { due, what: .Packet(net.Line { way: r.way, id: id ^ 1 }), bytes: bytes.to_vec() })
     true
 }
@@ -376,7 +390,7 @@ fn Roads.tells(mut r: Roads, me: u64, mut into: Vec<u8>) -> Option<net.Tiding> {
 }
 fn Roads.doors_of(r: Roads, me: u64) -> Vec<net.Door> {
     let links = r.places_of(me)
-    if r.kind == "10.0.0." { links.push(Roads.address(me)) }
+    if r.kind == "10.0.0." { links.push(r.address(me)) }
     [net.Door { way: r.kind.clone(), open: true, state: "", link: x.clone() } for x in links]
 }
 fn Roads.wish_of(mut r: Roads, me: u64) -> Option<str> {

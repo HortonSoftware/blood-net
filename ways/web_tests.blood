@@ -20,8 +20,8 @@ struct Pal {
 }
 /// Everybody sends their number and their count of turns to all that they know, in every turn. `last` is the highest count that came, and `holes` are those below it that did not.
 struct Mate { peer: net.Peer, pal: u64, there: bool = false, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
-/// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested.
-struct Round { host: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [] }
+/// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested. `house`: a program without a player has opened it, whoever holds it now.
+struct Round { host: u64 = 0, house: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [] }
 enum Does { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut, Door, Me, Renew, Strays(str), Returns(str), Say(str), Forge(Vec<u8>), Tell(web.Ask) }
 
 const PLAY: str = "https://play.example.org"
@@ -246,7 +246,8 @@ fn Cafe.sign_of(mut c: Cafe, me: u64) -> Option<net.Sign> {
     }
     let seated: Vec<str> = []
     for x in c.rounds[r].seated { for id in c.pals[x].ids { seated.push(id.clone()) } }
-    c.pals[me].last = net.Sign { guests: c.rounds[r].guests, seats: c.rounds[r].seats, taken: c.rounds[r].seated.len(), seated, banned: c.rounds[r].banned.clone(), host }
+    let house: Vec<str> = if c.rounds[r].house == 0 { [] } else { c.pals[c.rounds[r].house].ids.clone() }
+    c.pals[me].last = net.Sign { guests: c.rounds[r].guests, seats: c.rounds[r].seats, taken: c.rounds[r].seated.len(), seated, house, banned: c.rounds[r].banned.clone(), host }
     .Some(c.pals[me].last.clone())
 }
 /// After every turn: a goodbye that is due, the answer of the match for which this player has set out, and the sign, if it has to say something new.
@@ -258,7 +259,7 @@ fn Cafe.plays(mut c: Cafe, me: u64) needs { Offline } {
 }
 fn Cafe.puts_up_sign(mut c: Cafe, me: u64) needs { Offline } {
     let .Some(sign) = c.sign_of(me) else { return }
-    let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.banned} ${sign.host}"
+    let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.house} ${sign.banned} ${sign.host}"
     if text != c.pals[me].sign { let _ = c.does(me, .Open(sign)); c.pals[me].sign = text }
 }
 /// Whoever has set out knocks at everybody who is not in the same match. Only the one that holds the other one answers, and not while they are on the way themselves. An
@@ -286,7 +287,7 @@ fn Cafe.knocks(mut c: Cafe, me: u64) needs { Offline } {
 fn Cafe.says_goodbye(mut c: Cafe, me: u64) needs { Offline } {
     let old = c.pals[me].old
     c.pals[me].goodbye = 0
-    for m in c.pals[me].met.clone() { if c.rounds[old].seated.contains(m.pal) && !c.rounds[c.pals[me].round].seated.contains(m.pal) { let _ = c.does(me, .Part(m.peer, .Goodbye)) } }
+    for m in c.pals[me].met.clone() { if (c.rounds[old].seated.contains(m.pal) || c.rounds[old].house == m.pal) && !c.rounds[c.pals[me].round].seated.contains(m.pal) { let _ = c.does(me, .Part(m.peer, .Goodbye)) } }
     c.gives_up_seat(old, me)
 }
 /// Leaves its match to be alone. The goodbye comes before the new sign or after it.
@@ -1207,6 +1208,53 @@ test "whoever got into the match over a direct line gets into its room as well, 
     }
 }
 
+test "a server whose match a player holds keeps its place in the room, and the room stays its own" {
+    provide { Offline } {
+        let c = Cafe.new(20)
+        c.hosts(1)
+        let round = c.pals[1].round
+        c.rounds[round].house = 1
+        c.rounds[round].seated = []
+        c.wait(1_000)
+        c.joins([2], 1)
+        c.wait(2_000)
+        // 1 stood still for a moment, so the page of 2 holds the match now. Then the network of 1 is away for a minute, while the door is shut. The meeting server starts again
+        // meanwhile, so it is 2 who makes the room anew.
+        c.rounds[round].host = 2
+        let link = c.link(2)
+        c.door(2, .Nobody)
+        c.wait(2_000)
+        c.cuts(1, true)
+        c.parts(1, 2, true)
+        c.internet.with_mutex { mut w => w.down = true }
+        c.wait(1_000)
+        c.internet.with_mutex { mut w => w.down = false }
+        c.wait(60_000)
+        assert c.knows(2).is_empty() && c.link(2) == link
+        c.cuts(1, false)
+        c.wait(8_000)
+        c.counts_anew()
+        c.wait(2_000)
+        assert c.sure(c.knows(1) == [2] && c.knows(2) == [1] && c.link(1) == link, "1 and 2 are together again: ${c.knows(1)}, ${c.link(1)}")
+        // Eighteen people tap the link at once, and the room has place for sixteen. Nobody of the match has to go for them.
+        let sockets = c.calls(1)
+        c.answers = 20_000
+        c.door(2, .Invited)
+        c.wait(1_000)
+        for me: u64 in 3..21 { c.opens(me, link); c.wait(50) }
+        c.wait(5_000)
+        assert c.sure(c.calls(1) == sockets && c.knows(1).contains(2) && c.knows(1).len() == 15, "1 has called the server ${c.calls(1) - sockets} times and knows ${c.knows(1)}")
+        for me: u64 in 3..21 { c.closes(me) }
+        // 2 leaves and lets others in: into a room of their own.
+        c.leaves(2, true)
+        c.wait(2_000)
+        c.door(2, .Invited)
+        c.wait(2_000)
+        assert c.sure(c.link(2) != "" && c.link(2) != link, "the link of 2: ${c.link(2)}")
+        (move c).end()
+    }
+}
+
 test "whoever stood at the door for so long that a guest closed the line to them is heard by that guest once they have a seat" {
     provide { Offline } {
         let c = Cafe.of_two(false)
@@ -1319,6 +1367,59 @@ test "whoever shows a copy of somebody's badge opens nothing and keeps no room" 
         c.wait(2_000)
         assert c.sure(c.link(3) == link && c.calls(3) == 1, "3 has been thrown out of its room")
         for me: u64 in 4..6 { c.internet.with_mutex { mut w => w.ends(me) } }
+        (move c).end()
+    }
+}
+
+test "whoever a crowd pushes out of the room hears at once that too many are at the door" {
+    provide { Offline } {
+        let c = Cafe.new(62)
+        c.hosts(1)
+        c.wait(1_000)
+        c.joins([2], 1)
+        c.wait(4_000)
+        c.rounds[c.pals[1].round].seats = 2
+        c.wait(1_000)
+        let (link, all) = (c.link(1), [x for x: u64 in 3..63])
+        for me in all { c.opens(me, link); c.wait(50) }
+        // The match is full too, but only whoever has stayed in the room for long enough hears that.
+        c.wait(5_000)
+        let (busy, full) = (all.count({ x => c.pals[x].news.contains("refused: Busy") }), all.count({ x => c.pals[x].news.contains("no: Full") }))
+        assert c.sure(busy > 15 && busy + full >= 58, "$busy were told of the crowd, and $full of the full match")
+        c.wait(35_000)
+        let nobody = [x for x in all if c.pals[x].news.contains("refused: NoAnswer")]
+        assert c.sure(nobody.is_empty(), "$nobody were told that nobody answers")
+        assert c.together([1, 2])
+        (move c).end()
+    }
+}
+
+// The own room of whoever stands at another door for long gets another code, because somebody was banned there.
+test "whoever is refused goes back to the room of their own match, also when it has another code by now" {
+    provide { Offline } {
+        let c = Cafe.new(6)
+        c.hosts(1)
+        c.hosts(4)
+        c.wait(1_000)
+        c.joins([2, 3], 1)
+        c.joins([5], 4)
+        c.wait(4_000)
+        let (there, own) = (c.link(1), c.link(4))
+        c.answers = 8_000
+        for p in mut c.pals { p.news = [] }
+        c.dials(4, there)
+        c.wait(1_500)
+        c.bans(1, 3)
+        c.rounds[c.pals[1].round].seats = 2
+        c.wait(20_000)
+        assert c.sure(c.pals[4].news.contains("no: Full") && c.link(4) == own, "4 heard ${c.pals[4].news}, and its link is ${c.link(4)} and not $own")
+        c.answers = 100
+        let place = c.link(4)
+        c.opens(6, place)
+        c.wait(6_000)
+        assert c.pals[6].round == c.pals[4].round
+        c.wait(30_000) // 1, 2 and 3 stood at that door too
+        assert c.together([4, 5, 6]) && c.together([1, 2])
         (move c).end()
     }
 }

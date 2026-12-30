@@ -6,6 +6,8 @@ You write the rules of a game once, as if everybody sat at one PC. blood-net run
 
 [Floe](floe) is a whole game made with it: up to four round animals on a floe of ice that breaks away at the edge, one stick, one button, and bots on the empty seats.
 
+![Four animals with hats on a floe of ice. At its left edge the ice is cracking, and one of them has fallen into the water.](docs/floe.png)
+
 ## Try Floe
 
 You need a PC with Windows 10 or 11, [Git](https://git-scm.com) and Microsoft's C++ build tools. Put this repository into a folder with a short path and no blanks in it, such as `C:\games\blood-net`, and open PowerShell there:
@@ -65,7 +67,7 @@ The last one says where the page is, and runs until you press Ctrl+C. Open the p
 - **Nothing is secret, and nothing stops a cheat.** Every machine has the whole world. A changed game can show its player everything, such as the cards in another hand, and if it holds the room it can change the world for all. This is for people who trust each other; `kick` and `ban` send somebody out.
 - **A crash of the game that holds the room** does not end the match while more than half of the players are left and reach each other. If nobody is farther away than a fifth of a second there and back, hardly anybody sees it; at a third of a second the picture can stand still for some seconds. If only half of them or fewer are left, such as one of two, the match stands still, and the game can offer "Play on without them". After a goodbye it always goes on, also with two.
 - **Windows and browsers**, nothing else: Chrome and Edge from 108 on, Firefox from 101 on, Safari and iOS from 16 on. A phone plays in its browser.
-- **Blood is early pre-alpha.** Its makers say that it will change a lot, that its cryptography is unaudited, and that nobody should use that in production. This repository pins version 0.0.26.
+- **Blood is pre-alpha and changes a lot.** This repository pins version 0.0.26. Nobody has audited Blood's cryptography, on which every line between two players rests.
 - **A program for Windows needs a processor with AVX2**, unless you build it [for all others](docs/going-on.md#giving-it-away).
 - **Windows is wary of programs that nobody has signed.** Windows Defender has taken freshly built programs for malware here, wrongly. If a program is missing after it was built, build it again; if that happens once more, allow it under Windows Security, Protection history.
 

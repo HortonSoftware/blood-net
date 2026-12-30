@@ -115,6 +115,9 @@ pub struct Sign {
     /// The ids of everybody who has a seat, also of those who are away. A way keeps a line to each of them that it can reach
     /// and lets them back in without an invitation.
     pub seated: Vec<str> = []
+    /// The ids of the program without a player that opened this match, as long as it has its chair here, whoever holds the room now. It belongs here like
+    /// whoever has a seat, and takes none.
+    pub house: Vec<str> = []
     /// The ids of people who may not come in, and of owners whose copy may not.
     pub banned: Vec<str> = []
     /// The machine that holds the room. `.None`: this one.
@@ -136,7 +139,8 @@ pub enum News {
     Packet(Peer)
     /// No line to them stands any more. The ways are at it; `Came` tells when they are back.
     Lost(Peer)
-    /// They are gone for good. This number does not come again.
+    /// They are gone for good. This number does not come again. `Peer { id: 0 }` is nobody who came: somebody of this match to whom no line stands has said for ten seconds
+    /// that they do not let this player in.
     Left(Peer, Why)
     /// The place of the last `dial` did not let this player in.
     Refused(Why)
@@ -656,7 +660,7 @@ A match for one is ROOM with one seat taken. It closes a tick with the player's 
 | GUEST | The sum of its world differs | WRONG | Nothing |
 | WRONG | The room's world for that tick has come | GUEST | A correction that fades |
 | WRONG | Again within 60 ticks after a fresh world, or the fourth time in 36,000 ticks | PARTING; ROOM of a new match, alone | `Out(Differs)`, and `trouble` keeps the field |
-| GUEST, ADRIFT, WAITING | `NO` with `Removed`, `Banned` or `Elsewhere` from a machine that counts (3.3) | PARTING; ROOM of a new match, alone | `Out(why)` |
+| GUEST, ADRIFT, WAITING | `NO` with `Removed`, `Banned` or `Elsewhere` from a machine that counts (3.3), or while stuck `Left` of `Peer { id: 0 }` with one of them: somebody on the list to whom no line stands does not let this player in | PARTING; ROOM of a new match, alone | `Out(why)` |
 | GUEST, ADRIFT, WAITING | Its match goes on without a chair for it, or with a holder that its list does not know (3.3) | It knocks there by itself | After 60 steps "The line is down ...", then "You are in the match." |
 | ADRIFT, WAITING, HELD, stuck or not | `leave`, the game returns, the page closes | PARTING; its word goes to somebody who is still heard (6.6). If the program runs on: ROOM of a new match, alone, that came out of none, so nobody follows | "You are playing alone." |
 | stuck | `play_on`, "Play on without them" | PARTING; ROOM of a new match with the same world and the same chairs. Whoever is stuck too and hears of it follows (6.8) | "You are in the match.", the missing with `here` false |
@@ -1811,6 +1815,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | stuck: one press takes along whoever is left | 6.8: within a second, and whoever crashed keeps their chair |
 | stuck: two who press at once end in one match | 6.8 |
 | stuck: somebody who may come back is waited for | 6.8: the holder has started again, the fourth has only lost their line |
+| stuck: a no of somebody without a line counts once nothing comes forward, and only if it sends this player out | 3.3: `Banned` while stuck: out, alone. `Banned` while all is well, `Closed` and `NotInvited`: nothing |
 | stuck: a second PC of the same person proves nothing | 6.8: the PC with the word sleeps, its player knocks from another one. Nobody opens a match until somebody presses |
 | stuck: a match that runs elsewhere after all is not opened again | 6.8: two old members knock at somebody who was cut off, and find the room elsewhere |
 | stuck: one of four plays on alone, and nobody opens a match | 6.8, the fifth condition |

@@ -65,7 +65,7 @@ const FAITH: u64 = 300 * SECOND
 /// weeks shall not grow with each player who was there once.
 const STARTS: u64 = 1_024
 const WHOLE: u64 = 16
-/// Two people with a seat hear of each other this often, and such word is good for so long. So many of them are taken from one machine at once.
+/// Two who are in one match hear of each other this often, and such word is good for so long. So many of them are taken from one machine at once.
 const INTRODUCE: u64 = 15 * SECOND
 const FRESH: u64 = 30 * SECOND
 const MEETINGS: u64 = 8
@@ -123,11 +123,15 @@ struct Call {
     sent: u64 = 0, next: u64, looked: u64 = 0
     /// Once somebody has answered in this try: their cookie. And who it was, also in an earlier one: their OK may still be on its way.
     cookie: Vec<u8> = [], met: Option<u64> = .None
+    /// Since when every answer was a no, if this way calls them by itself. Once a line to them carries anything the call is over.
+    barred: Option<u64> = .None
 }
-/// A place that this player dialled and got into. Whoever is there belongs here, also without a seat: a server without a player has none, and nobody's list of seats names
-/// it. `start`: of which start of their program the last line was. A server that fell over and stands again has the same key. `lost`: since when there is no line to them.
+/// So long somebody of this match has to say no, and nothing else, until the room hears of it: they may not have heard yet who belongs there.
+const SURE: u64 = 10 * SECOND
+/// A place that this player dialled and got into. Whoever is there belongs here, also as long as no sign names them: a server without a player has no seat.
+/// `start`: of which start of their program the last line was. A server that fell over and stands again has the same key. `lost`: since when there is no line to them.
 struct Home { address: std.sys.SocketAddr, word: str, key: str, start: [u8; 32], lost: Option<u64> = .None }
-/// Somebody in the match has told where another one is. They are called as soon as the room says that they have a seat, and no line to them stands.
+/// Somebody in the match has told where another one is. They are called as soon as the room says that they are in the match, and no line to them stands.
 struct Told { key: str, address: std.sys.SocketAddr, inside: Option<std.sys.SocketAddr>, by: str, until: u64 }
 
 fn open_desk(port: u16, shown: str) -> Mutex<Desk> needs { net.Shelf, std.sys.Net, std.sys.Clock, std.sys.Random } { Mutex.new(new_desk(port, shown, std.sys.Clock.now())) }
@@ -150,7 +154,7 @@ priv fn Desk.pass(mut d: Desk, now: u64) { d.now = std.num.max(d.now, now) }
 // What the ways above want.
 
 fn Desk.open(mut d: Desk, sign: net.Sign) {
-    if sign.seated != d.sign.seated || sign.host != d.sign.host { d.newcomer = true }
+    if sign.seated != d.sign.seated || sign.house != d.sign.house || sign.host != d.sign.host { d.newcomer = true }
     d.sign = sign.clone()
     d.visiting = false
     d.due = 0
@@ -209,7 +213,7 @@ fn Desk.proof(mut d: Desk, on: Option<net.Line>) -> Vec<net.Proof> {
     let .Some(i) = d.ends.find_index({ e => line.way == WAY && e.id == line.id }) else { return [] }
     let key = d.met[d.ends[i].met].key.clone()
     let place = for h in d.homes { if h.key == key { break place_of(h.address, h.word) } } else { "" }
-    [net.Proof { id: key, place }]
+    [net.Proof { id: key, place, address: place_of(d.ends[i].address, "") }]
 }
 fn Desk.door(mut d: Desk) -> net.Door needs { std.sys.Net } {
     let no = if d.port == 0 { "Nobody can come in by address: the game was started without --port." }
@@ -388,7 +392,12 @@ priv fn Desk.take_ok(mut d: Desk, from: std.sys.SocketAddr, session: u64, sealed
     } else if dialled {
         let _ = try d.calls.swap_remove(i)
         d.tidings.push(.Refused(WAY, net.Why.from(said[8])))
-    } // else they may not have heard yet who belongs there, and this call goes on
+    } else if d.sign.includes(d.met[met].key) { // this call goes on
+        let since = d.calls[i].barred ?? d.now
+        let tells = d.now - since >= SURE
+        if tells { d.tidings.push(.Barred(net.Why.from(said[8]))) }
+        d.calls[i].barred = .Some(if tells { d.now } else { since })
+    }
 }
 priv fn Desk.take_box(mut d: Desk, from: std.sys.SocketAddr, session: u64, sealed: Vec<u8>, mut into: Vec<u8>) -> Option<net.Line> needs { std.sys.Net, std.sys.Random } {
     let i = d.ends.find_index({ e => e.mine == session && same(e.address, from) })?
@@ -429,8 +438,8 @@ priv fn Desk.take_meet(mut d: Desk, i: u64, address: std.sys.SocketAddr, inside:
 
 // Lines and calls.
 
-/// Whether they have a seat, or hold a place that this player dialled.
-priv fn Desk.belongs(d: Desk, key: str) -> bool { d.sign.seated.contains(key) || d.homes.any({ h => h.key == key }) }
+/// Whether they are in this match, or hold a place that this player dialled.
+priv fn Desk.belongs(d: Desk, key: str) -> bool { d.sign.includes(key) || d.homes.any({ h => h.key == key }) }
 /// Whether there is a line to them on which something came lately.
 priv fn Desk.reaches(d: Desk, key: str) -> bool { d.ends.any({ e => d.now - e.heard < QUIET && d.met[e.met].key == key }) }
 /// A line stands. There are two at most to one start: a third takes the place of the quieter one.
@@ -446,7 +455,7 @@ fn Desk.stand(mut d: Desk, met: u64, address: std.sys.SocketAddr, mine: u64, the
     d.met[met].used = d.now
     for h in mut d.homes { if h.key == d.met[met].key { h.start = d.met[met].badge.start } }
     d.tidings.push(.Open(net.Line { way: WAY, id: d.given }))
-    if d.sign.seated.contains(d.met[met].key) { d.newcomer = true }
+    if d.sign.includes(d.met[met].key) { d.newcomer = true }
     d.due = 0
 }
 /// Says goodbye on a line, three times because packets get lost, and forgets it.
@@ -557,19 +566,19 @@ priv fn Desk.ring(mut d: Desk, i: u64) needs { std.sys.Net } {
     d.calls[i].next = if sent < 3 { d.now + PAUSES[sent] } else { std.u64.MAX }
     d.calls[i].sent += 1
 }
-/// Calls the people of whom somebody told, once the room says that they have a seat. Where somebody is who is reached already is kept in mind: whoever has just moved is
+/// Calls the people of whom somebody told, once the room says that they are in the match. Where somebody is who is reached already is kept in mind: whoever has just moved is
 /// told of while something still seems to come on their old line.
 priv fn Desk.call_told(mut d: Desk) needs { std.sys.Random } {
     let i = 0
     while i < d.told.len() {
         let (key, by, places) = (d.told[i].key.clone(), d.told[i].by.clone(), [d.told[i].address, d.told[i].inside ?? d.told[i].address])
         if d.now >= d.told[i].until { let _ = try d.told.remove(i); continue }
-        if d.sign.host is .None || !d.sign.seated.contains(key) || d.reaches(key) || d.calls.count({ c => c.by == by }) >= MEETINGS { i += 1; continue }
+        if d.sign.host is .None || !d.sign.includes(key) || d.reaches(key) || d.calls.count({ c => c.by == by }) >= MEETINGS { i += 1; continue }
         let _ = try d.told.remove(i)
         for address in places { if !d.calls.any({ c => c.key == key && same(c.address, address) }) { d.call(.Once, address, key, by, d.now, 0) } }
     }
 }
-/// The machine that holds the room tells each two people with a seat and a line where the other one is. Both call at once, so that both routers have seen a packet go
+/// The machine that holds the room tells each two who are in the match and have a line where the other one is. Both call at once, so that both routers have seen a packet go
 /// out before one comes in. At once when somebody has come, but once a second at most: it costs a packet for each two of them, and whoever comes and goes without end
 /// shall not make this machine send without end. Where somebody is inside their own network hears only who comes from the same public address.
 priv fn Desk.introduce_all(mut d: Desk) needs { std.sys.Net } {
@@ -578,7 +587,7 @@ priv fn Desk.introduce_all(mut d: Desk) needs { std.sys.Net } {
     let here: Vec<u64> = [] // of each the line that was heard last
     for i in 0..d.ends.len() {
         let key = d.met[d.ends[i].met].key.clone()
-        if !d.sign.seated.contains(key) { continue }
+        if !d.sign.includes(key) { continue }
         match here.find_index({ j => d.met[d.ends[j].met].key == key }) {
             .Some(at) => if d.ends[here[at]].heard < d.ends[i].heard { here[at] = i }
             .None => here.push(i)
