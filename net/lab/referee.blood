@@ -81,9 +81,9 @@ struct Referee {
     lost: Vec<(u64, u64)>
     orders: Vec<Sent>
     wishes: Vec<Wish>
-    /// Of each machine that is a room: its match, and when its last step was over, whether somebody could come in, and what its clock said. What it hears
+    /// Of each machine that is a room: its match, and when its last step was over, on which seats somebody could sit down, and what its clock said. What it hears
     /// in the next step it answers at that time.
-    open: Vec<(u64, bool, u64)>
+    open: Vec<(u64, u64, u64)>
     /// How long a packet is on its way from each to each, twice the middle, and when each machine was last in a match that cannot keep the pace, 0 for never.
     ways: Vec<u64>
     slow: Vec<u64>
@@ -114,7 +114,7 @@ fn Referee.new(n: u64, seats: u64) -> Referee {
     Referee {
         step: 0, seats, histories: [], matches: [], seen: Vec.filled(n, Seen { start: 0, game: 0, word: 0, at: 0, line: 0, num: 0, floor: 0, confirmed: 0, settled: 0, odd: 0, rule: net.Rule { members: 0, chief: 0 } }),
         in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
-        height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], open: Vec.filled(n, (0, false, 0)), ways: Vec.filled(n * n, 0), slow: Vec.filled(n, 0), quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
+        height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], open: Vec.filled(n, (0, 0, 0)), ways: Vec.filled(n * n, 0), slow: Vec.filled(n, 0), quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
     }
 }
 fn Referee.wrong(r: Referee, machine: u64, what: str) -> Wrong { Wrong { step: r.step, machine, what: what.clone() } }
@@ -193,12 +193,16 @@ fn Referee.look(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong
     r.compare(l.machines[i].core, i, stays)?
     r.asks(l.machines[i].core, i, stays, old.num)?
     r.of_orders(l, i)
-    if l.machines[i].core.room { r.of_room(l, i)?; r.open[i] = (l.machines[i].core.game, has_room(l.machines[i].core), l.machines[i].core.clock) } else { r.open[i] = (0, false, 0) }
+    if l.machines[i].core.room { r.of_room(l, i)?; r.open[i] = (l.machines[i].core.game, room_for(l.machines[i].core), l.machines[i].core.clock) } else { r.open[i] = (0, 0, 0) }
     r.seen[i].start = l.machines[i].start
     if l.machines[i].core.trouble.len() > 0 && !r.spoiled { fail r.wrong(i, "trouble without a cause: ${l.machines[i].core.trouble}") }
 }
-/// Whether somebody new can come in: the door is open, and a seat is free.
-fn has_room(c: net.Core<Toy, Press, Heard>) -> bool { c.list.guests > 0 && c.list.chairs[0..c.setup.seats].any({ x => !x.taken }) }
+/// The seats on which somebody new can sit down, a bit for each: none while the door is shut.
+fn room_for(c: net.Core<Toy, Press, Heard>) -> u64 {
+    let free: u64 = 0
+    if c.list.guests > 0 { for i in 0..c.setup.seats { if !c.list.chairs[i].taken { free |= 1 << i } } }
+    free
+}
 /// What only a room shows: whether its match can keep the pace, who is out by now, and whom it refused in this step.
 fn Referee.of_room(mut r: Referee, l: Lab<Toy, Press, Heard>, h: u64) fails { Wrong } {
     let game = l.machines[h].core.game
@@ -212,8 +216,9 @@ fn Referee.of_room(mut r: Referee, l: Lab<Toy, Press, Heard>, h: u64) fails { Wr
         if x.free && !l.machines[h].core.list.chairs[x.seat].taken && !r.gone.any({ g => g.game == game && g.start == start }) { x.out = true }
         if x.good && x.out && !x.known { let key = "key:${x.person}"; x.known = all.all({ k => l.machines[k].core.list.banned.contains(key) }) }
     }
-    let (before, open, clock) = r.open[h]
-    if before != game || !open || !has_room(l.machines[h].core) { return () }
+    // A seat that somebody else took in this step was there for nobody, also when another one is free after it.
+    let (before, free, clock) = r.open[h]
+    if before != game || free & room_for(l.machines[h].core) == 0 { return () }
     for a in l.machines[h].core.porter.answers {
         if a.last < clock || !(a.why is .Some(.Full | .Closed)) { continue }
         // A program without a player never comes in as a guest.
