@@ -27,7 +27,8 @@ test "goodbye: a word that was forgotten at once is for nobody else" {
         s.says(0, net.Said { heir: .Some(2), speaks: word, ..farewell(s.names(again, 2), again, t + 200) })
         s.steps(1)
     }
-    s.steps(300)
+    // A second later C goes on alone, because nobody else is left (part 6.8).
+    s.steps(50)
     assert s.num() == again && s.core().given.len() == 0 && !s.core().room
 }
 
@@ -54,6 +55,153 @@ test "goodbye: a word that an older life hides is for nobody else" {
     }
     s.steps(300)
     assert s.num() == again && s.core().given.len() == 0 && !s.core().room
+}
+
+// B leaves, gives its word to A and is back at once, with a new life. C has not heard of that: by its list the old one still sits there. What the
+// new one says yes to is no yes of the old one, whose word A has.
+test "goodbye: whoever is back at once says yes for nobody else" {
+    let s = scene(3, 2)
+    let (m, t, new) = (s.num(), s.first(), s.life(1) % 127 + 1)
+    for _ in 0..3 { s.says(1, net.Said { heir: .Some(0), ..farewell(m, m, t - 5) }); s.steps(1) }
+    for _ in 0..200 {
+        s.says(1, net.Said { life: new, ..lost(s.core().agreed, m, t) })
+        s.steps(1)
+        assert !s.core().room
+    }
+    assert s.core().others[1].said.first == t - 5
+}
+
+// A gives its word to somebody who has B's chair by now. The one before had it when C last had a list, and left without the word. C is the lowest one
+// that is left, but the word is not for C: the new one has it. The other way round nobody takes a word that was meant for the one before them.
+test "goodbye: a word for somebody new is for nobody else" {
+    let s = scene(3, 2)
+    let (m, t, new) = (s.num(), s.first(), s.life(1) % 127 + 1)
+    for _ in 0..3 { s.says(1, net.Said { heir: .Some(0), ..farewell(m, m, t) }); s.steps(1) }
+    let next = net.number_above(m, 1, new)
+    for _ in 0..3 { s.says(0, net.Said { heir: .Some(new << 4 | 1), speaks: s.group([1]), ..farewell(next, m, t) }); s.steps(1) }
+    s.steps(300)
+    assert s.core().given.len() == 0 && !s.core().room
+
+    let me = scene(3, 2)
+    let before = me.core().life % 127 + 1
+    for _ in 0..5 { me.says(1, net.Said { heir: .Some(before << 4 | 2), ..farewell(m, m, t) }); me.steps(1) }
+    assert me.core().given.len() == 0 && me.sent(net.NO) == 0
+}
+
+// A holds the room and has given B a chair of which B has not heard, or the other way round. B's words are nothing to A then. It gets A's list, sees
+// that by that it is somebody else, and comes anew.
+test "list: somebody with another life than in the room's list comes anew" {
+    let l = started(3, Line {}, 1)
+    let old = l.machines[1].core.life
+    l.machines[0].core.list.chairs[1].life = (old % 127 + 1).to_u8()
+    l.machines[0].core.changed()
+    l.play(300)
+    assert l.whole() && l.taken(0) == 3 && l.machines[1].core.me == 1 && l.machines[1].core.life == l.machines[0].core.list.chairs[1].life.to_u64() && l.machines[1].core.life != old
+}
+
+// B's player sits down at another PC and gets B's chair there, with a new life. Or B itself has left and is back at once. Only then B's last words come.
+// The rule still has the old life, so the word counts. But nobody else says it for B: they gave B's start for their own, and have another key.
+test "goodbye: the last words of whoever had the chair before still count" {
+    for case in 0..3 {
+        let s = scene(3, 0)
+        let (m, t, old, first, copy) = (s.num(), s.first(), s.life(1), s.lab.machines[1].start, net.Peer { id: 1_006 })
+        let who = net.Who { start: if case == 1 { first } else { 77 }, ids: s.core().list.chairs[1].ids.clone(), name: "" }
+        s.lab.machines[0].core.sit(1, who, 9, net.Peer { id: 1_005 })
+        if case == 2 { s.lab.machines[0].news.push(.Came { peer: copy, who: net.Who { start: first, ids: ["key:9"], name: "" } }) }
+        for _ in 0..3 {
+            let bytes = s.spoken(1, net.Said { life: old, heir: .Some(0), ..farewell(m, m, t) })
+            if case == 2 { s.lab.machines[0].news.push(.Packet { from: copy, bytes }) } else { s.hand(1, bytes) }
+            s.steps(1)
+        }
+        assert s.life(1) != old && s.core().given.contains(net.one(1, old)) == (case < 2) && (s.sent(net.NO) > 0) == (case < 2)
+    }
+}
+
+/// The last words of whoever has place `p`, handed on by `by`. A life that is left out is the one that the real machine knows there.
+fn Scene.hands_on(mut s: Scene, by: u64, p: u64, start: u64, x: net.Said<Press>) {
+    let w = s.head(net.PASSED)
+    net.Passed { place: p, start, said: s.filled(p, x) }.write(mut w)
+    s.hand(by, w.finish())
+}
+// A has left and given its word to C, and not one of those packets came through. B has heard them and hands them on. They count like A's own: from the
+// second one on, only for the life and the start that sat there, and not when they are for somebody else. No answer to B is needed.
+test "goodbye: last words that somebody hands on count like the leaver's own" {
+    for case in 0..5 {
+        let s = scene(3, 2)
+        let (m, t, a) = (s.num(), s.first(), s.lab.machines[0].start)
+        let x = net.Said { life: if case == 1 { s.life(0) % 127 + 1 } else { s.life(0) }, heir: .Some(if case == 3 { 1 } else { 2 }), ..farewell(m, m, t) }
+        let times: u64 = if case == 4 { 1 } else { 2 }
+        for _ in 0..times { s.hands_on(1, 0, if case == 2 { a + 1 } else { a }, x); s.steps(1) }
+        assert s.core().given == (if case == 0 { [s.group([0])] } else { [] }) && s.sent(net.NO) == 0
+        // It is no sign of life of A.
+        assert s.core().others[0].heard + 2 < s.core().clock
+    }
+}
+// The other side. B is the real machine and has heard A's last words, C has not. B hands them on once in 8 steps, until C says that it has the word. But not
+// when C is silent or has left as well (its own word is with B), and when the word is B's it has nothing to hand on.
+// Nor when A has no say.
+test "goodbye: whoever has heard last words hands them on to the heir" {
+    for case in 0..6 {
+        let s = scene(3, 1)
+        let (m, t) = (s.num(), s.first())
+        if case == 5 { let r = s.rule([1, 2], 1); s.lab.machines[1].core.term.rule = r; s.lab.machines[1].core.term.before = r }
+        for k in 0..100 {
+            let c = net.Said { speaks: if case == 1 { s.group([0]) } else { 0 }, ..voice(s.names(m, 2), m, t) }
+            if case == 3 { c.heir = .Some(1) }
+            if case != 2 || k < 2 { s.says(2, c) }
+            if k > 10 && k < 14 { s.says(0, net.Said { heir: .Some(if case == 4 { 1 } else { 2 }), ..farewell(s.names(m, 2), m, t) }) }
+            s.steps(1)
+        }
+        assert if case == 0 { s.sent(net.PASSED) == 11 } else { s.sent(net.PASSED) == 0 }
+    }
+}
+// A holds the room and leaves, and its word is for C. B takes the last ticks before it says yes: C may get none of them, and after its yes they count no more.
+// It does not wait for them once C asks for itself.
+test "goodbye: a guest takes the last ticks of its room before it says yes to the heir" {
+    for lost in [false, true] {
+        let s = scene(3, 1)
+        let (m, t) = (s.num(), s.first())
+        let last = net.Said { heir: .Some(2), ..farewell(s.names(m, 2), m, t + 2) }
+        for _ in 0..3 { s.says(0, last); s.steps(1) }
+        assert s.core().agreed == m
+        if lost { s.says(2, net.Said { speaks: s.group([0]), ..voice(s.names(m, 2), m, t + 2) }) } else { s.rules(0, s.word(m, t, 2)); s.steps(1); s.says(0, last) }
+        s.steps(1)
+        assert s.core().agreed == s.names(m, 2) && s.first() == t + (if lost { 0 } else { 2 })
+    }
+}
+// Four, and D has crashed. A's page closes and gives its word to C, because B is hidden. Nothing of A has reached C for a while. B hears everything but what A sent in
+// its last three steps, so A has to give it those ticks once more. Two of four are too few without the word.
+test "goodbye: a word that only somebody else has heard finds its heir" (seed: u64) {
+    let l = started(4, Line { way: 1 + seed % 3, more: seed % 2 }, seed)
+    l.machines[1].news.push(.Hidden { on: true })
+    l.play(30)
+    l.crash(3)
+    l.lines[2].dead = l.step + 200
+    l.play(7)
+    l.lines[1].dead = l.step + 4
+    l.play(3)
+    l.machines[0].core.go()
+    l.play(150)
+    l.crash(0)
+    assert l.machines[2].core.room && l.plays(1, l.at_place(2).game) && l.whole()
+}
+
+// The same when the last words are here before the chair is somebody else's, but C could not take them yet: it lacks a tick.
+test "goodbye: a word that waits for a tick waits on when the chair has somebody else" {
+    let s = scene(3, 2)
+    let (m, t, old, l) = (s.num(), s.first(), s.life(1), net.World.fresh(s.core().list))
+    for _ in 0..2 { s.says(1, net.Said { heir: .Some(2), ..farewell(m, m, t + 1) }); s.steps(1) }
+    assert s.core().given.len() == 0
+    l.sit(1, net.Who { start: 77, ids: [], name: "" }, old % 127 + 1, 1)
+    l.changes += 1
+    s.rules(0, net.Word { list: l.mark(), ..s.word(m, t, 0) })
+    s.steps(1)
+    s.lists(s.peer(0), m, l.mark(), l)
+    s.steps(1)
+    assert s.life(1) != old && s.core().given.len() == 0
+    s.rules(0, net.Word { list: l.mark(), ..s.word(m, t, 1) })
+    s.steps(1)
+    assert s.core().given == [net.one(1, old)]
 }
 
 // Four. A has crashed, and B leaves so soon after that that it may not know it yet. C and D alone are two of four: they need its word. While
@@ -109,7 +257,7 @@ test "goodbye: whoever takes over on the way out stays until the others have com
     assert s.core().room && s.taken() == 4
     s.says(2, voice(next, next, s.first()))
     s.steps(2)
-    assert s.taken() == 1 && s.said(2)?.heir == .Some(2) && s.said(2)?.state == next
+    assert s.taken() == 1 && heir_of(s.said(2)?) == .Some(2) && s.said(2)?.state == next
 }
 
 // A has crashed, and B's page is closed and cannot wait. C and D were heard just now, and D has more ticks. Or nobody was, and D was the last.
@@ -124,7 +272,7 @@ test "goodbye: whoever cannot wait gives its word to somebody who is there" {
         s.steps(if late { 12 } else { 1 })
         s.lab.machines[1].core.go()
         s.steps(1)
-        assert s.said(2)?.heir == .Some(3) && s.said(2)?.num == m && s.taken() == 1
+        assert heir_of(s.said(2)?) == .Some(3) && s.said(2)?.num == m && s.taken() == 1
     }
 }
 
@@ -166,6 +314,44 @@ test "goodbye: an heir who has just come gets every tick since its world" {
         l.machines[0].core.leave()
         l.play(30)
         assert l.machines[1].core.room && l.taken(1) == 1 && l.machines[1].core.settled > end
+    }
+}
+
+// B has just come over, and in that moment A closes its page. All that B ever hears of A in this match are three packets, and all are last words.
+test "goodbye: the first words of a stay may be its last" {
+    for way in 1..4 {
+        let l = apart(2, Line { way }, 1)
+        l.join(1, 0)
+        while l.machines[1].core.game != l.machines[0].core.game { l.play(1) }
+        l.flying.retain { f => f.to != 1 }
+        l.machines[0].core.go()
+        l.play(1)
+        l.crash(0)
+        l.play(60)
+        assert l.machines[1].core.room && l.taken(1) == 1
+    }
+}
+
+// C sits down while B leaves. So a number begins, and right behind C's first world comes a second one, packed under it. A leaves as soon as it has heard
+// that C has the first. By then C may stand at the second one and can read nothing from before it, or that one is lost.
+test "goodbye: an heir to whom a newer world is on its way gets the last ticks" {
+    for (way, at, lost) in [(2u64, 15u64, false), (2, 15, true), (3, 13, false), (3, 13, true)] {
+        let l = apart(3, Line { way }, 1)
+        l.join(1, 0)
+        l.play(150)
+        let start = l.machines[2].start
+        for k in 0..80 {
+            if k == at { l.join(2, 0) }
+            if k == 18 { l.machines[1].core.leave() }
+            if k > 18 && l.machines[0].core.others.any({ o => o.life > 0 && o.start == start && o.said.state != 0 }) { break }
+            l.play(1)
+        }
+        let end = l.machines[0].core.confirmed
+        if lost { l.flying.retain { f => f.to != 2 } }
+        l.machines[0].core.leave()
+        l.play(60)
+        // The list that says that B has left may be lost as well.
+        assert l.machines[2].core.room && l.machines[2].core.settled > end && (lost || l.taken(2) == 1)
     }
 }
 
@@ -231,7 +417,8 @@ test "door: a copied start speaks for nobody, also when its owner was away" {
         if step == 130 { for i in others { l.meet(1, i) } }
         l.play(1)
         let (w, num) = (l.machines[0].core.head(net.PLAYER), l.machines[0].core.term.num)
-        net.Said { heir: .Some(2), fit: 0, ..voice(num, num, l.machines[0].core.confirmed) }.write(mut w)
+        let heir = l.machines[0].core.list.chairs[2].life.to_u64() << 4 | 2
+        net.Said { life: life.to_u64(), heir: .Some(heir), fit: 0, ..voice(num, num, l.machines[0].core.confirmed) }.write(mut w)
         let bytes = w.finish()
         for to in others { l.flying.push(Flight { from: 3, to, start: l.machines[to].start, due: l.step + 1, bytes: bytes.clone() }) }
     }
@@ -293,10 +480,9 @@ test "door: a copied start brings nobody a world" {
 test "line: the newest one of somebody counts" {
     let s = scene(3, 1)
     let (m, t, new) = (s.num(), s.first(), net.Peer { id: 1_005 })
-    let (w, who) = (s.head(net.PLAYER), net.Who { start: s.lab.machines[2].start, ids: ["key:2"], name: "" })
-    voice(m, m, t + 5).write(mut w)
+    let (bytes, who) = (s.spoken(2, voice(m, m, t + 5)), net.Who { start: s.lab.machines[2].start, ids: ["key:2"], name: "" })
     s.lab.machines[1].news.push(.Came { peer: new, who })
-    s.lab.machines[1].news.push(.Packet { from: new, bytes: w.finish() })
+    s.lab.machines[1].news.push(.Packet { from: new, bytes })
     s.steps(1)
     assert s.core().others[2].said.first == t + 5 && s.core().line(2) == .Some(new)
 }
@@ -346,6 +532,33 @@ test "list: the same life under another start is somebody else" {
     s.lists(net.Peer { id: s.lab.machines[1].start }, n, list.mark(), list)
     s.steps(1)
     assert s.num() == n && s.core().listed == list.mark() && s.core().fit() == 3 && s.core().given.len() == 0 && s.core().others[3].said.num == 0
+}
+// D has left and given its word to C. In B's list D's chair has somebody else, with another life. Nobody can tell C any more whom the rule there means by the old
+// one: in that history it may have been somebody else again. So D's word counts there no more, whether C had it before or gets it only now.
+test "list: whoever had a chair in another history says nothing in this one" {
+    for late in [false, true] {
+        let s = scene(4, 2)
+        let (m, t, list, old) = (s.num(), s.first(), net.World.fresh(s.core().list), s.life(3))
+        list.sit(3, net.Who { start: 78, ids: [], name: "" }, old % 127 + 1, 1)
+        list.changes += 1
+        let rule = s.rule([0, 1, 2, 3], 1)
+        if late {
+            // It is A's list as well, and C has it before B's room begins.
+            s.rules(0, net.Word { list: list.mark(), ..s.word(m, t, 0) })
+            s.steps(1)
+            s.lists(s.peer(0), m, list.mark(), list)
+            s.steps(1)
+            assert s.life(3) != old && s.core().former.len() == 1
+        }
+        let n = if late { s.names(m, 1) } else { s.goes_to_b(list) }
+        if late {
+            let term = net.Term { num: n, line: n, from: s.core().term.line, cut: t, start: t, rule, before: s.core().term.rule }
+            s.rules(1, net.Word { term: .Some(term), list: list.mark(), ..s.word(n, t, 1) })
+        } else { s.lists(s.peer(1), n, list.mark(), list) }
+        s.steps(1)
+        for _ in 0..3 { s.says(3, net.Said { life: old, heir: .Some(2), ..farewell(n, m, t) }); s.steps(1) }
+        assert s.num() == n && s.life(3) != old && s.core().fit() == 3 && s.core().given.len() == 0
+    }
 }
 // B is stuck and has C's word. D speaks as the room of this match, and by D's list somebody else has C's seat with the same life. As long as B stands in
 // the old number it says that it has the word: whoever leaves and does not say so lets somebody else use it once more. In D's number it has none.
@@ -494,11 +707,12 @@ test "list: a guest takes every list of its holder, also after 255 changes and o
     assert l.whole() && l.machines[2].core.list.changes < 20
     l.machines[1].news.push(.Hidden { on: true })
     l.machines[0].core.admit(.Invited)
-    for _ in 0..30 { l.play(1); l.flying.retain { f => f.from != 0 || f.to != 2 || !is_piece(f.bytes) } }
+    for _ in 0..30 { l.play(1); l.flying.retain { f => f.to != 2 || !is_piece(f.bytes) } }
     let more = l.machines[1].core.list.changes
     assert l.machines[1].core.list.guests == 1 && l.machines[2].core.list.guests == 3
     l.crash(0)
-    l.play(150)
+    // B hands it on, but that gets lost as well.
+    for _ in 0..150 { l.play(1); l.flying.retain { f => f.to != 2 || !is_piece(f.bytes) } }
     assert l.whole() && l.machines[2].core.room && l.machines[1].core.list.changes < more
 }
 
