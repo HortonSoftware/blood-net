@@ -11,10 +11,10 @@ enum Ask {
     Search(str, u32), Within(i32, u32), Found(u32)
     Call(u64), Take(u32), Close(u32, i32, bool), Send(u32, Vec<u8>, bool), Waiting(u32), Mail
     Ticket(u64), Cancel(u32), Check(u64, Vec<u8>), EndCheck(u64), Unlock(str)
-    /// The program ends, and somebody starts it again.
-    Again
+    /// So many ms of sleep. `Again`: the program ends, and somebody starts it again.
+    Nap(u64), Again
 }
-fn asked(a: Ask, mut ticket: Vec<u8>) -> str needs { steam.Client } {
+fn asked(a: Ask, mut ticket: Vec<u8>) -> str needs { steam.Client, std.sys.Clock } {
     match a.clone() {
         .Start(role) => if steam.Client.start(role, 480) is .Some(no) { "$no" } else { "" }
         .Plays(app) => if steam.Client.start(.Player, app) is .Some(no) { "$no" } else { "" }
@@ -59,6 +59,7 @@ fn asked(a: Ask, mut ticket: Vec<u8>) -> str needs { steam.Client } {
         .Check(who, bytes) => "${steam.Client.check_ticket(who, bytes)}"
         .EndCheck(who) => { steam.Client.end_check(who); "" }
         .Unlock(name) => "${steam.Client.unlock(name)}"
+        .Nap(ms) => { std.sys.Clock.sleep(std.time.millis(ms.to_i64())); "" }
         .Again => ""
     }
 }
@@ -610,8 +611,8 @@ impl Scene for NewestLast {
         for n in 0..15u64 {
             s.cuts(2)
             s.tell(1, .Write(LOBBY, "a", "old $n")); s.turns(1 + n / 3 * 2)
-            // Both changes lie in the gap, or the second one is on its way when it ends.
-            s.tell(1, .Write(LOBBY, "a", "new $n")); s.turns(if n < 6 { 30 + n } else { 12 + n % 3 })
+            // Both changes lie in the gap, or the second one is on its way when it ends, up to the very turn in which it arrives.
+            s.tell(1, .Write(LOBBY, "a", "new $n")); s.turns(if n < 6 { 30 + n } else { 13 + n % 3 })
             s.heals(); s.town.wait(1_000)
             s.is(s.ask(2, .Read(LOBBY, "a")), "new $n")
         }
@@ -673,7 +674,16 @@ impl Scene for OwnSteam {
         s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY) }, Lobby { kind: 2, places: 3, joinable: false, owner: 1, members: [1, 2], data: [("taken", "1")] })
         s.town.wait(300)
         s.is(s.ask(2, .Read(LOBBY, "taken")), "1")
-        s.tell(2, .Leave(LOBBY)); s.tell(1, .Leave(LOBBY))
+        // After half a minute the lobby is Ben's, and what Ann wrote into her own Steam meanwhile is void.
+        s.cuts(1); s.tell(1, .Write(LOBBY, "taken", "9")); s.town.wait(31_000)
+        s.heals(); s.turn()
+        s.is(s.valve.with_mutex { mut v => (v.lobby(LOBBY).owner, v.lobby(LOBBY).data) }, (2, [("taken", "1")]))
+        s.tell(2, .Leave(LOBBY))
+        // What a new lobby says at first does not wipe out what was written into it since.
+        s.tell(1, .Create(1, 4)); s.town.wait(300); s.cuts(1); s.town.wait(300)
+        s.tell(1, .Write(LOBBY + 1, "taken", "1")); s.turn(); s.heals(); s.turn()
+        s.is(s.ask(1, .Read(LOBBY + 1, "taken")), "1")
+        s.tell(1, .Leave(LOBBY + 1))
     }
 }
 
@@ -693,16 +703,22 @@ impl Scene for Ghost {
         s.is(s.valve.with_mutex { mut v => (v.lobby(LOBBY).members, v.lobby(LOBBY).owner) }, ([2], 2))
         s.town.wait(2_500)
         s.is((s.heard(1), s.heard(2), s.ask(2, .OwnerOf(LOBBY))), ("", "members L0", "P2"))
-        // Back earlier than that, all of it goes up at once, in its order. Nobody hears that they were put out: they had left.
+        // Back earlier than that, it goes up at once, also when the program has ended.
         s.heals(); s.is(s.joins(1, LOBBY), "in 1 L0")
         s.tell(1, .Join(LOBBY)); s.town.wait(3_000); s.forget()
         s.cuts(1); s.tell(1, .Leave(LOBBY)); s.tell(1, .Stop); s.town.wait(3_000)
         s.is((s.clean(1), s.heard(2)), (true, ""))
-        s.tell(1, .Start(.Player)); s.heals(); s.tell(1, .Join(LOBBY)); s.town.wait(200)
-        s.is(s.heard(1), "relay 3; in 1 L0")
-        s.town.wait(2_500)
-        s.is((s.heard(2), s.ask(2, .Members(LOBBY))), ("members L0; members L0", "[P2, P1]"))
-        s.tell(1, .Leave(LOBBY)); s.tell(2, .Leave(LOBBY))
+        s.heals(); s.turn()
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [2])
+        // And before anything that a new program asks for.
+        s.tell(1, .Start(.Player)); s.tell(1, .Join(LOBBY)); s.town.wait(3_000); s.forget()
+        s.cuts(1); s.tell(1, .Leave(LOBBY)); s.tell(1, .Stop); s.town.wait(1_000)
+        s.tell(1, .Start(.Player)); s.tell(1, .Join(LOBBY)); s.town.wait(500); s.heals(); s.town.wait(2_800)
+        s.is((s.heard(1), s.heard(2), s.ask(2, .Members(LOBBY))), ("relay 3; in 1 L0; relay 100", "members L0; members L0", "[P2, P1]"))
+        // A new program does not renew the half minute.
+        s.cuts(1); s.tell(1, .Leave(LOBBY)); s.tell(1, .Stop); s.town.wait(20_000); s.tell(1, .Start(.Player)); s.town.wait(10_500)
+        s.is(s.valve.with_mutex { mut v => v.lobby(LOBBY).members }, [2])
+        s.tell(2, .Leave(LOBBY))
     }
 }
 
@@ -719,9 +735,9 @@ impl Scene for OldText {
         s.is((s.ask(2, .TextOf(person(1))), s.valve.with_mutex { mut v => v.invited.len() }), ("+join steam:7", 0))
         s.heals(); s.turn()
         s.is((s.ask(2, .TextOf(person(1))), s.valve.with_mutex { mut v => v.invited.clone() }), ("+join steam:8", ["2 by 1"]))
-        // Not even taking it away helps, until Valve has given them up.
-        s.cuts(1); s.tell(1, .Hide); s.town.wait(1_000)
-        s.is((s.clean(1), s.ask(2, .TextOf(person(1)))), (false, "+join steam:8"))
+        // Not even taking it away helps, nor a new program, until Valve has given them up.
+        s.cuts(1); s.tell(1, .Hide); s.tell(1, .Leave(LOBBY)); s.tell(1, .Stop); s.turn(); s.tell(1, .Start(.Player)); s.town.wait(1_000)
+        s.is((s.clean(1), s.ask(2, .TextOf(person(1))), s.ask(2, .LobbyOf(person(1)))), (true, "+join steam:8", "L0"))
         s.town.wait(30_000)
         s.is((s.ask(2, .TextOf(person(1))), s.ask(2, .LobbyOf(person(1)))), ("", "0"))
         s.heals(); s.tell(1, .Show("connect", "+join steam:9")); s.turn()
@@ -768,6 +784,20 @@ impl Scene for SlowEars {
         s.is(s.ask(1, .Members(LOBBY)), "[P1, P2, P3]")
         s.tell(3, .Leave(LOBBY)); s.town.wait(2_800)
         s.is((s.ask(1, .Members(LOBBY)), s.ask(2, .Members(LOBBY))), ("[P1, P2, P3]", "[P1, P2]"))
+        s.tell(1, .Leave(LOBBY)); s.tell(2, .Leave(LOBBY))
+    }
+}
+
+test "standin: a delay may be taken away while something is late, and the newest still comes last" { provide { Bare, Steam(nobody(), 0) } { assert play<Hurried>(three()) == "" } }
+struct Hurried {}
+impl Scene for Hurried {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby(); s.town.wait(6_500)
+        s.valve.with_mutex { mut v => v.slow = [(2, 4_000)]; v.habits.data = 4_000 }
+        s.tell(3, .Join(LOBBY)); s.tell(1, .Write(LOBBY, "a", "old")); s.town.wait(1_000)
+        s.valve.with_mutex { mut v => v.slow = []; v.habits.data = 100 }
+        s.tell(3, .Leave(LOBBY)); s.tell(1, .Write(LOBBY, "a", "new")); s.town.wait(9_000)
+        s.is((s.ask(2, .Members(LOBBY)), s.ask(2, .Read(LOBBY, "a"))), ("[P1, P2]", "new"))
         s.tell(1, .Leave(LOBBY)); s.tell(2, .Leave(LOBBY))
     }
 }
@@ -1005,6 +1035,26 @@ impl Scene for Lossy {
     }
 }
 
+/// Says which of 200 packets came.
+struct Which {}
+impl Scene for Which {
+    fn plays(s: Stage) {
+        s.ready(); s.line(0)
+        for n in 0..200u32 { s.tell(1, .Send(LINE, packet(n), false)) }
+        s.town.wait(200)
+        let came = s.got(2)
+        s.wrong.with_mutex { mut w => w.push("$came") }
+        s.tell(1, .Close(LINE, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false))
+    }
+}
+fn seeded(seed: u64) -> Valve { let v = two(); v.dice = std.rand.seeded(seed); v }
+test "standin: the same seed loses the same packets, and another one others" {
+    provide { Bare, Steam(nobody(), 0) } {
+        let came = play<Which>(seeded(1))
+        assert came == play<Which>(two()) && came != play<Which>(seeded(2))
+    }
+}
+
 test "standin: what is sent surely comes once and in order, also over a gap" { provide { Bare, Steam(nobody(), 0) } { assert play<Sure>(two()) == "" } }
 struct Sure {}
 impl Scene for Sure {
@@ -1144,6 +1194,39 @@ impl Scene for Ends {
         // Whoever gives up before the other side has heard of the call leaves no trace there.
         s.tell(1, .Call(person(2))); s.turn(); s.tell(1, .Close(LINE + 8, 0, false)); s.town.wait(200)
         s.is(s.heard(2), "")
+    }
+}
+
+test "standin: last words need a moment before Steam ends" { provide { Bare, Steam(nobody(), 0) } { assert play<Haste>(calm()) == "" } }
+struct Haste {}
+impl Scene for Haste {
+    fn plays(s: Stage) {
+        s.ready(); s.line(0)
+        s.tell(1, .Send(LINE, word(1), true)); s.tell(1, .Close(LINE, 1_000, true)); s.tell(1, .Stop); s.town.wait(9_000)
+        s.is((s.got(2), s.heard(2)), ([], ""))
+        s.town.wait(1_200)
+        s.is((s.got(2), s.heard(2)), ([], "#1 from P1: 5 (4001)")) // for Ben she has just fallen silent
+        s.tell(2, .Close(LINE + 1, 0, false))
+        // A tenth of a second is enough, although the town's clock stands still meanwhile.
+        s.tell(1, .Start(.Player)); s.ready(); s.line(2)
+        s.tell(1, .Send(LINE + 2, word(2), true)); s.tell(1, .Close(LINE + 2, 1_000, true)); s.tell(1, .Nap(100)); s.tell(1, .Stop); s.town.wait(300)
+        s.is((s.got(2), s.heard(2)), ([2], "#3 from P1: 4 (1000)"))
+        s.tell(2, .Close(LINE + 3, 0, false))
+    }
+}
+
+test "standin: what was said without a network is lost when the program ends" { provide { Bare, Steam(nobody(), 0) } { assert play<LostWords>(calm()) == "" } }
+struct LostWords {}
+impl Scene for LostWords {
+    fn plays(s: Stage) {
+        s.ready(); s.line(0); s.cuts(1)
+        s.tell(1, .Send(LINE, word(1), true)); s.tell(1, .Close(LINE, 1_000, true)); s.tell(1, .Nap(100)); s.tell(1, .Stop); s.town.wait(500)
+        // The next program of the same player knows nothing of it.
+        s.tell(1, .Start(.Player)); s.heals(); s.town.wait(9_000)
+        s.is((s.got(2), s.heard(2)), ([], ""))
+        s.town.wait(1_000)
+        s.is((s.got(2), s.heard(2)), ([], "#1 from P1: 5 (4001)"))
+        s.tell(2, .Close(LINE + 1, 0, false))
     }
 }
 
@@ -1436,7 +1519,7 @@ layer Read(move times: Shared<Mutex<Vec<u64>>>): std.sys.Clock {
     fn sleep(_d: std.time.Duration) {}
 }
 fn reads(times: Shared<Mutex<Vec<u64>>>, ms: Vec<u64>) { times.with_mutex { mut t => t = [m * MS for m in ms] } }
-fn blames(valve: Shared<Mutex<Valve>>) -> str { valve.with_mutex { mut v => std.text.join(v.broken.clone(), "; ") } }
+fn blames(valve: Shared<Mutex<Valve>>) -> str { valve.with_mutex { mut v => std.text.join(v.broken, "; ") } }
 
 test "standin: of two threads the one that read the clock first may come second" {
     let (times, valve) = (Shared.new_mutex(Vec.filled(1, 1_000 * MS)), Shared.new_mutex(two()))
@@ -1866,7 +1949,8 @@ test "standin: the first look at Steam passes here, and leaves nothing behind" {
         let (said, end) = looked(two(), NEVER)
         let lines: Vec<str> = [
             "A session         open after 0 ms, for Ann", "The relay         ready after 1000 ms", "20 lobbies        the slowest after 220 ms, all of them left again"
-            "                  \"you are in\" came before \"it is there\" 20 times", "                  its data could be read at once 20 times"
+            "                  \"you are in\" came before \"it is there\" 20 times", "                  who is in it was known at \"you are in\" 20 times"
+            "                  its data could be read at once 20 times"
             "What Steam said   135 messages, numbers that nobody here knows: [304, 1222, 505]", ""
         ]
         assert said == std.text.join(lines, "\n") && end == "passed"
@@ -1877,11 +1961,13 @@ test "standin: the first look at Steam passes here, and leaves nothing behind" {
 }
 test "standin: the first look at Steam says what is not as it should be" {
     provide { Seen, Steam(nobody(), 0) } {
-        let (refused, deaf, poor, slow, other) = (two(), two(), two(), two(), two())
+        let (refused, deaf, mute, poor, slow, other) = (two(), two(), two(), two(), two(), two())
         refused.says_no = [(1, .Refused)]
         assert looked(move refused, NEVER) == ("", "Steam does not open this game for this account.")
         deaf.habits.relay = 30_100
         assert looked(move deaf, NEVER).1 == "the relay was not ready after 30 seconds."
+        mute.no_lobby = [(1, 0)]
+        assert looked(move mute, NEVER).1 == "lobby 1 could not be asked for."
         poor.no_lobby = [(1, steam.valve.k_EResultAccessDenied)]
         assert looked(move poor, NEVER).1 == "Steam makes no lobby 1, its answer is 15."
         slow.habits.create = 5_100

@@ -43,7 +43,7 @@ for (const s of [...api.structs, ...api.callback_structs]) addEnums(s.enums)
 for (const s of api.structs) if (s.struct === 'SteamNetworkingIdentity') s.fields.find((f: any) => f.fieldname === 'm_szUnknownRawString').fieldtype = 'uint8 [128]'
 const structs = new Map<string, any>([...api.structs, ...api.callback_structs, CALLBACK_MSG].map((s: any) => [s.struct, s]))
 // Those that are not the type of anything: Valve's functions take or give them as plain numbers.
-const usedEnums = new Set<string>(['EAccountType', 'EFriendFlags', 'ESteamAPIInitResult'])
+const usedEnums = new Set<string>(['EAccountType', 'EFriendFlags', 'ESteamAPIInitResult', 'ESteamNetConnectionEnd'])
 const OPAQUE = new Set(['SteamDatagramRelayAuthTicket', 'SteamDatagramHostedAddress', 'SteamDatagramGameCoordinatorServerLogin'])
 
 /// The Blood name of a plain value, or nothing.
