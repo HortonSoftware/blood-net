@@ -7,46 +7,58 @@ namespace accept.thousand
 const MORE: u64 = 256 * 1024
 /// After 100, 200, .. 1,000 matches. What counts is how much more there is at the last look than at the second.
 const LOOKS: u64 = 10
-/// Half of what the acceptance run gives a check.
-const PATIENCE: u64 = 900_000_000_000
+/// For both, which run side by side. The acceptance run gives a check 30 minutes.
+const PATIENCE: u64 = 1_500_000_000_000
 
-pub fn main() -> u8 fails { std.sys.IoError } {
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host, accept.Windows } {
-        let rooms = measured("--customers", 8)?
-        let whole = measured("--thousand", 1)?
-        let held = stays(rooms) && stays(whole)
-        std.sys.Stdio.eprintln("${if held { "the memory did not grow over 1,000 matches" } else { "THE MEMORY GREW" }}: eight rooms of floe-server with 1,000 players ${told(rooms)}; 1,000 whole matches in one process ${told(whole)}")
+        let (rooms, whole) = (start("--customers", 8)?, start("--thousand", 1)?)
+        let end = std.sys.Clock.now() + PATIENCE
+        while (rooms.goes_on() || whole.goes_on()) && std.sys.Clock.now() < end { rooms.look(); whole.look() }
+        let held = stays(rooms.held) && stays(whole.held)
+        std.sys.Stdio.eprintln("${if held { "the memory did not grow over 1,000 matches" } else { "THE MEMORY GREW" }}: eight rooms of floe-server with 1,000 players ${told(rooms.held)}; 1,000 whole matches in one process ${told(whole.held)}")
+        (move rooms).end()
+        (move whole).end()
         if held { 0 } else { 1 }
     }
 }
-/// Whether something was there at each look, and at the last one not much more than at the first.
+/// Whether something was there at each look, and at the last one not much more than at the second.
 fn stays(held: [u64]) -> bool { held.len() == LOOKS && held.all({ sum => sum > 0 }) && held[LOOKS - 1] <= held[1] + MORE }
 fn told(held: [u64]) -> str { if held.len() == LOOKS { "${held[1] / 1024} KB after 200, ${held[LOOKS - 1] / 1024} KB after 1,000" } else { "ended after ${held.len() * 100}" } }
 
-/// Starts `out/whole.exe WAY` and looks each time it says that another hundred are over: "100", "200", .. Nothing moves there until it is told to go on. `programs`: how many it names to be looked at, "room 1
-/// is 12345"; 1: itself. What all of them held together, in bytes; 0 if one of them was gone.
-fn measured(way: str, programs: u64) -> Vec<u64> needs { std.sys.Clock, std.sys.Process, std.sys.Stdio, accept.Windows } fails { std.sys.IoError } {
+/// One program that is measured. `programs`: how many it names to be looked at, "room 1 is 12345"; 1: itself. `held`: what all of them held together at each look, in bytes; 0 if one of
+/// them was gone.
+linear struct Run { way: str, programs: u64, child: std.sys.IoChild, said: std.bytes.Bytes, held: Vec<u64>, over: bool }
+/// Starts `out/whole.exe WAY`.
+fn start(way: str, programs: u64) -> Run needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let run = std.sys.command("out/whole.exe")
     std.sys.arg(mut run, way)
-    let c = std.sys.spawn_io(run, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true })?
-    defer std.sys.IoChild.abort(move c)
-    let (said, held, end): (std.bytes.Bytes, Vec<u64>, u64) = (std.bytes.Bytes.new(), [], std.sys.Clock.now() + PATIENCE)
-    while held.len() < LOOKS {
-        // An error: for a second nothing came. Nothing without an error: the program has ended.
-        let over = (try c.read_stderr_within(mut said, 1_000_000_000)) is .Ok(0)
-        let lines = std.text.from_utf8_lossy(said.view_of()).split("\n")
-        let next = "${(held.len() + 1) * 100}"
-        if !lines.any({ l => l.trim() == next }) {
-            if over || std.sys.Clock.now() > end { std.sys.Stdio.eprintln("$way ended before $next: ${std.text.join(lines, " ")}"); break }
-            continue
-        }
-        let who: Vec<u32> = if programs == 1 { [c.pid()] } else { [] }
-        for l in lines { if l.starts_with("room ") && l.contains(" is ") { who.push((std.num.parse_u64(l.split(" is ")[1].trim()) ?? 0).to_u32()) } }
-        let (sum, all) = (0u64, who.len() == programs)
-        for pid in who { let one = accept.memory_of(pid) ?? 0; sum += one; all = all && one > 0 }
-        held.push(if all { sum } else { 0 })
-        std.sys.Stdio.eprintln("$way $next: ${sum / 1024} KB")
-        let _ = try c.write_all(std.bytes.of_str("\n"))
-    }
-    held
+    run.env = .Some(without_a_cache()?)
+    Run { way: way.clone(), programs, child: std.sys.spawn_io(run, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true })?, said: std.bytes.Bytes.new(), held: [], over: false }
 }
+/// All that is around this program, and a word to Blood that every block goes back to Windows as soon as it is free. Else small ones come out of pieces of 1 MB, one for each thread: seen from
+/// outside thousands of them could be left behind without a word, and a thread that has something to do for the first time would look like a megabyte lost.
+fn without_a_cache() -> Vec<str> needs { std.sys.Env } fails { std.Malformed } {
+    ["${e.key.clone().into_str_lossy()}=${e.value.clone().into_str_lossy()}" for e in std.sys.Env.snapshot().set("BLOOD_RT_NOCACHE", "1")?.entries_bytes()]
+}
+fn Run.goes_on(r: Run) -> bool { !r.over && r.held.len() < LOOKS }
+/// Hears what it says for a moment, and looks each time it says that another hundred are over: "100", "200", .. Nothing moves there until it is told to go on.
+fn Run.look(mut r: Run) needs { std.sys.Stdio, accept.Windows } {
+    if !r.goes_on() { return }
+    // An error: nothing came. Nothing without an error: the program has ended.
+    let over = (try r.child.read_stderr_within(mut r.said, 100_000_000)) is .Ok(0)
+    let lines = std.text.from_utf8_lossy(r.said.view_of()).split("\n")
+    let next = "${(r.held.len() + 1) * 100}"
+    if !lines.any({ l => l.trim() == next }) {
+        if over { r.over = true; std.sys.Stdio.eprintln("${r.way} ended before $next: ${std.text.join(lines, " ")}") }
+        return
+    }
+    let who: Vec<u32> = if r.programs == 1 { [r.child.pid()] } else { [] }
+    for l in lines { if l.starts_with("room ") && l.contains(" is ") { who.push((std.num.parse_u64(l.split(" is ")[1].trim()) ?? 0).to_u32()) } }
+    let (sum, all) = (0u64, who.len() == r.programs)
+    for pid in who { let one = accept.memory_of(pid) ?? 0; sum += one; all = all && one > 0 }
+    r.held.push(if all { sum } else { 0 })
+    std.sys.Stdio.eprintln("${r.way} $next: ${sum / 1024} KB")
+    let _ = try r.child.write_all(std.bytes.of_str("\n"))
+}
+fn Run.end(move r: Run) needs { std.sys.Process } { let Run { child, .. } = move r; std.sys.IoChild.abort(move child) }

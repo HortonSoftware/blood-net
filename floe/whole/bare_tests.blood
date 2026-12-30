@@ -2,27 +2,6 @@
 /// down what it hears. So everything that page.js does can be seen by itself, and nothing has to be built before.
 namespace floe.whole
 
-/// Runs before the page's own scripts. `heard` has what was handed to the loudspeaker: `gaps`, how many pieces did not begin where the last one ended, and `late`, how many
-/// came after their time. `stood` is the longest time between two pictures, in thousandths of a second: where the whole PC stands still, sound has a gap.
-const HEARD: str = r#"
-  {
-    const heard = globalThis.heard = { contexts: 0, pieces: 0, gaps: 0, late: 0, until: 0, loud: 0, stood: 0, first: null }
-    globalThis.AudioContext = class extends AudioContext { constructor(...all) { super(...all); heard.contexts++; heard.context = this } }
-    const start = AudioBufferSourceNode.prototype.start
-    AudioBufferSourceNode.prototype.start = function (when) {
-      const left = this.buffer.getChannelData(0)
-      heard.first ??= [this.buffer.sampleRate, left[0], this.buffer.getChannelData(1)[0]]
-      if (heard.pieces++ && Math.abs(when - heard.until) > 1e-6) heard.gaps++
-      if (when < this.context.currentTime) heard.late++
-      heard.loud = left.reduce((most, now) => Math.max(most, Math.abs(now)), heard.loud)
-      heard.until = when + this.buffer.duration
-      return start.call(this, when)
-    }
-    let last = Infinity
-    const picture = now => { heard.stood = Math.max(heard.stood, now - last); last = now; requestAnimationFrame(picture) }
-    requestAnimationFrame(picture)
-  }
-"#
 /// Runs behind it. `seen` has what the game heard. What the test puts into it the game does: `picture`, three numbers, the size of the picture and of one of its dots;
 /// `link`, copied with the next Enter or tap; `types`, which begins with a tap; `typing`; `trouble`, an error; `deaf`: it is not told that it has lost the focus.
 /// Nothing of the PC is touched: clipboard, window for sending, light and gamepads are made up.
@@ -110,7 +89,7 @@ priv fn lies(desk: view Shared<Mutex<Desk>>, path: str) -> Option<(str, Vec<u8>)
 fn hand_out(desk: view Shared<Mutex<Desk>>) needs { std.sys.Clock, std.sys.Fs, std.sys.Net } {
     let .Ok(door) = move (try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})) else { return () }
     defer std.sys.Net.close_quiet(move door)
-    let _ = try std.sys.Net.set_nonblocking(door, true)
+    if (try std.sys.Net.set_nonblocking(door, true)) is .Err(_) { return () }
     let port = std.sys.Net.local_port(door) ?? 0
     desk.with_mutex { mut d => d.port = port }
     let callers: Vec<std.os.Fd> = Vec.new_linear()
@@ -122,20 +101,21 @@ fn hand_out(desk: view Shared<Mutex<Desk>>) needs { std.sys.Clock, std.sys.Fs, s
         let waiting: Vec<std.os.Fd> = Vec.new_linear()
         std.mem.swap(mut waiting, mut callers)
         Vec.drain_with(move waiting) { move caller =>
-            if (std.sys.Net.readable(caller) ?? 0) == 0 { callers.push_linear(move caller) } else { answer(desk, caller); std.sys.Net.close_quiet(move caller) }
+            if (std.sys.Net.readable(caller) ?? 0) == 0 { callers.push_linear(move caller) } else { let _ = try answer(desk, caller); std.sys.Net.close_quiet(move caller) }
         }
         std.sys.Clock.sleep(std.time.millis(2))
     }
     Vec.drain_with(move callers) { move caller => std.sys.Net.close_quiet(move caller) }
 }
-priv fn answer(desk: view Shared<Mutex<Desk>>, caller: std.os.Fd) needs { std.sys.Fs, std.sys.Net } {
+/// It fails if the page has gone away, and then nobody waits for the answer.
+priv fn answer(desk: view Shared<Mutex<Desk>>, caller: std.os.Fd) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
     let asked = std.bytes.Bytes.with_capacity(4_096)
-    let _ = try std.sys.Net.recv_upto(caller, mut asked, 4_096)
+    let _ = std.sys.Net.recv_upto(caller, mut asked, 4_096)?
     let words = std.text.from_utf8_lossy(asked.view_of()).split(" ")
     let path = if words.len() > 1 { words[1].split("?")[0].clone() } else { "" }
     let (state, kind, body): (str, str, Vec<u8>) = if lies(desk, path) is .Some(found) { ("200 OK", found.0.clone(), found.1.clone()) } else { ("404 Not Found", "text/plain", []) }
-    let _ = try std.sys.Net.send(caller, std.bytes.of_str("HTTP/1.1 $state\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"))
-    let _ = try std.sys.Net.send(caller, body)
+    let _ = std.sys.Net.send(caller, std.bytes.of_str("HTTP/1.1 $state\r\nContent-Type: $kind\r\nContent-Length: ${body.len()}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"))?
+    let _ = std.sys.Net.send(caller, body)?
 }
 /// Where the page is, as soon as somebody hands it out.
 fn address_of(desk: view Shared<Mutex<Desk>>) -> str needs { std.sys.Clock } fails { browser.Trouble } {

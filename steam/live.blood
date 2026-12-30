@@ -194,7 +194,7 @@ fn Desk.is_closed(mut d: Desk) needs { Client } {
     Client.stop()
     d.trouble = .Some(.Closed)
     d.look_at = d.now + 5 * SECOND
-    for w in d.wires { if w.told { d.tidings.push(.Shut(w.line(), .WayDown)) } }
+    for w in d.wires { if w.told { tells_end(mut d.tidings, w.line(), .WayDown) } }
     d.wires = []; d.tries = []; d.checks = []; d.tickets = []
     d.relay = 0; d.online = false; d.making = .None; d.search = .None; d.shown = []; d.listed = []; d.found = []; d.asked = []
     d.is_out(d.now)
@@ -395,7 +395,6 @@ fn Desk.refuse(mut d: Desk, why: net.Why) needs { Client } {
         d.refused.push((lobby, d.now))
         if d.lobby == lobby { d.go_out() }
     }
-
     d.give_up_aim()
     d.tidings.push(.Refused(WAY, why))
 }
@@ -715,7 +714,7 @@ fn Desk.is_over(mut d: Desk, i: u64, why: net.Why, by_them: bool) needs { Client
     let w = d.wires[i]
     Client.close(w.handle, 0, false)
     let _ = d.wires.try_remove(i)
-    if w.told { d.tidings.push(.Shut(w.line(), why)) }
+    if w.told { tells_end(mut d.tidings, w.line(), why) }
     d.try_again(w.who, by_them && is_a_no(w.who, why))
     // The first no is what the player hears. That everybody there is busy is said only if nobody has more to say.
     if by_them && (is_a_no(w.who, why) || why is .Busy) && d.aim is .Some(a) && a.fresh && a.no is (.None | .Some(.Busy)) && d.others_there().contains(w.who) { d.aim = .Some(Aim { no: .Some(why), ..a }) }
@@ -725,12 +724,20 @@ fn Desk.end(mut d: Desk, i: u64, why: net.Why) needs { Client } {
     let w = d.wires[i]
     Client.close(w.handle, OURS + why.number().to_i32(), true)
     let _ = d.wires.try_remove(i)
-    if w.told { d.tidings.push(.Shut(w.line(), why)) }
+    if w.told { tells_end(mut d.tidings, w.line(), why) }
     if w.counts() { d.try_again(w.who, false) }
+}
+/// What the ways above hear when a line ends. Nothing, if they have not heard yet that it stood: after a sleep Steam tells of both at once, and nobody can greet on it any more.
+fn tells_end(mut tidings: Vec<net.Tiding>, line: net.Line, why: net.Why) { if !forgets(mut tidings, line) { tidings.push(.Shut(line, why)) } }
+/// Nothing that still waits to be told of this line is told. Whether that was all there ever was to tell of it.
+fn forgets(mut tidings: Vec<net.Tiding>, line: net.Line) -> bool {
+    let unheard = tidings.any({ t => t is .Open(l) && l == line })
+    tidings.retain({ t => match t { .Open(l) | .Packet(l) | .Shut(l, _) => l != line, _ => true } })
+    unheard
 }
 /// The ways above have closed it, so nothing more is told of it.
 fn Desk.close(mut d: Desk, id: u64, why: net.Why) needs { Client } {
-    d.tidings.retain({ t => match t { .Open(l) | .Packet(l) | .Shut(l, _) => l.id != id, _ => true } }) // first: the others may have ended it already
+    let _ = forgets(mut d.tidings, net.Line { way: WAY, id }) // first: the others may have ended it already
     let .Some(i) = d.wires.find_index({ w => w.id == id }) else { return () }
     d.wires[i].told = false
     d.end(i, why)

@@ -1,5 +1,195 @@
-/// Floe in real browsers. What each of them does stands in pages.blood. They need `out/page`, `out/stars`, `out/meeting.exe` and `out/whole.exe`.
+/// Floe in real browsers. What the program does with a page as well stands in pages.blood. They need `out/page`, `out/stars`, `out/meeting.exe` and `out/whole.exe`.
 namespace floe.whole
+
+/// Blood names only the kind of an error that ends a test. This is what it says.
+fn why<T>(done: Result<T, browser.Trouble>) -> str { match done { .Ok(_) => "", .Err(t) => t.what.clone() } }
+fn click(page: browser.Page, words: str) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let (x, y) = reads(page, words)?
+    for kind in ["mouseMoved", "mousePressed", "mouseReleased"] { mouse(page, kind, x, y, if kind == "mouseMoved" { "" } else { ",\"button\":\"left\",\"clickCount\":1" })? }
+}
+/// "Invite", then "Copy link", as soon as there is one; then the menu is closed again. The link that was copied.
+fn invite(page: browser.Page) -> str needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    click(page, "Invite")?
+    page.until("floe.tell(8) === '1'", 10_000)?
+    click(page, "Copy link")?
+    page.until("!!window.copied", 5_000)?
+    for key in ["Escape", "Escape"] { press(page, key, key, 50)? }
+    page.run("copied")?
+}
+
+/// The mouse is for the menus. On a screen where a point is not a whole number of dots, a click still meets the row that is seen there.
+fn with_mouse() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "mouse")?
+    defer (move s).end()
+    let page = open_floe_on(Glass { wide: 1280, high: 720, ratio: 0.0 }, address, "")?
+    click(page, "Settings")?
+    let _ = reads(page, "Music")?
+    click(page, "Back")?
+    click(page, "Play")?
+    page.until("floe.tell(2) === '2'", 10_000)?
+    all_well(page, 1)?
+    (move page).close()?
+}
+
+// ---- alone, and what else a player does with a page
+
+/// Back is the button for the menu, as soon as somebody has pressed something. The page keeps its address, with the code of the match. Whoever plays alone has a pause
+/// while the menu is open, and goes on in the same match.
+fn goes_back() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "back")?
+    defer (move s).end()
+    let page = open_floe(address)?
+    let link = invite(page)?
+    press(page, "Enter", "Enter", 50)?
+    page.until("floe.tell(2) === '2'", 10_000)?
+    let before = tell(page, 3)?
+    does(page, "history.back()")?
+    let _ = reads(page, "Continue")?
+    says(page, "location.href", link)?
+    press(page, "Escape", "Escape", 50)?
+    page.until("floe.tell(2) !== '0' && floe.tell(0) === '1' && Number(floe.tell(3)) > ${before + 120}", 10_000)?
+    all_well(page, 1)?
+    (move page).close()?
+}
+/// With keys and on a phone: whoever cannot copy the link can still read the code to somebody.
+fn cannot_copy() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "copy")?
+    defer (move s).end()
+    for g in [DESK, PHONE] {
+        let page = open_floe_on(g, address, "window.refuses = true; navigator.share = undefined")?
+        for row in ["Invite", if g.touch { "Send link" } else { "Copy link" }] { if g.touch { tap(page, row)? } else { click(page, row)? } }
+        let code = page.run("location.hash.slice(1)")?
+        for words in ["could", "copied.", "The code is", "${code[..5]} ${code[5..]}."] { let _ = reads(page, words)? }
+        all_well(page, 1)?
+        (move page).close()?
+    }
+}
+
+/// Some browsers have neither WebRTC nor WebTransport. Whoever plays alone misses nothing.
+fn without_webrtc() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "bare")?
+    defer (move s).end()
+    let page = open_floe_on(DESK, address, SOCKET_ONLY)?
+    says(page, "typeof RTCPeerConnection + ' ' + typeof WebTransport", "undefined undefined")?
+    press(page, "Enter", "Enter", 50)?
+    page.until("floe.tell(2) === '2'", 10_000)?
+    play_along(page, 2)?
+    all_well(page, 1)?
+    (move page).close()?
+}
+
+// ---- with others
+
+/// One page invites with keys, the other one opens the link. Then the first one, which holds the room, goes behind another tab for ten seconds. The room moves to
+/// the other page at once, and in the end that one is closed. If its goodbye did not arrive, the first one would stand still for good, because two cannot know who of
+/// them has gone.
+fn two_pages() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "two")?
+    defer (move s).end()
+    let one = open_floe(address)?
+    let two = open_floe(invite(one)?)?
+    two.until("floe.tell(0) === '4' && floe.tell(1) === '2'", 20_000)?
+    press(one, "Enter", "Enter", 50)?
+    two.until("floe.tell(2) === '2'", 10_000)?
+    let slow = late(one)?
+    one.hide()?
+    let before = tell(two, 3)?
+    std.sys.Clock.sleep(std.time.millis(10_000))
+    assert tell(two, 3)? > before + 540 // nine of ten seconds
+    assert tell(two, 0)? == 4 && tell(two, 1)? == 2
+    one.show()?
+    // A busy PC lets a covered page wait in the middle of a call. That is no fault of the module.
+    slow = late(one)? - slow
+    let _ = same_worlds([report_of(one)?, report_of(two)?], 20)
+    all_well(two, 2)?
+    (move two).close()?
+    let then = tell(one, 3)?
+    std.sys.Clock.sleep(std.time.millis(5_000))
+    assert tell(one, 1)? == 1 && tell(one, 3)? > then + 270
+    all_well(one, 2 + slow)?
+    (move one).close()?
+}
+
+/// Such a browser opens a link as well: everything goes over the line that the server passes on.
+fn over_the_server() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "relayed")?
+    defer (move s).end()
+    let one = open_floe(address)?
+    let two = open_floe_on(DESK, invite(one)?, "$COUNT\n$SOCKET_ONLY")?
+    two.until("floe.tell(0) === '4' && floe.tell(1) === '2'", 20_000)?
+    press(one, "Enter", "Enter", 50)?
+    two.until("floe.tell(2) === '2'", 10_000)?
+    play_along(two, 10)?
+    let _ = same_worlds([report_of(one)?, report_of(two)?], 5)
+    says(two, "ways.WebRTC + ' ' + ways.WebSocket.map(count => count > 300)", "0,0 true,true")?
+    all_well(one, 2)?
+    all_well(two, 2)?
+    (move two).close()?
+    (move one).close()?
+}
+
+/// Runs before the page's own scripts, behind FIRST. With `silent` the page says nothing any more, to nobody and over no line, as if its PC had stopped.
+const SILENT: str = """
+    window.silent = false
+    for (const kind of [window.RTCDataChannel, window.WebSocket]) { const send = kind.prototype.send; kind.prototype.send = function (data) { if (!silent) send.call(this, data) } }
+    delete window.WebTransport
+    """
+/// A page opens the match and so holds the room, and a program comes by its link. Then another tab covers the page for a minute, and after that it falls silent. Two
+/// cannot know who of them has gone, so the program only goes on if the room has moved to it long before.
+fn page_and_program() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", "moves")?
+    defer (move s).end()
+    let page = open_floe_on(DESK, address, SILENT)?
+    let program = start("whole", ["--meeting", address.trim_matches("/"), "--join", invite(page)?, "--seconds", "100"])?
+    defer (move program).end()
+    page.until("floe.tell(1) === '2'", 20_000)?
+    page.hide()?
+    let before = tell(page, 3)?
+    std.sys.Clock.sleep(std.time.millis(60_000))
+    // 59 of 60 seconds. The program has seen them all. A busy PC lets a covered page wait, and then it catches up.
+    page.until("Number(floe.tell(3)) > ${before + 3_540}", 5_000)?
+    let then = tell(page, 3)?
+    does(page, "silent = true")?
+    let r = report(program.says("Kim", 120_000)?)
+    assert r.people == 1 && r.trouble == "-"
+    assert r.seen.seen.len() > 0 && r.seen.seen[r.seen.seen.len() - 1].0.to_u64() > then + 600 // ten seconds more, at least
+    (move page).close()?
+}
+
+// ---- the small game of the guide
+
+/// Runs before the page's own scripts. What the page shows of the field, as one number, and how many dots have the blue of the second player: "123456 190".
+const FIELD: str = """
+    window.field = () => {
+      const canvas = document.querySelector('canvas')
+      if (canvas.width < 320) return ' 0'
+      const dots = new Uint32Array(canvas.getContext('2d').getImageData(0, 0, 320, 160).data.buffer)
+      return dots.reduce((sum, dot) => (sum * 31 + dot) % 4294967291, 7) + ' ' + dots.filter(dot => dot === 0xFFD47F2B).length
+    }
+    """
+/// One page presses Enter, the other one opens the link that the first one copied, and walks. In the end both show the same field with both players on it.
+fn stars_in_pages() needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/stars", "stars")?
+    defer (move s).end()
+    let one = browser.open(address, "$FIRST\n$FIELD")?
+    one.until("field() !== ' 0'", 20_000)?
+    press(one, "Enter", "Enter", 50)?
+    one.until("!!window.copied", 10_000)?
+    let two = browser.open(one.run("copied")?, "$FIRST\n$FIELD")?
+    two.until("Number(field().split(' ')[1]) > 50", 20_000)?
+    press(two, "ArrowRight", "ArrowRight", 500)?
+    let same = for _ in 0..100 {
+        let here = one.run("field()")?
+        if !here.ends_with(" 0") && here == two.run("field()")? { break true }
+        std.sys.Clock.sleep(std.time.millis(100))
+    } else { false }
+    let nothing: Vec<str> = []
+    assert same && browser.Browser.complaints() == nothing
+    (move two).close()?
+    (move one).close()?
+}
+
+// ---- the tests
 
 @tag("browser") @timeout(ms: 300_000) test "Chrome computes and paints the known match like the programs" { provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { assert known_in_page()? == "${floe.KNOWN}" } }
 @tag("browser") @timeout(ms: 300_000) test "Edge computes and paints the known match like the programs" { provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Edge) } { assert known_in_page()? == "${floe.KNOWN}" } }
