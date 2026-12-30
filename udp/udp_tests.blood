@@ -1335,3 +1335,146 @@ test "whatever players do and the road does to them, nothing false is ever heard
         (move w).end()
     }
 }
+
+// Whole programs over the real network inside this PC, each in a thread of its own.
+
+/// Somebody above the ways, on the real clock. `talks`: each line, who is at its other end, and how many words came on it.
+struct Hand { talks: Vec<(net.Line, str, u64)> = [], shut: Vec<net.Why> = [], refused: Vec<net.Why> = [], until: u64, said: u64 = 0 }
+fn new_hand() -> Hand needs { std.sys.Clock } { Hand { until: std.sys.Clock.now() + 10 * SECOND } }
+/// Takes the news, and says a word on every line fifty times a second. `false`: ten seconds are over.
+fn Hand.step(mut h: Hand) -> bool needs { net.Ways, std.sys.Clock } {
+    let into: Vec<u8> = []
+    while net.Ways.next(mut into) is .Some(tiding) {
+        match tiding {
+            .Open(line) => { let who = net.Ways.proof(.Some(line)); h.talks.push((line, if who.len() == 1 { who[0].id.clone() } else { "" }, 0)) }
+            .Shut(line, why) => { h.talks.retain({ t => t.0 != line }); h.shut.push(why) }
+            .Refused(_, why) => h.refused.push(why)
+            .Packet(line) => for t in mut h.talks { if t.0 == line && into == [0, 1, 2] { t.2 += 1 } }
+            .Hidden(_) => {}
+        }
+    }
+    let now = std.sys.Clock.now()
+    if now - h.said >= SECOND / 50 { h.said = now; for t in h.talks { let _ = net.Ways.send(t.0, [0, 1, 2]) } }
+    std.sys.Clock.sleep(std.time.millis(1))
+    now < h.until
+}
+/// How many words came from this one, over lines that stand.
+fn Hand.heard(h: Hand, id: str) -> u64 { let n: u64 = 0; for t in h.talks { if t.1 == id { n += t.2 } }; n }
+fn my_id() -> str needs { net.Ways } { let mine = net.Ways.proof(.None); if mine.len() == 1 { mine[0].id.clone() } else { "" } }
+
+/// What the threads of a test tell each other. `steps`: how far each of them is.
+struct Board { link: str = "", ids: [str; 3] = ["", "", ""], steps: [u64; 3] = [0, 0, 0] }
+fn step_of(board: view Mutex<Board>, who: u64) -> u64 { board.with { b => b.steps[who] } }
+fn free_port(home: str) -> u16 needs { std.sys.Net } { if move open_socket(0, home) is .Some(s) { let port = s.port(); (move s).close(); port } else { 0 } }
+
+/// Two programs. The one that is called: gives out its link, talks, and hears the goodbye.
+fn called(board: view Mutex<Board>) -> bool needs { net.Ways, std.sys.Clock } {
+    net.Ways.open("floe 1", net.Sign { guests: .Invited, seats: 2 })
+    let (id, doors) = (my_id(), net.Ways.doors())
+    if doors.len() != 1 || !doors[0].open || id == "" { return false }
+    board.with { mut b => b.link = doors[0].link.clone(); b.ids[0] = id.clone() }
+    let h = new_hand()
+    while h.step() {
+        if step_of(board, 0) == 0 { let other = board.with { b => b.ids[1].clone() }; if other != "" && h.heard(other) >= 5 { board.with { mut b => b.steps[0] = 1 } } }
+        if !h.shut.is_empty() { return h.shut == [.Goodbye] && h.talks.is_empty() && step_of(board, 0) == 1 }
+    }
+    false
+}
+/// The one that calls.
+fn caller(board: view Mutex<Board>) -> bool needs { net.Ways, std.sys.Clock } {
+    let (h, id) = (new_hand(), my_id())
+    net.Ways.open("floe 1", net.Sign {})
+    board.with { mut b => b.ids[1] = id.clone() }
+    let link = ""
+    while h.step() && link == "" { link = board.with { b => b.link.clone() } }
+    let .Some(place) = net.Ways.knows(link) else { return false }
+    if net.Ways.dial(place) != 3 { return false }
+    let host = board.with { b => b.ids[0].clone() }
+    while h.step() { if h.heard(host) >= 5 && step_of(board, 0) == 1 { net.Ways.shut(.Goodbye); return h.refused.is_empty() && h.shut.is_empty() && h.talks.len() == 1 } }
+    false
+}
+fn two_by_address(home: str) -> (bool, bool) needs { std.sys.Net, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let (port, board) = (free_port(home), Mutex.new(Board {}))
+    defer { let _ = (move board).into_inner() }
+    scope {
+        let one = fork { provide { net.Shelf.Forget, net.Ways.None, Live(port, home) } { called(board) } }
+        let two = fork { provide { net.Shelf.Forget, net.Ways.None, Live(0, home) } { caller(board) } }
+        ((move one).join_ok(), (move two).join_ok())
+    }
+}
+test "two players by address on 127.0.0.1" { provide { std.sys.Host, std.tasks.PoolTasks } { assert two_by_address("127.0.0.1") == (true, true) } }
+test "two players by address on ::1" { provide { std.sys.Host, std.tasks.PoolTasks } { assert two_by_address("::1") == (true, true) } }
+
+/// Three programs. The host: two guests come, get their seats, and once they hear each other it goes.
+fn host(board: view Mutex<Board>) -> bool needs { net.Ways, std.sys.Clock } {
+    let (id, doors) = (my_id(), net.Ways.doors())
+    net.Ways.open("floe 1", net.Sign { guests: .Invited, seats: 3 })
+    doors = net.Ways.doors()
+    if doors.len() != 1 { return false }
+    board.with { mut b => b.link = doors[0].link.clone(); b.ids[0] = id.clone() }
+    let h = new_hand()
+    while h.step() && h.talks.len() < 2 {}
+    let seated: Vec<str> = [id]
+    for t in h.talks { seated.push(t.1.clone()) }
+    net.Ways.open("floe 1", net.Sign { guests: .Nobody, seats: 3, taken: 3, seated })
+    let _ = h.step() // now it has told them of each other
+    board.with { mut b => b.steps[0] = 1 }
+    while h.step() { if step_of(board, 1) == 1 && step_of(board, 2) == 1 { net.Ways.shut(.Goodbye); return h.shut.is_empty() } }
+    false
+}
+fn guest(board: view Mutex<Board>, me: u64) -> bool needs { net.Ways, std.sys.Clock } {
+    let (h, id) = (new_hand(), my_id())
+    board.with { mut b => b.ids[me] = id.clone() }
+    let link = ""
+    while h.step() && link == "" { link = board.with { b => b.link.clone() } }
+    if net.Ways.dial(link) != 3 { return false }
+    net.Ways.open("floe 1", net.Sign {})
+    while h.step() && step_of(board, 0) == 0 {}
+    // They have heard of each other. Only now their own rooms learn who has a seat.
+    let _ = h.step()
+    if h.talks.len() != 1 { return false }
+    let ids = board.with { b => b.ids.clone() }
+    let other = ids[3 - me].clone()
+    net.Ways.open("floe 1", net.Sign { guests: .Nobody, seats: 3, taken: 3, seated: [i.clone() for i in ids], host: .Some(net.Peer { id: 1 }) })
+    let last = 0u64
+    while h.step() {
+        match step_of(board, me) {
+            0 => if h.heard(other) >= 5 { board.with { mut b => b.steps[me] = 1 } }
+            1 => if h.shut == [.Goodbye] { last = h.heard(other); board.with { mut b => b.steps[me] = 2 } } // the host is gone
+            2 => if h.heard(other) >= last + 10 { board.with { mut b => b.steps[me] = 3 } }
+            _ => if step_of(board, 3 - me) == 3 { return h.refused.is_empty() && h.heard(ids[0]) == 0 }
+        }
+    }
+    false
+}
+test "two guests of one host find each other on 127.0.0.1" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (port, board) = (free_port("127.0.0.1"), Mutex.new(Board {}))
+        defer { let _ = (move board).into_inner() }
+        let went = scope {
+            let one = fork { provide { net.Shelf.Forget, net.Ways.None, Live(port, "127.0.0.1") } { host(board) } }
+            let two = fork { provide { net.Shelf.Forget, net.Ways.None, Live(0, "127.0.0.1") } { guest(board, 1) } }
+            let three = fork { provide { net.Shelf.Forget, net.Ways.None, Live(0, "127.0.0.1") } { guest(board, 2) } }
+            ((move one).join_ok(), (move two).join_ok(), (move three).join_ok())
+        }
+        assert went == (true, true, true)
+    }
+}
+test "a port that is taken is told at the door on 127.0.0.1" {
+    provide { std.sys.Host } {
+        let .Some(other) = move open_socket(0, "127.0.0.1") else { assert false; return }
+        defer (move other).close()
+        let port = other.port()
+        provide { net.Shelf.Forget, net.Ways.None, Live(port, "127.0.0.1") } {
+            net.Ways.open("floe 1", net.Sign { guests: .Everybody, seats: 2 })
+            assert net.Ways.doors() == [net.Door { way: "Address", open: false, state: "The port $port is taken by another program." }]
+            // This program goes to others all the same: whoever has the port hears it knock, from another one.
+            assert net.Ways.dial("127.0.0.1:$port/ABCDEFGHJK") == 3
+            let into: Vec<u8> = []
+            assert net.Ways.next(mut into) is .None
+            let from = wait_for(mut other).get()?
+            assert from.port() != port && from.port() != 0 && Word.read(other.came.view_of()) is .Some(.Hi { session: _, start: _ })
+            assert !net.Ways.doors()[0].open
+        }
+    }
+}
