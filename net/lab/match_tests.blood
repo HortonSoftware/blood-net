@@ -694,6 +694,21 @@ test "still: while the world stands still the picture does too" {
     assert pictures.len() == 1
 }
 
+// B is in the match and needs nothing, C is on the way in. Each gets one piece of a world with a tick that never was. If it kept away the
+// pieces of every world before that tick, C would never come in, and B would wait for good.
+test "piece: a world that never was keeps nobody waiting" {
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(400), 3, net.Setup { seats: 8 }, Line {}, 1)
+    l.machines[0].core.admit(.Everybody)
+    l.join(1, 0)
+    l.play(100)
+    l.join(2, 0)
+    while l.machines[2].core.visit.game == 0 { l.play(1) }
+    let (x, bytes): (net.Piece, Vec<u8>) = (net.Piece { what: 0, num: l.machines[0].core.term.num, mark: 1_000_000_000, index: 0, total: 4 }, Vec.filled(4 * net.PART, 0))
+    for i in 1..3 { let to = net.Peer { id: l.machines[i].start }; l.machines[0].core.send_piece(to, x, bytes) }
+    l.play(200)
+    assert l.whole() && l.taken(2) == 3
+}
+
 // Each guest gives its word to the holder, and the holder gives its own to one of them. All of these are gone when the words arrive.
 test "goodbye: all but one of eight leave in the same step" (seed: u64) {
     let l = started(8, Line { way: 1 + seed % 4, more: 1, lost: 2 }, seed)
@@ -705,7 +720,7 @@ test "goodbye: all but one of eight leave in the same step" (seed: u64) {
 }
 fn Lab.at_place(l: Lab<Toy, Press, Heard>, i: u64) -> view net.Core<Toy, Press, Heard> from { l } { l.machines[i].core }
 
-/// Changes some bytes of a packet, cuts it, or makes one up.
+/// Changes some bytes of a packet, cuts it, or makes one up. Half of the wrong bytes stand among the first, where it says what it is.
 fn spoil(real: Vec<u8>, mut rng: std.rand.Rng) -> Vec<u8> {
     let out = real.clone()
     match rng.below(4) {
@@ -715,15 +730,17 @@ fn spoil(real: Vec<u8>, mut rng: std.rand.Rng) -> Vec<u8> {
             for _ in 0..rng.below(80) { out.push(rng.below(256).to_u8()) }
         }
         3 => out = [rng.below(256).to_u8() for _ in 0..rng.below(80)]
-        _ => for _ in 0..1 + rng.below(3) { if out.len() > 0 { out[rng.below(out.len())] = rng.below(256).to_u8() } }
+        _ => for _ in 0..1 + rng.below(3) { if out.len() > 0 { out[rng.below(if rng.below(2) == 0 { std.num.min(out.len(), 20) } else { out.len() })] = rng.below(256).to_u8() } }
     }
     out
 }
 // The packets of everybody come a second time, most of them spoiled, as from whoever sent them or as from D. D has a line to everybody and
 // never asked for a chair, but the knock that B once said comes from there as well. E comes in meanwhile. Nobody else can say E's knock,
-// and one that is spoiled asks for another chair, so that one is left alone.
+// and one that is spoiled asks for another chair, so that one is left alone. In every second match the world is too large for one piece.
+@timeout(ms: 120_000)
 test "hostile: no packet ends a machine, and the match is whole afterwards" (seed: u64) {
-    let l = apart(5, Line { way: 2, more: 1 }, seed)
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(if seed % 2 == 0 { 8 } else { 400 }), 5, net.Setup { seats: 8 }, Line { way: 2, more: 1 }, seed)
+    l.machines[0].core.admit(.Everybody)
     l.join(1, 0)
     l.play(1)
     let knock = l.flying[0].bytes.clone()
