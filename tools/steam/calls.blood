@@ -1,0 +1,98 @@
+/// Runs `steam/real.blood`, all that stands between us and Valve's library, over a library of our own that writes down each call, and
+/// holds every call and every answer against `calls/expected.txt`, which was written from Valve's headers. No test on `pretend.Steam`
+/// sees that file, and otherwise only a person with the real Steam would.
+///
+/// Nothing of Steam is opened, started or read: our library goes by another name than Valve's, and neither it nor the program has a
+/// function that opens a session.
+namespace records
+
+const CALLS: str = "out/calls"
+/// Each start: what it is about, what `own_valve.cpp` hears of it, the folder of the program, what the program is told.
+const STARTS: [[str; 4]; 14] = [
+    ["a player", "", ".", "player 0"]
+    ["a server", "", ".", "server 0"]
+    ["nobody said that Steam shall be used", "", ".", "player -1"]
+    ["Steam says no", "", ".", "player 1"]
+    ["Steam has gone in that moment", "", ".", "player 2"]
+    ["Steam is too old", "", ".", "player 3"]
+    ["Steam does not run", "not running", ".", "player 0"]
+    ["an interface is missing", "no friends", ".", "player 0"]
+    ["an interface is missing for a server", "no server sockets", ".", "server 0"]
+    ["Steam takes it for another game", "other game", ".", "player 0"]
+    ["Steam gives no ear", "no ear", ".", "player 0"]
+    ["Steam gives no group", "no group", ".", "player 0"]
+    ["no library beside the program, only in the folder where we stand", "", "alone", "player 0"]
+    ["a library without one of the names", "", "other", "player 0"]
+]
+
+/// What stands behind "Valve's functions": how many calls went in, of how many kinds.
+fn calls(tools: str, valve: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, Trouble } {
+    build(tools, valve)?
+    let got: Vec<str> = []
+    let around = [entry_text(name, value) for (name, value) in std.sys.Env.vars()]
+    for s in STARTS {
+        got.push("== ${s[0]}")
+        let run = std.sys.command("./${s[2]}/calls.exe")
+        for word in s[3].split(" ") { std.sys.arg(mut run, word.clone()) }
+        let env = around.clone()
+        env.push(entry_text("OWN_VALVE", s[1]))
+        run.env = .Some(env)
+        std.sys.in_dir(mut run, CALLS)
+        std.sys.timeout(mut run, 60_000_000_000)
+        for line in std.sys.Process.run_status(run)?.stderr.lines() { got.push(without_place(line.trim_end())) }
+    }
+    std.sys.write_text("$CALLS/got.txt", std.text.join(got, "\n").concat("\n"))?
+    let right: Vec<str> = [line.trim_end().clone() for line in std.sys.Fs.read_text("tools/steam/calls/expected.txt")?.lines()]
+    for i in 0..std.num.max(right.len(), got.len()) {
+        let (want, have) = (right.get(i) ?? "nothing more", got.get(i) ?? "nothing more")
+        if want != have { fail Trouble { what: "steam/real.blood: line ${i + 1} of tools/steam/calls/expected.txt says \"$want\", but it came out as \"$have\" ($CALLS/got.txt)" } }
+    }
+    let (into, kinds): (Vec<str>, Set<str>) = ([line.clone() for line in got if line.starts_with("    ")], Set.new())
+    for line in into { let _ = kinds.insert(kind_of(line)) }
+    "${into.len()} calls of ${kinds.len()} kinds"
+}
+fn entry_text(name: str, value: str) -> str { "$name=$value" }
+
+/// Two libraries and the program, in a workspace of its own in which `steam/real.blood` asks for our library instead of Valve's.
+fn build(tools: str, valve: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Trouble } {
+    let tree = "$CALLS/tree"
+    if std.sys.Fs.exists(CALLS)? { std.sys.Fs.remove_tree(CALLS)? }
+    for folder in ["$tree/calls/vendor", "$CALLS/alone", "$CALLS/other"] { std.sys.Fs.make_dir_all(folder)? }
+    for folder in ["net", "steam", "tools/steam/calls"] {
+        for entry in std.fs_ops.walk_dir(folder)? {
+            let path = entry.path.replace("\\", "/")
+            if !path.ends_with(".blood") || path.ends_with("_tests.blood") || path.starts_with("steam/session/") || path.starts_with("steam/first/") { continue }
+            let to = "$tree/${path.replace("tools/steam/", "")}"
+            std.sys.Fs.make_dir_all(std.path.parent(to) ?? tree)?
+            std.sys.write_text(to, renamed(std.sys.Fs.read_text(path)?))?
+        }
+    }
+    std.sys.write_text("$tree/workspace.blood", "Workspace { members: [\"net\", \"steam\", \"calls\"] }\n")?
+    std.sys.write_text("$tree/calls/vendor/own_valve.def", renamed(std.sys.Fs.read_text("tools/steam/steam_api64.def")?))?
+    let list = std.sys.command("$tools/zig-0.17.0/zig")
+    for word in ["dlltool", "-m", "i386:x86-64", "-d", "own_valve.def", "-l", "own_valve.lib"] { std.sys.arg(mut list, word) }
+    std.sys.in_dir(mut list, "$tree/calls/vendor")
+    ended(list, "the list of our library's names could not be built")?
+    ended(compiler(tools, valve, SYSTEMS[0], ["-shared", "tools/steam/calls/own_valve.cpp", "-o", "$CALLS/own_valve.dll"]), "our library could not be built")?
+    ended(compiler(tools, valve, SYSTEMS[0], ["-shared", "tools/steam/calls/own_valve.cpp", "-DWITHOUT_ONE", "-o", "$CALLS/other/own_valve.dll"]), "our library could not be built")?
+    let program = std.sys.command("blood")
+    for word in ["build", "steam.calls.main", "-o", "../calls.exe"] { std.sys.arg(mut program, word) }
+    std.sys.in_dir(mut program, tree)
+    std.sys.timeout(mut program, 600_000_000_000)
+    ended(program, "the program that calls our library could not be built")?
+    for folder in ["alone", "other"] { let _ = std.sys.Fs.copy_file("$CALLS/calls.exe", "$CALLS/$folder/calls.exe")? }
+}
+fn renamed(text: str) -> str { text.replace("steam_api64.dll", "own_valve.dll") }
+
+/// Where the program lies is another place on every PC, and it stands in its command line.
+fn without_place(line: str) -> str {
+    if !line.starts_with("launch_text +connect_lobby ") || !line.contains("calls.exe") || !line.ends_with(" player 0") { return line.clone() }
+    let words = std.text.split(line, " ")
+    "${words[0]} ${words[1]} ${words[2]} AND THE COMMAND LINE"
+}
+/// `CreatePollGroup` of `    sockets: CreatePollGroup`, `asked` of `    asked for relay`.
+fn kind_of(line: str) -> str {
+    let parts = std.text.split(line, ": ")
+    let words = std.text.split(if parts.len() > 1 { parts[1].clone() } else { line.trim().clone() }, " ")
+    words[0].clone()
+}

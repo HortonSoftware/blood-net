@@ -2,11 +2,11 @@
 namespace pretend
 
 pub struct Town { time: Shared<Mutex<Time>>, go: Vec<Shared<std.sync.Channel<u64>>>, done: Shared<std.sync.Channel<u64>> }
-/// The clock, and who takes part. Programs go by number, 0 is nobody.
-struct Time { now: u64 = 0, playing: Vec<u64> = [], step: u64 = 16_666_667 }
+/// The clock, who takes part, and how many turns each has had. Programs go by number, 0 is nobody.
+struct Time { now: u64 = 0, playing: Vec<u64> = [], turns: Vec<u64>, step: u64 = 16_666_667 }
 
 /// `count` programs, numbered from 1.
-pub fn Town.new(count: u64) -> Town { Town { time: Shared.new_mutex(Time {}), go: [turns() for _ in 0..count + 1], done: turns() } }
+pub fn Town.new(count: u64) -> Town { Town { time: Shared.new_mutex(Time { turns: Vec.filled(count + 1, 0) }), go: [turns() for _ in 0..count + 1], done: turns() } }
 priv fn turns() -> Shared<std.sync.Channel<u64>> { Shared.new(std.sync.Channel.new<u64>(1)) }
 /// The test calls it after the `fork` in which `who` runs, and waits until `who` stands before their first turn.
 pub fn Town.enter(t: Town, who: u64) { let _ = t.done.with { c => (try c.recv()).ok() }; t.time.with_mutex { mut x => x.playing.push(who) } }
@@ -15,7 +15,7 @@ pub fn Town.close(t: Town, who: u64) { t.time.with_mutex { mut x => x.playing.re
 /// Lets everybody play for so long: one turn each every 16.67 ms.
 pub fn Town.wait(t: Town, ms: u64) {
     for _ in 0..ms * 60 / 1000 {
-        let playing = t.time.with_mutex { mut x => x.now += x.step; x.playing.clone() }
+        let playing = t.time.with_mutex { mut x => x.now += x.step; let all = x.playing.clone(); for who in all { x.turns[who] += 1 }; all }
         for who in playing { let _ = t.go[who].with { c => c.send(1) }; let _ = t.done.with { c => (try c.recv()).ok() } }
     }
 }
@@ -32,12 +32,21 @@ pub fn Town.end(move t: Town) {
 }
 priv fn put_away(move c: Shared<std.sync.Channel<u64>>) { Shared.release_with(move c) { move c => let _ = std.sync.Channel.into_vec(move c) } }
 
+/// What only the town can tell of a program. How many turns `who` has had, if somebody counts them: so the pretend Steam tells a computer that stands still from a program that
+/// has forgotten it. And how many ns this one has slept, because the town's clock does not wait for that: so it sees whether last words had a moment to go out.
+pub shareable service Turns { fn had(who: u64) -> Option<u64>; fn slept() -> u64; }
+/// For a test on real time.
+pub layer Turns.Uncounted: Turns { fn had(_who: u64) -> Option<u64> { .None } fn slept() -> u64 { 0 } }
+
 /// The town's clock, for the programs in it.
-pub layer Clock(move time: Shared<Mutex<Time>>): std.sys.Clock {
+pub layer Clock(move time: Shared<Mutex<Time>>): std.sys.Clock, Turns {
+    let naps: Mutex<u64> = Mutex.new(0)
     fn now() -> u64 { time.with_mutex { mut x => x.now } }
     fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 1_800_000_000_000_000_000 + time.with_mutex({ mut x => x.now }).to_i64() } }
     fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
-    fn sleep(_d: std.time.Duration) {}
+    fn sleep(d: std.time.Duration) { if d.ns > 0 { naps.with { mut n => n += d.ns.to_u64() } } }
+    fn had(who: u64) -> Option<u64> { time.with_mutex { mut x => x.turns.get_cloned(who) } }
+    fn slept() -> u64 { naps.with { mut n => n } }
 }
 pub fn Town.clock(t: Town) -> Shared<Mutex<Time>> { t.time.share() }
 /// Chance that is the same in every run: each program gets another `seed`.

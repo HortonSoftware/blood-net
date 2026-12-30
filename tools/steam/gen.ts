@@ -1,11 +1,13 @@
 // bun tools/steam/gen.ts SDK_FOLDER
 //
 // Reads Valve's steam_api.json and writes what this library needs of it: steam/valve/functions.blood, structs.blood and
-// consts.blood, and beside this file what `b run records.main` checks them with. Only for the day on which a new SDK comes
-// in; SDK_FOLDER is .tools/valve-1.61 after the first run of that check. It needs bun and, from .tools, zig in the path.
+// consts.blood, and beside this file what `b run records.main` checks them with. Last it writes steam_api64.def, the names of
+// all functions that the folder steam declares: tools/setup.ps1 makes the file out of it that our programs are linked with.
+// Only for the day on which a new SDK comes in, or a function of Valve's is declared by hand. SDK_FOLDER is .tools/valve-1.61
+// after the first run of that check. It needs bun and, from .tools, zig in the path.
 //
 // Where a field lies is not worked out here: Valve's headers go through a C++ compiler for each system.
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const [sdk] = process.argv.slice(2)
@@ -40,7 +42,8 @@ for (const i of api.interfaces) addEnums(i.enums)
 for (const s of [...api.structs, ...api.callback_structs]) addEnums(s.enums)
 for (const s of api.structs) if (s.struct === 'SteamNetworkingIdentity') s.fields.find((f: any) => f.fieldname === 'm_szUnknownRawString').fieldtype = 'uint8 [128]'
 const structs = new Map<string, any>([...api.structs, ...api.callback_structs, CALLBACK_MSG].map((s: any) => [s.struct, s]))
-const usedEnums = new Set<string>()
+// Those that are not the type of anything: Valve's functions take or give them as plain numbers.
+const usedEnums = new Set<string>(['EAccountType', 'EFriendFlags', 'ESteamAPIInitResult', 'ESteamNetConnectionEnd'])
 const OPAQUE = new Set(['SteamDatagramRelayAuthTicket', 'SteamDatagramHostedAddress', 'SteamDatagramGameCoordinatorServerLogin'])
 
 /// The Blood name of a plain value, or nothing.
@@ -304,5 +307,8 @@ fn all(mut t: Reader, round: bool) {
 ${expect.join('\n')}
 }\n`)
 writeFileSync(join(here, 'positions.cpp'), `// Written by gen.ts: where Blood expects every field. The C++ compiler confirms it for each system.\n#include <cstddef>\n#include "steam/steam_api.h"\n#include "steam/isteamgameserver.h"\n#include "steam/steamnetworkingfakeip.h"\n#ifdef VALVE_CALLBACK_PACK_SMALL\n#define AT(large, small) small\n#else\n#define AT(large, small) large\n#endif\n${positions.join('\n')}\n`)
+// Our own files declare a few by hand, so the names come out of all of them.
+const declared = [...new Bun.Glob('**/*.blood').scanSync(join(out, '..'))].flatMap(f => [...readFileSync(join(out, '..', f), 'utf8').matchAll(/^    fn .* = "(Steam\w+)"/gm)].map(m => m[1]))
+writeFileSync(join(here, 'steam_api64.def'), `LIBRARY "steam_api64.dll"\nEXPORTS\n${[...new Set(declared)].sort().join('\n')}\n`)
 const lines = Object.fromEntries(Object.entries(files).map(([f, t]) => [f, t.split('\n').length - 1]))
 console.log(JSON.stringify({ functions, methods: chosen.reduce((n, i) => n + i.methods.length, 0), structs: layouts.length, structs_that_differ: moved, enums: usedEnums.size, constants: plain.length, skipped, lines, total: Object.values(lines).reduce((a, b) => a + b, 0) }, null, 1))
