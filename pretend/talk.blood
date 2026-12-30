@@ -6,7 +6,7 @@ namespace pretend
 pub enum Do {
     Open(net.Sign)
     Dial(str)
-    /// Takes the oldest wish and dials it.
+    /// Takes the oldest wish and dials it, as soon as there is one.
     Follow
     Shut(net.Why)
     Part(str, net.Why)
@@ -17,16 +17,102 @@ pub enum Do {
 /// What one program has seen. Others go by their names.
 pub struct Diary {
     pub todo: Vec<Do> = []
-    /// "Ben came", "Ben lost", "Ben left: Goodbye", "refused: Full", "hidden", "shown", one after the other.
+    /// "Ben came", "Ben lost", "Ben left: Goodbye", "refused: Full", "hidden", "shown", one after the other. And what may never be, on any way: "wrong packet from
+    /// Ben", which was damaged, or said by or to somebody else, and "packet from a stranger", who had not come.
     pub news: Vec<str> = []
     /// By name: the packets that came, without the doubles, and the longest time in which none came, in milliseconds.
     pub got: Map<str, u64> = Map.new()
     pub gap: Map<str, u64> = Map.new()
+    /// The others who are there now, and what this player sees on the screen. A game that looks for any open match shows no list of them, and does not ask for one.
     pub who: Vec<net.Who> = []
-    pub doors: Vec<net.Door> = [], pub friends: Vec<net.Friend> = [], pub rooms: Vec<net.Found> = [], pub wishes: Vec<str> = []
+    pub doors: Vec<net.Door> = [], pub friends: Vec<net.Friend> = [], pub rooms: Vec<net.Found> = []
+    /// Where this player wanted to go and has not gone.
+    pub wishes: Vec<str> = []
 }
 /// Runs until the town closes it, then says goodbye.
-pub fn talk(town: Town, who: u64, diary: view Shared<Mutex<Diary>>) needs { net.Net } { // STUB
-    while town.turn(who) { let into: Vec<u8> = []; while net.Net.next(mut into) is .Some(_) {}; diary.with_mutex { mut d => d.doors = net.Net.doors() } }
+pub fn talk(town: Town, who: u64, diary: view Shared<Mutex<Diary>>) needs { net.Net } {
+    let t = Talker {}
+    while town.turn(who) { diary.with_mutex { mut d => t.plays(mut d) } }
     net.Net.shut(.Goodbye)
+}
+
+struct Talker { others: Vec<Other> = [], said: u32 = 0, busy: u64 = 0, follows: u64 = 0, seeks: bool = false }
+/// Somebody who came: the number of their start, which of their packets came, and when the last one did.
+struct Other { peer: net.Peer, name: str, start: u64, heard: Set<u32> = Set.new(), last: u64 }
+
+fn Talker.plays(mut t: Talker, mut d: Diary) needs { net.Net } {
+    if t.busy == 0 {
+        while net.Net.wish() is .Some(place) { d.wishes.push(place) }
+        while t.busy == 0 && d.todo.try_remove(0) is .Some(order) { t.does(move order, mut d) }
+        while t.follows > 0 && d.wishes.try_remove(0) is .Some(place) { t.follows -= 1; t.does(.Dial(place), mut d) }
+    }
+    t.hears(mut d)
+    if t.busy > 0 { t.busy -= 1; return }
+    let me = net.Net.who(.None).start
+    for o in t.others { let _ = net.Net.send(o.peer, packet_of(t.said, me, o.start)) }
+    t.said += 1
+    d.who = [net.Net.who(.Some(o.peer)) for o in t.others]
+    d.doors = net.Net.doors()
+    d.friends = net.Net.friends()
+    if !t.seeks { d.rooms = net.Net.rooms() }
+}
+fn Talker.does(mut t: Talker, move order: Do, mut d: Diary) needs { net.Net } {
+    match move order {
+        .Open(sign) => { t.seeks = sign.seek; net.Net.open(sign) }
+        .Dial(place) => if !net.Net.dial(place) { d.news.push("no place: $place") }
+        .Follow => t.follows += 1
+        .Shut(why) => { net.Net.shut(why); t.others = [] }
+        .Part(name, why) => if t.named(name) is .Some(i) { net.Net.part(t.others[i].peer, why); let _ = t.others.try_remove(i) } else { d.news.push("nobody is called $name") }
+        .Invite(friend) => net.Net.invite(friend)
+        .Busy(turns) => t.busy = turns
+    }
+}
+/// Whoever started again has the same name twice for a while. The later one is meant.
+fn Talker.named(t: Talker, name: str) -> Option<u64> {
+    let last: Option<u64> = .None
+    for i in 0..t.others.len() { if t.others[i].name == name { last = .Some(i) } }
+    last
+}
+fn Talker.hears(mut t: Talker, mut d: Diary) needs { net.Net } {
+    let (now, into): (u64, Vec<u8>) = (net.Net.now(), [])
+    // Until this turn nothing of theirs has come: that counts also when it never does.
+    for o in t.others { let ms = (now - o.last) / 1_000_000; let _ = d.gap.update_or_insert(o.name.clone(), { => ms }) { mut g => g = std.num.max(g, ms) } }
+    while net.Net.next(mut into) is .Some(news) {
+        let i: Option<u64> = match news { .Came(p) | .Packet(p) | .Lost(p) | .Left(p, _) => t.others.find_index({ o => o.peer == p }), _ => .None }
+        let name = if i is .Some(n) { t.others[n].name.clone() } else { "a stranger" }
+        match news {
+            .Came(p) => {
+                let is = net.Net.who(.Some(p))
+                d.news.push("${is.name} came")
+                if i is .Some(n) { t.others[n].last = now } else { t.others.push(Other { peer: p, name: is.name.clone(), start: is.start, last: now }) }
+            }
+            .Packet(_) => {
+                let .Some(n) = i else { d.news.push("packet from a stranger"); continue }
+                let .Some(first) = t.others[n].takes(into, now) else { d.news.push("wrong packet from $name"); continue }
+                if first { let _ = d.got.update_or_insert(name, { => 1 }) { mut g => g += 1 } }
+            }
+            .Lost(_) => d.news.push("$name lost")
+            .Left(_, why) => { d.news.push("$name left: ${reason(why)}"); if i is .Some(n) { let _ = t.others.try_remove(n) } }
+            .Refused(why) => d.news.push("refused: ${reason(why)}")
+            .Hidden(on) => d.news.push(if on { "hidden" } else { "shown" })
+        }
+    }
+}
+/// "Full" for `Why.Full`.
+fn reason(why: net.Why) -> str { "$why".split(".")[1].clone() }
+
+/// The number of the packet, who says it to whom, and then as many bytes as the number wants, up to the most that a way has to carry in one piece.
+fn packet_of(n: u32, from: u64, to: u64) -> Vec<u8> {
+    let b: Vec<u8> = Vec.with_capacity(net.PACKET)
+    b.push_u32_le(n); b.push_u64_le(from); b.push_u64_le(to)
+    b.append_move(Vec.filled((n.to_u64() * 7_919) % (net.PACKET - 19), (n & 255).to_u8()))
+    b
+}
+/// Whether it is the first time that this one came. `.None`: it is not what they said to this player.
+fn Other.takes(mut o: Other, bytes: [u8], now: u64) -> Option<bool> needs { net.Net } {
+    if bytes.len() < 20 { return .None }
+    let n = std.bytes.load_u32_le(bytes, 0)
+    if bytes != packet_of(n, o.start, net.Net.who(.None).start) { return .None }
+    o.last = now
+    .Some(o.heard.insert(n))
 }
