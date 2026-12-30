@@ -314,3 +314,262 @@ test "cue: over a real line each of my own sounds is heard once" (seed: u64) {
     }
     assert heard == l.machines[1].core.sure.things[1].hp - before
 }
+
+/// The number of a machine's newest world, for comparing.
+fn Lab.look(l: Lab<Toy, Press, Heard>, i: u64) -> u64 { l.machines[i].core.sum_before(l.machines[i].core.tick) }
+/// Where a machine stands, for comparing.
+fn Lab.stand(l: Lab<Toy, Press, Heard>, i: u64) -> Vec<u64> {
+    let c = l.at_place(i)
+    [c.sum_before(c.tick), c.tick, c.confirmed, c.settled, c.term.num, c.agreed, c.least, c.top]
+}
+/// Cuts the line between two, in both directions, for so many steps.
+fn Lab.cut(mut l: Lab<Toy, Press, Heard>, a: u64, b: u64, steps: u64) { for at in [a * l.n + b, b * l.n + a] { l.lines[at].dead = l.step + steps } }
+/// So many steps that no test runs as long.
+const FOR_GOOD: u64 = 1_000_000
+
+// The holder is the only one whom a guest has to reach. Two runs, with and without the cut, end in the same worlds at the same ticks.
+test "line: two players who lose each other but not the room notice nothing" (seed: u64) {
+    let (a, b) = (started(4, Line { way: 2 + seed % 6 }, 1), started(4, Line { way: 2 + seed % 6 }, 1))
+    b.cut(1, 2, FOR_GOOD)
+    let hands = std.rand.seeded(seed)
+    for step in 0..300 {
+        let pads = [Press { x: hands.below(5).to_i8(), push: hands.below(9) == 0 } for _ in 0..4]
+        // The order in which the machines step is the same in both.
+        a.rng = std.rand.seeded(step)
+        b.rng = std.rand.seeded(step)
+        a.turn(pads)
+        b.turn(pads)
+        for i in 0..4 { assert a.machines[i].core.tick == b.machines[i].core.tick && a.machines[i].core.confirmed == b.machines[i].core.confirmed && a.look(i) == b.look(i) }
+    }
+    assert a.whole() && b.whole() && a.machines[0].core.term.num == b.machines[0].core.term.num
+}
+
+test "sleep: a room that slept finds out that it is not the room any more and plays on" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let l = started(3 + seed % 3, Line { way: 2 + rng.below(3), more: 1 }, seed)
+    let long = 60 + rng.below(400)
+    l.machines[0].asleep = l.step + long
+    l.play(long - 1)
+    // What was sent to it meanwhile waits for it, or is lost.
+    if seed % 2 == 0 { l.flying.retain { f => f.to != 0 } }
+    l.play(300)
+    assert l.whole() && l.holder() != .Some(0) && l.taken(0) == l.n
+}
+
+/// What is under way from a machine, kept for later.
+fn Lab.keep(l: Lab<Toy, Press, Heard>, from: u64, mut kept: Vec<(u64, u64, Vec<u8>)>) { for f in l.flying { if f.from == from { kept.push((f.from, f.to, f.bytes.clone())) } } }
+/// Thirty old packets in every step.
+fn Lab.haunted(mut l: Lab<Toy, Press, Heard>, steps: u64, kept: Vec<(u64, u64, Vec<u8>)>) {
+    for _ in 0..steps {
+        for _ in 0..30 {
+            let k = l.rng.below(kept.len())
+            let (from, to) = (kept[k].0, kept[k].1)
+            l.flying.push(Flight { from, to, start: l.machines[to].start, due: l.step + 1, bytes: kept[k].2.clone() })
+        }
+        l.play(1)
+    }
+}
+test "late: whatever the old room said comes once more after the change and does nothing" (seed: u64) {
+    let l = started(4 + seed % 3, Line { way: 2, more: 1 }, seed)
+    let kept: Vec<(u64, u64, Vec<u8>)> = []
+    for _ in 0..40 { l.play(1); l.keep(0, mut kept) }
+    l.crash(0)
+    l.haunted(60, kept)
+    let .Some(h) = l.holder() else { fail std.Malformed { at: 0 } }
+    for _ in 0..40 { l.haunted(1, kept); l.keep(h, mut kept) }
+    assert l.whole()
+    // One at a time: nothing of it changes anything.
+    for _ in 0..200 {
+        let k = l.rng.below(kept.len())
+        let (from, to) = (kept[k].0, kept[k].1)
+        if from == h || !l.machines[to].on { continue }
+        let was = l.stand(to)
+        let _ = try l.machines[to].core.hear(net.Peer { id: l.machines[from].start }, kept[k].2)
+        assert l.stand(to) == was
+    }
+    l.crash(h)
+    l.haunted(400, kept)
+    assert l.n == 4 || l.whole()
+}
+
+test "again: the room crashes again and again and the match goes on until two are left" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let l = started(5, Line { way: 2 + rng.below(3), more: 1, lost: 2 }, seed)
+    let game = l.machines[0].core.game
+    for _ in 0..3 {
+        l.crash(l.holder() ?? 9)
+        l.play(150 + rng.below(100))
+        assert l.whole()
+    }
+    // Of two, the one without the room cannot know whether the other one crashed.
+    l.crash(l.holder() ?? 9)
+    l.play(300)
+    assert l.holder() is .None && l.rooms() == 0 && l.all_in(game)
+}
+
+test "two: the room crashes and the guest stands still" {
+    let l = started(2, Line {}, 1)
+    let (game, had) = (l.machines[1].core.game, l.machines[1].core.confirmed)
+    l.crash(0)
+    l.play(3)
+    assert l.machines[1].core.status is .Joined
+    l.play(70)
+    for _ in 0..3_600 {
+        l.play(1)
+        assert l.machines[1].core.status is .Retrying && l.machines[1].core.game == game && !l.machines[1].core.room
+        assert l.machines[1].core.confirmed <= had + 8 && l.machines[1].core.tick == l.machines[1].core.confirmed + 60
+    }
+}
+
+test "two: the guest crashes or leaves and the room goes on without a frame lost" {
+    for leaves in [false, true] {
+        let l = started(2, Line { way: 3, more: 1 }, 1)
+        let line = l.machines[0].core.term.line
+        if leaves { l.machines[1].core.leave() } else { l.crash(1) }
+        for _ in 0..300 {
+            let before = l.machines[0].core.tick
+            l.play(1)
+            assert l.machines[0].core.tick == before + 1 && l.machines[0].core.settled + 32 >= l.machines[0].core.tick
+        }
+        // Whoever left has a chair no more, and whoever crashed may come back.
+        assert l.machines[0].core.settled == l.machines[0].core.tick && l.machines[0].core.term.line == line && l.taken(0) == if leaves { 1 } else { 2 }
+    }
+}
+
+test "two: only the line breaks: the room goes on, the guest stands still and comes back" (seed: u64) {
+    let l = started(2, Line { way: 2, more: 1 }, seed)
+    let (game, line, long) = (l.machines[0].core.game, l.machines[0].core.term.line, 100 + seed * 60)
+    l.cut(0, 1, long)
+    for _ in 0..long {
+        let before = l.machines[0].core.tick
+        l.play(1)
+        assert l.machines[0].core.tick == before + 1 && l.machines[1].core.tick <= l.machines[1].core.confirmed + 60
+    }
+    assert l.machines[1].core.status is .Retrying && l.machines[0].core.status is .Joined
+    l.play(150)
+    assert l.whole() && l.all_in(game) && l.machines[1].core.term.line == line && l.machines[1].core.status is .Joined
+}
+
+test "joiner: a late player gets the world and nobody else stands still for it" (seed: u64) {
+    let l = apart(4, Line { way: 2 + seed % 3, more: 1, lost: 2 }, seed)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    l.play(200)
+    let was = [l.machines[i].core.tick for i: u64 in 0..3]
+    l.join(3, 0)
+    for _ in 0..200 {
+        l.play(1)
+        for i in 0..3 { assert l.machines[i].core.tick > was[i] || i > 0; was[i] = l.machines[i].core.tick }
+    }
+    // From now on it has a say, and can be the room itself.
+    assert l.whole() && net.life_of(l.machines[0].core.term.rule.members, 3) > 0
+}
+
+// The breaker's `p-twice`: with four players the successor may have been the only one who knew that it began.
+test "again: the next room crashes in its first steps" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let l = started(5 + seed % 4, Line { way: 1 + rng.below(4), more: 1, lost: 2 }, seed)
+    l.crash(0)
+    for _ in 0..400 { if l.rooms() > 0 { break }; l.play(1) }
+    l.play(1 + rng.below(30))
+    for i in 1..l.n { if l.machines[i].core.room { l.crash(i) } }
+    l.play(400)
+    assert l.whole()
+}
+/// How many of those who run hold a room of the first match.
+fn Lab.rooms(l: Lab<Toy, Press, Heard>) -> u64 {
+    let n: u64 = 0
+    for i in 0..l.n { if l.machines[i].on && l.machines[i].core.room { n += 1 } }
+    n
+}
+
+// It has joined when the others see it in its seat. Then the holder asks everybody again, and before that has gone round the match
+// hangs on the first two.
+test "joiner: the holder crashes 20 steps after a third one has joined" (seed: u64) {
+    let l = apart(3, Line { way: 1 + seed % 3, more: 1 }, seed)
+    l.join(1, 0)
+    l.play(300)
+    l.join(2, 0)
+    for _ in 0..300 { if l.machines[0].core.players().any({ p => p.seat == 2 && p.here }) { break }; l.play(1) }
+    l.play(20)
+    l.crash(0)
+    l.play(300)
+    assert l.whole() && l.taken(1) == 3
+}
+
+test "lines: one direction between two survivors is dead, and the third one is named" (seed: u64) {
+    for (a, b) in [(1u64, 2u64), (2, 1), (1, 3), (3, 1), (2, 3), (3, 2)] {
+        let l = started(4, Line { way: 2 + seed % 3, more: 1 }, seed)
+        l.lines[a * 4 + b].dead = FOR_GOOD
+        l.play(120)
+        l.crash(0)
+        l.play(200)
+        assert l.whole() && l.holder() == .Some(6 - a - b)
+    }
+}
+
+// No line between 1 and 3, and only the newest of the two has the last tick of the room.
+test "lines: whoever reaches both sides is named, and is sent the tick that it lacks" (seed: u64) {
+    for newest in [1u64, 3] {
+        let l = started(4, Line { way: 2 + seed % 3 }, seed)
+        l.cut(1, 3, FOR_GOOD)
+        l.play(120)
+        for k in 1..4 { if k != newest { l.lines[k].dead = FOR_GOOD } }
+        l.play(1)
+        l.crash(0)
+        l.play(1 + l.lines[newest].way)
+        let had = l.machines[newest].core.confirmed
+        assert had == l.machines[2].core.confirmed + 1
+        l.play(200)
+        assert l.whole() && l.holder() == .Some(2) && l.machines[2].core.term.cut >= had
+    }
+}
+
+test "lines: all are dead for two seconds" (seed: u64) {
+    let l = started(2 + seed % 5, Line { way: 2 + seed % 3, more: 1 }, seed)
+    let game = l.machines[0].core.game
+    for x in mut l.lines { x.dead = l.step + 120 }
+    l.play(120 + 130)
+    assert l.whole() && l.all_in(game)
+}
+
+test "goodbye: all but one of eight leave in the same step" (seed: u64) {
+    let l = started(8, Line { way: 1 + seed % 4, more: 1, lost: 2 }, seed)
+    let (last, line) = (l.rng.below(8), l.machines[0].core.game)
+    for i in 0..8 { if i != last { l.machines[i].core.leave() } }
+    l.play(200)
+    let c = l.at_place(last)
+    assert c.game == line && c.room && c.settled == c.tick && l.taken(last) == 1
+}
+fn Lab.at_place(l: Lab<Toy, Press, Heard>, i: u64) -> view net.Core<Toy, Press, Heard> from { l } { l.machines[i].core }
+
+/// Changes some bytes of a packet, cuts it, or makes one up.
+fn spoil(real: Vec<u8>, mut rng: std.rand.Rng) -> Vec<u8> {
+    let out = real.clone()
+    match rng.below(4) {
+        1 => out.truncate(rng.below(out.len() + 1))
+        2 => {
+            out.truncate(6)
+            for _ in 0..rng.below(80) { out.push(rng.below(256).to_u8()) }
+        }
+        3 => out = [rng.below(256).to_u8() for _ in 0..rng.below(80)]
+        _ => for _ in 0..1 + rng.below(3) { if out.len() > 0 { out[rng.below(out.len())] = rng.below(256).to_u8() } }
+    }
+    out
+}
+test "hostile: no packet ends a machine, and the match is whole afterwards" (seed: u64) {
+    let l = started(3, Line { way: 2, more: 1 }, seed)
+    // Two more have lines, one of them no chair.
+    let rng = std.rand.seeded(seed)
+    for _ in 0..200 {
+        l.play(1)
+        for _ in 0..1 + rng.below(4) {
+            if l.flying.len() == 0 { continue }
+            let k = rng.below(l.flying.len())
+            let (from, to) = (l.flying[k].from, l.flying[k].to)
+            let bytes = spoil(l.flying[k].bytes, mut rng)
+            l.flying.push(Flight { from, to, start: l.machines[to].start, due: l.step + 1, bytes })
+        }
+    }
+    l.play(300)
+    assert l.whole()
+}
