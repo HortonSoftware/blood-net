@@ -18,6 +18,7 @@ shareable extern service Probe {
     fn stands(window: u64) -> i32 = "IsWindow"
     fn around(window: u64, mut into: Rect) -> i32 = "GetWindowRect"
     fn in_front() -> u64 = "GetForegroundWindow"
+    fn find(@ptr class: [u16], @ptr title: [u16]) -> u64 = "FindWindowW"
     fn title(window: u64, @ptr mut into: [u16], most: i32) -> i32 = "GetWindowTextW"
     /// The window in which somebody writes Chinese or Japanese. 0: the thread of this window has none.
     fn writing(window: u64) -> u64 = "ImmGetDefaultIMEWnd"
@@ -1079,6 +1080,53 @@ test "a device that is gone is given up, and after two seconds another one is tr
         for k in 0u64..600 { assert d.look(tin, now + k * 16_666_667, mut count) == 0 }
         assert tin.with_mutex { mut t => t.opened } == 4
         d.shut_speaker()
+    }
+    Shared.release_mutex(move tin)
+}
+/// `Live` is what a game gets. Its window comes with its first picture, so here it paints none, and nobody sees it. What it does with a picture and with the
+/// clipboard, `Hidden` and the tests on the desktop of their own show.
+test "a game plays through Live, whose window is not there before its first picture" {
+    let tin = Shared.new_mutex(Tin {})
+    provide { std.sys.Host, std.sys.Threads.Live, User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Made(tin.share()), Own, Probe } {
+        // Without OpenGL a box would come up. A hidden window says so without one.
+        let first = start_window(TITLE)
+        let d = hidden(first)
+        let paints = !d.closed
+        d.shut()
+        end_window(move first)
+        assert paints
+        let title = "blood-net test ${Kernel32.thread()}"
+        tin.with_mutex { mut t => t.tick = std.sys.Clock.now() / 10_000_000 }
+        for _ in 0u64..2 {
+            let given: u64 = 0
+            provide { Live(title) } {
+                let window = Probe.find(wide_text("blood-net"), wide_text(title))
+                assert window != 0
+                assert screen.Screen.view().wide >= 320 && screen.Screen.seen()
+                for turn in 1u64..=60 {
+                    if turn == 5 { let _ = Probe.send(window, KEY_DOWN, 0x97, 0x0020_0001) } // the place of D, with a number that no key has
+                    if turn == 10 { screen.Screen.typing(true); let _ = Probe.send(window, CHARACTER, 0x7A, 1) }
+                    assert screen.Screen.next()
+                    let h = screen.Screen.hands()
+                    // It counts for 25 thousandths of a second and no longer: the real keyboard says that nobody holds it.
+                    assert h.right == (turn == 5) && (h.x == 127 || turn != 5) && (h.x == 0 || turn < 20)
+                    assert h.text == if turn == 10 { "z" } else { "" }
+                    assert h.mouse is .None && h.by is .Keys
+                    let wants = screen.Screen.hungry()
+                    let pairs: Vec<i16> = Vec.filled(wants * 2, 1)
+                    screen.Screen.sound(pairs)
+                    given += wants
+                    tin.with_mutex { mut t => t.go_on(std.sys.Clock.now()) }
+                }
+                assert User32.get_long(window, -16) & VISIBLE == 0
+                let _ = Probe.send(window, CLOSE, 0, 0)
+                assert !screen.Screen.next()
+                assert Probe.stands(window) != 0
+            }
+            assert Probe.find(wide_text("blood-net"), wide_text(title)) == 0
+            assert given > STOCK
+        }
+        assert tin.with_mutex { mut t => t.opened } == 2 // once for each
     }
     Shared.release_mutex(move tin)
 }
