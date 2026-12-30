@@ -555,17 +555,21 @@ fn Core.has<W, P, C>(c: Core<W, P, C>, p: u64) -> u64 {
 /// Whether they cannot go on from what they have, and need a whole world.
 fn Core.far<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
     let (state, has) = (c.others[p].said.state, c.has(p))
-    c.others[p].want is .Some(_) || state == 0 || has < c.floor || has + KEPT <= c.tick + 1 || (state != c.term.num && has + 127 < c.term.start) || (has + RING < c.confirmed && !c.packs.any({ x => x.tick <= has }))
+    c.others[p].want is .Some(_) || state == 0 || has < c.floor || has + KEPT <= c.tick + 1 || (has + RING < c.confirmed && !c.packs.any({ x => x.tick <= has }))
+}
+/// Whether one packet brings somebody who has every tick before `first` into the present number. Whoever stands in an older one takes all rows up to
+/// its first tick at once, or none (rule 7).
+fn Core.reaches<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, first: u64) -> bool {
+    first >= c.term.start || c.rows_from(first) is .Some(x) && first + x.0.len() >= c.term.start
 }
 /// The most bytes of rows, or of presses, that go into one packet beside everything else.
 const ROWS: u64 = 960
 /// Tells somebody what each seat did in the ticks that they lack, the oldest first and as many as fit. `bare`: only who the room is
 /// and how far it has come.
 fn Core.tell<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, to: Peer, bare: bool) { if c.word_from(p, if bare { c.confirmed } else { c.has(p) }) is .Some(x) { c.send(to, x.0) } }
-/// The word for them from tick `first` on, and the tick after its last row.
-fn Core.word_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, first: u64) -> Option<(Bits, u64)> {
-    let (before, rows, size): (Vec<Seat<P>>, Vec<Vec<Seat<P>>>, Bits) = (c.row(first + KEPT - 1), [], Bits.new())
-    let old = before.clone()
+/// The rows from tick `first` on, as many as one packet holds, and the sum after the last of them.
+fn Core.rows_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, first: u64) -> Option<(Vec<Vec<Seat<P>>>, u64)> {
+    let (old, rows, size): (Vec<Seat<P>>, Vec<Vec<Seat<P>>>, Bits) = (c.row(first + KEPT - 1), [], Bits.new())
     while rows.len() < 127 && first + rows.len() < c.confirmed {
         let row = c.row(first + rows.len())
         put_row(row, old, mut size)
@@ -577,7 +581,12 @@ fn Core.word_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     let sum = c.sum_at(first + rows.len())
     while sum is .None && rows.len() > 0 { rows.truncate(rows.len() - 1); sum = c.sum_at(first + rows.len()) }
     let .Some(right) = sum else { return .None }
-    let end = first + rows.len()
+    .Some((rows, right))
+}
+/// The word for them from tick `first` on, and the tick after its last row.
+fn Core.word_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, first: u64) -> Option<(Bits, u64)> {
+    let .Some((rows, right)) = c.rows_from(first) else { return .None }
+    let (before, end) = (c.row(first + KEPT - 1), first + rows.len())
     let margin = if c.others[p].upto == 0 { 255 } else { std.num.min((c.others[p].upto + 127).saturating_sub(c.confirmed), 254) }
     let term: Option<Term> = if c.others[p].said.state == c.term.num { .None } else { .Some(c.term) }
     let w = c.head(ROOM)
@@ -614,7 +623,7 @@ fn Core.serve<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
         if (c.clock + p * 4) % 16 == 0 { if c.others[p].heard == 0 && c.list.out_of.len() > 0 { c.send_list(p, to) }; c.tell(p, to, true) }
     } else if !c.others[p].said.listed && c.others[p].told + PIECE_AGAIN <= c.clock {
         c.send_list(p, to)
-    } else if !c.far(p) {
+    } else if !c.far(p) && c.reaches(c.has(p)) {
         c.tell(p, to, false)
     } else if !c.send_world(p, to) {
         // Somebody who has no world of this match yet, and cannot get one.

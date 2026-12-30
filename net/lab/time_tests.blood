@@ -1,0 +1,120 @@
+/// The time of a room: who stands still, who runs ahead of whom, and for how long. Whole machines, after an outage, after a stall, and while a game
+/// is busy.
+namespace net.lab
+
+/// `n` players in one match, and more than four seconds after the last one came.
+fn many(n: u64) -> Lab<Bag, Wide, Heard> {
+    let l = bags(n, 3)
+    for i in 1..n { l.join(i, 0); l.hold(60, 0) }
+    l.hold(100, 0)
+    l
+}
+/// So many steps in which so many bits of every pad change. The longest time for which the picture of machine `i` stood still.
+fn Lab.changes(mut l: Lab<Bag, Wide, Heard>, steps: u64, bits: u64, i: u64) -> u64 {
+    let (most, run): (u64, u64) = (0, 0)
+    for _ in 0..steps {
+        let (k, was) = (l.step.to_u32(), l.machines[i].core.tick)
+        l.turn([Wide { a: if bits > 16 { k * 7 + 3 } else { 3 }, b: if bits > 0 { k.to_u16() + p } else { 0 }, d: if bits > 48 { k * 3 } else { 0 }, e: if bits > 48 { k * 5 } else { 0 }, ..Wide.default() } for p: u16 in 0..l.n.to_u16()])
+        run = if l.machines[i].core.tick <= was { run + 1 } else { 0 }
+        most = std.num.max(most, run)
+    }
+    most
+}
+/// The line between B and each of the others is dead for so many steps.
+fn Lab.without_b(mut l: Lab<Bag, Wide, Heard>, steps: u64) { for k in 0..l.n { if k != 1 { l.lines[k * l.n + 1].dead = l.step + steps; l.lines[l.n + k].dead = l.step + steps } } }
+
+// The room asks again when somebody was silent for a second. B comes back into a newer number then, and takes all rows up to its first tick at once or none.
+// When so much changes that they do not fit into one packet, B gets the world.
+test "still: whoever comes back after a little more than a second goes on at once, however much changes" {
+    for (n, bits) in [(8u64, 16u64), (3, 48), (8, 0)] {
+        let l = many(n)
+        let num = l.machines[1].core.term.num
+        l.without_b(75)
+        let still = l.changes(140, bits, 1)
+        assert l.machines[0].core.term.num > num && l.machines[1].core.term.num == l.machines[0].core.term.num
+        assert "$n players, $bits bits: ${still < 30}" == "$n players, $bits bits: true"
+    }
+}
+
+// B is the only one whose window is not hidden, so it names itself when A crashes, and all say yes. But it stands in an older number and lacks more than the
+// others can bring it in one packet, and without that it can never begin. They see it at once and name somebody else. In the second case B still has a say,
+// because H left while B's line was down for less than a second. So the others would name it as well.
+test "still: nobody waits for a room that lacks more than one packet brings" {
+    for down in [50u64, 150] {
+        let l = many(8)
+        for i in 2..8u64 { l.machines[i].news.push(.Hidden { on: true }) }
+        l.without_b(down)
+        let _ = l.changes(20, 48, 2)
+        if down == 50 { l.machines[7].core.leave() }
+        let _ = l.changes(down - 20, 48, 2)
+        l.crash(0)
+        l.crash(7)
+        let (steps, num) = (0u64, l.machines[2].core.term.num)
+        while steps < 300 && l.machines[2].core.term.num == num { steps += 1; let _ = l.changes(1, 48, 2) }
+        let numbers = (l.machines[2].core.term.num >> 11) - (num >> 11)
+        assert "$down steps: $numbers numbers, ${steps < 45}" == "$down steps: ${if down == 50 { 1u64 } else { 2 }} numbers, true"
+        let _ = l.changes(60, 48, 2)
+        assert l.whole()
+    }
+}
+// A is gone. B says that it is 200 ticks behind, and does not say yes to anything. C tries again and again, and never names B, which could not begin.
+test "agree: nobody names somebody who lacks more than their packets bring" {
+    let s = scene(3, 2)
+    let (m, t) = (s.num(), s.first())
+    for _ in 0..400 {
+        s.says(1, lost(m, m, t - 200))
+        s.steps(1)
+        assert net.owner(s.core().agreed) != 1
+    }
+    assert s.core().tries > 3
+}
+// A leaves in the moment in which B's line is back. There are only two, so nobody else can bring B what it lacks.
+test "goodbye: the heir gets the world when it lacks more than one packet brings" {
+    let l = many(2)
+    l.without_b(75)
+    let _ = l.changes(75, 128, 1)
+    let (num, had) = (l.machines[1].core.term.num, l.machines[0].core.confirmed)
+    assert l.machines[0].core.term.num > num
+    l.machines[0].core.leave()
+    let still = l.changes(200, 128, 1)
+    assert still < 10 && l.machines[1].core.opened == 1 && l.machines[1].core.floor + 3 > had
+}
+
+// D loads a world of 96 KB when C leaves, and the room gets another number for that. What D has of it stays good: the rows after it reach that number.
+test "joiner: a world that is on its way outlives a new number" {
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(12_000), 4, net.Setup { seats: 8 }, Line { way: 3 }, 1)
+    l.machines[0].core.admit(.Everybody)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    let (num, game) = (l.at_place(0).term.num, l.at_place(0).game)
+    l.join(3, 0)
+    while !l.at_place(0).list.chairs[3].taken { l.play(1) }
+    let (sent, k) = (l.machines[0].sent[net.PIECE], 0u64)
+    while l.at_place(3).game != game && k < 300 { k += 1; if k == 5 { l.machines[2].core.leave() }; l.play(1) }
+    let (all, pieces) = (l.at_place(0).packs[0].bytes.len() / net.PART + 1, l.machines[0].sent[net.PIECE] - sent)
+    // C has said all that it had to say.
+    l.crash(2)
+    l.play(20)
+    assert k < 40 && pieces <= all && l.at_place(3).term.num > num && l.whole()
+}
+
+// A is gone, and B has the room. E gets its world in one piece and has heard nothing else under that number. Then B is gone, too. What E names after that lies
+// above the number that it stands in, or the others can read no packet of it.
+test "agree: a piece of a world tells of its number like a word" {
+    let s = scene(5, 4)
+    let (m, t, n) = (s.num(), s.first(), s.names(s.num(), 1))
+    assert n > s.names(m, 4)
+    let term = net.Term { num: n, line: n, from: s.core().term.line, cut: t, start: t, rule: s.rule([1, 2, 3, 4], 1), before: s.core().term.rule }
+    let bytes = net.Parcel { tick: t + 2, term, settled: t, last: s.row(t + 2), world: s.core().before(t + 2) }.pack()
+    let w = s.head(net.PIECE)
+    net.Piece { what: 0, num: n, mark: t + 2, index: 0, total: 1 }.write(mut w)
+    let all = w.finish()
+    all.append_copy(bytes)
+    s.hand(1, all)
+    s.steps(1)
+    assert s.num() == n
+    for _ in 0..100 {
+        for p in 2..4u64 { s.says(p, lost(m, m, t)) }
+        s.steps(1)
+        assert s.core().agreed >= n && (try s.said(2)) is .Ok(_)
+    }
+}

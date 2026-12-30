@@ -479,15 +479,16 @@ fn Core.send_world<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: C
 /// Whether a packed world is on its way to somebody: until they have it and have come after.
 fn Core.takes_pack<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { c.others[p].life > 0 && (c.has(p) < c.others[p].pack || c.has(p) + RING < c.confirmed) }
 /// Which packed world somebody gets: the one before the tick that they ask for, else the one that is on its way to them, else the
-/// newest, and never one that is older than what they have. There are two at most, and none makes room for another one while somebody else is taking it: a
-/// guest who asks for another tick each time would keep everybody else from getting a whole one. Then this one waits.
+/// newest, and never one that is older than what they have. Also one from before the present number, as long as one packet brings them from there into it.
+/// There are two at most, and none makes room for another one while somebody else is taking it: a guest who asks for another tick each time would keep
+/// everybody else from getting a whole one. Then this one waits.
 fn Core.pack_for<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64) -> Option<u64> {
     let have = c.others[p].want ?? Want { at: 0, tick: 0, below: 0, have: 0 }
     let (has, exact) = (c.has(p), have.at >= c.oldest() && have.at >= c.term.start && have.at > 0 && have.at <= c.confirmed)
     let best: Option<u64> = .None
     for k in 0..c.packs.len() {
         let t = c.packs[k].tick
-        if if exact { t == have.at } else { t >= has && t >= c.term.start && (t == have.tick || best is .None) } { best = .Some(k) }
+        if if exact { t == have.at } else { t >= has && c.reaches(t) && (t == have.tick || best is .None) } { best = .Some(k) }
     }
     if best is .Some(_) { return best }
     if c.clock < c.porter.heavy { return .None }
@@ -513,6 +514,7 @@ fn Core.pack_for<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Cor
 
 fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>, p: u64, x: Piece, bytes: [u8]) {
     c.others[p].heard = c.clock
+    c.top = std.num.max(c.top, x.num)
     if x.num & WHO != (c.others[p].life << 4 | p) { return () }
     if x.what == 1 {
         // Only the list that the room spoke of last, in a word that counts.
@@ -864,14 +866,25 @@ fn Core.last_ticks<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: C
     // A newer world may have reached them since they were heard, and from before that they can read nothing.
     let starts: Vec<u64> = if loads { [sent] } else if sent > c.has(p) { [c.has(p), sent] } else { [c.has(p)] }
     for from in starts {
-        let at = std.num.max(from, std.num.max(c.floor, c.tick.saturating_sub(KEPT - 2)))
-        // Whoever stands in an older number takes this one with every tick up to its first, or not at all.
-        if state != c.term.num { at = std.num.max(at, c.term.start.saturating_sub(127)) }
+        let (at, whole) = (std.num.max(from, std.num.max(c.floor, c.tick.saturating_sub(KEPT - 2))), false)
+        // Whoever stands in an older number takes this one with every tick up to its first at once, or not at all. If that does not fit into one packet
+        // they get a world. Only the machine that this number names is believed with one.
+        let pack: Option<u64> = if state != c.term.num && !c.reaches(at) && c.named(c.term.num) { c.pack_for(p) } else { .None }
+        if pack is .Some(k) && c.packs[k].bytes.len() <= PARTING / 2 * PART {
+            whole = true
+            let (tick, bytes) = (c.packs[k].tick, c.packs[k].bytes.clone())
+            let total = (bytes.len() + PART - 1) / PART
+            for index in 0..total { out.push(c.piece(Piece { what: 0, num: c.term.num, mark: tick, index, total }, bytes)) }
+            if tick == c.confirmed { break }
+            at = tick
+        // It is too large to be said twice in that time. But they may have more ticks by now than this machine has heard of.
+        } else if state != c.term.num { at = std.num.max(at, c.term.start.saturating_sub(127)) }
         while c.word_from(p, at) is .Some(x) {
             out.push(x.0.finish())
             if x.1 == at || x.1 >= c.confirmed { break }
             at = x.1
         }
+        if whole { break }
     }
     out
 }
