@@ -126,7 +126,13 @@ struct Storm {
     trouble: bool
     struck: u64
     presses: u64
-    restarts: u64
+    /// Of a match that is cut in two: a bit for each machine on one side, and on which side the holder was (0 or 1). A bit for each side that has closed ticks since
+    /// then, and whether the other side has settled some.
+    side: u64
+    old: u64
+    first: u64
+    closed: u64
+    other: bool
     /// For a tale: when the trouble began, what happened, line by line, and what became of the packets.
     told: bool
     begun: u64
@@ -153,8 +159,9 @@ fn Storm.new(move plan: Plan) -> Storm {
     for i in plan.players..n { l.machines[i].on = false }
     let s = Storm {
         r: Referee.new(n, plan.seats), l, wheel: [[] for _ in 0..1_024 * n], waiting: [[] for _ in 0..n], woke: Vec.filled(n, 0), deaf: Vec.filled(n, 0), slow: Vec.filled(n, (0, 0)), safe: Vec.filled(n, 0),
-        stuck: Vec.filled(n, 0), came: Vec.filled(n, (0, 0)), later: [], bag: [], again: (0, 0), doom: .None, trouble: false, struck: 0, presses: 0, restarts: 0, told: false, begun: 0, story: [], fates: [], fate: 0, stood: [], shown: (0, 1 << 40), plan,
+        stuck: Vec.filled(n, 0), came: Vec.filled(n, (0, 0)), later: [], bag: [], again: (0, 0), doom: .None, trouble: false, struck: 0, presses: 0, side: 0, old: 0, first: 0, closed: 0, other: false, told: false, begun: 0, story: [], fates: [], fate: 0, stood: [], shown: (0, 1 << 40), plan,
     }
+    for i in 0..n { s.l.machines[i].core.page = (s.plan.pages >> i) & 1 == 1 }
     if s.plan.high { s.strikes("numbers near their end"); s.count_high() }
     if s.plan.far { s.strikes("somebody is far away") }
     if s.plan.house { s.strikes("a program without a player") }
@@ -184,6 +191,7 @@ fn Storm.play(mut s: Storm) -> Tally fails { Wrong } {
     let begin = s.l.step
     s.begun = begin
     s.trouble = true
+    if s.plan.halves is .Some(h) { s.parts(h) }
     let k: u64 = 0
     while s.l.step < begin + s.plan.steps {
         while k < s.plan.events.len() && begin + s.plan.events[k].at <= s.l.step { let e = s.plan.events[k]; s.happens(e); k += 1 }
@@ -201,7 +209,7 @@ fn Storm.play(mut s: Storm) -> Tally fails { Wrong } {
     s.r.finish(s.l)?
     let changes: u64 = 0
     for k in 0..s.r.histories.len() { if s.r.histories[k].up is .Some(_) { changes += 1 } }
-    Tally { struck: s.struck, worlds: s.r.worlds, changes, presses: s.presses, restarts: s.restarts, again, both: false, other: false }
+    Tally { struck: s.struck, worlds: s.r.worlds, changes, presses: s.presses, restarts: s.r.restarts, again, both: s.closed == 3, other: s.other }
 }
 /// Whether all who were there from the beginning play in one match, and everybody has a say.
 fn Storm.together(s: Storm) -> bool {
@@ -248,9 +256,17 @@ fn Storm.wake(mut s: Storm, i: u64) fails { Wrong } {
     let busy = s.l.machines[i].busy > now
     s.r.goes_on(s.l, i, busy)?
     if !busy { let cues = s.l.machines[i].core.listen(); if s.told { s.tell_cues(i, cues) }; s.r.listens(s.l.machines[i].core, i, cues)? }
-    if s.l.machines[i].core.confirmed != s.came[i].0 { s.came[i] = (s.l.machines[i].core.confirmed, now) }
+    if s.l.machines[i].core.confirmed != s.came[i].0 {
+        // What the part of a match that is cut in two does with its own room.
+        if s.trouble && s.side > 0 && s.l.machines[i].core.room && s.l.machines[i].core.game == s.first {
+            let part = (s.side >> i) & 1
+            s.closed |= 1 << part
+            if part != s.old && s.l.machines[i].core.settled > s.l.machines[i].core.term.start { s.other = true }
+        }
+        s.came[i] = (s.l.machines[i].core.confirmed, now)
+    }
     if s.l.machines[i].core.status is .Retrying { s.stuck[i] += 1 } else { s.stuck[i] = 0 }
-    if s.trouble && s.plan.patience > 0 && s.stuck[i] == s.plan.patience { s.strikes("play on without them"); s.press(i) }
+    if s.trouble && s.plan.patience > 0 && s.stuck[i] == s.plan.patience { s.press(i) }
     // A new room, and somebody has it in for the next one.
     if !room && s.l.machines[i].core.room && s.l.machines[i].core.game == game && s.doom is .Some(_) {
         if std.mem.replace(mut s.doom, .None) is .Some((what, long)) { s.strikes(what); s.soon(1 + long % 30, match what { "a new holder crashes at once" => "crash", "a new holder sleeps at once" => "sleep", _ => "leave" }, i, long % 200) }
@@ -261,9 +277,11 @@ fn Storm.press(mut s: Storm, i: u64) {
     let game = s.l.machines[i].core.game
     s.tells("${letter(i)} presses \"Play on without them\"")
     s.l.machines[i].core.play_on()
-    // Until the core has it, whoever presses goes on alone.
-    if s.l.machines[i].core.game == game { s.l.machines[i].core.leave() }
+    // If the line is back by then, nothing happens.
+    if s.l.machines[i].core.game == game { return () }
+    s.r.wants[i] = true
     s.presses += 1
+    if s.trouble { s.strikes("play on without them") }
 }
 
 /// What the player at machine `i` holds down: another direction every 10 to 50 steps, and in every 128 steps one short push, so that those are far
@@ -416,6 +434,7 @@ fn Storm.join(mut s: Storm, i: u64, other: u64) {
 /// A program that was not started yet, for this person.
 fn Storm.begins(mut s: Storm, i: u64, person: u64) {
     s.l.gives(i, person)
+    s.l.machines[i].core.page = (s.plan.pages >> i) & 1 == 1
     s.woke[i] = s.l.step
     s.slow[i] = (0, 0)
     s.deaf[i] = 0
@@ -564,6 +583,17 @@ fn Storm.happens(mut s: Storm, e: Event) {
         }
         _ => ()
     }
+}
+/// The one thing that happens to a match that is cut in two. The lines between two parts of those who play are dead, and after a while something becomes of
+/// the holder.
+fn Storm.parts(mut s: Storm, h: Halves) {
+    let all = s.members()
+    let Some(i) = s.holder(all) else { return () }
+    s.side = 1 + h.side % ((1 << s.plan.players) - 2)
+    s.old = (s.side >> i) & 1
+    s.first = s.l.machines[i].core.game
+    s.halve(s.side, h.long, h.direction)
+    if h.holder < 3 { s.soon(1 + h.after % h.long, match h.holder { 0 => "crash", 1 => "sleep", _ => "leave" }, i, h.after * 7 % 300) }
 }
 /// `direction`: 0 and 1 cut both, 2 only what goes to the side with the ones, 3 only what comes from there.
 fn Storm.halve(mut s: Storm, side: u64, long: u64, direction: u64) {
