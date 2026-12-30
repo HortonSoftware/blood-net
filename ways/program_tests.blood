@@ -1,0 +1,232 @@
+/// Programs as a person starts them, each a process of its own, and one rule that every program here has to keep.
+namespace ways
+
+/// A file without its comments. `home`: the folder of the package that it belongs to.
+struct Code { home: str, path: str, lines: Vec<str> }
+/// Everything below `folder` but the documents and the names that the linker reads: they call nothing. What lies in "out" was built or copied, and nothing that begins
+/// with a dot is ours.
+fn code_in(folder: str, home: str, mut into: Vec<Code>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = std.sys.Fs.list(if folder == "" { "." } else { folder })?
+    let own = if all.any({ e => e.name == "package.blood" }) { folder } else { home }
+    for e in all {
+        let path = if folder == "" { e.name.clone() } else { "$folder/${e.name}" }
+        if e.name.starts_with(".") || e.name == "out" { continue }
+        if e.kind is .Dir { code_in(path, own, mut into)?; continue }
+        if e.name.ends_with(".md") || e.name.ends_with(".def") { continue }
+        let text = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+        into.push(Code { home: own.clone(), path, lines: [l.clone() for l in text.lines() if !l.trim().starts_with("//")] })
+    }
+}
+/// All that stands in quotes in the first line of `c` with this word in it.
+fn quoted(c: Code, word: str) -> Vec<str> {
+    let line = c.lines.find({ l => l.contains(word) }) ?? ""
+    let parts = line.split("\"")
+    [parts[i].clone() for i in 0..parts.len() if i % 2 == 1]
+}
+
+test "only programs can open Steam" {
+    provide { std.sys.Host } {
+        let all: Vec<Code> = []
+        code_in("", "", mut all)?
+        let door = all.find({ c => c.path == "steam/session/package.blood" }) ?? Code { home: "", path: "", lines: [] }
+        let (names, calls) = (quoted(door, "name:"), quoted(door, "symbols:"))
+        assert names.len() == 1 && calls.len() == 4
+        // Valve has more calls that open a session, or start the program anew through Steam. Nobody here has a use for them.
+        for who in ["SteamAPI", "SteamGameServer", "SteamInternal_SteamAPI", "SteamInternal_GameServer"] { for what in ["Init", "RestartApp"] { calls.push("${who}_$what") } }
+
+        let wrong: Vec<str> = []
+        let openers: Vec<str> = []
+        for c in all {
+            if c.home == door.home { continue }
+            for l in c.lines {
+                for call in calls { if l.contains(call) { wrong.push("${c.path} has $call") } }
+                if l.contains(names[0]) && !openers.contains(c.home) { openers.push(c.home.clone()) }
+            }
+        }
+        for c in all {
+            if !openers.contains(c.home) { continue }
+            if c.path.ends_with("package.blood") && !c.lines.any({ l => l.contains("entry:") }) { wrong.push("${c.home} is no program") }
+            // A tag may stand before it: @tag("rules") test "..".
+            if c.lines.any({ l => " ${l.trim()}".contains(" test \"") }) { wrong.push("${c.path} has a test") }
+        }
+        let nothing: Vec<str> = []
+        assert wrong == nothing
+        // The first look at the real Steam is one of them. So something was read here.
+        assert openers.contains("steam/first")
+    }
+}
+
+const SERVER: str = "out/trial-server.exe"
+fn missing(program: str) -> str needs { std.sys.Fs } {
+    if (try std.sys.Fs.exists(program)).ok() ?? false { "" } else { "$program is missing. Was it built, or has Windows Defender taken it away?" }
+}
+
+/// A server without a game, in a console of its own that nobody sees. `said`: all that it and its two rooms have written.
+linear struct Running { own: std.sys.IoChild, said: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+/// Starts it, and waits until both rooms can be reached. Somebody may take a port between the look and the start, then the next ones are tried.
+fn two_rooms(folder: str) -> Option<Running> needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process } {
+    for _ in 0..5 {
+        let _ = try std.sys.Fs.remove_tree(folder)
+        let own: Option<std.sys.IoChild> = try std.sys.spawn_io(server_with(["--rooms", "2", "--port", "${free_port()}", "--folder", folder.clone()]), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true })
+        let s = Running { own: (move own)? }
+        let _ = s.until { said => told(said, 1, "Address") != "" && told(said, 2, "Address") != "" }
+        if s.link(1).starts_with("127.0.0.1:") && s.link(2).starts_with("127.0.0.1:") { return .Some(move s) }
+        let taken = s.link(1).starts_with("The port ") || s.link(2).starts_with("The port ")
+        (move s).end()
+        if !taken { break }
+    }
+    .None
+}
+fn server_with(args: Vec<str>) -> std.sys.Command {
+    let run = std.sys.command(SERVER)
+    for a in args { std.sys.arg(mut run, a) }
+    run
+}
+/// The rooms take this one and the second after it.
+fn free_port() -> u16 needs { std.sys.Net } {
+    for _ in 0..50 {
+        let .Some(one) = move udp.open_socket(0, "127.0.0.1") else { continue }
+        let port = one.port()
+        let two: Option<udp.Socket> = if port < 65_000 { udp.open_socket(port + 2, "127.0.0.1") } else { .None }
+        (move one).close()
+        if move two is .Some(t) { (move t).close(); return port }
+    }
+    0
+}
+/// Reads what the server writes until it is so, for 20 seconds at the most.
+fn Running.until(mut s: Running, so: (str) -> bool) -> bool needs { std.sys.Clock } {
+    let late = std.sys.Clock.now() + 20_000_000_000
+    while std.sys.Clock.now() < late {
+        let _ = try s.own.read_stdout_within(mut s.said, 5_000_000)
+        if so(s.said.clone().into_str_lossy()) { return true }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    false
+}
+/// Whether neither the server nor a room runs any more, after 5 seconds at the most: then nobody holds the other end of this pipe.
+fn Running.is_empty(mut s: Running) -> bool needs { std.sys.Clock } {
+    let late = std.sys.Clock.now() + 5_000_000_000
+    while std.sys.Clock.now() < late {
+        let read: Option<u64> = try s.own.read_stdout_within(mut s.said, 100_000_000)
+        if read == .Some(0) { return true }
+    }
+    false
+}
+fn Running.link(s: Running, room: u32) -> str { told(s.said.clone().into_str_lossy(), room, "Address") }
+fn Running.end(move s: Running) needs { std.sys.Process } { let Running { own, .. } = move s; (move own).abort() }
+/// What the room said last about this: "4711" in "room 2  Process: 4711". "" if nothing yet.
+fn told(said: str, room: u32, what: str) -> str {
+    let (start, last) = ("room $room  $what: ", "")
+    for l in said.lines() { if l.starts_with(start) { last = l[start.len()..].clone() } }
+    last
+}
+
+/// A player without a game, in one of the rooms. `got`: how many packets of others came. `gap`: the longest time without one, in milliseconds.
+struct Guest { place: str = "", news: Vec<str> = [], got: u64 = 0, gap: u64 = 0, done: bool = false }
+
+fn visit(guest: view Shared<Mutex<Guest>>) needs { net.Net, std.sys.Clock } {
+    let t = trial.Talker {}
+    t.go(guest.with_mutex { mut g => g.place.clone() })
+    while !guest.with_mutex({ mut g => g.done }) {
+        t.turn()
+        let (got, gap) = (0u64, 0u64)
+        for o in t.others { got += o.got; gap = std.num.max(gap, o.gap) }
+        guest.with_mutex { mut g => g.news = t.news.clone(); g.got = got; g.gap = gap }
+        std.sys.Clock.sleep(std.time.millis(8))
+    }
+    net.Net.shut(.Goodbye)
+}
+fn got(guest: view Shared<Mutex<Guest>>) -> u64 { guest.with_mutex { mut g => g.got } }
+fn news(guest: view Shared<Mutex<Guest>>) -> Vec<str> { guest.with_mutex { mut g => g.news.clone() } }
+fn go_home(guest: view Shared<Mutex<Guest>>) { guest.with_mutex { mut g => g.done = true } }
+
+test "a server with a wrong command line says what is wrong with it, and ends" {
+    provide { std.sys.Host } {
+        assert missing(SERVER) == ""
+        let ran: Option<std.sys.Output> = try std.sys.Process.run_status(server_with(["--rooms", "0"]))
+        let .Some(o) = ran else { return assert "it did not start" == "" }
+        assert o.status is .Code(2) && o.stderr == "--rooms takes a number from 1 to 64.\n" && o.stdout == ""
+    }
+}
+
+test "a room that falls over takes no other with it on 127.0.0.1" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert missing(SERVER) == ""
+        let .Some(server) = move two_rooms("out/tests/a room falls over") else { return assert "the two rooms did not stand" == "" }
+        let (first, second) = (server.link(1), server.link(2))
+        let (ann, ben, cem) = (Shared.new_mutex(Guest { place: first }), Shared.new_mutex(Guest { place: second.clone() }), Shared.new_mutex(Guest {}))
+        let (met, before, told_so, anew, met_again, after, gap) = (false, 0u64, false, false, false, 0u64, 0u64)
+        scope {
+            let a = fork { provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("trial", 1)) } { visit(ann) } }
+            let b = fork { provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("trial", 1)) } { visit(ben) } }
+            met = server.until { _ => got(ann) > 60 && got(ben) > 60 }
+            // The second room falls over.
+            let _ = try std.sys.Process.kill(std.num.parse_u64(told(server.said.clone().into_str_lossy(), 2, "Process")) ?? 0, 9)
+            told_so = server.until { said => said.contains("room 2 ended with signal 9, again in 1 s\n") }
+            before = got(ann)
+            // It stands again, under a new link.
+            anew = server.until { said => told(said, 2, "Address") != second }
+            cem.with_mutex { mut g => g.place = server.link(2) }
+            let c = fork { provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("trial", 1)) } { visit(cem) } }
+            met_again = server.until { _ => got(cem) > 60 && got(ann) > before + 60 }
+            after = got(ann)
+            gap = ann.with_mutex { mut g => g.gap }
+            go_home(ann); go_home(ben); go_home(cem)
+            (move a).join_ok(); (move b).join_ok(); (move c).join_ok()
+        }
+        (move server).end()
+        assert (met, told_so, anew, met_again) == (true, true, true, true)
+        // The second room was gone for more than a second. Nobody in the first one has noticed.
+        assert after > before && gap < 1_000
+        let seen = news(ann)
+        Shared.release_mutex(move ann); Shared.release_mutex(move ben); Shared.release_mutex(move cem)
+        assert seen.len() == 1 && seen[0].ends_with(" came")
+    }
+}
+
+test "Ctrl+C lets every room say goodbye on 127.0.0.1" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        assert missing(SERVER) == ""
+        let .Some(server) = move two_rooms("out/tests/every room says goodbye") else { return assert "the two rooms did not stand" == "" }
+        let (ann, ben) = (Shared.new_mutex(Guest { place: server.link(1) }), Shared.new_mutex(Guest { place: server.link(2) }))
+        let (met, pressed, parted, took) = (false, false, false, 0u64)
+        let how: Option<Option<std.sys.Exit>> = .None
+        scope {
+            let a = fork { provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("trial", 1)) } { visit(ann) } }
+            let b = fork { provide { net.Shelf.Forget, net.Ways.None, udp.Live(0, "127.0.0.1"), net.Lines(net.game("trial", 1)) } { visit(ben) } }
+            met = server.until { _ => got(ann) > 60 && got(ben) > 60 }
+            // Somebody presses Ctrl+C in the console of the server, and once more while the ways of its rooms are still saying their last words.
+            let since = std.sys.Clock.now()
+            let press: Option<std.sys.Output> = try std.sys.Process.run_status(server_with(["--ctrl-c", "${server.own.pid()}"]))
+            pressed = press is .Some(p) && p.status is .Code(0)
+            how = try server.own.wait_within(10_000_000_000)
+            took = std.sys.Clock.now() - since
+            parted = server.until { _ => news(ann).len() > 1 && news(ben).len() > 1 }
+            go_home(ann); go_home(ben)
+            (move a).join_ok(); (move b).join_ok()
+        }
+        let empty = server.is_empty()
+        let said = server.said.clone().into_str_lossy()
+        (move server).end()
+        assert (met, pressed, parted) == (true, true, true)
+        assert told(said, 1, "Last words") == "said" && told(said, 2, "Last words") == "said"
+        assert how is .Some(.Some(.Code(0)))
+        assert took < 5_000_000_000
+        assert empty
+        let seen = [news(ann), news(ben)]
+        Shared.release_mutex(move ann); Shared.release_mutex(move ben)
+        for s in seen { assert s.len() == 2 && s[0].ends_with(" came") && s[1].ends_with(" left: Goodbye") }
+    }
+}
+
+test "rooms end with their parent, even if somebody kills it, on 127.0.0.1" {
+    provide { std.sys.Host } {
+        assert missing(SERVER) == ""
+        let .Some(server) = move two_rooms("out/tests/rooms end with their parent") else { return assert "the two rooms did not stand" == "" }
+        let killed = (try std.sys.Process.kill(server.own.pid().to_u64(), 9)).is_ok()
+        let empty = server.is_empty()
+        (move server).end()
+        assert killed && empty
+    }
+}

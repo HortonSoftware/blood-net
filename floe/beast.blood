@@ -8,7 +8,7 @@ enum Eyes { Open, Shut, Wide, Squeezed, Happy }
 /// is, more is stretched, less is squeezed. `step`: how far its feet are, from -256 to 256.
 @derive(Copy)
 struct Pose {
-    kind: u64, hat: u32, x: i32, y: i32, up: i32 = 0, radius: i32 = 9, wide: i32 = 256, high: i32 = 256
+    hat: u32, x: i32, y: i32, up: i32 = 0, radius: i32 = 9, wide: i32 = 256, high: i32 = 256
     face: u8 = 8, eyes: Eyes = Eyes.Open, step: i32 = 0, bobble_x: i32 = 0, bobble_y: i32 = 0
 }
 
@@ -16,6 +16,8 @@ struct Pose {
 const SLOPE: i32 = 181
 /// Where the light comes from: the left, the top, and a little from the viewer. 256 long.
 const LIGHT: [i32; 3] = [-108, -141, 184]
+/// The hat sits a little towards the back of the head, so that the face is free: its middle is this far back and up, 256 long.
+const CROWN: [i32; 2] = [-74, 245]
 
 /// Where a spot of the animal is on the screen, 256 for one radius from the middle of the ball, and how near to the viewer:
 /// below 0 it is behind the ball.
@@ -25,54 +27,71 @@ fn seen(at: Spot, face: u8) -> (i32, i32, i32) {
     (east, (south - at.u) * SLOPE / 256, (south + at.u) * SLOPE / 256)
 }
 
+@derive(Copy)
 struct Tones { base: u32, light: u32, shade: u32 }
 fn tones(colour: u32) -> Tones {
     let base = screen.ink(colour)
     Tones { base, light: screen.mix(base, screen.ink(SNOW), 70), shade: screen.mix(base, screen.ink(NIGHT), 70) }
 }
 
+/// Which pass a drawing is painted in: the outline of everything, what is behind the ball, what is before it.
+@derive(Copy, Eq)
+enum Pass { Outline, Behind, Before }
+
 fn paint_animal(mut p: screen.Picture, kind: Kind, faces: Faces, pose: Pose) {
     // The middle of the ball is one radius above the ice, and from 45 degrees a height looks 181/256 as high.
     let (x, y) = (pose.x, pose.y - pose.radius * pose.high / 256 * SLOPE / 256 - pose.up)
-    for part in kind.parts { paint_part(mut p, part, pose, x, y, false) }
     let dark = screen.mix(screen.ink(kind.body), screen.ink(NIGHT), 190)
-    paint_ball(mut p, kind, pose, x, y, 1, dark)
-    paint_ball(mut p, kind, pose, x, y, 0, dark)
-    for part in kind.parts { paint_part(mut p, part, pose, x, y, true) }
+    let (bx, by, _) = seen(Spot { f: CROWN[0] * 340 / 256, s: 0, u: CROWN[1] * 340 / 256 }, pose.face)
+    let (hx, hy) = (x + bx * pose.radius * pose.wide / 65_536 - 2 + pose.bobble_x, y + by * pose.radius * pose.high / 65_536 - 2 + pose.bobble_y)
+    // One line goes around all of it, ball, ears, tail and feet: first everything a pixel larger in one dark tone.
+    for part in kind.parts { paint_part(mut p, part, kind.body, pose, x, y, .Outline, dark) }
+    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] { p.stamp(faces.bobble, hx + dx, hy + dy, [dark, dark]) }
+    paint_edge(mut p, pose, x, y, dark)
+    for part in kind.parts { paint_part(mut p, part, kind.body, pose, x, y, .Behind, dark) }
+    paint_ball(mut p, kind, pose, x, y)
+    for part in kind.parts { paint_part(mut p, part, kind.body, pose, x, y, .Before, dark) }
     for side in [-1i32, 1] { paint_eye(mut p, faces, pose, x, y, side) }
-    let (_, top, _) = seen(Spot { f: 0, s: 0, u: 300 }, 0)
-    p.stamp(faces.bobble, x - 2 + pose.bobble_x, y - 2 + top * pose.radius * pose.high / 65536 + pose.bobble_y, [screen.ink(SNOW), screen.ink(0xCFE0EA)])
+    p.stamp(faces.bobble, hx, hy, [screen.ink(SNOW), screen.ink(WOOL[1])])
 }
 
-/// `more`: so many pixels larger, all in the colour `dark`: the outline.
-fn paint_ball(mut p: screen.Picture, kind: Kind, pose: Pose, x: i32, y: i32, more: i32, dark: u32) {
+/// The ball a pixel larger, all in the colour `dark`.
+fn paint_edge(mut p: screen.Picture, pose: Pose, x: i32, y: i32, dark: u32) {
+    let (a, b) = ((2 * pose.radius + 1) * pose.wide + 512, (2 * pose.radius + 1) * pose.high + 512)
+    for dy in -b / 512..=b / 512 {
+        let (ny, far) = (dy * 131_072 / b, a / 512)
+        while far >= 0 && 65_536 - (far * 131_072 / a) * (far * 131_072 / a) - ny * ny < 0 { far -= 1 }
+        if far >= 0 { p.bar(x - far, y + dy, 2 * far + 1, 1, dark) }
+    }
+}
+fn paint_ball(mut p: screen.Picture, kind: Kind, pose: Pose, x: i32, y: i32) {
     let body = tones(kind.body)
     let patches = [(patch, tones(patch.colour)) for patch in kind.patches]
-    let (rim, hat) = (tones(0xF4FBFE), tones(pose.hat))
+    let (rim, hat) = (tones(WOOL[0]), tones(pose.hat))
     let (c, n) = (rules.way_x(pose.face), rules.way_y(pose.face))
     // Half the width and half the height in 512ths of a pixel, half a pixel more than the radius, so that circles look round.
-    let (a, b) = ((2 * (pose.radius + more) + 1) * pose.wide, (2 * (pose.radius + more) + 1) * pose.high)
+    let (a, b) = ((2 * pose.radius + 1) * pose.wide, (2 * pose.radius + 1) * pose.high)
     for dy in -b / 512..=b / 512 {
         for dx in -a / 512..=a / 512 {
             let (nx, ny) = (dx * 131_072 / a, dy * 131_072 / b)
             let rest = 65_536 - nx * nx - ny * ny
             if rest < 0 { continue }
-            if more > 0 { p.dot(x + dx, y + dy, dark); continue }
             let nz = std.u32.isqrt(rest.to_u32()).to_i32()
             let (south, up) = ((ny + nz) * SLOPE / 256, (nz - ny) * SLOPE / 256)
             let (f, s) = ((nx * c + south * n) / 256, (south * c - nx * n) / 256)
             let light = (nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) / 256
+            let crown = (f * CROWN[0] + up * CROWN[1]) / 256
             let best = 256u64
             for i in 0..patches.len() { if (f * patches[i].0.at.f + s * patches[i].0.at.s + up * patches[i].0.at.u) / 256 >= patches[i].0.least { best = i } }
-            let colour = if up >= 217 { shaded(hat, light) } else if up >= 198 { shaded(rim, light) } else if best < 256 { shaded(patches[best].1, light) } else { shaded(body, light) }
+            let colour = if crown >= 212 { shaded(hat, light) } else if crown >= 190 { shaded(rim, light) } else if best < 256 { shaded(patches[best].1, light) } else { shaded(body, light) }
             p.dot(x + dx, y + dy, colour)
         }
     }
 }
 fn shaded(t: Tones, light: i32) -> u32 { if light > 226 { t.light } else if light < 90 { t.shade } else { t.base } }
 
-fn paint_part(mut p: screen.Picture, part: Part, pose: Pose, x: i32, y: i32, front: bool) {
-    let inks = [screen.ink(colour) for colour in part.inks]
+fn paint_part(mut p: screen.Picture, part: Part, body: u32, pose: Pose, x: i32, y: i32, pass: Pass, dark: u32) {
+    let inks = [if pass is .Outline { dark } else { screen.ink(colour) } for colour in part.inks]
     for side in [1i32, -1] {
         if side < 0 && !part.both { continue }
         let at = part.at
@@ -80,19 +99,27 @@ fn paint_part(mut p: screen.Picture, part: Part, pose: Pose, x: i32, y: i32, fro
         match part.sway {
             .Still => {}
             .Flaps => at.u += pose.step.abs() / 5
-            .Steps => at.f += pose.step * side / 3
+            // A small animal is a head, in the water or in the panel: it shows no feet.
+            .Steps => { if pose.radius < 9 { continue }; at.f += pose.step * side / 3 }
             .Wags => at.s += pose.step / 4
         }
         let (sx, sy, near) = seen(at, pose.face)
-        if (near >= 0) != front { continue }
+        // What is in the face the head hides when the animal looks away; it would only look like a lump on the hat.
+        if part.at.f > 200 && near < -130 { continue }
+        if !(pass is .Outline) && (near >= 0) != (pass is .Before) { continue }
         // The right one is drawn as it is written while it is on the right of the picture.
-        p.stamp(part.art, x + sx * pose.radius * pose.wide / 65_536 - part.art.wide / 2, y + sy * pose.radius * pose.high / 65_536 - part.art.high / 2, inks, sx < 0)
+        let (px, py) = (x + sx * pose.radius * pose.wide / 65_536 - part.art.wide / 2, y + sy * pose.radius * pose.high / 65_536 - part.art.high / 2)
+        if pass is .Outline { for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] { p.stamp(part.art, px + dx, py + dy, inks, sx < 0) }; continue }
+        if part.edged && pass is .Before { let line = [if colour == body { screen.ink(body) } else { dark } for colour in part.inks]; for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1)] { p.stamp(part.art, px + dx, py + dy, line, sx < 0) } }
+        p.stamp(part.art, px, py, inks, sx < 0)
     }
 }
 
 fn paint_eye(mut p: screen.Picture, faces: Faces, pose: Pose, x: i32, y: i32, side: i32) {
-    let (sx, sy, near) = seen(Spot { f: 182, s: 87 * side, u: 159 }, pose.face)
-    if near < 20 { return }
+    // On a small head the eyes would touch, so there they stand farther apart.
+    let (sx, sy, near) = seen(Spot { f: 178, s: (90 + 8 * std.num.max(9 - pose.radius, 0)) * side, u: 170 }, pose.face)
+    // In profile one eye is enough: the other one would sit on the edge.
+    if near < 66 { return }
     let (ex, ey) = (x + sx * pose.radius * pose.wide / 65_536, y + sy * pose.radius * pose.high / 65_536)
     let inks = [screen.ink(SNOW), screen.ink(PUPIL), screen.ink(SNOW)]
     // The pupil sits a pixel towards where the animal looks.

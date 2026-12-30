@@ -1,14 +1,16 @@
 /// A real browser as one more player, with a program of its own: so several browsers can be in one match, and none of them vouches for another one.
 namespace floe.whole
 
-/// Runs before the page's own scripts, behind FIRST. It counts what comes and goes over each kind of line, and how many lines over WebTransport stand.
+/// Runs before the page's own scripts, behind FIRST. It counts what comes and goes over each kind of line, keeps the page's lines to the meeting server in `sockets`, and says how many over WebTransport stand.
 const COUNT: str = """
-    window.ways = { WebRTC: [0, 0], WebSocket: [0, 0] }
+    window.ways = { WebRTC: [0, 0], WebSocket: [0, 0], WebTransport: [0, 0] }
     for (const [name, kind] of [['WebRTC', window.RTCDataChannel], ['WebSocket', window.WebSocket]]) {
       const its = kind.prototype, send = its.send, on = Object.getOwnPropertyDescriptor(its, 'onmessage')
       its.send = function (data) { ways[name][1]++; return send.call(this, data) }
       Object.defineProperty(its, 'onmessage', { ...on, set(tell) { on.set.call(this, ev => { ways[name][0]++; tell(ev) }) } })
     }
+    window.sockets = []
+    window.WebSocket = class extends window.WebSocket { constructor (...all) { super(...all); sockets.push(this) } }
     window.direct = 0
     if (window.WebTransport) window.WebTransport = class extends window.WebTransport {
       constructor (...all) {
@@ -17,25 +19,77 @@ const COUNT: str = """
         this.ready.then(() => { direct++; this.closed.then(end, end) }, () => {})
       }
     }
+    // Nothing else in these pages reads or writes a stream.
+    const { read } = ReadableStreamDefaultReader.prototype, { write } = WritableStreamDefaultWriter.prototype
+    ReadableStreamDefaultReader.prototype.read = function () { const next = read.call(this); next.then(({ done }) => { if (!done) ways.WebTransport[0]++ }, () => {}); return next }
+    WritableStreamDefaultWriter.prototype.write = function (part) { ways.WebTransport[1]++; return write.call(this, part) }
     """
 /// Runs behind them: a browser that has only the relayed line, as behind a strict firewall.
 const SOCKET_ONLY: str = "delete window.RTCPeerConnection; delete window.WebTransport"
 
-/// Opens the link and nothing else, plays with keys for `p.seconds` and 20 more, in which another tab may cover the page, and writes two lines like those of a
-/// program: "Chrome here 3 phase - tick 36012 trouble - seen 64:1234 ..", "Ways WebRTC came 70991 went 71020, WebSocket came ..".
+/// For so long another tab covers the page, if it does.
+const COVERED: u64 = 20
+
+/// Opens the link and nothing else. As soon as `p.people` are in the match it plays with keys for `p.seconds`, and if `p.hides` another tab covers the page in the middle of that time. Then it writes three
+/// lines like those of a program, "Ways Chrome WebRTC came 35990 went 36000, WebSocket came ..", "Course of Chrome: ms 600012 ..", "Chrome here 3 phase - tick 36012 trouble - seen 64:1234 ..", and stays until
+/// its standard input ends: whoever writes a little later still finds everybody here.
 fn in_browser(p: Plan) needs { browser.Browser, std.sys.Clock, std.sys.Stdio } fails { browser.Trouble } {
-    let page = browser.open(p.join, "$FIRST\n$COUNT\n${if p.socket_only { SOCKET_ONLY } else { "" }}")?
+    let taken = std.text.join([("delete window.${if way == "WebRTC" { "RTCPeerConnection" } else { way }}") for way in p.without.split(",") if way != ""], "; ")
+    let page = browser.open(p.join, "$FIRST\n$COUNT\n$taken")?
     page.size(640, 360, false)?
-    page.until("!!globalThis.floe", 20_000)?
-    page.until("floe.tell(0) === '4'", 60_000)?
-    play_along(page, p.seconds / 2)?
-    if p.hides { page.hide()?; std.sys.Clock.sleep(std.time.millis(20_000)); page.show()? } else { play_along(page, 20)? }
-    play_along(page, p.seconds / 2)?
-    all_well(page, 6)?
+    is_really(page, p.browser)?
+    page.until("!!globalThis.floe", 30_000)?
+    page.until("floe.tell(0) === '4' && floe.tell(1) === '${p.people}'", GATHER / 1_000_000)?
+    if p.loses {
+        page.until("direct === 1 && ways.WebTransport.every(count => count > 60)", 60_000)?
+        std.sys.Stdio.eprintln("Direct over WebTransport")
+        if !looked() { fail browser.Trouble { what: "nobody has ended the meeting server" } }
+        page.until("!sockets.some(socket => socket.readyState === 1)", 60_000)?
+    }
+    let w = Watch.new(glance_of(page)?)
+    let _ = page.run("for (const way in ways) ways[way] = [0, 0]")?
+    let side = p.seconds.saturating_sub(COVERED) / 2
+    plays_and_looks(page, side, true, mut w)?
+    if p.hides { page.hide()?; page.until("document.hidden", 10_000)? }
+    plays_and_looks(page, COVERED, !p.hides, mut w)?
+    if p.hides { page.show()?; page.until("!document.hidden", 10_000)? }
+    while w.course.ms < p.seconds * 1_000 { plays_and_looks(page, 1, true, mut w)? }
+    let ways = page.run("Object.entries(ways).map(([name, [came, went]]) => name + ' came ' + came + ' went ' + went).join(', ')")?
     let r = report_of(page)?
-    std.sys.Stdio.eprintln("${p.browser} here ${r.people} phase - tick ${tell(page, 3)?} trouble ${r.trouble} seen ${r.seen.written()}")
-    std.sys.Stdio.eprintln("Ways ${page.run("Object.entries(ways).map(([name, [came, went]]) => name + ' came ' + came + ' went ' + went).join(', ')")?}")
-    // Whoever writes a little later still finds everybody here.
-    std.sys.Clock.sleep(std.time.millis(10_000))
+    w.course.late = std.num.parse_u64(page.run("String(floe.late())")?) ?? std.u64.MAX
+    is_well(p.loses)?
+    std.sys.Stdio.eprintln("Ways ${p.browser} $ways\nCourse of ${p.browser}: ${w.course.written()}\n${p.browser} here ${r.people} phase - tick ${w.course.till} trouble ${r.trouble} seen ${r.seen.written()}")
+    let _ = looked()
     (move page).close()?
+}
+/// Each half second another key, and ten times a second a look at how it goes. `hands`: false as long as nobody sees the page.
+fn plays_and_looks(page: browser.Page, seconds: u64, hands: bool, mut w: Watch) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let keys = ["ArrowRight", "Space", "ArrowUp", "Space", "ArrowLeft", "ArrowDown", "Space"]
+    let (end, n) = (std.sys.Clock.now() + seconds * SECOND, w.course.ms / 500)
+    while std.sys.Clock.now() < end {
+        let key = keys[n % 7]
+        for step in 0..5 {
+            if hands && (step == 0 || step == 4) { page.key(key, if key == "Space" { " " } else { key }, step == 0)? }
+            std.sys.Clock.sleep(std.time.millis(100))
+            w.look(glance_of(page)?)
+        }
+        n += 1
+    }
+}
+/// How the match stands, as the page tells it. What the others do with their hands it does not tell: the programs in the match see that.
+fn glance_of(page: browser.Page) -> Glance needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    let n: Vec<u64> = [std.num.parse_u64(word) ?? 0 for word in page.run("[0, 1, 2, 3].map(floe.tell).join(' ')")?.split(" ")]
+    if n.len() != 4 { fail browser.Trouble { what: "the page does not tell how it stands" } }
+    let phase: floe.rules.Phase = match n[2] { 0 => .Lobby, 1 => .Ready, 2 => .Play, 3 => .Over, _ => .Won }
+    Glance { ms: std.sys.Clock.now() / 1_000_000, tick: n[3].to_u32(), seats: if n[0] == 4 { 1 } else { 0 }, here: n[1], phase }
+}
+/// That this is the browser that `name` says, and no other one that lay in its place.
+fn is_really(page: browser.Page, name: str) needs { browser.Browser } fails { browser.Trouble } {
+    let brands = page.run("navigator.userAgentData.brands.map(({ brand, version }) => brand + ' ' + version).join(', ')")?
+    if !brands.contains(name) { fail browser.Trouble { what: "this is no $name, but $brands" } }
+}
+/// The page has thrown no error and was refused nothing. `alone`: its meeting server has ended, so it may complain that it does not reach that one.
+fn is_well(alone: bool) needs { browser.Browser } fails { browser.Trouble } {
+    let told: Vec<str> = [line.clone() for line in browser.Browser.complaints() if !(alone && line.contains("WebSocket connection to"))]
+    if told.len() > 0 { fail browser.Trouble { what: "the page complains: ${std.text.join(told, "; ")}" } }
 }

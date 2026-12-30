@@ -1,22 +1,29 @@
-/// Stars with a button, a sound, an end and eight players: what docs/first-game.md proposes in part 7, all at once.
+/// Stars with everything that docs/first-game.md proposes in part 7, all at once: a button, an end, eight players, a sound, a click that counts once, a save.
 namespace stars.more
 
-@derive(Copy, Default, net.Pad) pub struct Pad { x: i8, y: i8, run: bool }
+pub const SEATS: u64 = 8
+pub const RULES: u32 = 2
+
+@derive(Copy, Default, net.Pad) pub struct Pad { x: i8, y: i8, run: bool, put: u16, after: u8 }
 @derive(Copy, Eq, net.Cue) pub enum Cue { Caught { who: u8 } }
-@derive(net.World) pub struct Runner { @net.World(smooth: 40) x: i32, @net.World(smooth: 40) y: i32, points: u32, mark: net.Mark }
-@derive(net.World) pub struct World { runners: Vec<Runner>, star: u32, rng: std.rand.Rng }
-pub fn World.new() -> World { World { runners: [Runner { x: 40 + i * 30, y: 90, points: 0, mark: net.Mark.new() } for i in 0..8i32], star: 4_340, rng: std.rand.seeded(1) } }
+@derive(net.World) pub struct Runner { @net.World(smooth: 40) x: i32, @net.World(smooth: 40) y: i32, points: u32, mark: net.Mark = net.Mark.new() }
+@derive(net.World) pub struct World { runners: Vec<Runner>, star: u32, puts: u8, rng: std.rand.Rng }
+pub fn World.new() -> World {
+    World { runners: [Runner { x: 320 * (i.to_i32() + 1) / (SEATS.to_i32() + 1), y: 90, points: 0 } for i in 0..SEATS], star: 4_340, puts: 0, rng: std.rand.seeded(1) }
+}
 fn World.star_at(w: World) -> (i32, i32) { (20 + (w.star % 280).to_i32(), 20 + (w.star / 280 % 130).to_i32()) }
 
 impl net.Rules<Pad, Cue> for World {
     fn tick(mut w: World, seats: [net.Seat<Pad>], mut cues: Vec<Cue>) {
-        if w.runners.len() != 8 { w = World.new() }
+        if w.runners.len() != SEATS { w = World.new() }
         for r in mut w.runners { r.x = std.num.clamp(r.x, 10, 310); r.y = std.num.clamp(r.y, 10, 170) }
-        for i in 0..8u64 {
+        for i in 0..SEATS {
+            if seats[i] is .Empty { w.runners[i].points = 0; continue }
             let .Here(pad) = seats[i] else { continue }
             let fast = if pad.run { 2 } else { 1 }
             w.runners[i].x += pad.x.to_i32() / 50 * fast
             w.runners[i].y += pad.y.to_i32() / 50 * fast
+            if pad.put != 0 && pad.after == w.puts { w.star = pad.put.to_u32() - 1; w.puts = w.puts % 200 + 1 }
             if (w.runners[i].x - w.star_at().0).abs() + (w.runners[i].y - w.star_at().1).abs() > 12 { continue }
             w.runners[i].points = std.num.min(w.runners[i].points, 98) + 1
             w.star = w.rng.below(36_400).to_u32()
@@ -28,26 +35,58 @@ impl net.Rules<Pad, Cue> for World {
 /// A tenth of a second that grows quieter: 880 waves and 48,000 numbers a second.
 fn beep() -> Vec<i16> { [(((n * 1_760 / 48_000) % 2 * 2 - 1) * (4_800 - n)).to_i16() for n in 0..4_800i32] }
 
-pub struct Game { pub picture: screen.Picture = screen.Picture.new(), pub inviting: bool = false, pub mixer: screen.Mixer = screen.Mixer.new([beep()]) }
+pub struct Game {
+    pub picture: screen.Picture = screen.Picture.new(), pub touch: screen.Touch = screen.Touch.new(), pub inviting: bool = false
+    pub mixer: screen.Mixer = screen.Mixer.new([beep()]), pub put: u16 = 0, pub after: u8 = 0
+}
 pub fn Game.frame(mut g: Game, mut room: net.Room<World, Pad, Cue>) needs { net.Net, screen.Screen } {
-    let hands = screen.Screen.hands()
-    room.step(Pad { x: hands.x.to_i8(), y: hands.y.to_i8(), run: hands.button })
+    let (hands, view) = (screen.Screen.hands(), screen.View { wide: 320, high: 180, ..screen.Screen.view() })
+    let thumb = g.touch.read(hands.fingers, view)
+    if room.sure().puts != g.after || room.status() is .Joining { g.put = 0 }
+    for (x, y) in hands.taps { if x >= 20 && x < 300 && y >= 20 && y < 150 { g.put = ((y - 20) * 280 + x - 19).to_u16(); g.after = room.sure().puts } }
+    room.step(Pad {
+        x: std.num.clamp(hands.x + thumb.0, -127, 127).to_i8(), y: std.num.clamp(hands.y + thumb.1, -127, 127).to_i8()
+        run: hands.button || thumb.2, put: g.put, after: g.after
+    })
     for c in room.cues() { match c { .Caught { who } => g.mixer.play(0, if who.to_u64() == room.me() { 256 } else { 90 }) } }
-    let silence: Vec<i16> = Vec.filled(screen.Screen.hungry() * 2, 0)
-    screen.Screen.sound(g.mixer.mix(silence))
-    if hands.yes && !hands.button { room.invite(); g.inviting = true }
-    for d in room.doors() { if g.inviting && d.link != "" { g.inviting = screen.Screen.copy(d.link) is .Failed } }
-    if hands.text != "" { room.join(hands.text.trim()) }
-    if hands.back { room.leave() }
-    let (w, colours): (view World, [u32; 8]) = (room.world(), [0xE4572E, 0x2B7FD4, 0x3FA34D, 0xD25FB0, 0x7A5AC8, 0x1F9E9E, 0xB8860B, 0x5C6470])
-    g.picture.begin(screen.Screen.view(), screen.ink(0xF4F1E8))
+    g.mixer.send()
+    if hands.yes && !hands.button { if room.status() is .Retrying { room.play_on() } else { room.invite(); g.inviting = true } }
+    if hands.back { room.leave(); g.inviting = false }
+    if hands.text != "" { room.join(hands.text.trim()); g.inviting = false }
+    let ask = "Enter: invite   Ctrl+V: join"
+    let hint = ask.clone()
+    for d in room.doors() {
+        if !g.inviting || d.way == "Steam" { continue }
+        g.inviting = d.link == "" || screen.Screen.copy(d.link) is .Failed
+        if g.inviting && hint == ask { hint = if d.link == "" { d.state.clone() } else { "Press a key: it copies the link" } }
+    }
+    let w = room.world()
+    let colours: [u32; 8] = [0xE4572E, 0x2B7FD4, 0x3FA34D, 0xD25FB0, 0x7A5AC8, 0x1F9E9E, 0xB8860B, 0x5C6470]
+    g.picture.begin(view, screen.ink(0xF4F1E8))
     g.picture.disc(w.star_at().0, w.star_at().1, 4, screen.ink(0xF5B700))
     for i in room.players().map({ p => p.seat }) {
         g.picture.disc(w.runners[i].x, w.runners[i].y, 8, screen.ink(colours[i]))
         g.picture.write_middle("${w.runners[i].points}", w.runners[i].x, w.runners[i].y - 3, screen.ink(0xFFFFFF))
     }
+    let foot = match room.status() { .Alone => hint, .Retrying => "The line is down. Enter: play on without them", s => if s is .Open && g.inviting { hint } else { "$s" } }
+    g.picture.write_middle(g.picture.cut(foot, 312), 160, 168, screen.ink(0x333333))
+    g.picture.write(room.trouble(), 4, 4, screen.ink(0xE4572E))
+    if view.touch { g.touch.paint(mut g.picture, screen.ink(0x333333)) }
     screen.Screen.show(g.picture)
 }
-pub fn play() needs { net.Net, screen.Screen, std.tasks.Tasks } {
-    net.play(World.new(), seats: 8) { mut room => let g = Game {}; while screen.Screen.next() { g.frame(mut room) } }
+/// Keeps a world until the next start, behind a number that says what it is made of. Give it `room.sure()`, which nobody can take back.
+pub fn save(w: World) needs { net.Shelf } {
+    let bytes: Vec<u8> = []
+    net.World.write(net.World.shape<World>(), mut bytes)
+    net.World.write(w, mut bytes)
+    let _ = net.Shelf.put("save", bytes)
+}
+/// The world that was kept last. A new one if there is none, or if a world had other fields then.
+pub fn load() -> World needs { net.Shelf } {
+    let (bytes, at): (Vec<u8>, u64) = (net.Shelf.get("save"), 0)
+    if (net.World.read<u64>(bytes, mut at) ?? 0) != net.World.shape<World>() { return World.new() }
+    net.World.read<World>(bytes, mut at) ?? World.new()
+}
+pub fn play() needs { net.Net, net.Shelf, screen.Screen, std.tasks.Tasks } {
+    net.play(load(), seats: SEATS) { mut room => let g = Game {}; while screen.Screen.next() { g.frame(mut room) }; save(room.sure()) }
 }
