@@ -1888,7 +1888,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | A confirmed world is not the referee's world of that history and tick | confirmed a wrong world, tick N |
 | Two different rows are settled for the same tick of one match | two halves went on, tick N |
 | A settled tick is taken back | a settled tick was taken back |
-| A machine that said yes to a number loses, when it goes over to it, a tick it had when that number began | a player who agreed had to go back |
+| A machine that said yes to a number loses, when it goes over to it, a tick it had when that number began. Whoever has said yes to a newer number by then does not go over to it | a player who agreed had to go back |
 | A number begins from ticks that no machine has | a room began from ticks that nobody has |
 | A holder closes more than 4.5 allows | a room went on alone |
 | Somebody who has said their last words closes a tick or says yes | went on after a goodbye |
