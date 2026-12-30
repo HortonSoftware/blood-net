@@ -195,7 +195,7 @@ export async function play(address, ...parts) {
     down.set(ev.code, bits)
     struck |= bits
     if (bits & BUTTON) pressed = performance.now()
-    by = 0
+    if (!typing || !phone.matches) by = 0 // the keyboard that a tap has brought is no other hand
     wake(); frame()
   })
   // A Mac does not say which keys were let go while its command key was down.
