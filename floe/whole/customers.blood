@@ -1,12 +1,14 @@
 /// Eight rooms of the real floe-server and a thousand players who come one after the other, over real sockets on 127.0.0.1. Whoever measures the memory of the rooms from
-/// outside learns from standard error which programs they are and how far it is: "room 1 is 12345", then "200", "400", .. "1000" players in all. After each of these numbers
+/// outside learns from standard error which programs they are and how far it is: "room 1 is 12345", then "100", "200", .. "1000" players in all. After each of these numbers
 /// all rooms are empty, and nobody comes until a line on standard input says that somebody has looked.
 namespace floe.whole
 
 const ROOMS: u64 = 8
-/// So many players or matches for each room between two looks, and so many looks.
-const EACH: u64 = 25
-const LOOKS: u64 = 5
+/// So many players or matches for all rooms together between two looks, and so many looks.
+const STEP: u64 = 100
+const LOOKS: u64 = 10
+/// How many of them room `k` has had by then, counted from 0: for all rooms that makes `look * STEP`.
+fn due(look: u64, k: u64) -> u64 { (look * STEP + k) / ROOMS }
 
 /// The exit code: 1 if a room did not start or a player did not get to play. Why stands on standard error.
 fn customers() -> u8 needs { net.Net, net.Ways, net.Shelf, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } {
@@ -18,7 +20,7 @@ fn serve_a_thousand(mut rooms: Crew) needs { net.Net, net.Ways, net.Shelf, std.s
     let (places, whose): (Vec<str>, Vec<u64>) = ([], [])
     for k in 1..=ROOMS {
         // As the parent of a house starts it.
-        let (who, place) = rooms.opens("floe-server", ["--room", "1", "--address", "127.0.0.1", "--folder", own_folder("customers")], 2, "room 1  Address:")?
+        let (who, place) = rooms.opens("floe-server --room 1 --address 127.0.0.1 --folder ${own_folder("customers")}", 2, "room 1  Address:")?
         std.sys.Stdio.eprintln("room $k is ${rooms.all[who].number()}")
         places.push(place)
         whose.push(who)
@@ -26,10 +28,10 @@ fn serve_a_thousand(mut rooms: Crew) needs { net.Net, net.Ways, net.Shelf, std.s
     let sad: Shared<Mutex<Vec<u64>>> = Shared.new_mutex([])
     defer Shared.release_mutex(move sad)
     for look in 1..=LOOKS {
-        std.tasks.for_n_bounded(ROOMS, ROOMS) { k => for _ in 0..EACH { if !customer(places[k], own_hands()) { sad.with_mutex { mut all => all.push(k) }; break } } }
+        std.tasks.for_n_bounded(ROOMS, ROOMS) { k => for _ in due(look - 1, k)..due(look, k) { if !customer(places[k], own_hands()) { sad.with_mutex { mut all => all.push(k) }; break } } }
         let _ = rooms.hear()
         if sad.with_mutex({ mut all => all.get_cloned(0) }) is .Some(k) { fail browser.Trouble { what: "a player did not get to play in room ${k + 1}, which says: ${rooms.all[whose[k]].all()}" } }
-        std.sys.Stdio.eprintln("${look * ROOMS * EACH}")
+        std.sys.Stdio.eprintln("${look * STEP}")
         if !looked() { fail browser.Trouble { what: "nobody has looked" } }
     }
 }

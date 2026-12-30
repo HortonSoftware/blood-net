@@ -2,11 +2,15 @@
 /// read the memory of another program.
 namespace floe.whole
 
-/// The programs of one proof. However it ends, all of them end with it.
-linear struct Crew { all: Vec<Child> }
-fn Crew.new() -> Crew { Crew { all: [] } }
-/// Its number in the crew.
-fn Crew.starts(mut c: Crew, program: str, args: [str]) -> u64 needs { std.sys.Process } fails { browser.Trouble } { c.all.push(start(program, args)?); c.all.len() - 1 }
+/// The programs of one proof, and the meeting server if there are pages. However it ends, all of them end with it.
+linear struct Crew { all: Vec<Child>, server: Option<Child> }
+fn Crew.new() -> Crew { Crew { all: [], server: .None } }
+/// As one would write it on a command line: "whole --with 2 --port 4433". Its number in the crew.
+fn Crew.starts(mut c: Crew, line: str) -> u64 needs { std.sys.Process } fails { browser.Trouble } {
+    let words = line.split(" ")
+    c.all.push(start(words[0], words[1..])?)
+    c.all.len() - 1
+}
 /// As `Child.says`. Meanwhile all of them are heard: a program that writes more than Windows keeps for it stands still until somebody reads it, and with it its player.
 fn Crew.says(mut c: Crew, who: u64, name: str, ms: u64) -> str needs { std.sys.Clock } fails { browser.Trouble } {
     let (end, silent) = (std.sys.Clock.now() + ms * 1_000_000, false)
@@ -24,16 +28,27 @@ fn Crew.told(mut c: Crew, who: u64, name: str, seconds: u64) -> Told needs { std
 }
 /// Hears what all of them have written. Whether one of them has ended.
 fn Crew.hear(mut c: Crew) -> bool { let ended = false; for i in 0..c.all.len() { ended = c.all[i].hear(0) || ended }; ended }
-fn Crew.end(move c: Crew) needs { std.sys.Process } { let Crew { all } = move c; for one in move all { (move one).end() } }
+fn Crew.end(move c: Crew) needs { std.sys.Process } {
+    let Crew { all, server } = move c
+    for one in move all { (move one).end() }
+    if move server is .Some(s) { (move s).end() }
+}
+/// Starts the meeting server with the page of now, and gives back its address.
+fn Crew.hands_out_the_page(mut c: Crew, own: str) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let (s, address) = server_of_now("out/page", own)?
+    if std.mem.replace(mut c.server, .Some(move s)) is .Some(old) { (move old).end() }
+    address.trim_matches("/").clone()
+}
+fn Crew.ends_the_server(mut c: Crew) needs { std.sys.Process } { if c.server.take() is .Some(s) { (move s).end() } }
+/// A browser that ends by itself takes the folder of its profile with it.
+fn Crew.leaves(mut c: Crew, who: u64) needs { std.sys.Clock, std.sys.Process } { c.all[who].leaves(20_000) }
 
 /// Starts it with the first of `ports` UDP ports in a row, and waits until the line `name` says that people can come in there. Between the moment when a port is found free and the one when the program takes
 /// it another one may have it: then once more with others.
-fn Crew.opens(mut c: Crew, program: str, args: [str], ports: u16, name: str) -> (u64, str) needs { std.sys.Clock, std.sys.Net, std.sys.Process } fails { browser.Trouble } {
+fn Crew.opens(mut c: Crew, line: str, ports: u16, name: str) -> (u64, str) needs { std.sys.Clock, std.sys.Net, std.sys.Process } fails { browser.Trouble } {
     let last = ""
     for _ in 0..3 {
-        let all = args.to_vec()
-        all.push("--port"); all.push("${free_port(ports)}")
-        let who = c.starts(program, all)?
+        let who = c.starts("$line --port ${free_port(ports)}")?
         let place: Result<str, browser.Trouble> = try c.says(who, name, 20_000)
         match place { .Ok(text) => if !text.contains(" ") { return (who, text) } else { last = text }, .Err(t) => last = t.what.clone() }
     }
@@ -46,31 +61,35 @@ fn all_good(wrong: str) fails { browser.Trouble } { if wrong != "" { fail browse
 fn two_programs() -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process } fails { browser.Trouble } {
     let c = Crew.new()
     defer (move c).end()
-    let (one, address) = c.opens("whole", ["--with", "2", "--seconds", "25"], 1, "Address")?
-    let two = c.starts("whole", ["--join", address, "--with", "2", "--seconds", "25"])?
-    let all: Vec<Told> = [c.told(one, "Kim", 25)?, c.told(two, "Kim", 25)?]
+    let (one, address) = c.opens("whole --with 2 --seconds 25", 1, "Address")?
+    let two = c.starts("whole --name Alex --join $address --with 2 --seconds 25")?
+    let all: Vec<Told> = [c.told(one, "Kim", 25)?, c.told(two, "Alex", 25)?]
     let (worlds, wrong) = one_match(all, 2, 25)
     all_good(wrong)?
-    all_good(too_few(c.says(two, "Ways Kim", 10_000)?, ["Address"], 25))?
+    all_good(too_few(c.says(two, "Ways Alex", 10_000)?, ["Address"], 25))?
     "two programs by address with $worlds worlds compared, ${told_shortly(all)}"
 }
-/// Line 7. floe-server as somebody starts it who wants to hold rooms, and two players in each of its two rooms, a minute long.
-fn server_program() -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process } fails { browser.Trouble } {
+/// Line 7. floe-server as somebody starts it who wants to hold rooms, and two players in each of its two rooms.
+fn server_program(seconds: u64) -> str needs { std.sys.Clock, std.sys.Net, std.sys.Process } fails { browser.Trouble } {
     let c = Crew.new()
     defer (move c).end()
-    let (house, first) = c.opens("floe-server", ["--rooms", "2", "--address", "127.0.0.1", "--folder", own_folder("server")], 4, "room 1  Address:")?
+    let (house, first) = c.opens("floe-server --rooms 2 --address 127.0.0.1 --folder ${own_folder("server")}", 4, "room 1  Address:")?
     let second = c.says(house, "room 2  Address:", 20_000)?
+    let names = ["Kim", "Robin", "Sam", "Alex"]
     let guests: Vec<u64> = []
-    for place in [first.clone(), first, second.clone(), second] { guests.push(c.starts("whole", ["--join", place.clone(), "--with", "2", "--seconds", "60"])?) }
+    for i in 0..names.len() { guests.push(c.starts("whole --name ${names[i]} --join ${if i < 2 { first } else { second }} --with 2 --seconds $seconds")?) }
     let (sum, all): (u64, Vec<Told>) = (0, [])
     for room: u64 in 0..2 {
-        let pair: Vec<Told> = [c.told(guests[2 * room], "Kim", 60)?, c.told(guests[2 * room + 1], "Kim", 60)?]
-        let (worlds, wrong) = one_match(pair, 2, 60)
+        let pair: Vec<Told> = []
+        for i in 2 * room..2 * room + 2 {
+            pair.push(c.told(guests[i], names[i], seconds)?)
+            all_good(too_few(c.says(guests[i], "Ways ${names[i]}", 10_000)?, ["Address"], seconds))?
+        }
+        let (worlds, wrong) = one_match(pair, 2, seconds)
         all_good(if wrong == "" { "" } else { "room ${room + 1}: $wrong" })?
         sum += worlds
         all.append_move(pair)
     }
-    for who in guests { all_good(too_few(c.says(who, "Ways Kim", 10_000)?, ["Address"], 60))? }
     "$sum worlds compared, ${told_shortly(all)}"
 }
 /// What the known match comes to in a build of this program: `whole` is the release build, `whole-dev` the dev build.
