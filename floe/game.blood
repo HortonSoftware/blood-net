@@ -1,8 +1,9 @@
 /// The game around the rules: one frame after the other, in a window and in a page alike.
 namespace floe
 
-/// The number of these rules. It counts up with every change that makes a match come out differently: two games with different
-/// numbers do not meet.
+/// How many can play, and the number of these rules. It counts up with every change that makes a match come out differently: two games
+/// with different numbers do not meet. Every program of Floe takes both from here.
+pub const SEATS: u64 = rules.SEATS
 pub const RULES: u32 = 1
 
 /// What a machine may do when somebody deserves it. `floe.pc` gives it Steam's achievement.
@@ -23,12 +24,14 @@ pub struct Game {
     priv song: u64 // how many pairs of music have been played
     priv start: bool // held down until everybody agrees that the match has begun
     priv stop: bool // the same for the way back to the lobby
-    priv goes: bool // out of a match, until this player is alone in the lobby
+    priv goal: Option<u8> // the same for a setting that this player has just chosen. Else they hold what the match has
+    priv bots: Option<u8>
     priv down: u64 // since when the line is down, or one of the three numbers below
     priv status: net.Status
-    priv phase: rules.Phase
-    priv prized: bool
-    priv walked: i32
+    priv phase: rules.Phase // that of the newest world that is sure
+    priv free: bool // the button was let go after the menu closed: from then on it is the animal's
+    priv walked: u32 // for so many ticks, and up to which one that is counted
+    priv tick: u32
     priv quits: bool
 }
 
@@ -37,13 +40,13 @@ pub fn Game.new(quits: bool) -> Game needs { net.Shelf } { Game.of(Taste.read(st
 fn Game.of(taste: Taste, quits: bool) -> Game {
     Game {
         picture: screen.Picture.new(), painter: Painter.new(), panel: Panel.new(), mixer: screen.Mixer.new(sounds()), menu: Menu.new(), touch: screen.Touch.new()
-        taste, song: 0, start: false, stop: false, goes: false, down: STANDS, status: .Alone, phase: .Lobby, prized: false, walked: 0, quits
+        taste, song: 0, start: false, stop: false, goal: .Some(taste.goal), bots: .Some(taste.bots), down: STANDS, status: .Alone, phase: .Lobby, free: true, walked: 0, tick: 0, quits
     }
 }
 
 /// The whole game in a window: returns when the player leaves it.
 pub fn play() needs { net.Net, net.Shelf, screen.Screen, std.tasks.Tasks, Prize } {
-    net.play(rules.World.new(net.Net.now())) { mut room =>
+    net.play(rules.World.new(net.Net.now()), seats: SEATS) { mut room =>
         let g = Game.new(true)
         while screen.Screen.next() && g.frame(mut room) {}
     }
@@ -61,11 +64,14 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.
     for deed in g.menu.step(g.picture, facts, hands, stick, view, now) { if !g.act(deed, facts, mut room, now) { stays = false } }
     screen.Screen.typing(g.menu.open && g.menu.page is .Join)
     // 2. The room gets the rest.
-    room.step(g.pad(facts, stick, hands.button || thumbs.2, room))
-    if g.start && !(room.sure().phase is .Lobby) { g.start = false }
-    if g.stop && room.sure().phase is .Lobby { g.stop = false }
-    g.watch(mut room, now)
+    let button = hands.button || thumbs.2
+    g.free = !g.menu.open && (g.free || !button)
+    let pad = g.pad(facts, stick, button && g.free, room)
+    room.step(pad)
+    let after = g.facts(room)
+    g.watch(after, mut room, now)
     g.mind_the_line(now)
+    g.learn(pad, room)
     // 3. Sound: what the match has just told, over the music.
     hear(mut g.mixer, room.cues(), room.world(), room.me(), g.taste.sound)
     if g.menu.clicked { g.mixer.play(CLICK, 40 * g.taste.sound) }
@@ -75,7 +81,7 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.
     // 4. The picture, if anybody can see it.
     if screen.Screen.seen() {
         let (sight, all) = g.look(room)
-        g.paint(room.world(), sight, all, g.facts(room), view, hands.by)
+        g.paint(room.world(), sight, all, after, view, hands.by)
         screen.Screen.show(g.picture)
     }
     stays
@@ -83,8 +89,8 @@ pub fn Game.frame(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.
 
 fn Game.pad(g: Game, f: Facts, stick: (i32, i32), button: bool, room: net.Room<rules.World, rules.Pad, rules.Cue>) -> rules.Pad {
     let w = room.world()
-    // Everybody else holds down the settings of the match as they stand, so nothing changes when the first one leaves.
-    let pad = rules.Pad { goal: if f.first { g.taste.goal } else { w.goal }, bots: if f.first { g.taste.bots } else { w.bots }, start: g.start, stop: g.stop, pause: g.menu.open && f.alone && f.playing, ..rules.Pad.default() }
+    // Everybody holds down the settings of the match as they stand, so nothing changes when the first one leaves.
+    let pad = rules.Pad { goal: g.goal ?? w.goal, bots: g.bots ?? w.bots, start: g.start, stop: g.stop, pause: g.menu.open && f.alone && f.playing, host: f.hosts, ..rules.Pad.default() }
     if g.menu.open { return pad }
     let far = rules.far(stick.0, stick.1)
     if far > 20 { pad.stick = rules.way_of(stick.0, stick.1) + if far > 90 { 1 } else { 33 } }
@@ -97,9 +103,9 @@ fn Game.act(mut g: Game, deed: Deed, f: Facts, mut room: net.Room<rules.World, r
     match deed {
         .Play => g.start = true
         .End => g.stop = true
-        .Leave => { room.leave(); g.stop = true; g.goes = true }
-        // A new match with the same world. Whoever stood still as well and hears this player comes along.
-        .PlayOn => room.leave()
+        // Out and alone, and this player's own world goes back to the lobby.
+        .Leave => { room.leave(); g.stop = true }
+        .PlayOn => room.play_on()
         // No longer looking, or on the way: this player stays where they are.
         .Stop => room.leave()
         .Quit => return false
@@ -110,7 +116,7 @@ fn Game.act(mut g: Game, deed: Deed, f: Facts, mut room: net.Room<rules.World, r
         .Send => match screen.Screen.copy(f.link) {
             .Copied => g.menu.tell("Copied.", now)
             .Asked => {}
-            .Failed => g.menu.tell("It could not be copied. The code is ${spaced(f.code)}.", now)
+            .Failed => g.menu.tell("It could not be copied. The code is ${if f.code != "" { spaced(f.code) } else { f.link.clone() }}.", now)
         }
         .Join { place } => room.join(place)
         .Anybody => room.seek()
@@ -118,87 +124,99 @@ fn Game.act(mut g: Game, deed: Deed, f: Facts, mut room: net.Room<rules.World, r
         .Ban { seat } => room.ban(seat)
         .Sound { to } => g.taste.sound = to
         .Music { to } => g.taste.music = to
-        .Goal { to } => g.taste.goal = to
-        .Bots { to } => g.taste.bots = to
+        .Goal { to } => { g.taste.goal = to; g.goal = .Some(to) }
+        .Bots { to } => { g.taste.bots = to; g.bots = .Some(to) }
     }
     if deed is (.Sound { .. } | .Music { .. } | .Goal { .. } | .Bots { .. }) { g.keep() }
     true
 }
 
-/// Tells once why this player is alone again, sees a match begin and end, and remembers that they know how to play.
-fn Game.watch(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.Cue>, now: u64) needs { net.Net, net.Shelf, Prize } {
-    if room.status() != g.status {
-        let sent_out = g.status is (.Joined | .Retrying)
-        // Into another match: nothing that was meant for the last one is held down there.
-        if room.status() is .Joined && !(g.status is .Retrying) { g.start = false; g.stop = false; g.goes = false }
-        g.status = room.status()
-        // Sent out of a match: back to the lobby. Not let into one: what this player played before goes on.
-        if g.status is .Out(_) { g.menu.tell("${g.status}", now); if sent_out { g.stop = true } }
+/// Sees where this player has come to and tells it once, sees a match begin and end, and lets go of what was held down for long enough.
+fn Game.watch(mut g: Game, f: Facts, mut room: net.Room<rules.World, rules.Pad, rules.Cue>, now: u64) needs { net.Net, Prize } {
+    let (was, status, phase) = (g.status, room.status(), room.sure().phase)
+    if status != was {
+        g.status = status
+        // Nobody is looked for any more: from now on friends can come in, and nobody else. If this is somebody else's match, it says nothing.
+        if was is .Seeking { room.admit(.Friends) }
+        // In another match: nothing that was meant for the last one is held down there, and the menu that was open is not about this one.
+        if status is .Joined && was is (.Joining | .Seeking) && !f.hosts { g.start = false; g.stop = false; g.goal = .None; g.bots = .None; g.phase = phase; g.menu.close() }
+        // Sent out of a match: back to the lobby. Not let into one: what this player played before goes on. A place that nobody knows is told at once.
+        if status is .Out(why) { g.menu.tell("$status", now); if was is (.Joined | .Retrying) && why != .NoSuchRoom { g.stop = true } }
     }
-    // Whoever leaves while the line is down may find that somebody came along. They play on there, and this player goes.
-    if g.goes {
-        let me = room.me()
-        if room.sure().phase is .Lobby { g.goes = false } else if room.players().any({ p => p.here && p.seat != me }) { room.leave() }
-    }
-    let sure = room.sure()
-    if g.phase is .Lobby && !(sure.phase is .Lobby) { g.menu.open = false } // it begins: hands on the animal
-    g.phase = sure.phase
-    if !(sure.phase is .Won) { g.prized = false } else if !g.prized && sure.winner.to_u64() == room.me() {
-        g.prized = true
+    // A wish is held down until everybody agrees that it has happened, or until somebody else decides.
+    let (w, sure) = (room.world(), room.sure())
+    if !f.first || !(phase is .Lobby) { g.start = false; g.goal = .None; g.bots = .None }
+    if !f.first || phase is .Lobby { g.stop = false }
+    if g.goal == .Some(sure.goal) && w.goal == sure.goal { g.goal = .None }
+    if g.bots == .Some(sure.bots) && w.bots == sure.bots { g.bots = .None }
+    if g.phase is .Lobby && !(phase is .Lobby) { g.menu.close() } // it begins: hands on the animal
+    if phase is .Won && !(g.phase is .Won) && sure.winner.to_u64() == room.me() {
         let people = 0u64
-        for i in 0..sure.animals.len() { if sure.animals[i].by is .Person { people += 1 } }
+        for i in 0..sure.animals.len() { if sure.animals[i].by is (.Person | .Away) { people += 1 } }
         if people > 1 { Prize.won() }
     }
-    if g.taste.knows == 3 || room.me() >= rules.SEATS { return }
-    let w = room.world()
-    let me: view rules.Animal = w.animals[room.me()]
-    let before = g.taste.knows
-    if !g.menu.open && rules.far(me.vx, me.vy) > 200 { g.walked += 1 }
+    g.phase = phase
+}
+/// Remembers that this player knows how to play: that they have walked for 41 ticks, and dashed after that.
+fn Game.learn(mut g: Game, pad: rules.Pad, room: net.Room<rules.World, rules.Pad, rules.Cue>) needs { net.Shelf } {
+    let (w, before, me) = (room.world(), g.taste.knows, room.me())
+    if before == 3 || me >= SEATS { return }
+    let own: view rules.Animal = w.animals[me]
+    if w.tick != g.tick && pad.stick != 0 && rules.far(own.vx, own.vy) > 200 { g.walked += 1 }
+    g.tick = w.tick
     if g.walked > 40 { g.taste.knows |= 1 }
-    if me.dashed != 0 && g.taste.knows & 1 != 0 && since(w.tick, me.dashed) < 5 { g.taste.knows |= 2 }
+    if own.dashed != 0 && g.taste.knows & 1 != 0 && since(w.tick, own.dashed) < 5 { g.taste.knows |= 2 }
     if g.taste.knows != before { g.keep() }
 }
 /// While the line is down the match stands still. After three seconds the menu comes by itself, because it holds the way out, and it goes when the match goes on.
+/// In the lobby its rows are there anyway, and "Leave" is the first: marked, it would be pressed by whoever is just dashing.
 fn Game.mind_the_line(mut g: Game, now: u64) {
     if !(g.status is .Retrying) {
-        if g.down == SHOWN && g.menu.page is .Home { g.menu.open = false }
+        if g.down == SHOWN && g.menu.page is .Home { g.menu.close() }
         g.down = STANDS
     } else if g.down == STANDS { g.down = now } else if g.down > OPEN_ANYWAY && now > g.down + 3_000_000_000 {
-        g.down = if g.menu.open { OPEN_ANYWAY } else { SHOWN }
+        g.down = if g.menu.open || g.phase is .Lobby { OPEN_ANYWAY } else { SHOWN }
         if g.down == SHOWN { g.menu.turn_to(.Home) }
     }
 }
 const STANDS: u64 = 0
 const SHOWN: u64 = 1 // the menu came by itself
-const OPEN_ANYWAY: u64 = 2 // it was open already
+const OPEN_ANYWAY: u64 = 2 // it was open already, or is always to be seen
 fn Game.keep(g: Game) needs { net.Shelf } { let _ = net.Shelf.put("taste", std.bytes.of_str(g.taste.written())) }
 
 fn Game.facts(g: Game, room: net.Room<rules.World, rules.Pad, rules.Cue>) -> Facts needs { net.Net } {
     let w = room.world()
     let s = room.status()
-    let f = Facts { playing: !(w.phase is .Lobby), hosts: false, away: s is (.Seeking | .Joining | .Retrying), broken: s is .Retrying, goal: w.goal, bots: w.bots, taste: g.taste, quits: g.quits }
-    let found = false
+    let f = Facts { playing: !(w.phase is .Lobby), hosts: false, away: s is (.Seeking | .Joining | .Retrying), broken: s is .Retrying, goal: g.goal ?? w.goal, bots: g.bots ?? w.bots, taste: g.taste, quits: g.quits }
+    let first = first_of(room.players())
+    f.first = first == room.me()
     for p in room.players() {
-        if p.here && !found { found = true; f.first = p.seat == room.me() }
-        if p.host { f.hosts = p.seat == room.me() }
-        if p.seat != room.me() { f.people.push((p.seat, g.name_of(p))) }
+        if p.seat == room.me() { f.hosts = p.host; continue }
+        f.people.push((p.seat, g.name_of(p)))
+        if p.seat == first && !f.playing { f.waits = "${g.picture.cut(g.name_of(p), 90)} starts the match." }
     }
     f.alone = f.people.len() == 0
-    if !f.first && !f.playing { for p in room.players() { if p.here { f.waits = "${g.name_of(p)} starts the match."; break } } }
-    if w.phase is .Won && w.clock > rules.OVER && room.me() < rules.SEATS {
+    if w.phase is .Won && w.clock > rules.OVER && room.me() < SEATS {
         f.again = !w.animals[room.me()].again
         if !f.again && !f.alone { f.waits = "Waiting for the others." }
     }
     for d in room.doors() {
+        if d.way == "Steam" { f.steam = true; f.steam_says = d.state.clone(); continue }
         let browser = d.way == "Link" // its link opens the game in a browser, so it goes before an address
-        if d.way == "Steam" { f.steam = true } else if d.link != "" && (browser || f.link == "") { f.link = d.link.clone() }
-        if browser && d.link == "" { f.state = d.state.clone() }
+        if d.link != "" && (browser || f.link == "") { f.link = d.link.clone() }
+        if browser || f.state == "" { f.state = d.state.clone() }
     }
     let parts = f.link.split("#")
-    f.code = if parts.len() == 2 { parts[1].clone() } else if f.link.len() <= 12 { f.link.clone() } else { "" }
+    f.code = if parts.len() == 2 { parts[1].clone() } else { "" }
     if g.menu.open && (g.menu.page is .Friends || g.menu.page is .Join) { for x in room.friends() { if x.online { f.friends.push(Friend { id: x.id.clone(), name: x.name.clone(), place: x.place.clone() }) } } }
     if f.away { f.trouble = "$s" }
     f
+}
+/// The seat of the first one at the table: whoever opened the match, or while they are not here the lowest seat that is. The rules look for the same one.
+fn first_of(players: Vec<net.Player>) -> u64 {
+    for p in players { if p.here && p.host { return p.seat } }
+    for p in players { if p.here { return p.seat } }
+    SEATS
 }
 /// Nobody types a name. Without one from Steam, or with one that our letters cannot write, a person is called what their
 /// animal is.
@@ -209,25 +227,28 @@ const KINDS: [str; 4] = ["Penguin", "Fox", "Walrus", "Seal"]
 fn Game.look(g: Game, room: net.Room<rules.World, rules.Pad, rules.Cue>) -> (Sight, Vec<str>) {
     let w = room.world()
     let (names, all): (Vec<str>, Vec<str>) = (["", "", "", ""], [KINDS[0], KINDS[1], KINDS[2], KINDS[3]])
-    for p in room.players() { if p.seat < rules.SEATS { let name = g.name_of(p); names[p.seat] = if p.here { name.clone() } else { "$name ..." }; all[p.seat] = name } }
+    for p in room.players() { if p.seat < SEATS { let name = g.name_of(p); names[p.seat] = if p.here { name.clone() } else { "$name ..." }; all[p.seat] = name } }
     (Sight { me: room.me(), names, named: w.phase is .Lobby || w.phase is .Ready || (w.phase is .Play && w.clock < GO) }, all)
 }
 
 /// The whole picture, from what is given here and nothing else: the same in a match, in a test and in `moments.blood`.
 fn Game.paint(mut g: Game, w: rules.World, sight: Sight, all: [str], f: Facts, view: screen.View, by: screen.By) {
     g.picture.begin(view, screen.ink(DEEP))
-    g.painter.scene(mut g.picture, w, sight)
     let (wide, high) = (view.wide.to_i32(), view.high.to_i32())
+    let hint: Option<Hint> = .None
+    if g.taste.knows != 3 && !g.menu.open && sight.me < SEATS {
+        let taken: Vec<(i32, i32, i32, i32)> = [(s.x, s.y, s.wide, s.high) for s in g.menu.spots(g.picture, f, view)]
+        if f.playing { for seat in 0..SEATS { let (x, y, wide) = block(g.picture, seat, view.touch); taken.push((x, y, wide, 32)) } }
+        let (mx, my) = middle(g.picture)
+        let (x, y) = place(w, sight.me, mx, my)
+        hint = .Some(Hint.new(g.picture, g.taste.knows, by, x, y, taken))
+    }
+    g.painter.scene(mut g.picture, w, sight, hint)
     if w.phase is .Lobby {
         let times = if wide >= high { 4 } else { 5 }
         paint_title(mut g.picture, if wide >= high { 8 } else { (wide - g.picture.width("Floe") * times) / 2 }, 8, times, w.tick)
     } else { g.panel.paint(mut g.picture, g.painter, w, sight, view.touch) }
     paint_big(mut g.picture, w, sight, all)
-    if g.taste.knows != 3 && !g.menu.open && sight.me < rules.SEATS && w.animals[sight.me].state is .Stands {
-        let (mx, my) = middle(g.picture)
-        let (x, y) = place(w, sight.me, mx, my)
-        paint_signs(mut g.picture, x, y + 12, g.taste.knows, by, w.tick)
-    }
     paint_foot(mut g.picture, g.menu, f, view, by, w.tick)
     if view.touch && !g.menu.open { g.touch.paint(mut g.picture, screen.ink(SNOW), f.playing); if f.playing { sign_menu(mut g.picture) } }
     g.menu.paint(mut g.picture, f, view, by)

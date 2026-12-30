@@ -1,0 +1,66 @@
+/// What the game remembers, and the signs that show how to play.
+namespace floe
+
+test "the taste is read as it was written" {
+    for sound in 0..5i32 { for music in 0..5i32 { for goal in 0..3u8 { for bots in 0..4u8 { for knows in 0..4u8 {
+        let t = Taste { sound, music, goal, bots, knows }
+        assert Taste.read(t.written()) == t
+    } } } } }
+    // What was never written, or spoiled, counts as not there. The rest of the line still counts.
+    for text in ["", " ", "sound", "sound 5", "sound -1 music x goal 3 bots 4 knows 9", "sound3music2", "noise ".repeat(20_000), "99999999999999999999 sound", "\u{0}\u{FFFD}", "music 18446744073709551616"] { std.test.assert_eq(text, Taste.read(text), Taste {}) }
+    assert Taste.read("sound 9 music 0 goal 2 bots 7 colour 4 knows 3 and more") == Taste { music: 0, goal: 2, knows: 3 }
+}
+
+/// One picture for one player alone, whose clock goes on by a sixtieth of a second.
+fn next(mut g: Game, mut room: net.Room<rules.World, rules.Pad, rules.Cue>, stage: view Shared<Mutex<screen.Stage>>, h: screen.Hands) needs { net.Net, net.Shelf, screen.Screen, Prize, std.sys.Clock.TestControl } {
+    stage.with_mutex { mut s => s.hands = [h.clone()] }
+    std.sys.Clock.TestControl.advance(std.time.nanos(16_666_667))
+    assert g.frame(mut room)
+}
+/// Whether a sign stands in the picture: then the same world paints another one for somebody who needs none.
+priv fn shows_how(mut g: Game, room: net.Room<rules.World, rules.Pad, rules.Cue>) -> bool needs { net.Net } {
+    let (f, knows) = (g.facts(room), g.taste.knows)
+    let sums: Vec<u64> = []
+    for now in [knows, 3] {
+        let (sight, all) = g.look(room)
+        g.taste.knows = now
+        g.paint(room.world(), sight, all, f, WIDE, .Keys)
+        sums.push(g.picture.sum())
+    }
+    g.taste.knows = knows
+    sums[0] != sums[1]
+}
+
+test "the signs go away once somebody has walked and dashed" {
+    let stage = Shared.new_mutex(screen.Stage { hungry: 0 })
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Clock.Test, net.Net.Alone, net.Shelf.Forget, screen.Acted(stage.share()), Prize.None } {
+        let room: net.Room<rules.World, rules.Pad, rules.Cue> = net.open(rules.World.new(7), seats: SEATS)
+        let g = Game.new(true)
+        // Standing about, being pushed around and dashing teach nobody to walk.
+        for n in 0..240 { next(mut g, mut room, stage, screen.Hands { button: n % 60 < 30 }) }
+        assert g.taste.knows == 0 && shows_how(mut g, room)
+        // Round and round. The first sign goes with the 41st tick in which the animal really walks.
+        let (walked, turns) = (0u32, 0u32)
+        while g.taste.knows == 0 && turns < 600 {
+            let (x, y) = (room.world().animals[0].x, room.world().animals[0].y)
+            let way = rules.way_of(-y - x, x - y)
+            let tick = room.world().tick
+            next(mut g, mut room, stage, screen.Hands { x: rules.way_x(way) / 2, y: rules.way_y(way) / 2 })
+            let w = room.world()
+            if w.tick != tick && rules.far(w.animals[0].vx, w.animals[0].vy) > 200 { walked += 1 }
+            turns += 1
+        }
+        assert g.taste.knows == 1 && walked == 41 && shows_how(mut g, room)
+        // The second one with the next dash, which comes when the button is let go.
+        for _ in 0..30 { next(mut g, mut room, stage, screen.Hands { button: true }) }
+        assert g.taste.knows == 1 && shows_how(mut g, room)
+        for _ in 0..4 { next(mut g, mut room, stage, screen.Hands {}) }
+        assert g.taste.knows == 3 && !shows_how(mut g, room)
+        // Whoever starts the game again is not shown it again.
+        let again = Game.new(true)
+        next(mut again, mut room, stage, screen.Hands {})
+        assert again.taste == g.taste && !shows_how(mut again, room)
+        room.close()
+    }
+}
