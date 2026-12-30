@@ -82,8 +82,9 @@ struct Reached {
     /// How many more packets are taken from them now, as long as they have no seat here.
     share: Share = Share {}
 }
-/// A place, and the way that was sent there; 0: a way went there by itself, or has given it up. `seen`: this machine has been in it since. `since` is when it was denied.
-struct Stay { place: str, way: u8 = 0, seen: bool = false, since: u64 = 0 }
+/// A place, and the way that was sent there; 0: a way went there by itself, or has given it up. `seen`: this machine has been in it since. `ours`: whoever holds the match has
+/// named it, so it is the match's until they name another one. `since` is when it was denied.
+struct Stay { place: str, way: u8 = 0, seen: bool = false, ours: bool = false, since: u64 = 0 }
 
 /// So many things a second are taken from one line, and twice as many at once.
 const PACE_IN: u64 = 1_000
@@ -640,7 +641,7 @@ fn Table.move_over(mut t: Table) needs { Ways } {
     for s in t.tried { if !t.is_theirs(s) { Ways.leave(s.place) } }
     t.tried = [s.clone() for s in t.tried if t.is_theirs(s)]
     t.leave_all()
-    for s in t.tried { if Stay.kind(s.place) == 0 { t.address = s.place.clone(); t.gate = t.met_there() } else if s.way != 0 { t.places.push(Stay { place: s.place.clone(), way: s.way }) } }
+    for s in t.tried { if Stay.kind(s.place) == 0 { t.address = s.place.clone(); t.gate = t.met_there() } else if s.way != 0 { t.places.push(Stay { place: s.place.clone(), way: s.way, ours: t.host_names(s.place) }) } }
     t.asked = 0; t.quiet = false; t.tried = []; t.let_in = 0
     // Where the host is when it lets this player in is where the match is. If it has just come back from a way of its own, it says so in a moment.
     let (host, age) = (t.sign.host, t.age)
@@ -718,7 +719,7 @@ fn Table.take_places(mut t: Table) needs { Ways } {
     let (there, places): (Vec<str>, Vec<Stay>) = (Ways.places(), [])
     for kind: u64 in 1..3 {
         let old = t.places.find({ s => Stay.kind(s.place) == kind }) ?? Stay { place: "" }
-        if there.find({ p => Stay.kind(p) == kind }) is .Some(place) { places.push(Stay { way: if place == old.place { old.way } else { 0 }, seen: true, place }) }
+        if there.find({ p => Stay.kind(p) == kind }) is .Some(place) { places.push(Stay { way: if place == old.place { old.way } else { 0 }, seen: true, ours: true, place }) }
         else if old.way != 0 && !old.seen { places.push(old) }
     }
     t.places = places
@@ -730,11 +731,13 @@ fn Table.follow_host(mut t: Table) needs { Ways } {
     t.denied.retain({ s => age - s.since < 30 * SECOND })
     let .Some(host) = t.sign.host else { return () }
     let .Some(n) = t.index(host.id) else { return () }
+    let named = t.peers[n].hello.places.clone()
+    for s in mut t.places { if named.contains(s.place) { s.ours = true } }
     let settled = t.peers[n].named == 0 || age - t.peers[n].named >= MUTE
     if !settled { return () }
     // Where only people are who have no seat here is not where this match is: this player came by on the way to somebody else.
-    for s in t.places { if t.is_strange(s.place) { Ways.leave(s.place) } }
-    t.places = [s.clone() for s in t.places if !t.is_strange(s.place)]
+    for s in t.places { if t.is_strange(s) { Ways.leave(s.place) } }
+    t.places = [s.clone() for s in t.places if !t.is_strange(s)]
     if age - t.peers[n].heard > SECOND { return () }
     let moved = false
     for kind: u64 in 1..3 {
@@ -744,12 +747,12 @@ fn Table.follow_host(mut t: Table) needs { Ways } {
         if way == 0 { t.denied.push(Stay { place, since: age }); continue }
         for s in t.places { if Stay.kind(s.place) == kind { Ways.leave(s.place) } }
         t.places.retain({ s => Stay.kind(s.place) != kind })
-        t.places.push(Stay { place, way })
+        t.places.push(Stay { place, way, ours: true })
         moved = true
     }
     if moved { Ways.open(t.tag(), t.sign) }
 }
-fn Table.is_strange(t: Table, place: str) -> bool { !t.is_named(place) && t.peers.any({ r => t.age - r.named >= MUTE && r.hello.places.contains(place) }) }
+fn Table.is_strange(t: Table, s: Stay) -> bool { !s.ours && !t.is_named(s.place) && t.peers.any({ r => t.age - r.named >= MUTE && r.hello.places.contains(s.place) }) }
 /// The first place of this kind in their greeting, if a way knows it.
 fn Table.named_place(t: Table, n: u64, kind: u64) -> Option<str> needs { Ways } {
     let .Some(place) = t.peers[n].hello.places.find({ p => Stay.kind(p) == kind }) else { return .None }
