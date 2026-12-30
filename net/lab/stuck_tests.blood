@@ -77,6 +77,19 @@ test "sleep: the time of the sleep is not counted" {
     assert s.core().status is .Retrying
 }
 
+// B is asleep while A plays on for a second, leaves, and closes the line. All of that waits for B, and it has A's word. So it goes on at once, from the
+// last tick that A closed.
+test "sleep: whoever slept while the room left goes on where it had been" {
+    let l = started(2, Line {}, 1)
+    let slept = l.at_place(1).confirmed
+    l.machines[1].asleep = l.step + 150
+    l.play(60)
+    let had = l.at_place(0).confirmed
+    l.machines[0].core.leave()
+    l.play(150)
+    assert had > slept + 50 && l.at_place(1).room && l.at_place(1).settled > had && !(l.at_place(1).status is .Retrying)
+}
+
 /// A piece of a world of so many, as the room A sends it to B.
 fn Scene.piece(mut s: Scene, mark: u64, index: u64, total: u64) {
     let w = s.head(net.PIECE)
@@ -104,6 +117,32 @@ test "piece: whoever gets a large world is not told that the line is down" {
     for k in 0..8 { s.piece(t, k, 9); s.steps(30); assert s.core().status is .Joined }
     s.steps(net.TOLD)
     assert s.core().status is .Retrying
+}
+
+/// Whether this packet is a piece of a world.
+fn of_a_world(bytes: [u8]) -> bool {
+    let at: u64 = 0
+    if !((try net.Head.read(bytes, mut at)) is .Ok(.Some(h)) && h.kind == net.PIECE) { return false }
+    (try net.Piece.read(bytes, mut at)) is .Ok(x) && x.what == 0
+}
+// A bit falls over in C's world, and it gets the room's. Much later that happens once more, and in that moment the network brings the world of the first
+// time again. C would have less than it has said, and if A crashed now, a tick that was settled with C's help might be nowhere.
+test "wrong: an old world that comes once more sets nobody back" {
+    let l = started(3, Line {}, 1)
+    let old: Vec<Flight> = []
+    for time in 0..2 {
+        l.machines[2].core.world.things[5].hp += 1
+        for w in mut l.machines[2].core.ring { w.things[5].hp += 1 }
+        let has: u64 = 0
+        for _ in 0..200 {
+            if time == 1 && l.machines[2].core.wrong is .Some(_) { for f in old { l.flying.push(Flight { due: l.step, ..f.clone() }) } }
+            l.play(1)
+            if time == 0 { for f in l.flying { if f.to == 2 && of_a_world(f.bytes) { old.push(f.clone()) } } }
+            assert l.machines[2].core.confirmed >= has
+            has = l.machines[2].core.confirmed
+        }
+        assert l.whole() && old.len() > 0 && l.machines[2].core.wrongs.len() == time + 1
+    }
 }
 
 /// "You have no chair here", and "This match is full", as somebody of this match says them.
@@ -166,19 +205,21 @@ test "stranger: whoever held the room may be in another match by now" {
     }
 }
 
-// A holds the room and hears nobody any more. D speaks up, whom A does not know: it came while A was cut off. A must not call it a stranger. D would
-// leave the match that it is in for the one where A stands.
+// A holds the room, and D speaks up like a member, whom A does not know. A tells it to knock, whatever match it speaks of: D slept, and meanwhile the
+// others may have gone on in another one. But when A hears nobody any more, D may have come while A was cut off. Then A must not call it a stranger, or D
+// would leave the match that it is in for the one where A stands.
 test "stranger: a room that is stuck says so to nobody" {
-    for stuck in [false, true] {
+    for (stuck, other) in [(false, false), (false, true), (true, false)] {
         let s = scene(3, 0)
         let (m, new) = (s.num(), net.Peer { id: 1_005 })
         s.lab.machines[0].news.push(.Came { peer: new, who: net.Who { start: 77, ids: ["key:9"], name: "" } })
         s.steps(if stuck { net.TOLD + net.LEASE + 2 } else { 1 })
-        let w = s.head(net.PLAYER)
+        let w = if other { net.Bits.new() } else { s.head(net.PLAYER) }
+        if other { net.Head { kind: net.PLAYER, why: 0, game: 9_999 }.write(mut w) }
         lost(m, m, s.first()).write(mut w)
         s.lab.machines[0].news.push(.Packet { from: new, bytes: w.finish() })
         s.steps(1)
-        assert s.core().stuck() == stuck && s.core().porter.answers.any({ x => x.peer == new }) != stuck
+        assert s.core().stuck() == stuck && s.core().porter.answers.any({ x => x.peer == new && x.why is .None }) != stuck
     }
 }
 
@@ -203,6 +244,20 @@ test "stranger: whoever finds the match full gets the next seat that is free" {
     assert l.whole() && l.plays(2, game) && l.at_place(2).me == 1 && l.taken(0) == 3
 }
 
+// A has just let D in and crashes, before B and C have heard of D. Their room does not know D, says so, and D gets a chair from it.
+test "list: somebody who sat down when the holder crashed knocks again" {
+    let l = apart(4, Line {}, 1)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    let game = l.at_place(0).game
+    l.join(3, 0)
+    for i in 1..3 { l.lines[i].dead = l.step + 100 }
+    for _ in 0..40 { if l.at_place(3).game != game { l.play(1) } }
+    l.crash(0)
+    assert l.at_place(3).game == game && l.taken(3) == 4 && l.taken(1) == 3 && l.taken(2) == 3
+    l.play(300)
+    assert l.whole() && l.plays(3, game) && l.taken(1) == 4
+}
+
 /// Who sits in the scene, as a line.
 fn Scene.peer(s: Scene, i: u64) -> net.Peer { net.Peer { id: s.lab.machines[s.me].known[i].1 } }
 // B had knocked for a new chair and given up, because no answer came. But A has given it one, and now its words arrive again. Whatever B says would count
@@ -210,7 +265,7 @@ fn Scene.peer(s: Scene, i: u64) -> net.Peer { net.Peer { id: s.lab.machines[s.me
 test "stranger: whoever has another life than they think comes anew" {
     let s = scene(3, 1)
     let (m, t, l) = (s.num(), s.first(), net.World.fresh(s.core().list))
-    l.sit(1, s.core().mine, s.core().life + 1, 1)
+    l.sit(1, s.core().mine, s.core().life % 127 + 1, 1)
     l.changes += 1
     s.rules(0, net.Word { list: l.mark(), ..s.word(m, t, 1) })
     s.steps(1)
@@ -514,13 +569,14 @@ test "again: nobody may be missing when a new match opens by itself" {
     }
 }
 // A has crashed, and its player knocks here again. C is here and as stuck as B, because it does not hear B. But they are two of three: as soon as C hears B
-// again, the match goes on.
+// again, the match goes on. That B's own player knocks from another machine as well changes nothing: B is still here.
 test "again: no new match is opened as long as enough are left for the old one" {
     let s = scene(3, 1)
-    let (m, t, game, peer) = (s.num(), s.first(), s.core().game, net.Peer { id: 1_005 })
+    let (m, t, game, peer, own) = (s.num(), s.first(), s.core().game, net.Peer { id: 1_005 }, net.Peer { id: 1_006 })
     s.lab.machines[1].news.push(.Came { peer, who: who(0, 77) })
+    s.lab.machines[1].news.push(.Came { peer: own, who: who(1, 78) })
     for k in 0..400 {
-        if k % 20 == 0 { s.knocks(peer, false) }
+        if k % 20 == 0 { s.knocks(peer, false); s.knocks(own, false) }
         s.says(2, net.Said { hears: 0, ..lost(m, m, t) })
         s.steps(1)
         assert s.core().game == game
@@ -542,13 +598,57 @@ test "again: the last one who was missing was only cut off" {
     assert l.whole() && l.at_place(0).game != game && l.taken(0) == 5 && l.at_place(0).opened == 2
 }
 // C, D and E have started their games again. A and B both see that the old match is over. A goes first, because its place is lower, and B comes along.
+// If B holds the room, it lets nobody in while it is A's turn: they would sit in the old match, and A would be alone in the new one.
 test "again: three of five start their games again, and one of the others opens the match" {
-    let l = started(5, Line {}, 1)
-    for i in 2..5 { l.crash(i) }
+    for b_holds in [false, true] {
+        let l = started(5, Line { way: 3, more: 3, lost: 5 }, 1)
+        if b_holds { l.machines[0].asleep = l.step + 200; l.play(500) }
+        assert l.at_place(1).room == b_holds
+        for i in 2..5 { l.crash(i) }
+        l.play(100)
+        for i in 2..5 { l.again(i); l.join(i, 0) }
+        l.play(400)
+        assert l.whole() && l.taken(0) == 5 && l.at_place(0).opened == 2 && l.at_place(1).opened == 1
+    }
+}
+
+/// The player of machine `x` sits down at machine `i`, another PC. The upper half of a start stays with a PC, and all the others here have 0.
+fn Lab.sits_down(mut l: Lab<Toy, Press, Heard>, i: u64, x: u64) { l.starts += 1 << 32; l.gives(i, l.machines[x].person); l.starts -= 1 << 32 }
+// A PC whose word is needed falls asleep, and its player comes in from another one. The first may wake up and go on with what the others had said to it. So
+// nobody opens a match for that, neither while they knock nor when they sit here already. Somebody has to press.
+test "stuck: a second PC of the same person proves nothing" {
+    // A holds the room and sleeps, and B is left.
+    let l = apart(3, Line {}, 1)
+    l.join(1, 0)
+    l.play(300)
+    l.machines[0].asleep = l.step + 5_000
     l.play(100)
-    for i in 2..5 { l.again(i); l.join(i, 0) }
-    l.play(400)
-    assert l.whole() && l.taken(0) == 5 && l.at_place(0).opened == 2 && l.at_place(1).opened == 1
+    l.sits_down(2, 0)
+    l.join(2, 1)
+    l.play(600)
+    assert l.at_place(1).opened == 1 && l.at_place(1).status is .Retrying
+    l.machines[1].core.play_on()
+    l.join(2, 1)
+    l.play(200)
+    let game = l.at_place(1).game
+    assert l.plays(1, game) && l.plays(2, game) && l.taken(1) == 2 && l.at_place(2).me == 0
+    // A holds the room, B sleeps and C crashes. Both players are back, and sit at A's.
+    l = apart(4, Line {}, 1)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    l.play(200)
+    l.machines[1].asleep = l.step + 5_000
+    l.crash(2)
+    l.play(100)
+    l.again(2)
+    l.join(2, 0)
+    l.sits_down(3, 1)
+    l.join(3, 0)
+    l.play(600)
+    assert l.taken(0) == 3 && l.at_place(3).me == 1 && l.at_place(0).opened == 1 && l.at_place(0).status is .Retrying
+    l.machines[0].core.play_on()
+    l.play(200)
+    let game = l.at_place(0).game
+    for i in [0u64, 2, 3] { assert l.plays(i, game) }
 }
 
 // A server and one player. The server falls over, and alone the player is too few. Then the server starts again and is back in its place.
