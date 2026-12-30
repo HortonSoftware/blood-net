@@ -56,6 +56,8 @@ struct Porter {
     open: bool
     /// For each place the last step in which it was not heard well.
     gaps: Vec<u64>
+    /// For which knock this machine has given the room away, because its own player sits down there: whose, and on which visit.
+    moved: Option<(Peer, u64)> = .None
     /// So many steps in a row nobody with a seat was heard. A sleep is one step.
     quiet: u64
     /// The first tick that was closed after the last change of the list: whoever has it knows of that change.
@@ -200,10 +202,17 @@ fn Core.holds_back<W, P, C>(c: Core<W, P, C>, k: u64) -> bool {
 /// Whoever comes back gets their own chair, with another life, and is `Away` until they press something. Their game may still run at another machine.
 /// That one is a stranger from now on, and hears why as soon as it speaks.
 fn Core.comes_back<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, visit: u64, from: Peer) {
-    // This player's own chair is given by whoever holds the room next. They answer the next knock.
-    if i == c.me { if !c.hand_over(false) { c.answer(from, .Some(.Elsewhere)) }; return () }
-    // Each time costs a life of this chair and a new list for everybody. An honest program waits this long before it knocks once more.
-    if c.clock < c.others[c.list.place(i)].seated + KNOCK_AGAIN { return () }
+    // This player's own chair is given by whoever holds the room next. They answer the next knock. If the room is here again and there is still a knock,
+    // the next one cannot hear them.
+    if i == c.me {
+        let once = c.agreed == c.term.num && c.porter.moved == .Some((from, visit))
+        if once || !c.hand_over(false) { c.answer(from, .Some(.Elsewhere)) } else if c.agreed != c.term.num { c.porter.moved = .Some((from, visit)) }
+        return ()
+    }
+    // Each time costs a life of this chair and a new list for everybody. An honest program waits this long before it knocks once more. Whoever has just
+    // taken over the room has given nobody a chair yet: the holder's player may be waiting for it at another machine.
+    let since = c.others[c.list.place(i)].seated
+    if since != c.began && c.clock < since + KNOCK_AGAIN { return () }
     // Started again on the same PC: nobody will speak with the word of the old one any more.
     if started_again(c.list.chairs[i].start, who.start) { c.trail.ends(one(c.list.place(i), c.list.chairs[i].life.to_u64())) }
     c.sit(i, who, visit, from)
@@ -856,8 +865,10 @@ fn Core.hear_no<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
 
 /// Names somebody else for the room and stays in the match as a guest (part 6.5). `better`: only a better home than this one, at once if this page is
 /// hidden, and otherwise if it was heard without a gap for five seconds. `false`: there is nobody. `true` also while it is under way.
+/// Whoever holds the room gives it away when their player sits down at another machine. That one has to have knocked here before the room goes back to the
+/// better home.
 fn Core.hand_over<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, better: bool) -> bool {
-    if !c.room || c.agreed != c.term.num { return true }
+    if !c.room || c.agreed != c.term.num || better && c.clock < c.began + 2 * KNOCK_AGAIN { return true }
     let voices = c.voices()
     let mine = voices[0].home()
     for k in 0..voices.len() {
