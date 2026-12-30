@@ -106,7 +106,7 @@ pub fn Roads.state(r: Roads) -> str {
 
 // ---- How it goes on by itself ----
 
-fn Roads.want(mut r: Roads, ok: bool, otherwise: str) { if !ok && r.broken.len() < 20 { r.broken.push(otherwise.clone()) } }
+fn Roads.want(mut r: Roads, ok: bool, otherwise: str) { if !ok && r.broken.len() < 20 { r.broken.push("${r.now / Roads.MILLI} ms: $otherwise") } }
 fn Track.joins(t: Track, a: u64, b: u64) -> bool { t.ends[0].who == a && t.ends[1].who == b || t.ends[0].who == b && t.ends[1].who == a }
 /// Whether something gets from `a` to `b` now. Whoever has not looked in for 2 s is on a machine that sleeps.
 fn Roads.reaches(r: Roads, a: u64, b: u64) -> bool {
@@ -205,8 +205,9 @@ fn Roads.breaks(mut r: Roads, i: u64, why: net.Why) { for side: u64 in 0..2 { r.
 /// One end hears that the line is over.
 fn Roads.hangs_up(mut r: Roads, i: u64, side: u64, why: net.Why, ms: u64) {
     let (who, run, id) = (r.tracks[i].ends[side].who, r.tracks[i].ends[side].run, r.tracks[i].id)
-    if !r.tracks[i].ends[side].open || r.tracks[i].ends[side].over { return () }
+    if !r.tracks[i].ends[side].open { return () }
     if r.riders[who].run != run || !r.riders[who].runs { r.tracks[i].ends[side].open = false; return () }
+    if r.tracks[i].ends[side].over { return () }
     r.tracks[i].ends[side].over = true
     r.riders[who].slips.push(Slip { due: r.now + ms * Roads.MILLI, what: .Shut(net.Line { way: r.way, id: 2 * id + side }, why) })
 }
@@ -259,6 +260,7 @@ fn Roads.opens(mut r: Roads, me: u64, sign: net.Sign) {
 }
 fn Roads.goes(mut r: Roads, me: u64, place: str) -> u8 {
     r.riders[me].up = true; r.riders[me].away = true; r.riders[me].owes = !r.riders[me].sets_out
+    r.riders[me].slips.retain({ s => !(s.what is .Refused(_, _)) }) // that was about the last one
     if r.riders[me].trips.any({ t => t.place == place }) || r.inns.any({ i => i.name == place && i.inside.contains(me) }) { return r.way }
     if r.kind == "steam:" { for i in mut r.inns { i.inside.retain({ x => x != me }) }; r.riders[me].trips = [] }
     r.riders[me].trips.push(Trip { place: place.clone(), since: r.now })
@@ -298,7 +300,7 @@ fn Roads.renews(mut r: Roads, me: u64, id: u64) {
     let .Some((i, side)) = r.edge(me, id, "renewed") else { return () }
     let (now, e) = (r.now, r.tracks[i].ends[side].clone())
     r.want(now - e.heard >= 3 * Roads.SECOND, "$me renewed line $id, which was not silent")
-    r.want(e.renewed == 0 || now - e.renewed >= 5 * Roads.SECOND, "$me renewed line $id twice within 5 s")
+    r.want(e.renewed == 0 || now - e.renewed >= 5 * Roads.SECOND, "$me renewed line $id twice within 5 s of silence")
     r.tracks[i].ends[side].renewed = now
     let other = r.tracks[i].ends[1 - side].who
     let p = std.num.min(me, other) * r.riders.len() + std.num.max(me, other)
@@ -321,6 +323,7 @@ fn Roads.tells(mut r: Roads, me: u64, mut into: Vec<u8>) -> Option<net.Tiding> {
         let _ = r.riders[me].slips.try_remove(i)
         if n is .Some(k) {
             r.tracks[k].ends[id % 2].heard = r.now
+            r.tracks[k].ends[id % 2].renewed = 0
             if what is .Open(_) { r.tracks[k].ends[id % 2].told = true }
             if what is .Shut(_, _) { r.tracks[k].ends[id % 2].open = false; if new { continue } }
             if what is .Packet(_) { if bytes[0] == 0 { r.tracks[k].ends[id % 2].carried = r.now }; into = bytes }
@@ -328,7 +331,16 @@ fn Roads.tells(mut r: Roads, me: u64, mut into: Vec<u8>) -> Option<net.Tiding> {
         return .Some(what)
     }
     if r.flood.contains(me) {
-        for t in r.tracks { for side: u64 in 0..2 { if t.ends[side].who == me && t.ends[side].open && t.ends[side].told { into = [0, 0]; return .Some(.Packet(net.Line { way: r.way, id: 2 * t.id + side })) } } }
+        for i in 0..r.tracks.len() {
+            for side: u64 in 0..2 {
+                let e = r.tracks[i].ends[side]
+                if e.who != me || !e.open || !e.told { continue }
+                r.tracks[i].ends[side].heard = r.now
+                r.tracks[i].ends[side].renewed = 0
+                into = [0, 0]
+                return .Some(.Packet(net.Line { way: r.way, id: 2 * r.tracks[i].id + side }))
+            }
+        }
     }
     .None
 }
