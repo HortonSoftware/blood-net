@@ -1,4 +1,4 @@
-/// A guest sees a guess about the last tenth of a second. How often does it show somebody fall who then did not?
+/// A guest sees a guess about the last tenth of a second. How often does it show somebody fall who then did not? And how far does somebody jump whose dash is heard of late?
 namespace floe.whole
 
 /// Whether that fall was one: the room's word has the same animal in the water, half a second earlier or later at most.
@@ -41,7 +41,58 @@ test "of the falls that a guess shows, few are taken back" {
     for i: u64 in 1..4 {
         let (falls, fell) = all[i].seen.with_mutex { mut s => (s.shown.clone(), s.fell.clone()) }
         for fall in falls { shown += 1; if !was_true(fall, fell) { back += 1 } }
+        // From one picture to the next nobody is ever farther than 12 pixels from where their own speed takes them.
+        assert all[i].now().leap < 12 * floe.rules.PIXEL
     }
     assert shown > 20
     assert back * 10 <= shown
+}
+
+fn only_the_first(pad: floe.rules.Pad) -> Vec<net.Seat<floe.rules.Pad>> { [.Here(pad), .Here(floe.rules.Pad.default()), .Here(floe.rules.Pad.default()), .Here(floe.rules.Pad.default())] }
+/// The same round twice. The animal on seat 0 has walked towards `way` with its button held, and `late` ticks ago it let go and dashed, `turn` farther round: the round as it
+/// is, and as a guest sees it who has not heard of that yet.
+fn heard_of_late(way: u8, turn: u8, late: u64) -> (floe.rules.World, floe.rules.World) {
+    let w = floe.rules.World.new(7)
+    w.phase = .Play
+    w.clock = 1
+    // It has the middle for itself.
+    let places: [(u8, i32); 4] = [(16, 10), (8, 70), (24, 70), (0, 74)]
+    for i: u64 in 0..4 {
+        let (at, far) = ((way + places[i].0) % 32, places[i].1)
+        w.animals[i].by = .Person
+        w.animals[i].state = .Stands
+        w.animals[i].x = floe.rules.way_x(at) * far
+        w.animals[i].y = floe.rules.way_y(at) * far
+    }
+    let cues: Vec<floe.rules.Cue> = []
+    let walks = floe.rules.Pad { stick: way + 1, button: true, ..floe.rules.Pad.default() }
+    let dashes = floe.rules.Pad { stick: (way + turn) % 32 + 1, button: false, ..walks }
+    w.turn(only_the_first(floe.rules.Pad.default()), mut cues)
+    for _ in 0..20 { w.turn(only_the_first(walks), mut cues) }
+    w.animals[0].puff = floe.rules.FULL
+    let guess = net.World.fresh(w)
+    for _ in 0..late { w.turn(only_the_first(dashes), mut cues); guess.turn(only_the_first(walks), mut cues) }
+    (w, guess)
+}
+test "a dash that is heard of late is shown as a way, and a new place at once" {
+    let (most_x, most_y) = (0i32, 0i32)
+    // A third of a second late: at 200 ms there and back, with some packets lost.
+    for turn in [0u8, 8, 16] { for way in 0..32u8 {
+        let (w, guess) = heard_of_late(way, turn, 20)
+        let (is, was): (view floe.rules.Animal, view floe.rules.Animal) = (w.animals[0], guess.animals[0])
+        assert is.state is .Stands && was.state is .Stands
+        // Half of the way is left.
+        let shown = net.World.fresh(w)
+        net.World.nudge(mut shown, w, guess, -0.5, 0.0)
+        assert (shown.animals[0].x * 2 - is.x - was.x).abs() <= 2 && (shown.animals[0].y * 2 - is.y - was.y).abs() <= 2
+        most_x = std.num.max(most_x, (is.x - was.x).abs())
+        most_y = std.num.max(most_y, (is.y - was.y).abs())
+        // Across the floe nobody slides.
+        guess.animals[0].x = w.animals[0].x + 100 * floe.rules.PIXEL
+        guess.animals[0].y = w.animals[0].y - 100 * floe.rules.PIXEL
+        shown = net.World.fresh(w)
+        net.World.nudge(mut shown, w, guess, -0.5, 0.0)
+        assert shown.animals[0].x == w.animals[0].x && shown.animals[0].y == w.animals[0].y
+    } }
+    assert most_x > 70 * floe.rules.PIXEL && most_y > 70 * floe.rules.PIXEL
 }

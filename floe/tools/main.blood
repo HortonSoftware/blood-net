@@ -2,7 +2,7 @@
 ///
 ///     b run floe.tools.main -- pictures    writes every known moment into out/pictures, three times as large, and prints names and sums
 ///     b run floe.tools.main -- match       prints what the known match comes to, for `KNOWN` in floe/moments.blood
-///     b run floe.tools.main -- rounds 1000 plays rounds between bots and says whether they are fair. In a release build, `out/floe-tools.exe rounds 10000`
+///     b run floe.tools.main -- rounds 1000 plays rounds between bots of each strength and says whether they are fair. In a release build, `out/floe-tools.exe rounds 10000`
 ///     b run floe.tools.main -- icon        makes floe/pc/floe.ico, and prints the line with the icon for floe/page/index.html
 ///     b run floe.tools.main -- page        lays the files of the page of Floe into out/page, and those of the small game of the guide into out/stars
 namespace floe.tools
@@ -13,29 +13,40 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         match if words.len() > 0 { words[0].clone() } else { "" } {
             "pictures" => pictures()?
             "match" => std.sys.Stdio.write_out("${floe.known_match(36_000)}\n")?
-            "rounds" => return rounds(if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 0 })
+            "rounds" => return rounds(if words.len() > 1 { std.num.parse_u64(words[1]) ?? 0 } else { 0 })?
             "icon" => { std.sys.Fs.write("floe/pc/floe.ico", ico(floe.paint_icon()))?; std.sys.Stdio.write_out("${link_line()}\n")? }
             "page" => {
+                let notices = notices()?
                 for (folder, index) in [("out/page", "floe/page/index.html"), ("out/stars", "games/stars_page/index.html")] {
                     std.sys.Fs.make_dir_all(folder)?
                     for (name, file) in [("index.html", index.clone()), ("page.js", "page/page.js"), ("web.js", "web/page/web.js")] { std.sys.Fs.write("$folder/$name", std.sys.Fs.read(file)?)? }
+                    std.sys.Fs.write("$folder/notices.txt", notices)?
                 }
-                std.sys.Stdio.write_out("out/page has index.html, page.js and web.js, and so has out/stars\n")?
+                std.sys.Stdio.write_out("out/page has index.html, page.js, web.js and notices.txt, and so has out/stars\n")?
             }
             _ => { std.sys.Stdio.eprintln("Say what to do: pictures, match, rounds, icon or page."); return 2 }
         }
         0
     }
 }
-/// `count` rounds between normal bots, and a tenth as many for each pair of strengths. Ends with 0 only if they are fair and as long as they should be.
-fn rounds(count: u64) -> u8 needs { std.sys.Stdio } {
-    let r = floe.play_rounds(std.num.max(count, 100), 1, 0)
-    let few = std.num.max(count / 10, 100)
+/// `count` rounds between bots of each strength, and a tenth as many for each pair of strengths. Ends with 0 only if they are fair and as long as they should be. Then the last
+/// line begins with the words that tools/accept/floe.blood demands.
+fn rounds(count: u64) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    // In fewer than ten thousand the shares are farther from a quarter by chance alone, and fewer than 400 say nothing.
+    let (each, off, wrong): (u64, u64, Vec<str>) = (std.num.max(count, 400), if count < 10_000 { 10 } else { 2 }, [])
+    for (bots, name) in [(1u8, "Easy"), (0, "Normal"), (2, "Hard")] {
+        let r = floe.play_rounds(each, 1, bots)
+        std.sys.Stdio.eprintln("$name bots, ${r.told()}")
+        let why = r.wrong(off)
+        if why != "" { wrong.push("$name bots: $why") }
+    }
+    let few = std.num.max(count / 10, 200)
     let (hard_easy, hard, normal) = (floe.play_strengths(few, 1, 2, 1), floe.play_strengths(few, 2, 2, 0), floe.play_strengths(few, 3, 0, 1))
-    let wrong = r.wrong(2)
-    if hard_easy < 60 || hard < 55 || normal < 55 { wrong = "the strengths are too close to each other. $wrong" }
-    std.sys.Stdio.eprintln("${r.told()}; of 100 rounds hard bots win $hard_easy against easy and $hard against normal ones, normal ones $normal against easy${if wrong == "" { "" } else { ". WRONG: $wrong" }}")
-    if wrong == "" { 0 } else { 1 }
+    if hard_easy < 60 || hard < 60 || normal < 60 { wrong.push("the strengths are too close to each other") }
+    let won = "of 100 between two and two hard bots win $hard_easy against easy and $hard against normal ones, normal ones $normal against easy"
+    if !wrong.is_empty() { std.sys.Stdio.eprintln("$won. WRONG: ${std.text.join(wrong, ". ")}"); return 1 }
+    std.sys.Stdio.write_out("$each rounds each of easy, normal and hard bots are fair to every seat and corner, none is too short or too long, and the stronger ones win: $won\n")?
+    0
 }
 fn pictures() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("out/pictures")?
@@ -45,6 +56,19 @@ fn pictures() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
         std.sys.Fs.write("out/pictures/${names[i]}.png", png(p, 3))?
         std.sys.Stdio.write_out("${names[i]} ${p.sum()}\n")?
     }
+}
+/// Whose work is in a page, and on what terms: whoever loads it gets a copy of Blood's library along with the game. Four files, one after the other.
+fn notices() -> Vec<u8> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    // The one Blood that this repository is built with. `b` tells where it lies: BLOOD_CC is shim/clang.exe in the same folder.
+    let version = std.text.from_utf8_lossy(std.sys.Fs.read("workspace.blood")?).split("toolchain: \"")[1].split("\"")[0].clone()
+    let shim = std.path.parent((std.sys.Env.var("BLOOD_CC") ?? ".tools/shim/clang.exe").replace("\\", "/")) ?? "."
+    let blood = "${std.path.parent(shim) ?? "."}/blood-$version"
+    let out: Vec<u8> = []
+    for (folder, name) in [(".", "LICENSE"), (".", "THIRD_PARTY.md"), (blood.clone(), "THIRD-PARTY-NOTICES.md"), (blood.clone(), "UNICODE-LICENSE.txt")] {
+        out.append_move(std.bytes.of_str("${if out.is_empty() { "" } else { "\n\n" }}======== $name ========\n\n").clone())
+        out.append_move(std.sys.Fs.read("$folder/$name")?)
+    }
+    out
 }
 /// The icon as text in the page itself, so that the server has one file less to hand out.
 pub fn link_line() -> str { "<link rel=\"icon\" href=\"data:image/png;base64,${std.enc.base64_str(png(floe.paint_icon(), 2), .Standard)}\">" }

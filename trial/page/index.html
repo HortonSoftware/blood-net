@@ -1,21 +1,35 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title></title>
+<title>Talker</title>
+<pre></pre>
 <script type="module">
-  import { lines } from './web.js'
-  let e = null, page = 0n
-  const frame = () => { if (e) e.frame(page) }
-  const text = (at, count) => new TextDecoder().decode(new Uint8Array(e.memory.buffer, at >>> 0, count >>> 0).slice())
-  const env = {
-    trial_address(at, room) { const from = new TextEncoder().encode(location.origin).subarray(0, room >>> 0); new Uint8Array(e.memory.buffer, at >>> 0, from.length).set(from); return from.length },
-    trial_say(at, count) { document.title = text(at, count) },
-    ...lines({ memory: () => e.memory.buffer, soon: () => { if (document.hidden) frame() } }),
+  // A page of the tests. It joins by the link that it was opened with, says something to everybody there, and shows what it hears.
+  const shown = document.querySelector('pre')
+  let e = null, page = 0n, over = false
+  const bytes = (at, count) => new Uint8Array(e.memory.buffer, at >>> 0, count >>> 0)
+  const frame = () => { if (e && !over) e.frame(page) }
+  const leave = () => { if (e && !over) { over = true; e.leave(page) } }
+  try {
+    const { lines } = await import('./web.js')
+    const env = {
+      trial_address(at, room) { const from = new TextEncoder().encode(location.origin).subarray(0, room >>> 0); bytes(at, from.length).set(from); return from.length },
+      trial_say(at, count) { shown.textContent = new TextDecoder().decode(bytes(at, count)) },
+      ...lines({ memory: () => e.memory.buffer, soon() { if (document.hidden) frame() } }),
+    }
+    const { instance } = await WebAssembly.instantiateStreaming(fetch('./trial.wasm'), { env })
+    e = instance.exports
+    page = e.start()
+    const each = () => { frame(); requestAnimationFrame(each) }
+    requestAnimationFrame(each)
+    new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16)']))).onmessage = () => { if (document.hidden) frame() }
+    addEventListener('pagehide', leave)
+    addEventListener('pageshow', event => { if (event.persisted) location.reload() })
+    addEventListener('elsewhere', () => { leave(); shown.textContent = 'This game goes on in another tab.' })
+  } catch (error) {
+    shown.textContent = AbortSignal.timeout ? 'The game could not be loaded. Please load the page again.' : 'This browser is too old for this game.'
+    throw error
   }
-  const { instance } = await WebAssembly.instantiateStreaming(fetch('./trial.wasm'), { env })
-  e = instance.exports
-  page = e.start()
-  const each = () => { frame(); requestAnimationFrame(each) }
-  requestAnimationFrame(each)
-  new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16)']))).onmessage = () => { if (document.hidden) frame() }
 </script>

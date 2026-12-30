@@ -1,0 +1,192 @@
+/// How a long match went, as each of those in it saw it, and whether that is what the plan promises. Everything here is plain computing, so that the judge of the long matches
+/// has tests of its own (course_tests.blood). A match that lasts ten minutes cannot show that its judge finds anything.
+namespace floe.whole
+
+/// One look at a match that goes on. `ms`: thousandths of a second on the clock of whoever looks. `tick`: the last one that is sure. `seats`: how many people have a seat.
+/// `here`: how many of them were heard within the last second. `did`: for each of them the ticks in which their own hands made their animal dash and throw last.
+struct Glance { ms: u64 = 0, tick: u32 = 0, seats: u64 = 0, here: u64 = 0, phase: floe.rules.Phase = .Lobby, did: Vec<(u32, u32)> = [] }
+
+/// What came out of all these looks, from the moment when everybody was there.
+struct Course {
+    ms: u64 = 0 // for so long somebody looked
+    from: u32 = 0, till: u32 = 0 // the first tick that was sure, and the last one
+    stood: u64 = 0 // the longest time without a new one, in ms
+    gone: u64 = 0 // how often somebody lost their seat or gave it up
+    away: u64 = 0 // how often somebody was not heard for a second
+    begun: u64 = 0, won: u64 = 0 // how many matches began, and how many found their winner
+    rounds: u64 = 0, played: u64 = 0 // how many rounds began, and the ticks in which one ran
+    round: u64 = 0 // the longest one, in ticks
+    idle: u64 = 0 // the longest time without one, in ticks
+    late: u64 = 0 // how many calls into a page's module took longer than a tenth of a second: so long everything else in that page waits
+    did: Vec<u64> = [] // how often each of them has dashed or thrown. Nothing: whoever looked could not see that
+}
+/// `ran`: the last tick in which a round ran. `rested`: the last one in which none did.
+struct Watch { course: Course, since: u64, moved: u64, ran: u32, rested: u32, last: Glance }
+
+fn Watch.new(g: Glance) -> Watch { Watch { course: Course { from: g.tick, till: g.tick, did: [0 for _ in g.did], ..Course {} }, since: g.ms, moved: g.ms, ran: g.tick, rested: g.tick, last: g.clone() } }
+fn Watch.look(mut w: Watch, g: Glance) {
+    let (was, now) = (w.last.clone(), g.clone())
+    w.course.ms = g.ms - w.since
+    w.course.stood = std.num.max(w.course.stood, g.ms - w.moved)
+    if g.tick != was.tick {
+        w.moved = g.ms
+        w.course.till = g.tick
+        // Another world: this player is not in that match any more.
+        if g.tick < was.tick { w.course.gone += 1 } else if was.phase is .Play { w.course.played += (g.tick - was.tick).to_u64() }
+    }
+    w.course.gone += was.seats.saturating_sub(g.seats)
+    w.course.away += was.here.saturating_sub(g.here)
+    if g.phase is .Ready && was.phase is (.Lobby | .Won) { w.course.begun += 1 }
+    if g.phase is .Won && !(was.phase is .Won) { w.course.won += 1 }
+    if g.phase is .Play && !(was.phase is .Play) { w.course.rounds += 1 }
+    if g.phase is .Play || g.tick < w.ran { w.ran = g.tick }
+    w.course.idle = std.num.max(w.course.idle, (g.tick - w.ran).to_u64())
+    if !(g.phase is .Play) || g.tick < w.rested { w.rested = g.tick }
+    w.course.round = std.num.max(w.course.round, (g.tick - w.rested).to_u64())
+    for i in 0..std.num.min(w.course.did.len(), g.did.len()) {
+        for (then, last) in [(was.did[i].0, g.did[i].0), (was.did[i].1, g.did[i].1)] { if last != 0 && last != then { w.course.did[i] += 1 } }
+        // For a moment a bot had the animal: what this person did before that is no news afterwards.
+        now.did[i] = (if g.did[i].0 == 0 { was.did[i].0 } else { g.did[i].0 }, if g.did[i].1 == 0 { was.did[i].1 } else { g.did[i].1 })
+    }
+    if g.did.len() < w.last.did.len() { now.did = was.did }
+    w.last = now
+}
+
+/// As text and back: "ms 600012 from 600 till 36611 stood 180 gone 0 away 0 begun 5 won 5 rounds 21 played 29000 round 2100 idle 780 late 0 did 120 98 101 77".
+fn Course.written(c: Course) -> str {
+    "ms ${c.ms} from ${c.from} till ${c.till} stood ${c.stood} gone ${c.gone} away ${c.away} begun ${c.begun} won ${c.won} rounds ${c.rounds} played ${c.played} round ${c.round} idle ${c.idle} late ${c.late} did ${std.text.join([("$n") for n in c.did], " ")}"
+}
+/// What does not stand there is 0, and a course of nothing is never a good one.
+fn Course.read(text: str) -> Course {
+    let (c, words, name) = (Course {}, text.split(" "), "")
+    for word in words {
+        let number: Option<u64> = try std.num.parse_u64(word)
+        let .Some(n) = number else { name = word.clone(); continue }
+        match name {
+            "ms" => c.ms = n
+            "from" => c.from = n.to_u32()
+            "till" => c.till = n.to_u32()
+            "stood" => c.stood = n
+            "gone" => c.gone = n
+            "away" => c.away = n
+            "begun" => c.begun = n
+            "won" => c.won = n
+            "rounds" => c.rounds = n
+            "played" => c.played = n
+            "round" => c.round = n
+            "idle" => c.idle = n
+            "late" => c.late = n
+            "did" => c.did.push(n)
+            _ => {}
+        }
+    }
+    c
+}
+fn Course.ticks(c: Course) -> u64 { c.till.saturating_sub(c.from).to_u64() }
+
+/// What was not as it has to be in so many seconds of a match, "" if all was.
+fn Course.wrong(c: Course, seconds: u64) -> str {
+    if c.ms < seconds * 1_000 { return "looked at it for ${c.ms} ms only" }
+    if c.gone > 0 { return "saw somebody go, ${c.gone} times" }
+    if c.stood > STOOD { return "saw the match stand still for ${c.stood} ms" }
+    // 60 are due. A full PC may hold up whoever has the room for a second now and then, and a match does not make up for that.
+    if c.ticks() < seconds * 55 { return "saw ${c.ticks()} ticks only, and the match stood still for up to ${c.stood} ms" }
+    // Whoever presses something without looking is soon in the water. So a round lasts five seconds on average, and only for a quarter of the time one runs. But the match has to go on and on.
+    if c.idle > PAUSE { return "saw no round for ${c.idle} ticks" }
+    if c.round > ROUND { return "saw a round that ran for ${c.round} ticks" }
+    if c.rounds < seconds / 60 { return "saw ${c.rounds} rounds begin only" }
+    if c.won < seconds / 300 { return "saw ${c.won} matches come to their winner only" }
+    if c.late > LATE { return "had ${c.late} calls into the page's module that took longer than a tenth of a second" }
+    if c.played * 8 < c.ticks() { return "saw a round run in ${c.played} of ${c.ticks()} ticks only" }
+    // Whoever lies in the water half of the time and dashes now and then does it far more often.
+    for i in 0..c.did.len() { if c.did[i] < seconds / 10 { return "saw number ${i + 1} at the table dash and throw ${c.did[i]} times only" } }
+    ""
+}
+
+/// Longer than any PC is ever held up, and far shorter than another tab covers a page.
+const STOOD: u64 = 5_000
+/// So many in ten minutes. That a full PC takes the processor away in the middle of a call happens.
+const LATE: u64 = 6
+/// The longest between two rounds, in ticks: a round has just been won and with it the match, somebody wants another one and somebody else does not ask for it, 3, 2, 1. And ten seconds for whoever is the first to
+/// want another one: until then the rules wait without end, and hands that press without looking may need a while.
+const PAUSE: u64 = (floe.rules.OVER + floe.rules.WON + floe.rules.HURRY + floe.rules.READY).to_u64() + 600
+
+/// No round lasts so long, in ticks: the longest of 10,000 between bots took 45 seconds, and hands that press without looking are in the water sooner. One that never ends is found within a minute.
+const ROUND: u64 = 3_000
+
+/// What one of them wrote down in the end. `ways`: "WebRTC came 35990 went 36000, WebSocket came ..".
+struct Told { who: str, report: Report, course: Course, ways: str = "" }
+
+/// Whether these had one match for so many seconds, `people` of them in it. How many worlds were compared, two and two, and what was wrong, "" if nothing was.
+fn one_match(all: Vec<Told>, people: u64, seconds: u64) -> (u64, str) {
+    let (sum, eyes) = (0u64, 0u64)
+    for t in all {
+        if t.report.trouble != "-" { return (sum, "${t.who} noticed: ${t.report.trouble}") }
+        if t.report.people != people { return (sum, "${t.who} had ${t.report.people} people in the match, not $people") }
+        let wrong = t.course.wrong(seconds)
+        if wrong != "" { return (sum, "${t.who} $wrong") }
+        if t.course.did.len() == people { eyes += 1 }
+    }
+    if eyes == 0 { return (sum, "nobody saw what each of the $people did") }
+    for i in 0..all.len() { for k in 0..i {
+        let (both, differ) = all[k].report.seen.compare(all[i].report.seen)
+        let two = "${all[k].who} and ${all[i].who}"
+        if differ is .Some(tick) { return (sum, "$two had different worlds at tick $tick") }
+        // Of the four ticks in every 64 in which a witness looks, one is enough. But all the time, not only in the end.
+        if both < seconds * 5 / 6 { return (sum, "$two looked at $both same ticks only") }
+        let (from, till) = (std.num.max(all[k].course.from, all[i].course.from), std.num.min(all[k].course.till, all[i].course.till))
+        let longest = apart(all[k].report.seen, all[i].report.seen, from, till)
+        if longest > APART { return (sum, "$two looked at no same tick for $longest ticks") }
+        sum += both
+    } }
+    if sum == 0 { return (0, "no two worlds were compared") }
+    (sum, "")
+}
+/// Ten seconds.
+const APART: u32 = 600
+/// The longest way, in ticks between `from` and `till`, without one at which both have looked.
+fn apart(a: floe.Witness, b: floe.Witness, from: u32, till: u32) -> u32 {
+    let (most, last, k): (u32, u32, u64) = (0, from, 0)
+    for x in a.seen {
+        while k < b.seen.len() && b.seen[k].0 < x.0 { k += 1 }
+        if k == b.seen.len() { break }
+        if b.seen[k].0 == x.0 && x.0 > last && x.0 <= till { most = std.num.max(most, x.0 - last); last = x.0 }
+    }
+    std.num.max(most, till.saturating_sub(last))
+}
+/// For the last line: "36002 ticks, 71 rounds, 21 matches won, at most 183 ms without a new tick, everybody dashed and threw 77 times or more".
+fn told_shortly(all: Vec<Told>) -> str {
+    let (ticks, rounds, won, stood, least): (u64, u64, u64, u64, u64) = (std.u64.MAX, std.u64.MAX, std.u64.MAX, 0, std.u64.MAX)
+    for t in all {
+        ticks = std.num.min(ticks, t.course.ticks()); rounds = std.num.min(rounds, t.course.rounds); won = std.num.min(won, t.course.won)
+        stood = std.num.max(stood, t.course.stood)
+        for n in t.course.did { least = std.num.min(least, n) }
+    }
+    "$ticks ticks, $rounds rounds, $won matches won, at most $stood ms without a new tick, everybody dashed and threw $least times or more"
+}
+
+/// What came and went since then, line by line, as `Ways` says it in the end.
+fn since(before: Vec<trial.Count>, now: Vec<trial.Count>) -> Vec<trial.Count> {
+    let out: Vec<trial.Count> = []
+    for c in now {
+        let old = if before.find_index({ b => b.line == c.line }) is .Some(i) { before[i] } else { trial.Count { line: c.line } }
+        out.push(trial.Count { line: c.line, came: c.came - old.came, went: c.went - old.went })
+    }
+    out
+}
+/// How many lines of this name carried at least so many packets both ways, by a line like "Link 1 came 35990 went 36000, Link 2 came ..".
+fn lines(ways: str, name: str, least: u64) -> u64 {
+    let full = 0u64
+    for line in ways.split(", ") {
+        let words = line.trim().split(" ") // "Link", "1", "came", "35990", "went", "36000"
+        if words.len() == 6 && words[0] == name && (std.num.parse_u64(words[3]) ?? 0) >= least && (std.num.parse_u64(words[5]) ?? 0) >= least { full += 1 }
+    }
+    full
+}
+/// Whoever holds the room hears each of the others 60 times a second over each line, and they hear it. So many of these packets have to arrive: Steam's stand-in loses 14 of 100.
+const A_SECOND: u64 = 50
+/// "" if as many packets came over each of these kinds of line as a match of so many seconds needs.
+fn too_few(ways: str, names: Vec<str>, seconds: u64) -> str {
+    for name in names { let n = came(ways, name); if n < seconds * A_SECOND { return "only $n packets came over $name, in $seconds s" } }
+    ""
+}

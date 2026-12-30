@@ -22,7 +22,7 @@ fn block(p: screen.Picture, seat: u64, touch: bool) -> (i32, i32, i32) {
 }
 
 fn Panel.paint(h: Panel, mut p: screen.Picture, d: Painter, w: rules.World, sight: Sight, touch: bool) {
-    let goal = rules.goal_of(w.goal)
+    let (goal, missing) = (rules.goal_of(w.goal), screen.mix(screen.ink(DEEP), screen.ink(NIGHT), 150))
     for i in 0..rules.SEATS {
         let a: view rules.Animal = w.animals[i]
         if a.by is .Nobody { continue }
@@ -30,39 +30,45 @@ fn Panel.paint(h: Panel, mut p: screen.Picture, d: Painter, w: rules.World, sigh
         // The head of whoever swims is under water, that of the winner laughs.
         let won = (w.phase is .Over || w.phase is .Won) && w.winner.to_u64() == i
         let out = a.state is .Swims && !(w.phase is .Lobby)
-        let pose = Pose { kind: i, hat: HATS[i], x: x + 8, y: y + 17 + if out { 5 } else { 0 }, radius: 6, eyes: if won { .Happy } else if out { .Shut } else { .Open }, up: if won { wave(w.tick).abs() / 64 } else { 0 } }
+        let pose = Pose { hat: HATS[i], x: x + 8, y: y + 17 + if out { 5 } else { 0 }, radius: 7, eyes: if won { .Happy } else if out { .Shut } else { .Open }, up: if won { wave(w.tick).abs() / 64 } else { 0 } }
         if out { p.rows(0, y + 15) }
         paint_animal(mut p, d.kinds[i], d.faces, pose)
         p.rows(0, p.high.to_i32())
         if out { p.bar(x, y + 15, 17, 1, screen.ink(FOAM)) }
-        // Fish in rows of four, and a dot for each that is still missing. Where that does not fit: one fish and "2/3".
+        // Fish in rows of four, and the shadow of one for each that is still missing. Where that does not fit: one fish and "2/3".
         let fresh = won && w.clock < 40 && w.clock / 5 % 2 == 0
         if wide < 60 {
-            p.stamp(h.fish, x + 20, y + 3, [screen.ink(if fresh { SNOW } else { FISH }), screen.ink(NIGHT)])
-            p.write("${a.fish}/$goal", x + 19, y + 11, screen.ink(SNOW))
+            p.stamp(h.fish, x + 19, y + 3, [screen.ink(if fresh { SNOW } else { FISH }), screen.ink(NIGHT)])
+            p.write("${a.fish}/$goal", x + 18, y + 11, screen.ink(SNOW))
         } else { for k in 0..goal {
             let (fx, fy) = (x + 19 + (k % 4).to_i32() * 11, y + 3 + (k / 4).to_i32() * 8)
-            if k < a.fish { p.stamp(h.fish, fx, fy, [screen.ink(if fresh && k + 1 == a.fish { SNOW } else { FISH }), screen.ink(NIGHT)]) } else { p.bar(fx + 3, fy + 2, 2, 2, screen.ink(CLEFT)) }
+            p.stamp(h.fish, fx, fy, if k >= a.fish { [missing, missing] } else { [screen.ink(if fresh && k + 1 == a.fish { SNOW } else { FISH }), screen.ink(NIGHT)] })
         } }
         if sight.names[i] != "" { p.write(cut(p, sight.names[i], wide), x, y + 21, screen.ink(if i == sight.me { SNOW } else { FOAM })) }
     }
 }
-/// As much of a text as fits into `wide` pixels.
-fn cut(p: screen.Picture, text: str, wide: i32) -> str {
-    let out = ""
-    for sign in text.chars() {
-        let longer = "$out${std.text.from_scalar(sign)}"
-        if p.width(longer) > wide { return out }
-        out = longer
-    }
-    out
+/// As much of a name as fits into `wide` pixels. What tells that somebody's line is down, " ..." behind it, stays.
+fn cut(p: screen.Picture, name: str, wide: i32) -> str {
+    let end = " ..."
+    if p.width(name) <= wide || !name.ends_with(end) { return p.cut(name, wide) }
+    "${p.cut(name[..name.len() - end.len()].clone(), wide - p.width(end) - 1)}$end"
 }
-/// A text in lines of at most `wide` pixels, broken between words.
+/// A text in lines of at most `wide` pixels, and no more of them than it takes. A sentence begins a line of its own if it can, else the lines get about the same
+/// length: no word stands alone in the last one.
 fn wrap(p: screen.Picture, text: str, wide: i32) -> Vec<str> {
+    let (whole, parts, apart): (Vec<str>, Vec<str>, Vec<str>) = (filled(p, text, wide), text.split(". "), [])
+    for i in 0..parts.len() { apart.append_move(filled(p, if i + 1 < parts.len() { "${parts[i]}." } else { parts[i].clone() }, wide)) }
+    if parts.len() > 1 && apart.len() == whole.len() { return apart }
+    for step in 1..wide / 8 { let even = filled(p, text, wide - step * 4); if even.len() > whole.len() { break }; whole = even }
+    whole
+}
+/// Each line as full as it goes, broken between words. Only a word that is longer than a line, such as an address, is broken itself.
+fn filled(p: screen.Picture, text: str, wide: i32) -> Vec<str> {
     let (out, line): (Vec<str>, str) = ([], "")
     for word in text.split(" ") {
         let longer = if line == "" { word.clone() } else { "$line $word" }
         if p.width(longer) > wide && line != "" { out.push(line); line = word.clone() } else { line = longer }
+        while p.width(line) > wide { let part = p.cut(line, wide); if part == "" { break }; line = line[part.len()..].clone(); out.push(part) }
     }
     if line != "" { out.push(line) }
     out

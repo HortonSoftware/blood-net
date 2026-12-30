@@ -1,25 +1,56 @@
 /// out\trial.exe [--port 4433] [--meeting http://127.0.0.1:50112] [--place PLACE] [--seconds 600]
 ///
-/// Without a place it opens its own room. On the first lines it writes its doors, "Link http://127.0.0.1:50112/#ABCDEFGHJK". At the end
-/// it writes its report and one line about its ways, "Ways Link 1 came 35990 went 36000, Address 1 came 36000 went 36000".
+/// Without a place it opens its own room. Once a second, and at its end, it writes how things stand, as `trial.Talker.report` tells it, one more line about its
+/// ways, "Ways Link 1 came 35990 went 36000, Address 1 came 36000 went 36000", and an empty one.
 namespace trial.program
 
-struct Plan { port: u16 = 0, meeting: str = "", place: str = "", seconds: u64 = 10 }
-fn plan(_args: Vec<str>) -> Plan { Plan {} } // STUB
+struct Plan { port: u16 = 0, meeting: str = "http://127.0.0.1:50112", place: str = "", seconds: u64 = 10 }
+/// `.None`: nobody can read that.
+fn plan(args: Vec<str>) -> Option<Plan> {
+    let p = Plan {}
+    if args.len() % 2 == 1 { return .None }
+    for i in 0..args.len() / 2 {
+        let word = args[i * 2 + 1].clone()
+        match args[i * 2] {
+            "--port" => p.port = number(word, 65_535)?.to_u16()
+            "--meeting" => p.meeting = word
+            "--place" => p.place = word
+            "--seconds" => p.seconds = number(word, 86_400)?
+            _ => return .None
+        }
+    }
+    .Some(p)
+}
+fn number(word: str, most: u64) -> Option<u64> { let n: Option<u64> = try std.num.parse_u64(word); if n is .Some(x) && x <= most { .Some(x) } else { .None } }
 
-pub fn main() needs { std.sys.Env } {
-    let (p, counts): (Plan, Shared<Mutex<Vec<trial.Count>>>) = (plan(std.os.args()), Shared.new_mutex([]))
-    defer Shared.release_mutex(move counts)
+pub fn main() -> u8 needs { std.sys.Env } {
+    let .Some(p) = plan(std.os.args()) else {
+        provide { std.sys.Host } { std.sys.Stdio.eprintln("trial.exe [--port 4433] [--meeting http://127.0.0.1:50112] [--place PLACE] [--seconds 600]") }
+        return 2
+    }
+    let counts: Shared<Mutex<Vec<trial.Count>>> = Shared.new_mutex([])
     provide {
         std.sys.Host, std.sys.Threads.Live, net.Shelf.Forget, net.Ways.None, udp.Live(p.port, "127.0.0.1")
         web.wires.Live(0, "127.0.0.1"), web.Live(web.at(p.meeting)), trial.Counted(counts.share()), net.Lines(net.game("trial", 1))
-    } { run(p) }
-    provide { std.sys.Host } { std.sys.Stdio.eprintln("Ways ${counts.with_mutex { mut all => trial.counted(all) }}") }
+    } { run(p, counts) }
+    Shared.release_mutex(move counts)
+    0
 }
-fn run(p: Plan) needs { net.Net, std.sys.Clock, std.sys.Stdio } { // STUB: writes the doors
+fn run(p: Plan, counts: view Shared<Mutex<Vec<trial.Count>>>) needs { net.Net, std.sys.Clock, std.sys.Stdio } {
     let t = trial.Talker {}
     if p.place != "" { t.go(p.place) }
-    for _ in 0..p.seconds * 60 { t.turn(); std.sys.Clock.sleep(std.time.millis(16)) }
+    let start = std.sys.Clock.now()
+    let next = start
+    while std.sys.Clock.now() < start + p.seconds * 1_000_000_000 {
+        t.turn()
+        if std.sys.Clock.now() >= next { next += 1_000_000_000; tell(t, counts) }
+        // The talker keeps its pace by itself. Windows wakes a sleeper about every 15.6 ms, so whoever asks for 16 often gets twice that.
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
     net.Net.shut(.Goodbye)
-    std.sys.Stdio.eprintln(t.report())
+    tell(t, counts)
+}
+fn tell(t: trial.Talker, counts: view Shared<Mutex<Vec<trial.Count>>>) needs { net.Net, std.sys.Stdio } {
+    let ways = counts.with_mutex { mut all => trial.counted(all) }
+    let _ = try std.sys.Stdio.write_out("${t.report()}\nWays $ways\n\n")
 }
