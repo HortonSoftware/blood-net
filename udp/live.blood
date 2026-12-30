@@ -84,7 +84,8 @@ linear struct Desk {
     /// From a `dial` until the next `open` the sign is that of another match.
     visiting: bool = false
     met: Vec<Met> = [], ends: Vec<End> = [], calls: Vec<Call> = [], homes: Vec<Home> = [], told: Vec<Told> = []
-    shares: Shares = Shares {}
+    /// Of the SHOWs with a new start, and of the new lines, also of a start that was let in before.
+    shares: Shares = Shares {}, lines: Shares = Shares {}
     tidings: Vec<net.Tiding> = [], given: u64 = 0
     /// The latest time that anybody named, and when to look after calls and people next.
     now: u64, due: u64 = 0
@@ -294,7 +295,7 @@ priv fn Desk.take_show(mut d: Desk, from: std.sys.SocketAddr, session: u64, proo
     if !d.is_cookie(proof, from, session, badge.start) { return }
     let shown: Vec<u8> = []
     if d.known(badge) is .Some(i) {
-        // This badge was here before. It costs next to nothing, so it needs no share, and nobody who copied one can use that up.
+        // This badge was here before. To open it costs next to nothing, so it needs no share, and nobody who copied one can use that up.
         if !d.met[i].seal.unwrap(sealed, mut shown) { return }
         match d.refusal(badge, shown) { .Some(why) => { let no = d.keys.wrap(d.met[i].seal, [why.number()]); d.answer(from, session, 0, move no) }, .None => d.let_in(i, from, session) }
         return
@@ -329,9 +330,11 @@ priv fn Desk.refusal(d: Desk, badge: net.Badge, shown: [u8]) -> Option<net.Why> 
         .Invited | .Friends => if std.crypto.ct_eq(shown, knows(d.word, badge.start, d.keys.badge.start)) { .None } else { .Some(.NotInvited) }
     }
 }
-/// They may come in. If only our OK was lost, they get another one, and no second line.
+/// They may come in. If only our OK was lost, they get another one, and no second line. A new line needs a share: with three goodbyes on the one that goes for it, and
+/// with what the ways above say on it, it costs ten times as much as a HI. One person who makes line after line would hold up everybody.
 priv fn Desk.let_in(mut d: Desk, met: u64, from: std.sys.SocketAddr, session: u64) needs { std.sys.Net, std.sys.Random } {
     let there = d.ends.find_index({ e => e.met == met && e.theirs == session && same(e.address, from) })
+    if there is .None && !d.lines.take(from, d.belongs(d.met[met].key), d.now) { return }
     let mine = if there is .Some(i) { d.ends[i].mine } else { net.draw_number() }
     let sealed = d.keys.wrap(d.met[met].seal, [])
     d.answer(from, session, mine, move sealed)
@@ -538,9 +541,10 @@ priv fn Desk.introduce_all(mut d: Desk) needs { std.sys.Net } {
 /// The same address and port. An address inside one network only may carry the number of a network card, and that is not always there.
 fn same(a: std.sys.SocketAddr, b: std.sys.SocketAddr) -> bool { a.port() == b.port() && a.ip() == b.ip() }
 
-/// How many SHOWs with a new start were looked at in this second. Each costs a calculation that takes longer than everything else that a stranger can ask for.
+/// How many were taken in this second: SHOWs with a new start, each of which costs a calculation that takes longer than everything else that a stranger can ask for, or
+/// new lines.
 struct Shares { since: u64 = 0, strangers: u64 = 0, seated: u64 = 0, from: Vec<(u64, bool, u64)> = [] }
-/// Whether one more is looked at: 4 a second from one address, 256 from all strangers together, and 32 from those who belong here.
+/// Whether one more is taken: 4 a second from one address, 256 from all strangers together, and 32 from those who belong here.
 fn Shares.take(mut s: Shares, from: std.sys.SocketAddr, belongs: bool, now: u64) -> bool {
     if now - s.since >= SECOND { s = Shares { since: now } }
     if if belongs { s.seated >= 32 } else { s.strangers >= 256 } { return false }
