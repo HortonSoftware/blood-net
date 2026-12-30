@@ -858,6 +858,34 @@ test "a call that nobody answers ends after five seconds, and a new one or a goo
         (move w).end()
     }
 }
+test "a program that stood still does not say that nobody answered" {
+    provide { Pretend } {
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+        // Ben calls, and then his program does nothing for ten seconds. Once before the call has gone out, and once while the answer waits for him.
+        for before in [0u64, 10] {
+            w.ben.dial(w.place())
+            w.run(before)
+            std.sim.Env.advance_ns(10 * SECOND)
+            w.run(200)
+            assert w.ben.opened == 1 && w.ben.refused.is_empty()
+            w.ann.desk.shut(.Goodbye)
+            w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+            w.ann.talks = []
+            w.run(200)
+            assert w.ben.talks.is_empty()
+            w.ben.opened = 0
+        }
+        // Where nobody is he hears it all the same.
+        w.ben.dial("10.0.7.7:7000")
+        std.sim.Env.advance_ns(10 * SECOND)
+        w.run(1_700)
+        assert w.ben.refused.is_empty()
+        w.run(200)
+        assert w.ben.refused == [.NoAnswer]
+        (move w).end()
+    }
+}
 test "two programs at one address are two places" {
     provide { Pretend } {
         let (ann, ben, dan) = (begin(1, "10.0.0.1:4433"), begin(2, "10.0.0.2:5002"), begin(4, "10.0.0.1:4434"))
@@ -1390,11 +1418,11 @@ test "of everybody only so many are looked at in a second, and those who belong 
     s = Shares {}
     assert [n for n in 0..1_000 if s.take(home(n, 9), true, 0)] == [n for n in 0..32]
     assert [n for n in 0..1_000 if s.take(home(n, 9), false, 0)] == [n for n in 0..256] && s.from.len() == 288
-    // The last 64 bits of an IPv6 address are one home.
+    // Over IPv6 one home has many addresses, and all of them count as one.
     s = Shares {}
-    for n in 0..4 { assert s.take(std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: 0x2001_0DB8_0000_0001, lo: n }, 9), false, 0) }
-    assert !s.take(std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: 0x2001_0DB8_0000_0001, lo: 4 }, 9), false, 0)
-    assert s.take(std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: 0x2001_0DB8_0000_0002, lo: 4 }, 9), false, 0)
+    for n in 0..4 { assert s.take(std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: 0x2001_0DB8_0001_0000 + n, lo: n }, 9), false, 0) }
+    assert !s.take(std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: 0x2001_0DB8_0001_FFFF, lo: 4 }, 9), false, 0)
+    assert s.take(std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: 0x2001_0DB8_0002_0000, lo: 4 }, 9), false, 0)
 }
 fn home(n: u64, port: u64) -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: (0x0A00_0000 + n).to_u32() }, port.to_u16()) }
 
