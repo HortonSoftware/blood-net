@@ -1,0 +1,77 @@
+/// What Valve's steam_api.json says, as far as it is used here, and what its types are in Blood.
+namespace steam.gen.text
+
+@derive(std.Json) struct Api { typedefs: Vec<Typedef>, enums: Vec<Choice>, interfaces: Vec<Interface>, structs: Vec<Record>, callback_structs: Vec<Record>, consts: Vec<Constant> }
+@derive(std.Json) struct Typedef { typedef: str, @std.Json(rename: "type") means: str }
+@derive(std.Json) struct Choice { enumname: str, values: Vec<Value> }
+@derive(std.Json) struct Value { name: str, value: str }
+@derive(std.Json) struct Constant { constname: str, consttype: str, constval: str }
+@derive(std.Json) struct Interface { classname: str, version_string: Option<str>, methods: Vec<Method>, accessors: Option<Vec<Accessor>>, enums: Option<Vec<Choice>> }
+@derive(std.Json) struct Accessor { name: str, name_flat: str }
+@derive(std.Json) struct Record { @std.Json(rename: "struct") name: str, callback_id: Option<i32>, fields: Vec<Field>, methods: Option<Vec<Method>>, enums: Option<Vec<Choice>> }
+@derive(std.Json) struct Field { fieldname: str, fieldtype: str, private: Option<bool> }
+/// `.._flat` is how the function for C has it, where that differs from the one for C++.
+@derive(std.Json) struct Method { methodname: str, methodname_flat: str, params: Vec<Param>, returntype: str, returntype_flat: Option<str> }
+@derive(std.Json) struct Param { paramname: str, paramtype: str, paramtype_flat: Option<str>, out_array_call: Option<str>, array_count: Option<str> }
+
+/// What is looked up while the files are written, and what is found out on the way.
+struct Valve {
+    typedefs: Map<str, str> = Map.new()
+    choices: Map<str, Vec<Value>> = Map.new()
+    records: Map<str, Record> = Map.new()
+    /// The choices whose numbers are written down.
+    used: Set<str> = Set.new()
+    left_out: Vec<str> = []
+    /// How many fields have a value to check them with.
+    filled: u64 = 0
+}
+fn Valve.of(api: Api) -> Valve {
+    let v = Valve {}
+    // These four are the type of nothing: Valve's functions take or give them as plain numbers.
+    for name in ["EAccountType", "EFriendFlags", "ESteamAPIInitResult", "ESteamNetConnectionEnd"] { let _ = v.used.insert(name.clone()) }
+    for t in api.typedefs { v.typedefs.insert(t.typedef.clone(), t.means.clone()) }
+    v.keep_choices(api.enums)
+    for i in api.interfaces { v.keep_choices(i.enums ?? []) }
+    for r in api.structs { v.keep_record(r) }
+    for r in api.callback_structs { v.keep_record(r) }
+    v.keep_record(callback_msg())
+    v
+}
+fn Valve.keep_choices(mut v: Valve, list: Vec<Choice>) { for c in list { v.choices.insert(c.enumname.clone(), c.values.clone()) } }
+fn Valve.keep_record(mut v: Valve, r: Record) {
+    v.keep_choices(r.enums ?? [])
+    let kept = r.clone()
+    kept.fields = [f.clone() for f in r.fields if readable(f)]
+    // Valve calls it letters, but whatever another kind of identity consists of lies in there.
+    for f in mut kept.fields { if r.name == "SteamNetworkingIdentity" && f.fieldname == "m_szUnknownRawString" { f.fieldtype = "uint8 [128]" } }
+    v.records.insert(r.name.clone(), kept)
+}
+/// Not what Valve keeps to itself or for later, and no pointer to a function.
+fn readable(f: Field) -> bool {
+    let name = std.text.ascii_lower_str(f.fieldname)
+    !(f.private ?? false) && !name.contains("reserve") && !name.contains("_pad") && !name.starts_with("m_pfn")
+}
+/// The record in which every callback arrives. It is not in the JSON: written down here from steam_api_internal.h.
+fn callback_msg() -> Record {
+    let fields: Vec<Field> = []
+    for (fieldname, fieldtype) in [("m_hSteamUser", "int"), ("m_iCallback", "int"), ("m_pubParam", "void *"), ("m_cubParam", "int")] { fields.push(Field { fieldname: fieldname.clone(), fieldtype: fieldtype.clone(), private: .None }) }
+    Record { name: "CallbackMsg_t", callback_id: .None, fields, methods: .None, enums: .None }
+}
+
+const PLAIN: [(str, str); 20] = [
+    ("bool", "bool"), ("char", "i8"), ("signed char", "i8"), ("unsigned char", "u8"), ("short", "i16"), ("unsigned short", "u16"), ("int", "i32"), ("unsigned int", "u32")
+    ("long long", "i64"), ("unsigned long long", "u64"), ("float", "f32"), ("double", "f64"), ("intptr_t", "i64"), ("int32_t", "i32"), ("int64_t", "i64"), ("size_t", "std.ffi.CSize")
+    ("uint64_steamid", "u64"), ("uint64_gameid", "u64"), ("CSteamID", "u64"), ("CGameID", "u64")
+]
+/// The Blood name of a plain value, or nothing.
+fn Valve.plain(mut v: Valve, type_: str) -> Option<str> {
+    let name = std.text.strip_prefix(type_, "const ") ?? type_.clone()
+    for (theirs, ours) in PLAIN { if theirs == name { return .Some(ours.clone()) } }
+    if v.choices.contains(name) { let _ = v.used.insert(name); return .Some("i32") }
+    let .Some(means) = v.typedefs.lookup(name) else { return .None }
+    if means == name { .None } else { v.plain(means) }
+}
+
+/// What only a header describes that Valve does not hand out: relays in somebody's own data centre.
+fn closed(name: str) -> bool { " SteamDatagramRelayAuthTicket SteamDatagramHostedAddress SteamDatagramGameCoordinatorServerLogin ".contains(" $name ") }
+fn Valve.is_record(v: Valve, name: str) -> bool { v.records.contains(name) || closed(name) }
