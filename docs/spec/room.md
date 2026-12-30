@@ -1255,6 +1255,7 @@ The chair of whoever left is free from the next change of the list on, and their
 | The holder says goodbye, 2 to 8 players | The match goes on, no picture stands still | measured with a given word, 150 seeds for each test of 11.2 (core). With the old way of leaving: 1,200 hand-overs (moves), 2 to 8 players (breaker, `p-farewell`) |
 | Everybody leaves, one after another; or all but one of 8 in the same step | Goes on with the rest until one is left | measured with a given word (core). With the old way 899 of 900 (breaker, `p-exodus`) and 60 of 60 (`p-atonce`) |
 | Somebody leaves, and the machine that took their word crashes before a rule without them is settled, one or two round trips later | Their word is lost with it, so one more is missing: of four, two are left. They stand still, and one press of either takes both on (6.8). The same when two leave at once and the machine that is to have the word has crashed | measured, core: 13 of 75 matches of four in which the holder crashed within half a second of a goodbye. No rule can give it |
+| Somebody leaves, and their heir has said yes to a newer number before it had the last ticks | It may not take them any more (6.3, rule 4), so the word is of no use to it, although whoever was named has those ticks. One press helps | measured: 3 of 2,000 random matches (S22 in storm-found.md) |
 | A guest crashes, leaves, or sleeps | The others go on | measured, moves |
 | One crash after another, from five down to two | Goes on each time | measured, 1,000 matches (moves, "again") |
 | The successor crashes in its first step, 4 players | Goes on in 191 of 200, from its second step on in 200 of 200. 5 to 8 players: always, after at most 121 steps | measured, breaker, `p-twice` |
@@ -1286,7 +1287,7 @@ A match in which not enough are left can never go on. But whoever is cut off can
    - Everybody else who has a chair here, or a say in the rule or in the one before, has said their last words (believed as in 6.6), or has started their game again on the same PC and sits here once more. Whoever has a say, but no chair any more, counts like anybody else.
    - Whoever was sent out while they had a say counts like anybody else. They may not have heard it, and may go on: alone they may not be enough, but they may have been given words of which this machine does not know, and by the rule before they may be enough. *(Measured in the model of the agreement: with a rule that asked only whether they are enough by themselves, 14,672 of ten million random stories had two matches.)* Once they have a say in neither rule, they do not matter any more.
    - That is the rule of the newest number under which anybody stood, by what they said. I need not have followed there, but I must have heard its rule from its room.
-   - Whoever left gave its word, and its last yes, to me or to somebody who has left too.
+   - Each of them gave its word, and its last yes, to me or to somebody who has left too, and so on from one to the next. *(Measured in a copy of the model of the agreement: ten million random stories, a new match in 1,578,064 of them, and the old one never went on. Without this it did.)*
    - The last of these last words are 60 steps old. Whoever left may have opened a new match in that moment, and then its list is on its way. The same goes for the words of somebody whose chair has somebody else by now.
 
    The new match begins with the world that this machine has, also when it lacks ticks that the others had, or when its world is wrong: with nobody to compare there is no right and no wrong. While somebody else is there who can use the word, the word and the room are theirs, as always. Somebody who only fell silent still counts as missing, and the player has to press.
@@ -1785,7 +1786,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | lines: one direction between two survivors is dead, and the third one is named | breaker, `p-deaf4`: 0 of 20 went on before |
 | lines: whoever reaches both sides is named, and is sent the tick that it lacks | breaker, `p-middle`: 2 of 200 |
 | lines: all are dead for two seconds | the same match goes on, within 130 steps |
-| goodbye: all but one of eight leave in the same step | breaker, `p-atonce` |
+| goodbye: all but one of eight leave in the same step | breaker, `p-atonce`. In one of 1,000 the heir begins, and leaves before the words of the others reach it: then the last one goes on alone |
 | goodbye: a guest who leaves just after the holder crashed costs nobody the match | 6.6, point 1. `(seed: u64)`, four machines, 1 to 40 steps after the crash |
 | goodbye: whoever falls asleep right after leaving says it when they wake up | 6.6, point 2. `(seed: u64)`, for 50 steps and for 200 |
 | goodbye: the answer of the heir ends it | 3.2, 6.6. Two players at 120 ms: whoever leaves is done after one round trip, not after half a second |
