@@ -7,7 +7,7 @@ namespace meeting
 pub struct Post { pub to: u64, pub bytes: Vec<u8>, pub last: bool = false, pub packet: bool = false }
 
 /// People in one room. A match has at most 8 seats; the others are on their way in or out. Whoever has been here before and shows a ticket gets in beyond that, up to
-/// `WITH_TICKET`. When it is full, somebody without a seat goes for the next one.
+/// `WITH_TICKET`. When it is full, somebody without a seat goes for the next one, but never whoever has made the room.
 pub const MEMBERS: u64 = 16
 pub const WITH_TICKET: u64 = 32
 /// Connections. A room lives as long as somebody is in it, so there are never more rooms than these.
@@ -46,10 +46,12 @@ struct Guest {
 /// Up to when a connection has used up its share: of what went through, and of everything that came.
 @derive(Copy)
 struct Share { messages: u64 = 0, bytes: u64 = 0, came: u64 = 0, came_bytes: u64 = 0 }
-/// It goes with its last member. `members`: whoever has been in it the longest is first. `seated`: the marks of those whom the last DOOR named. `given`: the last number;
-/// they go round, and one in use is left out. `gone`: who left last. `dead`: the codes it had before it threw somebody out.
+/// It goes with its last member. `maker`: the mark of whoever has made it. Until the first DOOR comes nobody is named, and a server without a player is never named by its guests, because
+/// it has no seat. `members`: whoever has been in it the longest is first. `seated`: the marks of those whom the last DOOR named. `given`: the last number; they go round, and one in use
+/// is left out. `gone`: who left last. `dead`: the codes it had before it threw somebody out.
 struct Room {
-    code: str, members: Vec<Member> = [], seated: Vec<[u8; 16]> = [], given: u16 = 0, open: bool = true, barred: Vec<[u8; 32]> = [], gone: Vec<Member> = [], dead: Vec<str> = []
+    code: str, maker: [u8; 16], members: Vec<Member> = [], seated: Vec<[u8; 16]> = [], given: u16 = 0, open: bool = true
+    barred: Vec<[u8; 32]> = [], gone: Vec<Member> = [], dead: Vec<str> = []
 }
 /// Everybody in a room sees the badges of the others and could show a copy of one. `mark` is drawn when somebody comes for the first time, and only their ticket has
 /// it. So whoever comes back with it is the same person: their old self goes, and a seat stays theirs.
@@ -144,9 +146,9 @@ fn Hall.enter(mut h: Hall, who: u64, bytes: [u8], now: u64, mut out: Vec<Post>) 
     let _ = std.slice.copy_bytes(mut mark, ticket[..std.num.min(ticket.len(), 16)])
     let back = std.crypto.ct_eq(ticket, h.ticket(code, badge.key, mark))
     if !back { let _ = std.slice.copy_bytes(mut mark, net.draw(16)) }
-    if code == "" { let fresh = h.new_code(); return h.let_in(h.new_room(fresh), who, badge, mark, mut out) }
+    if code == "" { let fresh = h.new_code(); return h.let_in(h.new_room(fresh, mark), who, badge, mark, mut out) }
     let known = h.codes.get_cloned(code)
-    if back && known is .None { return h.let_in(h.new_room(code), who, badge, mark, mut out) }
+    if back && known is .None { return h.let_in(h.new_room(code, mark), who, badge, mark, mut out) }
     let room = known ?? 0
     let goes: Result<Vec<Member>, net.Why> = match h.rooms.get_view(room) {
         .Some(r) if back || r.code == code => r.goes_for(badge.key, mark, back)
@@ -158,19 +160,21 @@ fn Hall.enter(mut h: Hall, who: u64, bytes: [u8], now: u64, mut out: Vec<Post>) 
     }
     h.let_in(room, who, badge, mark, mut out)
 }
-/// Who goes when this one comes in: their old self, and in a full room whoever has been there the longest without a seat. Or why they do not come in. `back`: they
-/// have shown a good ticket.
+/// Who goes when this one comes in: their old self, and in a full room whoever has been there the longest without a seat and has not made it. Or why they do not come in. `back`:
+/// they have shown a good ticket.
 fn Room.goes_for(r: Room, key: [u8; 32], mark: [u8; 16], back: bool) -> Result<Vec<Member>, net.Why> {
     if r.barred.contains(key) { return .Err(.Banned) }
     if !back && !r.open { return .Err(.Closed) }
     let goes = [m for m in r.members if m.mark == mark]
     if r.members.len() - goes.len() < if back { WITH_TICKET } else { MEMBERS } { return .Ok(goes) }
-    for m in r.members { if m.mark != mark && !r.seated.contains(m.mark) { goes.push(m); return .Ok(goes) } }
+    for m in r.members { if m.mark != mark && m.mark != r.maker && !r.seated.contains(m.mark) { goes.push(m); return .Ok(goes) } }
     .Err(.Full)
 }
-/// The one whose word about the door counts, and about who has to go: of those with a seat whoever has been there the longest. While none of them is there, of all.
+/// The one whose word about the door counts, and about who has to go: of those with a seat whoever has been there the longest. While none of them is there, whoever has made the room,
+/// and without them whoever has been there the longest.
 fn Room.keeper(r: Room) -> Member {
     for m in r.members { if r.seated.contains(m.mark) { return m } }
+    for m in r.members { if m.mark == r.maker { return m } }
     r.members[0]
 }
 /// Good for this room and this key, and only this server can make it. In front stands the mark.
@@ -188,9 +192,9 @@ fn Hall.new_code(h: Hall) -> str needs { std.sys.Random } {
     code
 }
 /// Nobody is in it yet: whoever it is made for has to be let in at once.
-fn Hall.new_room(mut h: Hall, code: str) -> u64 {
+fn Hall.new_room(mut h: Hall, code: str, maker: [u8; 16]) -> u64 {
     h.given += 1
-    h.rooms.insert(h.given, Room { code: code.clone() })
+    h.rooms.insert(h.given, Room { code: code.clone(), maker })
     h.codes.insert(code.clone(), h.given)
     h.given
 }
