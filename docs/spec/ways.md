@@ -374,7 +374,7 @@ A match has at most one Steam lobby and one room of the meeting server. `net.Lin
 What `net/lines.blood` does step by step:
 
 - **`dial`.** `Ways.knows` says which place the text means; none: `false`. This player is there already, or their match has this address and whoever was met there still has a line: `Refused(.NoAnswer)`. The same place as the `dial` under way: nothing. Else `Ways.leave` for what the last `dial` tried, and `Ways.dial`. **The address of the present match is never left** as long as this player is in it, also not when they ask for it once more or a `dial` came to nothing. Else the way forgets a server without a player, and nobody calls it when the network is back *(measured: review-udp)*.
-- **The next `open` ends it.** With a host who was not in the match before it has led into theirs: `Ways.leave` for every place and address of the old match. Of what was tried, what the host names belongs to the match now; of a kind that the host does not name, the one where this machine has got in (`Ways.places()`); and the address, if the host can be there. `Ways.leave` for the rest. With any other sign it has not: `Ways.leave` for what was tried, `Ways.dial` for the places of this match again, and then `Ways.open` with its sign.
+- **The next `open` ends it.** With a host who was not in the match before it has led into theirs: `Ways.leave` for every place and address of the old match. Of what was tried, what the host names belongs to the match now; of a kind that the host does not name, the one where this machine has got in (`Ways.places()`); and the address, if the host can be there. `Ways.leave` for the rest. With any other sign it has not: `Ways.leave` for what was tried, also if that has got another code since, `Ways.dial` for the places of this match again, and then `Ways.open` with its sign.
 - **Somebody sits in this match** if they are `Sign.host`, or if one of their proven ids stands in `Sign.seated` or `Sign.house`. So a server without a player belongs to its match also while a player's machine holds the room, because the server stood still or its network was bad for a moment.
 - Every `Refused` that the room hears comes with the way back and with `Ways.open` for the sign that stands.
 
@@ -382,6 +382,8 @@ While a `dial` is under way:
 
 - **This machine's greeting names no places.** Otherwise two who are on the way into the same match would lead each other to where they come from.
 - **The greeting of everybody who does not sit in the present match counts.** Of what it names, each kind of place that was not tried yet is tried as well, but never one of the present match. The host may be a page although the invitation led into a lobby. The room knocks at the same people.
+- **Only whoever is there can end it.** Another version of the game or a goodbye counts if their greeting names a place that is tried, or if the way has met them at the address that was asked for. A stranger at this player's own door ends nothing. A line on which nobody greets for 5 s counts too, over UDP only at that address: over the other ways nothing tells where it leads.
+- **A way that did not get in is asked no more, but its reason is kept.** As long as somebody from there has a line, the room still waits for their answer. When that line goes, the player reads the reason: whoever a crowd has pushed out of the room of the meeting server hears `Busy` after 3 s, and not `NoAnswer` after half a minute.
 - **Nobody is asked whether this match has banned them.** Whoever was thrown out here may hold the other one. The room gives them no seat here all the same.
 
 **Whoever belongs nowhere is let go.** A peer that does not sit in this match and names none of these places for 30 s gets BYE with `NotInvited`, and the room hears `Left(peer, .NotInvited)`. Not while a `dial` is under way. That is for people who were refused and stay at the line.
@@ -1614,6 +1616,8 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | whoever has no seat shuts no door and throws nobody out | somebody without a seat has been there the longest. **Bug: the longest one is the keeper, seat or not** |
 | whoever has made the room stays in a crowd, and keeps it once nobody with a seat is there | Ann makes her room again, and forty newcomers come before her first DOOR. A server without a player, whose line broke while a guest spoke. Bug: they go like everybody without a seat |
 | whoever comes back with their ticket has their seat again, also in a crowd | |
+| whoever a crowd pushes out of the room hears at once that too many are at the door | sixty people, one every 50 ms, open the link of a full match; in `ways/web_tests.blood`. Bug: the reason is dropped while their line still seems to stand |
+| whoever is refused goes back to the room of their own match, also when it has another code by now | somebody is banned there meanwhile; in `ways/web_tests.blood`. Bug: only the place that was asked for is left |
 | a copy of somebody's badge pushes nobody out and gets nobody's seat | Bug: a member with the same key goes |
 | sixteen strangers at the door keep no friend out | each of the sixteen goes for the next one who comes, and nobody with a seat does. **Bug: `Full` at sixteen** |
 | a room goes with its last member | with its bans. Ten thousand rooms one after the other leave nothing behind |
@@ -1648,6 +1652,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a `dial` closes nothing until the new sign stands | two matches, and one who goes from one to the other. The old one hears them until `part`. **Bug: `dial` says goodbye first** |
 | a `dial` to where this player is already says so at once | `Refused(NoAnswer)` in the same step, and no place is left |
 | whoever was refused is back where their match is | refused by the way, and by the room, which puts up its old sign again. Bug: only the way that was asked goes back |
+| a stranger at this player's own door does not end their way to somebody who is slow | the friend's machine stands still for 4.5 s, and somebody with an old version of the game is at the own door, over each of the three ways. **Bug: every line of the way that was asked counts** |
 | whoever asks for the address of their match once more does not lose it | the network is away, nobody answers, and the way was never told to `leave` it. **Bug: `Ways.leave` in front of the `dial`** |
 | whoever leaves a match leaves its lobby and its room | by `dial` and by a goodbye, with the new sign before it or after it. Not whoever stays behind as the last one. **Bug: only `shut` leaves** |
 | a host who goes to another match leads nobody after them | their greeting names the new places, and the guests' sign names them for half a second more. **Bug: a guest follows at once** |

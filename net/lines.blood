@@ -282,7 +282,7 @@ fn Table.mind_lines(mut t: Table) needs { Ways } {
     let (age, i): (u64, u64) = (t.age, 0)
     while i < t.lines.len() {
         if t.lines[i].hello.mine == 0 && age - t.lines[i].since >= 5 * SECOND {
-            t.turned_away(t.lines[i].line.way, .NoAnswer)
+            if t.is_from_there(i) { t.turned_away(t.lines[i].line.way, .NoAnswer) }
             t.end_line(i, .Silent)
         } else if t.relief(i) is .Some(met) && age - met >= 10 * SECOND {
             t.end_line(i, .Silent)
@@ -322,7 +322,7 @@ fn Table.hear(mut t: Table, line: Line, mut into: Vec<u8>) -> Option<News> needs
         if !t.peers[n].stands || t.news.contains(.Came(Peer { id })) { t.rise(id) } else if t.listens_to(n) { into.drop_front(1); return .Some(.Packet(Peer { id })) }
     }
     if what == HELLO && Hello.read(into) is .Some(h) { t.greeted(i, h) }
-    if what == BYE && into.len() == 2 { t.end_line(i, .Goodbye); t.gone(id, line.way, Why.from(into[1])) }
+    if what == BYE && into.len() == 2 { let there = t.is_from_there(i); t.end_line(i, .Goodbye); t.gone(id, line.way, Why.from(into[1]), there) }
     .None
 }
 /// Whether one more packet of theirs is taken. Whoever has a seat here, or can be the one for whom this player has set out, says as much as they like. All others only knock.
@@ -342,7 +342,7 @@ fn Table.greeted(mut t: Table, i: u64, h: Hello) needs { Ways } {
         if old == 0 { t.lines[i].met = t.age }
         if t.verdict(h, line) is .Some((ours, theirs)) {
             let id = t.lines[i].peer
-            t.turned_away(line.way, ours)
+            if t.is_from_there(i) { t.turned_away(line.way, ours) }
             if id == 0 { say_bye(line, theirs); t.end_line(i, theirs) } else if t.forget(id, theirs, true) { t.news.push(.Left(Peer { id }, ours)) }
             return ()
         }
@@ -456,14 +456,14 @@ priv fn say_bye(line: Line, why: Why) needs { Ways } { for _ in 0..3 { let _ = W
 /// A way says that a line has ended. Three reasons are only about the line, all others about the person.
 fn Table.lost(mut t: Table, line: Line, why: Why) needs { Ways } {
     let .Some(i) = t.lines.find_index({ k => k.line == line }) else { return () }
-    let id = t.lines[i].peer
+    let (id, there) = (t.lines[i].peer, t.is_from_there(i))
     let _ = t.lines.try_remove(i)
-    if !(why is .Silent | .WayDown | .Busy) { t.gone(id, line.way, why) }
+    if !(why is .Silent | .WayDown | .Busy) { t.gone(id, line.way, why, there) }
 }
-/// They have said that it is over, for all lines at once.
-fn Table.gone(mut t: Table, id: u64, way: u8, why: Why) needs { Ways } {
+/// They have said that it is over, for all lines at once. `there`: they are where this player wants to go.
+fn Table.gone(mut t: Table, id: u64, way: u8, why: Why, there: bool) needs { Ways } {
     if t.sits(id) { t.freed += 1; if why is .Removed | .Banned | .Elsewhere { t.parted = true } }
-    if id != 0 && t.forget(id, .Goodbye, false) { t.news.push(.Left(Peer { id }, why)) } else { t.turned_away(way, why) }
+    if id != 0 && t.forget(id, .Goodbye, false) { t.news.push(.Left(Peer { id }, why)) } else if there { t.turned_away(way, why) }
 }
 /// A room says goodbye only to the match that it leaves: the one of its sign, or the one before. In that case the places that they name are not those of the present one, whatever
 /// the `open` in between looked like.
@@ -681,6 +681,8 @@ fn Table.met_there(t: Table) -> u64 {
 /// `Ways.open` with the sign of this match has to come after it.
 fn Table.go_back(mut t: Table) needs { Ways } {
     for s in t.tried { if s.place != t.address { Ways.leave(s.place) } }
+    // The place that was asked for may have another code by now. The way has followed it there, and it is not one of this match either.
+    for p in Ways.places() { if t.tried.any({ s => Stay.kind(s.place) == Stay.kind(p) }) && !t.places.any({ s => s.place == p }) { Ways.leave(p) } }
     t.asked = 0; t.quiet = false; t.tried = []
     let there = Ways.places()
     for s in mut t.places {
@@ -714,12 +716,24 @@ fn Table.refused(mut t: Table, way: u8, why: Why) needs { Ways, Shelf, std.sys.R
     } else if way == t.asked && !t.somebody_there() {
         t.fails(why)
     } else {
+        t.turned_away(way, why) // whoever seems to be there may be gone in a moment, and then this is what their player reads
         for s in mut t.tried { if s.way == way { s.way = 0 } }
     }
 }
 /// Somebody at the place of this `dial` is nobody to play with.
 fn Table.turned_away(mut t: Table, way: u8, why: Why) {
     if t.reason is .None && t.tried.any({ s => s.way == way }) { t.reason = .Some(why); t.known = t.age }
+}
+/// Whether whoever is on this line is at the place of this `dial`, and not only at this player's own door: their greeting names it, or it is the address where the way has met them.
+/// Before they have greeted only an address tells.
+fn Table.is_from_there(t: Table, i: u64) -> bool needs { Ways } {
+    let (line, h) = (t.lines[i].line, t.lines[i].hello.clone())
+    if t.asked == 0 { return false }
+    if h.places.any({ p => t.tried.any({ s => s.place == p }) }) { return true }
+    if Stay.kind(t.tried[0].place) != 0 { return h.mine == 0 }
+    if t.index(t.lines[i].peer) is .Some(n) && t.peers[n].who.there { return true }
+    let known = Ways.proof(.Some(line)) // nothing is known of a line that its way has given up
+    if known.is_empty() { h.mine == 0 } else { known.any({ p => p.place == t.tried[0].place }) }
 }
 /// Whether there is somebody who can let this player in: not those who sit in the present match.
 fn Table.somebody_there(t: Table) -> bool {
