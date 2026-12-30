@@ -121,7 +121,7 @@ struct Storm {
     /// Old packets, if they are to come again, and until when and how many in a step they do.
     bag: Vec<Letter>
     again: (u64, u64)
-    /// What a room does that begins soon.
+    /// Which of `KINDS` strikes the next room that begins.
     doom: Option<(str, u64)>
     trouble: bool
     struck: u64
@@ -133,6 +133,8 @@ struct Storm {
     story: Vec<str>
     fates: Vec<Fate>
     fate: u64
+    /// Where everybody stood after each of the last steps.
+    stood: Vec<str>
 }
 
 /// Plays the match of this tape. `cut`: one in which nothing happens but that it is cut in two.
@@ -150,7 +152,7 @@ fn Storm.new(move plan: Plan) -> Storm {
     for i in plan.players..n { l.machines[i].on = false }
     let s = Storm {
         r: Referee.new(n, plan.seats), l, wheel: [[] for _ in 0..1_024 * n], waiting: [[] for _ in 0..n], woke: Vec.filled(n, 0), deaf: Vec.filled(n, 0), slow: Vec.filled(n, (0, 0)), safe: Vec.filled(n, 0),
-        stuck: Vec.filled(n, 0), came: Vec.filled(n, (0, 0)), later: [], bag: [], again: (0, 0), doom: .None, trouble: false, struck: 0, presses: 0, restarts: 0, told: false, begun: 0, story: [], fates: [], fate: 0, plan,
+        stuck: Vec.filled(n, 0), came: Vec.filled(n, (0, 0)), later: [], bag: [], again: (0, 0), doom: .None, trouble: false, struck: 0, presses: 0, restarts: 0, told: false, begun: 0, story: [], fates: [], fate: 0, stood: [], plan,
     }
     if s.plan.high { s.strikes("numbers near their end"); s.count_high() }
     if s.plan.far { s.strikes("somebody is far away") }
@@ -237,7 +239,7 @@ fn Storm.wake(mut s: Storm, i: u64) fails { Wrong } {
     s.l.wake(i, s.holds(i))
     let passed = now + 1 - s.woke[i]
     s.woke[i] = now + 1
-    if s.told { s.tell_change(i, game, num, room) }
+    if s.told { s.tell_change(i, game, num, room); s.stood.push("step $now: ${s.stands(i)}"); if s.stood.len() > 6 * s.l.n { let _ = try s.stood.remove(0) } }
     s.r.look(s.l, i)?
     // A long stall is not made up for (part 4.8).
     s.r.sends(s.l, i, if passed > 14 { 1 } else { passed })?
@@ -249,7 +251,7 @@ fn Storm.wake(mut s: Storm, i: u64) fails { Wrong } {
     if s.trouble && s.plan.patience > 0 && s.stuck[i] == s.plan.patience { s.strikes("play on without them"); s.press(i) }
     // A new room, and somebody has it in for the next one.
     if !room && s.l.machines[i].core.room && s.l.machines[i].core.game == game && s.doom is .Some(_) {
-        if std.mem.replace(mut s.doom, .None) is .Some((what, long)) { s.strikes("a new holder ${what}s at once"); s.soon(1 + long % 30, what, i, long % 200) }
+        if std.mem.replace(mut s.doom, .None) is .Some((what, long)) { s.strikes(what); s.soon(1 + long % 30, match what { "a new holder crashes at once" => "crash", "a new holder sleeps at once" => "sleep", _ => "leave" }, i, long % 200) }
     }
     s.post(i)
 }
@@ -498,12 +500,12 @@ fn Storm.happens(mut s: Storm, e: Event) {
             let who = if name == "the holder says goodbye" { h } else if guests.len() > 0 { guests[e.a % guests.len()] } else { return () }
             if others.len() == 0 || (who == h && room is .None) { return () }
             // One in four closes the program with it: its last words go out in the next step, and it has no other.
-            if e.c % 4 == 0 && s.l.machines[who].busy <= now { s.tells("${letter(who)} closes the program"); s.l.machines[who].core.go(); s.soon(2, "crash", who, 0) } else { s.leave(who) }
+            if e.c % 4 == 0 && s.l.machines[who].busy <= now { s.tells("${letter(who)} closes the program"); s.l.machines[who].core.go(); s.r.closes[who] = true; s.soon(2, "crash", who, 0) } else { s.leave(who) }
             s.strikes(name)
         }
         "a new holder crashes at once" | "a new holder sleeps at once" | "a new holder leaves at once" => {
             if guests.len() < 2 || room is .None { return () }
-            s.doom = .Some((match name { "a new holder crashes at once" => "crash", "a new holder sleeps at once" => "sleep", _ => "leave" }, e.c))
+            s.doom = .Some((name.clone(), e.c))
             if e.b % 2 == 0 { s.crash(h) } else { s.leave(h) }
         }
         "somebody comes late" | "somebody comes while the holder crashes" | "the same person comes from a second machine" | "a third one comes while a guest sleeps, and the holder leaves" => {
@@ -562,12 +564,12 @@ fn Storm.halve(mut s: Storm, side: u64, long: u64, direction: u64) {
     for a in 0..s.l.n { for b in 0..s.l.n { if (side >> a) & 1 == 1 && (side >> b) & 1 == 0 { if direction != 2 { s.cut(a, b, long) }; if direction != 3 { s.cut(b, a, long) } } } }
     s.tells("for $long steps ${std.text.join([letter(k) for k: u64 in 0..s.l.n if (side >> k) & 1 == 1], ", ")} and the others have no lines to each other${match direction { 2 => ", only the others hear them", 3 => ", only they hear the others", _ => "" }}")
 }
-/// One number falls over in the world of a guest and in every older one that it keeps. If it is named before the next word shows that, its world is the
-/// truth from there on.
+/// One number falls over in the world of a guest and in every older one that it keeps, one that no tick ever sets anew. If this guest is named before the
+/// next word shows that, its world is the truth from there on.
 fn Storm.spoil(mut s: Storm, i: u64, thing: u64) {
     s.tells("the world of ${letter(i)} is spoiled")
-    s.l.machines[i].core.world.things[thing].hp += 1
-    for w in mut s.l.machines[i].core.ring { w.things[thing].hp += 1 }
+    s.l.machines[i].core.world.things[thing].x += 0.5
+    for w in mut s.l.machines[i].core.ring { w.things[thing].x += 0.5 }
     s.r.spoiled = true
     s.r.seen[i].odd = NEVER
 }
@@ -597,6 +599,23 @@ fn Storm.tell_change(mut s: Storm, i: u64, game: u64, num: u64, room: bool) {
     if s.l.machines[i].core.game != game { s.tells("$me is in another match now, at tick ${s.l.machines[i].core.tick}, as ${s.l.machines[i].core.list.chairs.count({ x => x.taken })} in it") }
     else if c != num { s.tells("$me says yes to ${numbered(c)}") }
     if s.l.machines[i].core.room != room { s.tells(if room { "$me holds the room no more" } else { "$me holds the room, from tick ${s.l.machines[i].core.term.start} on, under ${numbered(s.l.machines[i].core.term.num)}" }) }
+}
+/// Everything about machine `i` that decides what it does next.
+fn Storm.stands(s: Storm, i: u64) -> str {
+    let t = s.l.machines[i].core.term
+    let (status, others) = (match s.l.machines[i].core.status { .Retrying => ", stuck", _ => "" }, "")
+    for p in 0..9 {
+        if s.l.machines[i].core.others[p].life == 0 { continue }
+        let o = s.l.machines[i].core.others[p].said
+        others.push("; seat $p ${s.l.machines[i].core.clock - std.num.min(s.l.machines[i].core.others[p].heard, s.l.machines[i].core.clock)} steps ago: yes ${numbered(o.num)}, has ${o.first} of ${numbered(o.state)}${if o.adrift { ", adrift" } else { "" }}${if o.heir is .Some(q) { ", gone, its word is with seat $q" } else { "" }}")
+    }
+    "${letter(i)} game ${s.l.machines[i].core.game % 1_000} seat ${s.l.machines[i].core.place()}/${s.l.machines[i].core.life}${if s.l.machines[i].core.room { " ROOM" } else { "" }}$status${if s.l.machines[i].core.adrift { ", adrift" } else { "" }}${if s.l.machines[i].core.lacks { ", lacks a world" } else { "" }}${if s.l.machines[i].core.wrong is .Some(w) { ", its world $w is wrong" } else { "" }}: yes ${numbered(s.l.machines[i].core.agreed)}, under ${numbered(t.num)} (line ${numbered(t.line)} from ${numbered(t.from)}, cut ${t.cut}, start ${t.start}, rule ${lives(t.rule.members)} chief ${t.rule.chief}, before ${lives(t.before.members)}), settled ${s.l.machines[i].core.settled}, confirmed ${s.l.machines[i].core.confirmed}, tick ${s.l.machines[i].core.tick}, floor ${s.l.machines[i].core.floor}$others"
+}
+/// The places of some lives, with the life where it is not the first.
+fn lives(group: u64) -> str {
+    let out = ""
+    for p in 0..9 { let life = (group >> (p * 7)) & 127; if life > 0 { out.push(if life == 1 { "$p" } else { "$p(${life})" }) } }
+    out
 }
 /// A number as people read it: its count, and which life of which place it names.
 fn numbered(num: u64) -> str { "${num >> 11}/${if num & 15 == 8 { "house" } else { "seat ${num & 15}" }}/${(num >> 4) & 127}" }
