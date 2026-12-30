@@ -313,7 +313,7 @@ fn socket_at(home: str) -> Socket needs { std.sys.Net } {
 /// after sixty. What the way tells against its promises ends the test, and so does anything that is heard twice. `idle`: it only listens.
 linear struct Program {
     desk: Desk, talks: Vec<Talk> = [], opened: u64 = 0, shut: Vec<net.Why> = [], refused: Vec<net.Why> = []
-    numbers: Vec<u64> = [], words: u64 = 0, idle: bool = false
+    numbers: Vec<u64> = [], words: u64 = 0, idle: bool = false, barred: Vec<net.Why> = []
 }
 @derive(Copy) struct Talk { id: u64, heard: u64, said: u64 = 0, asked: u64 = 0 }
 
@@ -370,6 +370,7 @@ fn Program.step(mut p: Program, now: u64) needs { std.sys.Net, std.sys.Random } 
                 p.talks[i].asked = 0
                 p.numbers.push(number)
             }
+            .Barred(why) => p.barred.push(why)
             .Hidden(_) => assert false
         }
     }
@@ -998,6 +999,86 @@ fn World.is_back_after(mut w: World, ms: u64) -> bool needs { std.sys.Net, std.s
     w.road.cut = false
     w.run(5_500)
     w.ann.hears() && w.ben.hears()
+}
+test "a server without a player belongs to its match also after five minutes, and also while a guest holds it" {
+    provide { Pretend } {
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 4 })
+        w.ben.dial(w.by_road())
+        w.run(500)
+        let sign = net.Sign { guests: .Nobody, seats: 4, taken: 1, seated: [w.ben.id()], house: [w.ann.id()] }
+        w.ann.desk.open(sign)
+        w.ben.desk.open(net.Sign { host: .Some(net.Peer { id: 1 }), ..sign.clone() })
+        // The network of Ben is away for so long that the place that he dialled is forgotten.
+        assert w.is_back_after(400_000)
+        (move w).end()
+        // Ben holds the match, and Cat has come in by his address. He tells her and the server where the other one is.
+        w = new_world()
+        w.ben.desk.open(net.Sign { guests: .Invited, seats: 4 })
+        let place = "10.0.0.2:5002/${w.ben.desk.word}"
+        w.ann.dial(place)
+        w.cat.dial(place)
+        w.run(500)
+        sign = net.Sign { guests: .Nobody, seats: 4, taken: 2, seated: [w.ben.id(), w.cat.id()], house: [w.ann.id()] }
+        w.ben.desk.open(sign)
+        sign.host = .Some(net.Peer { id: 1 })
+        w.ann.desk.open(sign)
+        w.cat.desk.open(sign)
+        w.run(3_000)
+        assert w.ann.whom().len() == 2 && w.cat.whom().len() == 2
+        (move w).end()
+    }
+}
+test "whoever was banned while their network was away hears it after ten seconds in which nothing else came" {
+    provide { Pretend } {
+        for banned in [true, false] {
+            let w = new_world()
+            w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+            w.ben.dial(w.by_road())
+            w.run(500)
+            let sign = net.Sign { guests: .Nobody, seats: 3, taken: 2, seated: [w.ann.id(), w.ben.id()] }
+            w.ann.desk.open(sign)
+            w.ben.desk.open(net.Sign { host: .Some(net.Peer { id: 1 }), ..sign.clone() })
+            w.road.cut = true
+            w.run(75_000)
+            // Ann bans him meanwhile, or she has not heard yet that he has a seat: whoever holds the room now may be somebody else.
+            w.ann.desk.open(net.Sign { taken: 1, seated: [w.ann.id()], banned: if banned { [w.ben.id()] } else { [] }, ..sign.clone() })
+            w.road.cut = false
+            w.run(9_000)
+            assert w.ben.barred.is_empty()
+            if !banned { w.ann.desk.open(sign) }
+            w.run(12_000)
+            // Once more after another ten seconds: the room may not have believed the first one yet.
+            let told = w.ben.barred.len()
+            assert (told > 0) == banned && told <= 2 && w.ben.barred.all({ y => y is .Banned }) && w.ben.hears() == !banned
+            // Nobody is told of it whom the match does not know: he plays alone now.
+            w.ben.desk.open(net.Sign { guests: .Nobody, seats: 3, taken: 1, seated: [w.ben.id()] })
+            w.run(30_000)
+            assert w.ben.barred.len() == told && w.ben.refused.is_empty()
+            (move w).end()
+        }
+    }
+}
+test "whoever held a match and starts again gets in at the address of a guest, without a word" {
+    provide { Pretend } {
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+        w.cat.dial("10.0.0.1:4433/${w.ann.desk.word}")
+        w.run(500)
+        let sign = net.Sign { guests: .Nobody, seats: 3, taken: 2, seated: [w.ann.id(), w.cat.id()] }
+        w.ann.desk.open(sign)
+        w.cat.desk.open(net.Sign { host: .Some(net.Peer { id: 1 }), ..sign.clone() })
+        // Ann was sent nowhere, but her line to Cat goes somewhere.
+        let line = w.ann.desk.proof(.Some(net.Line { way: 3, id: w.ann.talks[0].id }))[0].clone()
+        assert line.place == "" && line.address == "10.0.0.3:5003"
+        w.ann.starts_again(1)
+        w.ann.desk.open(net.Sign { guests: .Nobody, seats: 3, taken: 1, seated: [w.ann.id()] })
+        w.run(1_000)
+        w.ann.dial(line.address)
+        w.run(1_000)
+        assert w.ann.hears() && w.cat.hears() && w.ann.refused.is_empty()
+        (move w).end()
+    }
 }
 test "a goodbye to the old start of a server leaves the new one its place" {
     provide { Pretend } {
@@ -2085,7 +2166,7 @@ fn Hand.step(mut h: Hand) -> bool needs { net.Ways, std.sys.Clock } {
             .Shut(line, why) => { h.talks.retain({ t => t.0 != line }); h.shut.push(why) }
             .Refused(_, why) => h.refused.push(why)
             .Packet(line) => for t in mut h.talks { if t.0 == line && into == [0, 1, 2] { t.2 += 1 } }
-            .Hidden(_) => {}
+            .Barred(_) | .Hidden(_) => {}
         }
     }
     let now = std.sys.Clock.now()
