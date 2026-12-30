@@ -470,7 +470,7 @@ Places are those of `game.md`.
 
 **The acceptance run**: `.\b run accept.main`, in a fresh clone: without `out`, without changes, with the commit 65f582c in its history. It compares the eleven lines of `PLAN.md` with that commit and with `promises.blood`. Then it goes through three turns, `Build` (3 at once), `Think` (3) and `Play` (16), with 30 minutes for each check. If a build fails, nothing else runs. It writes one PASS or FAIL for each line and ends with 0 only after "ALL 11 LINES PASS". `-- 3 5` runs only the lines 3 and 5; that never counts as accepted.
 
-**Planted bugs**: `.\b run accept.bugs.main`. Six copies of what git knows lie under `out/bugs`. First all finders run once without a bug and have to pass. Then each bug alone: its text has to stand exactly once in its file, and its one test has to run and fail, within 900 s. The last line is "N of M planted bugs found, K of them in the room". It ends with 0 only if none was missed, K is at least 12, and no folder was named behind `--`.
+**Planted bugs**: `.\b run accept.bugs.main`. Ten copies of what git knows lie under `out/bugs`. First all finders run once without a bug and have to pass. Then each bug alone: its text has to stand exactly once in its file, and its one test has to run and fail, within 900 s. The last line is "N of M planted bugs found, K of them in the room". It ends with 0 only if none was missed, K is at least 12, and no folder was named behind `--`.
 
 **A page in a real browser, without a window**: the package `tools/browser`. It starts the Chrome or Edge of this PC with `--headless=new`, muted, with a new folder for its data and its debugging door on a port of 127.0.0.1, and ends it with its layer.
 
