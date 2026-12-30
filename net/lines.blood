@@ -38,7 +38,9 @@ struct Reached { peer: Peer, who: Who, quiet: u64 = 0, stands: bool = false }
 /// The first words on a line. See "The greeting" for the bytes.
 @derive(Eq)
 pub struct Hello {
+    /// The number of this greeting, 1 to 255. It goes up by one when anything but `yours` changes, and after 255 comes 1.
     pub mine: u8 = 1
+    /// The newest greeting of the other side that was taken; 0: none.
     pub yours: u8 = 0
     pub start: u64 = 0
     pub game: str = ""
@@ -47,9 +49,64 @@ pub struct Hello {
     pub ids: Vec<str> = []
     pub places: Vec<str> = []
 }
-pub fn Hello.write(_h: Hello) -> Vec<u8> { [] } // STUB
+/// Names that are too long are cut at a letter, ids and places that are too long are left out.
+pub fn Hello.write(h: Hello) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(Hello.MOST)
+    out.push_bytes([HELLO, GREETING, h.mine, h.yours])
+    out.push_u64_le(h.start)
+    out.push_u32_le(h.rules)
+    Hello.put(h.game, 32, mut out)
+    Hello.put(h.name, 64, mut out)
+    Hello.put_all(h.ids, mut out)
+    Hello.put_all(h.places, mut out)
+    out.into_vec()
+}
 /// `.None`: damaged, or of a version that this one does not know.
-pub fn Hello.read(_bytes: [u8]) -> Option<Hello> { .None } // STUB
+pub fn Hello.read(bytes: [u8]) -> Option<Hello> {
+    if bytes.len() < 20 || bytes.len() > Hello.MOST || bytes[0] != HELLO || bytes[1] != GREETING || bytes[2] == 0 { return .None }
+    let h = Hello { mine: bytes[2], yours: bytes[3], start: std.bytes.load_u64_le(bytes, 4), rules: std.bytes.load_u32_le(bytes, 12) }
+    let at: u64 = 16
+    h.game = Hello.take(bytes, 32, mut at)?
+    h.name = Hello.plain(Hello.take(bytes, 64, mut at)?)
+    h.ids = Hello.take_all(bytes, mut at)?
+    h.places = Hello.take_all(bytes, mut at)?
+    if h.start == 0 || at != bytes.len() { .None } else { .Some(h) }
+}
+/// The most bytes of a greeting.
+const Hello.MOST: u64 = 602
+priv fn Hello.put(text: str, most: u64, mut out: std.bytes.Bytes) {
+    let n = text.floor_char_boundary(std.num.min(text.len(), most))
+    out.push_byte(n.to_u8())
+    out.push_str(text[..n])
+}
+priv fn Hello.put_all(all: Vec<str>, mut out: std.bytes.Bytes) {
+    let fit: Vec<str> = [x.clone() for x in all if x.len() <= ID]
+    fit.truncate(IDS)
+    out.push_byte(fit.len().to_u8())
+    for x in fit { Hello.put(x, ID, mut out) }
+}
+priv fn Hello.take(bytes: [u8], most: u64, mut at: u64) -> Option<str> {
+    if at >= bytes.len() { return .None }
+    let n = bytes[at].to_u64()
+    if n > most || n > bytes.len() - at - 1 { return .None }
+    let text: Option<str> = try std.text.from_utf8_slice(bytes[at + 1..at + 1 + n])
+    at += 1 + n
+    text
+}
+priv fn Hello.take_all(bytes: [u8], mut at: u64) -> Option<Vec<str>> {
+    if at >= bytes.len() || bytes[at].to_u64() > IDS { return .None }
+    let n = bytes[at].to_u64()
+    at += 1
+    let all: Vec<str> = []
+    for _ in 0..n { all.push(Hello.take(bytes, ID, mut at)?) }
+    .Some(all)
+}
+/// A name as everybody shows it: at most 32 characters, no line breaks and nothing else that is no letter.
+fn Hello.plain(name: str) -> str {
+    let (out, n): (str, u64) = ("", 0)
+    for c in name.chars() { if n < 32 { std.text.push_scalar(mut out, if c < 32 { 32 } else { c }); n += 1 } }
+    out
+}
 
 /// The game and the number of its rules: two games meet only if both agree. In `main`: `net.Lines(net.game("floe", 3))`. A page keeps its own share of
 /// this from one call to the next and hands in `kept.table.share()`.
