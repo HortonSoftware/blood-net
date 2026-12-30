@@ -8,8 +8,19 @@ priv layer Dice(seed: u64): std.sys.Random {
 }
 priv fn dice(seed: u64) -> Mutex<std.rand.Rng> { Mutex.new(std.rand.seeded(seed)) }
 
-/// The hall, and what everybody has heard since somebody asked last.
-priv struct Place { hall: Hall, now: u64 = SECOND, heard: Map<u64, Vec<web.Answer>> = Map.new(), ended: Map<u64, u64> = Map.new() }
+/// The hall, what everybody has heard since somebody asked last, and what they know from all of it.
+priv struct Place { hall: Hall, now: u64 = SECOND, heard: Map<u64, Vec<web.Answer>> = Map.new(), knows: Map<u64, Picture> = Map.new(), ended: Map<u64, u64> = Map.new() }
+/// Somebody's picture of their room, as a game makes it from what it hears. `there`: the others, with number and badge.
+priv struct Picture { me: u16 = 0, code: str = "", ticket: Vec<u8> = [], there: Vec<(u16, Vec<u8>)> = [] }
+priv fn Picture.hears(mut p: Picture, a: web.Answer) {
+    match a {
+        .Room { me, code, ticket, .. } => { p.me = me; p.code = code.clone(); p.ticket = ticket.clone() }
+        .No { .. } => {}
+        .Member { who, badge } => { assert !p.there.any({ m => m.0 == who }) && who != p.me; p.there.push((who, badge.clone())) }
+        .Gone { who } => { assert p.there.any({ m => m.0 == who }); p.there = [m.clone() for m in p.there if m.0 != who] }
+        .From { who, .. } => assert who == p.me || p.there.any({ m => m.0 == who })
+    }
+}
 priv const SECRET: [u8; 32] = [5; 32]
 priv fn place() -> Place { Place { hall: Hall.new(SECRET, ["stun:203.0.113.5:3478"]) } }
 /// Whatever comes out has to be a message, for somebody who is there.
@@ -20,13 +31,17 @@ priv fn Place.deliver(mut p: Place, out: Vec<Post>) {
         if post.bytes.is_empty() { assert post.last; continue }
         let answer = web.Answer.read(post.bytes)
         assert answer.is_some() && post.bytes.len() <= web.MESSAGE && post.packet == (answer is .Some(.From { .. })) && (answer is .Some(.No { .. })) <= post.last
-        if answer is .Some(a) { let _ = p.heard.modify(post.to) { mut all => all.push(a.clone()) } }
+        if answer is .Some(a) {
+            let _ = p.heard.modify(post.to) { mut all => all.push(a.clone()) }
+            let _ = p.knows.modify(post.to) { mut k => k.hears(a) }
+        }
     }
 }
 priv fn Place.comes(mut p: Place) -> u64 {
     let who = p.hall.open(p.now) ?? 0
     assert who != 0
     p.heard.insert(who, [])
+    p.knows.insert(who, Picture {})
     who
 }
 priv fn Place.says(mut p: Place, who: u64, bytes: [u8]) needs { std.sys.Random } {
@@ -102,7 +117,13 @@ test "nothing goes from one room into another" (seed: u64) {
         let rooms: Vec<Vec<(u64, u16)>> = [] // who sits in each, with their numbers
         let codes: Vec<str> = []
         for _ in 0..5 { let who = p.enters(ann, "", []); let (code, _, me) = p.room(who); codes.push(code); rooms.push([(who, me)]) }
-        for _ in 0..35 { let i = r.below(5); let who = p.enters(ann, codes[i], []); let (_, _, me) = p.room(who); rooms[i].push((who, me)) }
+        for _ in 0..35 {
+            let i = r.below(5)
+            if rooms[i].len() == MEMBERS { continue }
+            let who = p.enters(ann, codes[i], [])
+            let (_, _, me) = p.room(who)
+            rooms[i].push((who, me))
+        }
         for all in rooms { for (who, _) in all { let _ = p.hears(who) } }
         let meant: Map<u64, Vec<web.Answer>> = Map.new()
         for n in 0..2_000u32 {
@@ -481,8 +502,10 @@ test "one connection more than 4,096 is turned away, until another one goes" {
     assert one != 0 && p.hall.open(p.now) is .None
 }
 
-/// What has to be true at any time.
-priv fn is_sound(h: Hall) -> bool {
+/// What has to be true at any time: the hall's lists fit together, and everybody knows who is in their room, whoever was there first comes first, and its code with a
+/// ticket for it.
+priv fn Place.is_sound(p: Place) -> bool {
+    let h = p.hall
     let seated = 0u64
     let codes = 0u64
     for n in h.rooms.keys_view() {
@@ -493,6 +516,9 @@ priv fn is_sound(h: Hall) -> bool {
             let .Some(g) = h.guests.get_cloned(m.guest) else { return false }
             if m.number == 0 || g.room != n || r.barred.contains(m.badge.key) { return false }
             for other in r.members[k + 1..] { if other.number == m.number || other.guest == m.guest { return false } }
+            let .Some(known) = p.knows.get_cloned(m.guest) else { return false }
+            if known.me != m.number || known.code != r.code || known.ticket != h.ticket(r.code, m.badge.key).to_vec() { return false }
+            if known.there != [(o.number, o.badge.write()) for o in r.members if o.guest != m.guest] { return false }
         }
         for c in r.dead { if h.codes.get_cloned(c) != .Some(n) || c == r.code { return false } }
         if h.codes.get_cloned(r.code) != .Some(n) { return false }
@@ -545,7 +571,7 @@ test "any bytes from anybody end nothing" (seed: u64) {
                 _ => {}
             } } }
             there = [w for w in there if !p.ended.contains(w)]
-            assert is_sound(p.hall)
+            assert p.is_sound()
         }
         assert joined > 20 && back > 5 && passed > 30 && thrown + wrong + shut > 5 // usually about 95, 50, 130 and 35
         // And two friends meet as if nothing had been.
