@@ -16,9 +16,10 @@ linear struct Hall {
     gone: u64 = 0
     /// Answers to its pings.
     pongs: u64 = 0
-    /// Tests turn these: it reads nothing, or never answers the first lines.
+    /// Tests turn these: it reads nothing, never answers the first lines, or is only a tunnel that has lost its server.
     deaf: bool = false
     dumb: bool = false
+    lost: bool = false
 }
 fn open_hall(move lock: Option<tls.TlsServer>) -> Hall needs { std.sys.Net } fails { std.sys.IoError } {
     match move (try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})) {
@@ -75,7 +76,7 @@ fn Hall.talk(mut h: Hall, move r: Road) needs { std.sys.Net } {
         h.rx.clear()
         let key = ""
         for line in h.asked.split("\r\n") { if line.lower().starts_with("sec-websocket-key: ") { key = line[19..].trim().clone() } }
-        if !h.dumb { h.tx.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${http.websocket_accept_key(key)}\r\n\r\n") }
+        if h.lost { h.tx.push_str("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n") } else if !h.dumb { h.tx.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${http.websocket_accept_key(key)}\r\n\r\n") }
     }
     while h.asked != "" && !h.goodbye {
         let .Frame { frame, consumed } = http.ws_decode_frame(h.rx, 65_536) else { break }
@@ -450,6 +451,22 @@ fn no_answer() -> str needs { web.Pipes, std.sys.Net, std.sys.Random, std.sys.Cl
 test "a socket that does not stand after ten seconds is given up on 127.0.0.1" {
     provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Dns.Live, std.sys.TlsRoots.Empty, std.sys.Threads.Live, std.sys.Clock.Test, std.sys.Random.Live } {
         provide { Made(0, "127.0.0.1") } { assert no_answer()? == "" }
+    }
+}
+
+fn lost_server() -> str needs { web.Pipes, std.sys.Net, std.sys.Random } fails { std.sys.IoError } {
+    let told: Vec<str> = []
+    let hall = open_hall(.None)?
+    hall.lost = true
+    web.Pipes.call(1, "ws://127.0.0.1:${hall.port()}/meet")
+    let _ = until(mut hall, mut told, "down 1")
+    (move hall).close()
+    "$told"
+}
+test "a tunnel that has lost its server is down at once on 127.0.0.1" {
+    // The tunnel holds the line, and here no time passes in which it could be given up.
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Dns.Live, std.sys.TlsRoots.Empty, std.sys.Threads.Live, std.sys.Clock.Test, std.sys.Random.Live } {
+        provide { Made(0, "127.0.0.1") } { assert lost_server()? == "[down 1]" }
     }
 }
 
