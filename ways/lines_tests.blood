@@ -1072,14 +1072,14 @@ test "a `dial` to where this player is already says so at once" {
         s.roads[STEAM].with_mutex { mut r => r.down = [] }
         s.wait(1_000)
         assert s.heard(2, ["3 came", "3 left: Goodbye"])
-        // Nor whoever reads the code of a new room off the host's screen before this machine has followed there.
+        // Nor whoever reads the code of a new room off the host's screen before this machine has followed there. Only it takes 3 s until that is certain.
         s.roads[WEB].with_mutex { mut r => r.forgets(room) }
         for _ in 0..200 { if s.places(1, WEB).is_empty() { s.wait(17) } }
         s.wait(300)
         let fresh = s.link(1, WEB)
         assert s.places(2, WEB).is_empty() && !fresh.is_empty()
         s.dials(2, fresh)
-        s.wait(17)
+        s.wait(3_000)
         assert s.heard(2, ["refused: NoAnswer"])
         s.wait(5_000)
         assert s.together(1, 2)
@@ -1654,6 +1654,96 @@ test "whoever came by a lobby on the way to somebody else does not stay there" {
     }
 }
 
+test "whoever takes the same link as the host, a moment later, gets there too" {
+    provide { Bare } {
+        // 1 and 2 are in one match, 3 holds another one. 1 goes there first. Until its goodbye it names the new places, and is still the one who holds the old match.
+        for way in [STEAM, WEB] {
+            let s = Stage.new(3)
+            s.hosts(1)
+            s.wait(1_000)
+            s.joins([2], 1, way)
+            s.hosts(3)
+            s.wait(5_000)
+            let place = s.link(3, way)
+            s.homes[1].lingers = 500
+            s.dials(1, place)
+            for _ in 0..100 { if s.homes[1].out != 0 { s.wait(17) } }
+            s.wait(200)
+            assert s.homes[1].party == s.homes[3].party && s.homes[2].party != s.homes[3].party
+            s.dials(2, place)
+            s.wait(3_000)
+            assert s.homes[2].party == s.homes[3].party
+            s.wait(5_000)
+            assert s.together(1, 2) && s.together(2, 3)
+            (move s).end()
+        }
+    }
+}
+test "a `dial` into this player's own match ends, also if nobody could know that it is theirs" {
+    provide { Bare } {
+        // 1 holds the match, gets a new room, and is on the way to somebody who sleeps. So it names no places when 2 takes the code of that room: whoever is there is no news.
+        let s = Stage.new(3)
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([2], 1, STEAM)
+        s.hosts(3)
+        s.wait(5_000)
+        let (old, there) = (s.link(1, WEB), s.link(3, WEB))
+        s.homes[3].awake = false
+        s.roads[WEB].with_mutex { mut r => r.forgets(old) }
+        for _ in 0..200 { if s.places(1, WEB).is_empty() { s.wait(17) } }
+        let fresh = s.link(1, WEB)
+        s.dials(1, there)
+        s.wait(100)
+        s.homes[2].news = []
+        s.dials(2, fresh)
+        s.wait(10_000)
+        assert s.heard(2, []) && s.homes[2].out != 0
+        s.wait(12_000)
+        assert s.heard(1, ["2 came", "refused: NoAnswer"]) && s.heard(2, ["refused: NoAnswer"])
+        s.homes[3].awake = true
+        s.wait(5_000)
+        assert s.together(1, 2)
+        (move s).end()
+        // 1 has made a lobby. Now 2 holds the match, who has no Steam and is in no place at all. 3 comes by the address, and then takes the lobby of 1.
+        s = Stage.new(3)
+        s.roads[STEAM].with_mutex { mut r => r.down = [2] }
+        s.roads[WEB].with_mutex { mut r => r.down = [1, 2, 3] }
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([2], 1, UDP)
+        s.hands_on(s.homes[1].party, 1)
+        s.wait(40_000)
+        s.joins([3], 2, UDP)
+        s.wait(5_000)
+        let lobby = s.link(1, STEAM)
+        assert s.homes[3].party == s.homes[1].party && !lobby.is_empty() && s.places(3, STEAM) != [lobby.clone()]
+        s.homes[3].news = []
+        s.dials(3, lobby)
+        s.wait(37_000)
+        assert s.heard(3, ["refused: NoAnswer"]) && s.homes[3].party == s.homes[1].party
+        (move s).end()
+        // The same, but all three are in one room as well. So whoever is in that lobby is one of them, and the answer comes at once. Steam was away until all had come, and 1 has
+        // its lobby just before it gives the room to 2: so nobody has followed it there.
+        s = Stage.new(3)
+        s.roads[STEAM].with_mutex { mut r => r.down = [1, 2, 3] }
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([2, 3], 1, WEB)
+        s.wait(3_000)
+        s.roads[STEAM].with_mutex { mut r => r.down = [2] }
+        for _ in 0..200 { if s.places(1, STEAM).is_empty() { s.wait(17) } }
+        s.hands_on(s.homes[1].party, 1)
+        s.wait(5_000)
+        lobby = s.link(1, STEAM)
+        assert s.homes[3].party == s.homes[1].party && !lobby.is_empty() && s.places(3, STEAM) != [lobby.clone()]
+        s.homes[3].news = []
+        s.dials(3, lobby)
+        s.wait(17)
+        assert s.heard(3, ["refused: NoAnswer"])
+        (move s).end()
+    }
+}
 test "a `dial` ends, whatever happens to the machine at that place" {
     provide { Bare } {
         let s = Stage.new(2)
