@@ -848,14 +848,14 @@ Reading before deciding and closing matters after a sleep: 2 worlds had to be se
 |---|---|---|---|
 | KNOCKING | whoever came and has not refused | `KNOCK` | every 20 steps |
 | ROOM, HELD | a chair that was silent for 60 steps, also if it asked for a world | `ROOM` without rows, so that whoever comes back learns who the room is | every 16 steps |
-| ROOM, HELD | a guest who lacks the list | its pieces, at most 6 | every 20 steps, all at once; in between the next line that fits |
+| ROOM, HELD | a guest who lacks the list | its pieces, at most 6 | every 20 steps, all at once, and a newer list within 4 steps; in between the next line that fits |
 | ROOM, HELD | a guest who needs a world | up to 3 pieces of it; if none is due, a `ROOM` without rows | every step |
 | ROOM, HELD | every other guest | `ROOM` | every step |
 | HELD and adrift, or waiting for its own new number | everybody on the list | `PLAYER`, beside the lines above | every step |
 | GUEST | the holder | `PLAYER` | every step |
 | GUEST | every other guest | `PLAYER` | every 30 steps, at another step for each place |
 | ADRIFT, WAITING, no world yet | everybody on the list, and everybody with a line while the others mean somebody unknown, or while it misses the list of a holder that is gone (3.3) | `PLAYER` | every step |
-| ADRIFT, and has the list that the last holder named | whoever was heard in the last 8 steps and says that they miss it, or stands in an older number | its pieces, beside the lines above | every 20 steps, all at once |
+| ADRIFT, or has said yes to them, and has the list that the last holder named | whoever was heard in the last 8 steps and says that they miss it, or stands in an older number | its pieces, beside the lines above | with the yes, then every 20 steps, all at once |
 | WAITING | somebody who names the same number and has fewer ticks | a `ROOM` under the old number with those ticks, beside the line above | every step |
 | ROOM of a match that came out of another | whoever has a chair and has not come yet (6.8) | the pieces of its list | every 16 steps |
 | PARTING | everybody of the match it leaves | its last `PLAYER`, always the same; if it held the number it stands in, also a `ROOM` with the ticks they lack (new) | every step, at most 30, until the heir answers |
@@ -980,6 +980,7 @@ A machine that is more than 250 ms behind does not make up for it: the next tick
 | `STRANGERS` | 64 | Remembered so that each gets an answer only once in 20 steps. Assumed |
 | `COME` | 1,200 steps | The largest world takes 3 s; a chair for a knock that arrived late must not stand in the list for ever. A new holder counts them anew. After as many a free chair forgets whose it was. New |
 | `REFUSE` | 120 steps | 6 times `NO`, so that one arrives. As long until a machine knocks once more at its own match (3.3) |
+| `NEWER` | 4 steps | So late at most a list goes out that has changed. New |
 | `PIECE_AGAIN`, `PIECES`, `PIECES_ALL` | 20 steps, 3, 6 | 3 is proven. 6 for all: 400 KB/s at the most, for a third of a second |
 | `PACK_OLD` | 480 ticks | A little less than `KEPT` |
 | `RUN` | 128 ticks | A step must end: 128 ticks of 1,000 things are 7 ms (reckoned) |
@@ -1075,7 +1076,7 @@ If the holder does not have that tick any more, it sends its newest world, and `
 
 ## 5.8 The list, lives, and who is the host
 
-**One list.** The holder alone changes it. Each change adds 1 to `changes`; a call that changes nothing, such as `admit` with the door as it stands, adds nothing, or no guest would ever have the newest list. Every word carries the mark of the right list, every guest says whether it has it, and gets the pieces if not. A machine that takes over goes on with the list it has. If the holder crashed before anybody had its last change, that change is lost: whoever sat down in that moment has no chair, hears `STRANGER` and knocks again.
+**One list.** The holder alone changes it. Each change adds 1 to `changes`; a call that changes nothing, such as `admit` with the door as it stands, adds nothing, or no guest would ever have the newest list. Every word carries the mark of the right list, every guest says whether it has it, and gets the pieces if not: four steps after the change at the latest, however lately the list before went out to it (new). A machine that takes over goes on with the list it has, but if it knows that it misses the newest one, and somebody who says yes to it has that, it waits for it (6.3, rule 5). If the holder crashed before anybody had its last change, that change is lost: whoever sat down in that moment has no chair, hears `STRANGER` and knocks again.
 
 **Lives.** Two different starts must never have the same life at the same place while anybody still counts it, and neither must two stays of one start: whoever comes anew has forgotten what it said. So (new):
 
@@ -1160,6 +1161,7 @@ If it is taken and n is newer than `term` and names somebody else, its own room 
 **5. To begin.** A machine that waits for its own number looks at everybody whose newest statement says `num == agreed`:
 
 - If one of them knows more, `rank(state, first)` above its own `rank(term.num, confirmed)`, it waits. They see that in its packets and send it those ticks, as a word under the old number. Whoever was not heard for 8 steps is done without, as if their yes had been lost: they may be dead (new).
+- If it knows that it misses the newest list, and one of them says that they have it, it waits for that too, for half of its patience at most (new). Whoever says yes to somebody who misses the list sends it along with the yes. By an old list whoever came last has no chair, and none is given to them if the door was shut in it or the match is full by then *(random matches, seeds 2820, 5714)*. To begin later is always safe.
 - `yes` = itself, all of them, and the words given to them or to it (6.6).
 - `had` = everybody, itself included, who stands in the same term and has a tick of it, and, if there is one, the machine that made it.
 - The old term *counts* if `settled > term.start`, or if both its rules have enough with `had`.
@@ -1844,6 +1846,9 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | list: whoever misses the list of a room that is gone takes it from anybody who has it | 3.3. The right mark in the same number; a newer number, after a second. Not another mark, not from somebody without a chair in it |
 | list: whoever missed somebody's coming goes on with them when the holder crashes | 3.3. `(seed: u64)`, three players. No list reaches B after C has come, and the holder crashes: both go on, and nobody ever reads `Retrying` |
 | list: whoever slept while somebody came goes on with them when the holder has crashed | 3.3. `(seed: u64)`, the same, but B heard nothing at all |
+| begin: a new room waits for the list that it knows to miss, when somebody who said yes has it | 6.3, rule 5. The list comes after six steps; it never comes, and the room begins after twelve; nobody has it, or nothing is missing: at once |
+| list: whoever says yes to somebody who misses the list sends it along | 6.3, rule 5: also when it went out a moment before |
+| list: a newer one goes out soon, however lately the last one did | 5.8: the door is shut and opened again within six steps |
 | stuck: whoever is stuck takes the ticks that somebody else hands on | 3.3. In its own number and in a newer one of somebody it knows. An unknown room is still knocked at |
 | stranger: whoever has left a match and is in it again answers like anybody else | 3.3, 5.4 |
 | stranger: a guest tells somebody who is out why, like the room | 3.3. Banned, or at another PC; three times in 90 steps. Not to somebody who hears a room, not after last words, not while it is adrift or lacks the list |
@@ -1992,6 +1997,8 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | A guest gives its word to the last yes at once, heard or not | 6.6, point 1 | - | goodbye: a guest who leaves just after the holder crashed costs nobody the match |
 | What comes from the match that was just left is dropped | 3.2 | - | goodbye: the answer of the heir ends it |
 | With the list of another history a machine begins and takes words all the same | 5.8 | - | list: whoever went over without its list counts nobody |
+| A new room begins with the list it has, although somebody who said yes has the newer one that it knows of; or it waits for it for good; or it waits although nobody has it; or they do not send it along, or only once they are adrift | 6.3, rule 5 | whoever came last is out for good (random matches, seeds 2820, 5714) | begin: a new room waits for the list that it knows to miss, when somebody who said yes has it; list: whoever says yes to somebody who misses the list sends it along |
+| A new list goes out only 20 steps after the one before | 5.8 | the same, seed 2820 | list: a newer one goes out soon, however lately the last one did |
 | Nobody but the holder sends a list; only whoever says that they miss it gets it; or any list counts from anybody | 3.3 | nobody goes on (random matches, seeds 66, 268, 303, 1179, 1268, 1349, 1571, 1654) | the three tests list: whoever misses the list of a room that is gone ..., missed somebody's coming goes on ..., slept while somebody came ... |
 | Whoever is stuck knocks at everybody who sends it a `ROOM` of somebody else | 3.3 | nobody goes on (random matches, seeds 756, 1214, 1780, 1954) | stuck: whoever is stuck takes the ticks that somebody else hands on |
 | Only the room says why somebody is out; or a guest says it without the present list, while it is adrift, or to somebody who is not | 3.3 | random matches, seeds 402, 455, 1806 | stranger: a guest tells somebody who is out why, like the room; stranger: whoever was banned and did not hear it learns it ... |
