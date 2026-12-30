@@ -13,7 +13,7 @@ pub layer Own.None: Own { fn unlock(_achievement: str) {} }
 
 /// This player's Steam, from the start of the `provide` block to its end. It stands left of the window, so that Steam's own window can lie over the
 /// game. No Steam, no relay, Steam closed in mid-match: the door says so and all else goes on.
-pub layer Live(app: u32): net.Ways, Own needs { net.Ways, Client, std.sys.Clock } {
+pub layer Live(app: u32): net.Ways, Own needs { net.Ways, Client, std.sys.Clock, std.sys.Random } {
     let desk: Mutex<Desk> = open_desk(app)
     defer shut_desk(desk)
     fn open(tag: str, sign: net.Sign) { desk.with { mut d => d.open(tag, sign) }; net.Ways.open(tag, sign) }
@@ -48,8 +48,8 @@ struct Desk {
     now: u64 = 0, begun: u64 = 0, heard: u64 = 0, run_at: u64 = 0
     /// What is ours and what comes from below take turns.
     own_first: bool = false
-    /// This player. `owner`: whose copy of the game it is. The first two stay when Steam is closed.
-    me: u64 = 0, name: str = "", owner: u64 = 0, online: bool = false, relay: i32 = 0
+    /// This player. `owner`: whose copy of the game it is. The first two stay when Steam is closed. `was`: the number before this one, if Steam was signed in to another account meanwhile.
+    me: u64 = 0, name: str = "", owner: u64 = 0, was: u64 = 0, online: bool = false, relay: i32 = 0
 
     /// From the first `open` or `dial` until `shut`. `away`: from a `dial` until the next `open`. The sign is that of another match then.
     up: bool = false, away: bool = false
@@ -69,8 +69,7 @@ struct Desk {
     /// Tickets of others that this machine wants to see, and its own that it has made. Who could not prove themselves, and until when that is held against them.
     /// What Steam last called the others: it forgets the names of strangers as soon as they are out of the lobby.
     checks: Vec<Check> = [], tickets: Vec<Ticket> = [], unproven: Vec<(u64, u64)> = [], names: Vec<(u64, str)> = []
-    /// What servers have said to this player alone, the newest last: see `sees_token`.
-    tokens: Vec<(u64, [u8; 16])> = []
+    tokens: Tokens = Tokens {}
 
     /// Where this player wants to go, and the last thing that was one, and when. The start text counts once.
     wishes: Vec<str> = [], wished: str = "", wished_at: u64 = 0, has_read: bool = false
@@ -97,8 +96,6 @@ struct Aim {
     call: u64 = 0, asked: u64 = 0, next: u64 = 0, wait: u64 = SECOND
     /// Whether Steam had trouble once already, and the first no of somebody there.
     trouble: bool = false, no: Option<net.Why> = .None
-    /// Of a server: the number that it had before this one, or 0.
-    was: u64 = 0
 }
 @derive(Copy)
 struct Making { call: u64, since: u64 }
@@ -111,7 +108,7 @@ struct Wire {
     id: u64, handle: u32, who: u64, ours: bool
     /// When it began, or when it came to stand.
     since: u64
-    /// Valve's state. `taken`: we have answered their call. `told`: the ways above know of this line. `said`: a server has our word.
+    /// Valve's state. `taken`: we have answered their call. `told`: the ways above know of this line. `said`: they have our token, and a server our word.
     state: i32 = CONNECTING, taken: bool = false, told: bool = false, said: bool = false
 }
 /// Somebody who is wanted and has no line. `no`: they have closed one for a reason that is about this player.
@@ -132,8 +129,8 @@ struct Mark { name: str, next: u64 = 0, noes: u64 = 0 }
 
 // ---- The session ----
 
-fn open_desk(app: u32) -> Mutex<Desk> needs { Client, std.sys.Clock } {
-    let d = Desk {}
+fn open_desk(app: u32) -> Mutex<Desk> needs { Client, std.sys.Clock, std.sys.Random } {
+    let d = Desk { tokens: Tokens { secret: net.draw(32) } }
     let no = Client.start(.Player, app)
     d.started(no, std.sys.Clock.now())
     Mutex.new(d)
@@ -190,7 +187,9 @@ fn Desk.started(mut d: Desk, no: Option<NoSteam>, now: u64) needs { Client } {
     if no is .Some(_) { return () }
     d.begun = d.now
     d.heard = d.now
-    d.me = Client.me()
+    let me = Client.me()
+    if d.me != 0 && d.me != me { d.was = d.me }
+    d.me = me
     d.name = plain(Client.name(d.me))
     d.owner = Client.owner()
     d.online = Client.is_online()
@@ -363,7 +362,7 @@ fn Desk.shut(mut d: Desk, why: net.Why) needs { Client } {
         for c in d.checks { if c.open { Client.end_check(c.who) } }
     }
     d.making = .None
-    d.wires = []; d.tries = []; d.tickets = []; d.checks = []; d.tidings = []; d.asked = []; d.unproven = []; d.tokens = []
+    d.wires = []; d.tries = []; d.tickets = []; d.checks = []; d.tidings = []; d.asked = []; d.unproven = []; d.tokens.heard = []
     d.up = false; d.away = false; d.sign = net.Sign {}; d.seated = []; d.banned = []
 }
 
@@ -711,24 +710,18 @@ fn Desk.stands(mut d: Desk, i: u64) needs { Client } {
     if d.is_banned(w.who) { d.end(i, .Banned) } else if is_person(w.who) { d.tell(i) } else if d.wants(w.who) { d.prove(w.who) }
 }
 /// Whether this can be the server to which this machine belongs, although its number is another one. Only the line can tell, so the call is taken.
-fn Desk.may_be_ours(d: Desk, who: u64) -> bool { !is_person(who) && !d.wants(who) && d.aim is .Some(a) && a.place is .Server { id, .. } && d.tokens.any({ t => t.0 == id }) }
-/// A server says the same 16 bytes to this player on every line, and to nobody else. Steam may give it another number after a break. Then it calls, and by them this machine knows it
-/// again. From then on the new number is where it belongs.
+fn Desk.may_be_ours(d: Desk, who: u64) -> bool { !is_person(who) && !d.wants(who) && d.aim is .Some(a) && a.place is .Server { id, .. } && d.tokens.heard.any({ h => h.who == id }) }
+/// The other end says its token. A server that is not ours has to know that of ours: then it is ours, under another number, and that one is where this machine belongs from then on.
 fn Desk.sees_token(mut d: Desk, i: u64, said: [u8]) needs { Client } {
     let w = d.wires[i]
-    if is_person(w.who) || said.len() != 16 { return () }
-    let token: [u8; 16] = [0; 16]
-    for n in 0..16 { token[n] = said[n] }
-    if !w.ours && !w.told && !d.wants(w.who) {
+    if !is_person(w.who) && !w.ours && !w.told && !d.wants(w.who) {
         let .Some(a) = d.aim else { return () }
         let .Server { id, word } = a.place else { return () }
-        if !d.tokens.any({ t => t.0 == id && t.1 == token }) { d.end(i, .NotInvited); return () }
-        d.aim = .Some(Aim { place: .Server { id: w.who, word }, was: id, ..a })
+        if d.tokens.other(w.who, said) != id { d.end(i, .NotInvited); return () }
+        d.aim = .Some(Aim { place: .Server { id: w.who, word }, ..a })
         d.prove(w.who)
     }
-    d.tokens.retain({ t => t.0 != w.who })
-    d.tokens.push((w.who, token))
-    if d.tokens.len() > 8 { d.tokens.drop_front(1) }
+    d.tokens.hear(w.who, said)
 }
 fn Desk.tell(mut d: Desk, i: u64) {
     d.wires[i].told = true
@@ -892,8 +885,8 @@ fn Desk.receive(mut d: Desk, mut into: Vec<u8>) -> Option<net.Tiding> needs { Cl
 
 // ---- Tickets ----
 
-/// The words of this way on its lines, and what stands behind them: nothing, a ticket, the letters that open a server, the 16 bytes by which its guest knows it. No other packet begins
-/// with 16 to 31.
+/// The words of this way on its lines, and what stands behind them: nothing, a ticket, the letters that open a server, 16 bytes by which the other one is known again. No other packet
+/// begins with 16 to 31.
 const ASK: u8 = 16
 const TICKET: u8 = 17
 const WORD: u8 = 18
@@ -917,10 +910,14 @@ fn Desk.ticket_is_ready(mut d: Desk, number: u32, result: i32) needs { Client } 
     let .Some(i) = d.tickets.find_index({ t => t.number == number }) else { return () }
     if result == steam.valve.k_EResultOK { d.tickets[i].ready = true } else { Client.cancel_ticket(number); let _ = d.tickets.try_remove(i) }
 }
-/// A server gets its word as well, on every line. A line whose queue is full takes them a moment later. The ticket goes over the newest one: an older one may be dead already.
+/// Everybody gets their token on every line, and a server its word. A line whose queue is full takes them a moment later. The ticket goes over the newest one: an older one may be dead
+/// already.
 fn Desk.send_tickets(mut d: Desk) needs { Client } {
-    if d.aim is .Some(a) && a.place is .Server { id, word } {
-        for w in mut d.wires { if w.who == id && w.state == STANDS && !w.said { w.said = says(w.handle, WORD, word) } }
+    let (id, word): (u64, [u8; 10]) = if d.aim is .Some(a) && a.place is .Server { id, word } { (id, word) } else { (0, [0; 10]) }
+    for i in 0..d.wires.len() {
+        let w = d.wires[i]
+        if w.said || w.state != STANDS || !is_person(w.who) && w.who != id { continue }
+        d.wires[i].said = says(w.handle, TOKEN, d.tokens.to(w.who)) && (is_person(w.who) || says(w.handle, WORD, word))
     }
     for i in 0..d.tickets.len() {
         if !d.tickets[i].ready || d.tickets[i].sent { continue }
@@ -988,14 +985,17 @@ fn Desk.end_tickets(mut d: Desk, who: u64) needs { Client } {
 /// Who is at the other end of a line of ours, or who this player is. Steam has proven it, no packet says it.
 fn Desk.proof(mut d: Desk, on: Option<net.Line>) -> Vec<net.Proof> needs { Client } {
     let .Some(line) = on else {
-        return if d.me == 0 { [] } else { [net.Proof { id: "steam:${d.me}", name: d.name.clone(), owner: owner_of(d.me, d.owner) }] }
+        let own: Vec<net.Proof> = []
+        if d.was != 0 { own.push(net.Proof { id: "steam:${d.was}" }) }
+        if d.me != 0 { own.push(net.Proof { id: "steam:${d.me}", name: d.name.clone(), owner: owner_of(d.me, d.owner) }) }
+        return own
     }
     if line.way != WAY { return [] }
     let .Some(i) = d.wires.find_index({ w => w.id == line.id }) else { return [] }
     let who = d.wires[i].who
     let owner = if d.checks.find_index({ c => c.who == who }) is .Some(c) { d.checks[c].owner } else { 0 }
     let ids = [net.Proof { id: "steam:$who", name: d.name_of(who), owner: owner_of(who, owner) }]
-    if d.aim is .Some(a) && a.was != 0 && a.place is .Server { id, .. } && id == who { ids.push(net.Proof { id: "steam:${a.was}" }) } // under that one the ways above know it
+    ids.append_move(d.tokens.before(who))
     ids
 }
 fn owner_of(who: u64, owner: u64) -> str { if owner == 0 || owner == who { "" } else { "steam:$owner" } }

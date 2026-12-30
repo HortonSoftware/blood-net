@@ -71,6 +71,8 @@ pub struct Valve {
     pub says_no: Vec<(u64, steam.NoSteam)> = []
     /// Whose Steam is not running. Taken out again, it runs; whoever had a session meanwhile has lost it. A server needs none.
     pub closed: Vec<u64> = []
+    /// Whose Steam is signed in to another account than their own, and the number of that one, as for `person`. It counts from their next session on. Name and friends stay the same.
+    pub accounts: Vec<(u64, u64)> = []
     /// Whose Steam runs and does not reach its servers: 103, and nothing new works, while the lines go on.
     pub offline: Vec<u64> = []
     /// Whose network is down, and one direction only: "2 to 1" by numbers. Nobody is told, not even their own Steam: it says yes to what they do, and nothing of it reaches Valve.
@@ -137,6 +139,8 @@ struct Own {
     /// Steam was closed under this session, and the program has read it.
     gone: bool = false, told: bool = false
     online: bool = false, server: u64 = 0
+    /// The account of this session, 0 for their own.
+    account: u64 = 0
     /// How it stands with the relay, by Valve's numbers, and since when it is looked for, or has failed.
     relay: i32 = 0, relay_at: u64 = 0
     /// A server that signs in, or a player, and when their Steam last said that it reaches nobody.
@@ -203,7 +207,7 @@ pub fn Valve.accept(mut v: Valve, who: u64, host: u64) {
         return
     }
     // One click, and Steam may tell of it in two ways.
-    if lobby != 0 { v.later(v.habits.wish, who, true, .Tell(.Invited { lobby, by: person(host) })) }
+    if lobby != 0 { v.later(v.habits.wish, who, true, .Tell(.Invited { lobby, by: v.number_of(host) })) }
     if connect != "" { v.later(v.habits.wish + 20, who, true, .Tell(.JoinText { text: connect })) }
 }
 /// `who` starts the game with a text of their choice, as anybody can with a link.
@@ -396,7 +400,7 @@ fn Valve.starts(mut v: Valve, me: u64, role: steam.Role, app: u32, now: Moment) 
     if of(v.says_no, me) is .Some(no) { return .Some(no) }
     let own = Own { role, app, session: v.number(), since: v.now, online: role is .Player && !v.offline.contains(me), signs: role is .Player, tried: v.now, called: v.now, asked: now }
     own.text = v.steams[me].text.clone(); own.next = v.steams[me].next.clone(); own.made = v.steams[me].made.clone(); own.left = v.steams[me].left
-    own.shown = v.steams[me].shown.clone(); own.away = v.steams[me].away
+    own.shown = v.steams[me].shown.clone(); own.away = v.steams[me].away; own.account = of(v.accounts, me) ?? 0
     v.steams[me] = own
     for number in v.others.clone() { v.tells(me, .Other { number }) }
     v.looks_for_relay(me)
@@ -686,10 +690,13 @@ fn Valve.strangers(mut v: Valve, tag: str) {
 
 /// Who has this number of Steam's now: a player, or a server that is signed in.
 fn Valve.whose(v: Valve, number: u64) -> Option<u64> {
-    if number > PERSON && number - PERSON < v.steams.len() { return if v.steams[number - PERSON].role is .Player { .Some(number - PERSON) } else { .None } }
-    v.steams.find_index({ s => s.server == number && number != 0 })
+    for who in 1..v.steams.len() { if number != 0 && v.number_of(who) == number { return .Some(who) } }
+    .None
 }
-fn Valve.number_of(v: Valve, who: u64) -> u64 { if who < v.steams.len() && v.steams[who].role is .Server { v.steams[who].server } else { person(who) } }
+fn Valve.number_of(v: Valve, who: u64) -> u64 {
+    if who >= v.steams.len() { return person(who) }
+    match v.steams[who].role { .Server => v.steams[who].server, .Player => person(if v.steams[who].account == 0 { who } else { v.steams[who].account }) }
+}
 fn line(wire: u64, side: u64) -> u32 { LINE + (2 * wire + side).to_u32() }
 fn Valve.end_of(v: Valve, line: u32) -> Option<(u64, u64)> { if line >= LINE && ((line - LINE) / 2).to_u64() < v.wires.len() { .Some((((line - LINE) / 2).to_u64(), ((line - LINE) % 2).to_u64())) } else { .None } }
 /// The end that `me` has at this line. Everything else is a breach: a line of somebody else, one that never was, one that is closed.
@@ -934,7 +941,7 @@ fn Valve.checked(mut v: Valve, me: u64, n: u64) {
     let answer = of(v.bad, p.by) ?? if !p.ready { steam.valve.k_EAuthSessionResponseAuthTicketInvalid } else if p.cancelled { steam.valve.k_EAuthSessionResponseAuthTicketCanceled }
         else if v.looks[n].again { steam.valve.k_EAuthSessionResponseAuthTicketInvalidAlreadyUsed } else if p.whom != v.number_of(me) { steam.valve.k_EAuthSessionResponseAuthTicketNetworkIdentityFailure } else { steam.valve.k_EAuthSessionResponseOK }
     if answer < 0 { return }
-    v.tells(me, .Checked { who, answer, owner: if answer == steam.valve.k_EAuthSessionResponseOK { person(of(v.borrowed, p.by) ?? p.by) } else { 0 } })
+    v.tells(me, .Checked { who, answer, owner: if answer == steam.valve.k_EAuthSessionResponseOK { v.number_of(of(v.borrowed, p.by) ?? p.by) } else { 0 } })
 }
 
 // ---- the layer ----
@@ -971,9 +978,9 @@ pub layer Steam(move valve: Shared<Mutex<Valve>>, me: u64): steam.Client needs {
     fn me() -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "me") { v.number_of(me) } else { 0 } } }
     fn relay() -> (i32, str) { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "relay") { v.needs_relay(me); (v.steams[me].relay, "the relay of the stand-in") } else { (0, "") } } }
     fn is_online() -> bool { let now = moment(me); valve.with_mutex { mut v => v.calls(me, now, "is_online") && v.steams[me].online } }
-    fn owner() -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "owner") { person(of(v.borrowed, me) ?? me) } else { 0 } } }
+    fn owner() -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "owner") { v.number_of(of(v.borrowed, me) ?? me) } else { 0 } } }
     fn name(who: u64) -> str { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "name") { v.name(me, who) } else { "" } } }
-    fn friends() -> Vec<u64> { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friends") { [person(w) for w in 1..v.names.len() if v.are_friends(me, w)] } else { [] } } }
+    fn friends() -> Vec<u64> { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friends") { [v.number_of(w) for w in 1..v.names.len() if v.are_friends(me, w)] } else { [] } } }
     fn friend_state(who: u64) -> i32 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friend_state") { v.state(me, who) } else { steam.valve.k_EPersonaStateOffline } } }
     fn friend_lobby(who: u64) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friend_lobby") { v.friend_lobby(me, who) } else { 0 } } }
     fn friend_text(who: u64) -> str { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "friend_text") && v.friend(me, who) is .Some(w) { v.shows(w, "connect") } else { "" } } }
@@ -987,8 +994,8 @@ pub layer Steam(move valve: Shared<Mutex<Valve>>, me: u64): steam.Client needs {
     fn create_lobby(kind: i32, places: u32) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "create_lobby") { v.create(me, kind, places) } else { 0 } } }
     fn join_lobby(lobby: u64) -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "join_lobby") { v.join(me, lobby) } else { 0 } } }
     fn leave_lobby(lobby: u64) { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "leave_lobby") { v.leaves_by_choice(me, lobby) } } }
-    fn members(lobby: u64) -> Vec<u64> { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "members") { [person(m) for m in v.believes(me, lobby).members] } else { [] } } }
-    fn lobby_owner(lobby: u64) -> u64 { let now = moment(me); valve.with_mutex { mut v => let owner = if v.plays(me, now, "lobby_owner") { v.believes(me, lobby).owner } else { 0 }; if owner == 0 { 0 } else { person(owner) } } }
+    fn members(lobby: u64) -> Vec<u64> { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "members") { [v.number_of(m) for m in v.believes(me, lobby).members] } else { [] } } }
+    fn lobby_owner(lobby: u64) -> u64 { let now = moment(me); valve.with_mutex { mut v => let owner = if v.plays(me, now, "lobby_owner") { v.believes(me, lobby).owner } else { 0 }; if owner == 0 { 0 } else { v.number_of(owner) } } }
     fn set_kind(lobby: u64, kind: i32) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "set_kind") && v.sets(me, lobby, "kind", .Kind(kind)) } }
     fn set_places(lobby: u64, places: u32) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "set_places") && places <= MOST && v.sets(me, lobby, "places", .Places(places)) } }
     fn set_joinable(lobby: u64, joinable: bool) -> bool { let now = moment(me); valve.with_mutex { mut v => v.plays(me, now, "set_joinable") && v.sets(me, lobby, "doors", .Doors(joinable)) } }

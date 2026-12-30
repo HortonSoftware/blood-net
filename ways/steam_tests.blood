@@ -24,6 +24,8 @@ struct Player {
     kind: Kind, shelf: Shared<Mutex<Map<str, Vec<u8>>>>
     /// Whose id it says is its own, if not the true one.
     claims: str = ""
+    /// The accounts to which their Steam was signed in, the present one first. Empty: only ever their own.
+    accounts: Vec<u64> = []
     runs: bool = false, run: u64 = 0, orders: Vec<Order> = []
     /// The match it is in. Whether its sign is up, and what stands on it. Since when it is on its way into another one.
     at: u64 = 0, sign: str = "", drawn: Match = Match {}, holder: Option<net.Peer> = .None, out: Option<u64> = .None, aim: str = ""
@@ -152,12 +154,12 @@ layer Strict(move valve: Shared<Mutex<pretend.Valve>>, me: u64): net.Ways needs 
 /// The lines of Steam that stand, those that are gone, and the place of the last `dial` as long as it may still be refused.
 struct Seen { stands: Vec<net.Line> = [], gone: Vec<net.Line> = [], aim: str = "" }
 fn Seen.ends(mut s: Seen, l: net.Line) { s.stands.retain({ o => o != l }); s.gone.push(l) }
-/// Whoever is at the end of a line has one number of Steam's. Only a server can have had another one before.
+/// Whoever is at the end of a line has one number of Steam's, and may have had another one of the same kind before.
 fn Seen.breaks(mut s: Seen, tiding: net.Tiding, len: u64, ids: Vec<str>) -> bool {
     match tiding {
         .Open(l) if l.way == steam.WAY => {
             let servers = ids.count({ id => steam.place_in("$id/ABCDEFGHJK") is .Some(_) })
-            let no = l.id == 0 || s.stands.contains(l) || s.gone.contains(l) || !(ids.len() == 1 || ids.len() == 2 && servers == 2)
+            let no = l.id == 0 || s.stands.contains(l) || s.gone.contains(l) || !(ids.len() == 1 || ids.len() == 2 && servers != 1)
             s.stands.push(l)
             no
         }
@@ -354,13 +356,13 @@ priv fn why_in_short(why: net.Why) -> str { "$why".split(".")[1].clone() }
 fn World.sure(mut w: World, ok: bool, otherwise: str) { if !ok && !w.wrong.contains(otherwise) { w.wrong.push(otherwise.clone()) } }
 /// Who is behind these ids, 0 if they are not all the same person's.
 fn World.program_of(w: World, ids: Vec<str>) -> u64 {
+    if ids.is_empty() { return 0 }
+    // Every server has a number of its own kind, and there is only one that others meet. An account may have been somebody else's before.
     let who: u64 = 0
-    for id in ids {
-        let n = (try std.num.parse_u64(id.split(":")[1])).ok() ?? 0
-        // The stand-in gives players the numbers behind `person(0)`, and servers others that end in theirs.
-        let one = if id.starts_with("key:") { n } else if n >= pretend.person(0) && n < pretend.person(100) && steam.kind_of(n) == steam.kind_of(pretend.person(1)) { n - pretend.person(0) } else { w.players.find_index({ p => p.kind is .Server }) ?? 0 }
-        if who != 0 && who != one { return 0 }
-        who = one
+    for x in 1..w.players.len() {
+        let own = w.ids_of(x)
+        if !ids.all({ id => if w.players[x].kind is .Server { steam.place_in("$id/ABCDEFGHJK") is .Some(_) } else { own.contains(id) } }) { continue }
+        if who == 0 || !own.is_empty() && own[0] == ids[0] { who = x }
     }
     who
 }
@@ -369,8 +371,10 @@ fn World.program_of(w: World, ids: Vec<str>) -> u64 {
 
 /// How others know this person.
 fn World.ids_of(w: World, who: u64) -> Vec<str> {
-    let (steams, key) = ("steam:${pretend.person(who)}", "key:$who")
-    match w.players[who].kind { .Steam => [steams], .Both => [steams, key], .Page => [key], _ => [] }
+    let (all, kind): (Vec<str>, Kind) = ([], w.players[who].kind)
+    if kind is .Steam | .Both { all = ["steam:${pretend.person(a)}" for a in w.players[who].accounts]; if all.is_empty() { all.push("steam:${pretend.person(who)}") } }
+    if kind is .Page | .Both { all.push("key:$who") }
+    all
 }
 /// After every turn: a goodbye that is due, the answer of the match for which this player has set out, and the sign, if it has to say something new.
 fn World.room(mut w: World, me: u64, now: u64) needs { net.Net } {
@@ -485,6 +489,19 @@ fn Evening.crashes(e: Evening, me: u64) {
     while e.does_run(me) { e.wait(17) }
     e.valve.with_mutex { mut v => v.closed.retain({ x => x != me }) }
 }
+/// The Steam of `who` closes in the middle of everything, and is back a while later, signed in to another account.
+fn Evening.signs_in(e: Evening, who: u64, account: u64) {
+    e.valve.with_mutex { mut v => v.closed.push(who) }
+    e.wait(9_000)
+    e.world.with_mutex { mut w =>
+        if w.players[who].accounts.is_empty() { w.players[who].accounts.push(who) }
+        let all: Vec<u64> = [account]
+        for a in w.players[who].accounts { if a != account { all.push(a) } }
+        w.players[who].accounts = all
+        for x in 1..w.players.len() { w.players[x].drawn = Match {} } // the list of a room has the new number too
+    }
+    e.valve.with_mutex { mut v => v.accounts.retain({ a => a.0 != who }); v.accounts.push((who, account)); v.closed.retain({ x => x != who }) }
+}
 /// `who` accepts an invitation of `host`, or presses "Join Game" on them. If the game does not run there, Steam starts it.
 fn Evening.accepts(e: Evening, who: u64, host: u64) {
     e.valve.with_mutex { mut v => v.accept(who, host) }
@@ -541,6 +558,8 @@ fn Evening.no(e: Evening, me: u64) -> str { e.world.with_mutex { mut w => std.me
 fn Evening.wishes(e: Evening, me: u64) -> Vec<str> { e.world.with_mutex { mut w => w.players[me].wishes.clone() } }
 /// What the room of `me` knows of `them`.
 fn Evening.who(e: Evening, me: u64, them: u64) -> net.Who { e.world.with_mutex { mut w => for k in w.players[me].met { if k.program == them && k.stands { return k.who.clone() } }; net.Who {} } }
+/// How others know them, as far as each of their ways has ever proven it.
+fn Evening.ids_of(e: Evening, who: u64) -> Vec<str> { e.world.with_mutex { mut w => w.ids_of(who) } }
 /// Steam's number for them. A server gets another one each time, and it stands in its link.
 fn Evening.number_of(e: Evening, who: u64) -> u64 { if steam.place_in(e.door(who).link) is .Some(.Server { id, .. }) { id } else { pretend.person(who) } }
 /// What stands at Steam's door of `me`.
@@ -1465,6 +1484,76 @@ impl Story for ClosesAlone {
     }
 }
 
+test "a player whose Steam comes back under another account stays who they are" {
+    provide { Night, pretend.Steam(nobody(), 0) } {
+        assert evenings<OtherAccount>([.Both, .Both, .Both, .Both]) == ""
+        assert evenings<OtherAccount>([.Steam, .Steam, .Steam, .Steam]) == ""
+        assert evenings<OtherAccountAtAServer>([.Server, .Steam, .Steam]) == ""
+    }
+}
+/// The account of `who` has changed. Everybody of these knows them as the one that they were, under both numbers, and has lost them only if Steam was the only way.
+fn Evening.are_still(e: Evening, who: u64, all: Vec<u64>, lost: bool) {
+    for x in all {
+        if x == who { continue }
+        e.is(e.news(x), if lost { ["$who lost", "$who came"].to_vec() } else { [] }, "what $x was told when the account of $who had changed")
+        e.is(e.times(x, who), 1, "as how many people $x knows $who")
+        e.is(e.who(x, who).ids, e.ids_of(who), "what $x knows of $who")
+    }
+}
+struct OtherAccount {}
+impl Story for OtherAccount {
+    fn goes(e: Evening) {
+        let lost = e.world.with_mutex { mut w => w.players[1].kind is .Steam }
+        for who in 1..4 { e.starts(who, if who == 1 { .Friends } else { .Nobody }) }
+        e.wait(6_000)
+        for who in 2..4 { e.accepts(who, 1); let _ = e.meet([1, who], 9_000) }
+        e.wait(10_000)
+        // First the one who holds the match, then a guest.
+        for who: u64 in [1u64, 2] {
+            for x in 1..4 { let _ = e.news(x) }
+            e.counts_anew()
+            e.signs_in(who, 10 + who)
+            e.wait(20_000)
+            e.are_still(who, [1, 2, 3], lost)
+            e.is(e.door(who), net.Door { way: "Steam", open: true, state: "Friends can join.", link: e.link(1) }, "the door of $who")
+            if !lost { for x in 1..4 { for y in 1..4 { if x != y { e.is(e.gap(x, y) < 400, true, "whether $x has heard $y all the time, at most ${e.gap(x, y)} ms apart") } } } }
+        }
+        // Ben is banned. A third account does not bring him in again.
+        e.throws_out(1, 2, true)
+        e.tells(2, .Leave)
+        e.signs_in(2, 22)
+        e.wait(12_000)
+        e.accepts(2, 1)
+        e.wait(12_000)
+        e.is((e.no(2), e.knows(2)), ("You cannot join this match.", []), "what Ben reads and whom he knows under his third account")
+        // Dee has the account with which Ann began. She is somebody else, and Ann stays Ann.
+        e.signs_in(4, 1)
+        e.starts(4, .Nobody)
+        e.wait(8_000)
+        e.accepts(4, 3)
+        let _ = e.meet([1, 3, 4], 12_000)
+        e.wait(6_000)
+        for x: u64 in [1u64, 3] { e.is((e.times(x, 4), e.who(x, 4).ids.contains("steam:${pretend.person(1)}")), (1, true), "how $x knows Dee") }
+        e.is((e.times(3, 1), e.who(3, 1).ids.get(0) ?? ""), (1, "steam:${pretend.person(11)}"), "how Cem knows Ann then")
+    }
+}
+struct OtherAccountAtAServer {}
+impl Story for OtherAccountAtAServer {
+    fn goes(e: Evening) {
+        e.starts(1, .Invited)
+        e.wait(8_000)
+        for who in 2..4 { e.starts(who, .Nobody) }
+        e.wait(6_000)
+        for who in 2..4 { e.tells(who, .Dial(e.door(1).link)); let _ = e.meet([1, who], 9_000) }
+        let _ = e.meet([1, 2, 3], 12_000)
+        e.wait(5_000)
+        for x in 1..4 { let _ = e.news(x) }
+        e.signs_in(2, 12)
+        e.wait(20_000)
+        e.are_still(2, [1, 2, 3], true)
+    }
+}
+
 test "Steam offline for a minute ends nothing" {
     provide { Night, pretend.Steam(nobody(), 0) } {
         assert evenings<SteamOffline>([.Steam, .Steam, .Steam]) == ""
@@ -1718,7 +1807,7 @@ test "the other ways go on while Steam starts" {
     steams.closed = [1]
     let (valve, by, taken, over) = (Shared.new_mutex(steams), Shared.new_mutex(0u64), Shared.new_mutex(0u64), Shared.new_mutex(false))
     let (longest, waited, said): (u64, u64, Vec<str>) = (0, 0, [])
-    provide { std.tasks.PoolTasks, std.sys.Clock.Live } { provide { Ahead(by.share()), pretend.Turns.Uncounted } { provide { Beside(taken.share()), pretend.Steam(valve.share(), 1) } { provide { steam.Live(480) } {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.Random.Fixed } { provide { Ahead(by.share()), pretend.Turns.Uncounted } { provide { Beside(taken.share()), pretend.Steam(valve.share(), 1) } { provide { steam.Live(480) } {
         scope {
             let room = fork { let into: Vec<u8> = []; while !over.with_mutex({ mut o => o }) { let _ = net.Ways.next(mut into) } }
             // Nobody has started Steam yet. Now somebody does, and the next look at it is due.

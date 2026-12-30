@@ -331,7 +331,7 @@ Too long, cut short, bytes left over, no UTF-8, `start` 0, another version: not 
 
 **Which lines belong together.** Two lines are the same peer if all of this holds: the greetings carry the same `start`; the id proven on the first stands in the second one's greeting; and the id proven on the second stands in the first one's greeting. If one of these is missing they are two peers. A `start` alone proves nothing: anybody who heard it could repeat it.
 
-A machine may get another id while it runs: a server whose number at Steam changes ([A server with tickets](#a-server-with-tickets)). Then its greeting names the one before as well, and the way proves both on the new line. The last one that it gives is the one by which this side has known the machine, and it counts here.
+A machine may get another id while it runs: a player whose Steam is signed in to another account, or a server whose number at Steam changes ([Under another number](#under-another-number)). Then its greeting names the one before as well, and the way proves both on the new line. The last one that it gives is the one by which this side has known the machine, and it counts here.
 
 `Who.ids` holds only what a way has proven, `steam:` first. Ids from a greeting are used for the check above and against bans, and never shown to the room.
 
@@ -438,6 +438,7 @@ Nothing in this part has met the real Steam. What Valve's pages and headers say 
 | `steam/aloud.blood` | what Steam says, in lines for a person at a terminal, see [What a person reads at the terminal](#what-a-person-reads-at-the-terminal) |
 | `steam/live.blood` | `steam.Live(app)`: the way for a player, and `steam.Own` |
 | `steam/serve.blood` | `steam.Serve(app, title)`: the way for a server |
+| `steam/tokens.blood` | by what both of them know somebody again, see [Under another number](#under-another-number) |
 | `steam/look.blood` | what the first real session looks at. A test runs it over the stand-in |
 | `steam/session/` | the four calls that open and close a session, and the terminal |
 | `steam/first/` | the program of the first real session |
@@ -451,7 +452,7 @@ Nothing in this part has met the real Steam. What Valve's pages and headers say 
 
 | | What | It needs |
 |---|---|---|
-| `steam.Live(app: u32)` | `net.Ways` and `steam.Own` for a player, from the start of the `provide` block to its end. No Steam, no relay, Steam closed in mid-match: the door says so and all else goes on | `net.Ways`, `Client`, `std.sys.Clock` |
+| `steam.Live(app: u32)` | `net.Ways` and `steam.Own` for a player, from the start of the `provide` block to its end. No Steam, no relay, Steam closed in mid-match: the door says so and all else goes on | `net.Ways`, `Client`, `std.sys.Clock`, `std.sys.Random` |
 | `steam.Serve(app: u32, title: str)` | `net.Ways` for a server. `title` is what Steam shows as the game's name | `net.Ways`, `Client`, `std.sys.Clock`, `std.sys.Random` |
 | `steam.Own.unlock(achievement)` | all that a game wants of Steam besides other players. A build without Steam, such as the one for browsers, says `steam.Own.None` | |
 | `steam.place_in(text)` | `steam:DIGITS` for a lobby, `steam:DIGITS/WORD` for a server, by the kind of number that Steam gave it. No zeros in front, and nothing else is a place | |
@@ -655,7 +656,7 @@ There is no difference between host and guest, or between two guests. On each ma
 > **Wanted** = the members of our lobby, and everybody in `Sign.seated` with a `steam:` id. Without this player, without anybody in `Sign.banned`, and only people (kind 1 of a Steam number, `(id >> 52) & 15`).
 
 - **Calling.** `NetworkingSockets.ConnectP2P(identity of the other, 0, 0, none)`, then `SetConnectionPollGroup`. Whoever comes into a lobby calls everybody in it as soon as Steam names them. Everybody else who is wanted and has no line is called after 3 s if they have not called by then.
-- **Answering.** An incoming call is news 1221 with state 1 for a line that we did not make. Steam has proven who calls: the line is encrypted and the id on it is signed by Steam *(read: steam-map)*. Wanted: `AcceptConnection` (1 is taken, 29 is taken before, all else is closed), then `SetConnectionPollGroup`. A server is wanted while this machine belongs to it, and one that calls under a number that nobody here knows may be the same one ([Another number](#a-server-with-tickets)). In `banned`: closed at once with `Banned`. Neither: they have 5 s, because the news that they are in the lobby may come later than their call (up to 2.5 s); then closed with `NotInvited`. At most 16 wait like this; for one more, the one that has waited the longest goes, with `Busy`. Whoever is wanted never waits.
+- **Answering.** An incoming call is news 1221 with state 1 for a line that we did not make. Steam has proven who calls: the line is encrypted and the id on it is signed by Steam *(read: steam-map)*. Wanted: `AcceptConnection` (1 is taken, 29 is taken before, all else is closed), then `SetConnectionPollGroup`. A server is wanted while this machine belongs to it, and one that calls under a number that nobody here knows may be the same one ([A server with tickets](#a-server-with-tickets)). In `banned`: closed at once with `Banned`. Neither: they have 5 s, because the news that they are in the lobby may come later than their call (up to 2.5 s); then closed with `NotInvited`. At most 16 wait like this; for one more, the one that has waited the longest goes, with `Busy`. Whoever is wanted never waits.
 - Valve wants an answer "within a second or two" *(read)*. A game that is loading still answers, because the room's second thread asks the ways.
 - **Again.** A line that breaks or never came to stand is called again by both, 1, 2, 4 and then always 5 s after the last try has ended. For people with a seat as long as they have it, for others until 35 s are over. One try ends after 10 s by itself *(read: Steam's `TimeoutInitial`)*; we end it after 11.
 - **Two lines are enough.** If both call at the same moment, both lines stand and both carry everything. An older line is closed, with `Silent`, when two newer ones to the same person have stood for a second: by then both sides have greeted on them. So both keep the newest, and between them they cannot end all *(seen in a test: a PC that wakes; branch `steam`)*. A call from somebody who is wanted is always taken, so a player who starts again gets in at once although their dead lines are still there. Of more than eight lines to one person the oldest goes. Nobody else can do that to them: their id is proven.
@@ -688,7 +689,7 @@ Coming in: `ReceiveMessagesOnPollGroup(group, 64 at a time)`. Each message is co
 | 16 | a ticket, please | whoever holds the room, or a server |
 | 17 | a ticket, up to 4,096 bytes | the one who was asked; to a server without being asked |
 | 18 | the 10 letters of a server's word | whoever calls a server, or is called by it |
-| 19 | 16 bytes that a server says to this guest and to nobody else | a server, once on every line to somebody whom it has let in or called |
+| 19 | 16 bytes that this program says to the other one and to nobody else ([Under another number](#under-another-number)) | everybody, once on every line. A server only to somebody whom it has let in or called, a player to no server but their own |
 
 ### What friends see
 
@@ -729,6 +730,16 @@ If the last Steam player leaves, the lobby is gone. If the room's holder is on S
 A match never ends because of any of these.
 
 **Sleep.** `AppResumingFromSuspend_t` (736), or more than 2 s between two calls of `Desk.next`: every line counts as quiet, one call each to everybody wanted, and the lobby is checked as after 101. How the others see it is silence.
+
+### Under another number
+
+Somebody can be back with another number of Steam's: a player whose Steam was signed in to another account meanwhile, or a server after a break ([A server with tickets](#a-server-with-tickets)). To the others they have to stay who they are. Where Steam is the only way, nothing else says it, and with a number that nobody knows they would be somebody new who claims the chair of another: the match would stand still for them for ever.
+
+- On every line a program says 16 bytes (19): the HMAC-SHA-256 of the other one's number, under a secret that it draws when it starts. Each of the others gets different ones, and the same ones on every line. Nobody else can say them, and what somebody was told is of no use to them with any of the others.
+- Whoever hears the bytes of one number from another one knows who it is, and proves both to the ways above ([Which lines belong together](#many-lines-one-peer)). They count for a number only as long as it says them: whoever comes later with the account that somebody had before has a program of their own and says others.
+- In its own greeting a program names the number before beside the present one.
+
+So the match goes on for them once Steam is back and the lobby has let them in again. Where another way carries it too, it never stops. Both numbers stand in their ids from then on, and a ban holds for both. All this ends with the program: whoever starts it again under yet another account is somebody new to us, unless the key of another way says who they are.
 
 ### Kick and ban
 
@@ -777,11 +788,10 @@ The server's list in Steam's own window is not used: nothing in the plan needs i
 
 **Who gets in.** Anybody may call. The line is accepted, and within 5 s must bring the word (18) and a ticket (17). `Open` is told only when the word is right and `GameServer.BeginAuthSession` has said 0. The word is not needed if `guests` is `Everybody` or if they are in `seated`. Wrong or no word: `NotInvited`. No good ticket: `NotProven`. At most 32 wait at once. For one more, the one goes, with `Busy`, that has waited the longest without the word: nobody can hold all the places, and whoever has shown the word is not thrown out for somebody who has not. Two lines to one person are enough here as well, and eight are the most. The answer 143 may still end the line later, as in the table above.
 
-**Another number.** A server has no account, and Valve calls its number anonymous *(read: Valve's header)*. Nobody has seen yet whether it keeps the number over a break of its network *(open: [With the real Steam](#with-the-real-steam-by-a-person))*. If not, a guest whose line is gone calls somebody who is not there any more. So then the server calls, and is known by something else than its number:
+**Another number.** A server has no account, and Valve calls its number anonymous *(read: Valve's header)*. Nobody has seen yet whether it keeps the number over a break of its network *(open: [With the real Steam](#with-the-real-steam-by-a-person))*. If not, a guest whose line is gone calls somebody who is not there any more. So then the server calls, and is known by [what it has said](#under-another-number) and not by its number:
 
 - At every 101 it asks for its number. Is that another one, it calls everybody in `seated`, each again and again until they have had a line under the new one. Two tries lie 1, 2, 4 and then always 5 s apart. At no other time does a server call anybody.
-- On every line to a guest it says 16 bytes (19): the HMAC-SHA-256 of the guest's number, under a secret that it draws when it starts. Each guest gets others, and keeps them as long as they are in the match.
-- Whoever belongs to a server and has such bytes from it takes the call of any other server and gives it 11 s to say them. Are they right, this player belongs to the new number from then on, also for "Join Game", and shows the word and a ticket for it as on every line. Are they wrong: `NotInvited`. Of each strange server one line is taken and 16 in all; for one more the oldest goes, with `Busy`. So strangers do not keep the right one out.
+- Whoever belongs to a server and has the 16 bytes (19) from it takes the call of any other server and gives it 11 s to say them. Are they right, this player belongs to the new number from then on, also for "Join Game", and shows the word and a ticket for it as on every line. Are they wrong: `NotInvited`. Of each strange server one line is taken and 16 in all; for one more the oldest goes, with `Busy`. So strangers do not keep the right one out.
 - The room does not notice: the new line belongs to the machine that it knows ([Which lines belong together](#many-lines-one-peer)).
 
 The door has another link from then on, and the server's terminal says so. The old one leads nowhere: `NoSuchRoom`.
@@ -889,7 +899,7 @@ The pattern of a test is "two people over Steam hear each other" in `ways/steam_
 
 ### What it imitates
 
-`pretend.Habits` says how it behaves, in milliseconds, each with its usual value: a test changes the one that it is about. `pretend.Valve` has the switches that a test turns while the programs run, such as `closed`, `offline`, `cut`, `choked`, `borrowed` and `no_lobby` (what `create_lobby` answers; with 0 the call itself gives 0), `dice`, from which all chance comes, and what it has seen: `broken`, `unlocked`, `windows`, `let_in`, `sent`. `accept(who, host)` accepts an invitation or presses "Join Game", `launch(who, text)` starts a game with any text, `shows`, `lobbies` and `lobby` tell what others see, and `clean(who)` says whether they have left nothing behind.
+`pretend.Habits` says how it behaves, in milliseconds, each with its usual value: a test changes the one that it is about. `pretend.Valve` has the switches that a test turns while the programs run, such as `closed`, `accounts`, `offline`, `cut`, `choked`, `borrowed` and `no_lobby` (what `create_lobby` answers; with 0 the call itself gives 0), `dice`, from which all chance comes, and what it has seen: `broken`, `unlocked`, `windows`, `let_in`, `sent`. `accept(who, host)` accepts an invitation or presses "Join Game", `launch(who, text)` starts a game with any text, `shows`, `lobbies` and `lobby` tell what others see, and `clean(who)` says whether they have left nothing behind.
 
 Each manner of Steam, where it is from, and the test that needs it. The tests are described in [part 9](#9-tests).
 
@@ -915,6 +925,7 @@ Each manner of Steam, where it is from, and the test that needs it. The tests ar
 | "No delay" packets wait up to 512 KB, 1 s at full speed (`room`, `speed`, `choked`), then 25 | measured with the open library | "a full queue leaves packets out and never makes them late" |
 | An invitation, "Join Game" and the start of a program as news 333, 337, 1014 or on one of the two command lines (`accept`, `launch`) | read | the four tests of invitations |
 | Steam closes: news 704, every line and lobby void, `is_running` false (`closed`). Only for players: a server needs no running Steam | read | "Steam closes in mid-match and opens again" |
+| Steam comes back signed in to another account (`accounts`). Name and friends stay the same here | open | "a player whose Steam comes back under another account stays who they are" |
 | Steam offline: 103, nothing new works, lines go on (`offline`) | read; that lines go on is open | "Steam offline for a minute ends nothing" |
 | A server gets another number each time that it is back with Valve's servers, and its lines go on (`renumbers`) | open | "a server with another number after a break finds its guests", run with a server that keeps its number as well |
 | A ticket is good for one asker and once; its answer takes 0.3 s or never comes (`ticket`, `bad`, `borrowed`) | read | "a ban holds for the owner of a borrowed copy", "a bad ticket ends the line, a missing answer does not" |
@@ -1566,7 +1577,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | to copy a start number | the line is joined to a peer only if each proven id stands in the other line's greeting |
 | to push somebody out of the meeting room with a copy of their badge | only their own ticket makes the old connection go, and nobody else is ever sent it. Whoever comes with the copy is somebody new, with another ticket |
 | to use a Steam ticket that they got from somebody | it is made for the one who asked, good once |
-| to call the guest of a server in its place, when it has got another number | it would have to say the 16 bytes that the server has said to this guest and to nobody else |
+| to come in the place of a server or a player who may have got another number | they would have to say the 16 bytes that this one has said to each of the others and to nobody else |
 | to answer in the place of a server by address | whoever has met that server knows its key, and OK has to open with the secret behind it. At the very first call nobody knows a key: somebody on the way can then answer with a badge of their own. The caller sits in a false match, and the word is not given away |
 | to sign somebody else's start with a key of their own, on the way between two | the secret of the two is made of both whole badges, so nothing opens. "nobody on the way puts their own name on somebody else's line" |
 | to repeat a SHOW or a whole match that they recorded | the seal of that start is still known, and its counts are used up |
@@ -1647,6 +1658,9 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | the start text is read whatever letters stand before it | |
 | a program is asked for Steam wherever that stands on its command line | also as its first words: `Env.arg(0)` is already what stands behind the program's name |
 | no number of Valve's is typed by hand | reads `steam/*.blood` and `pretend/steam.blood`: none of the numbers of a callback stands there |
+| **`steam/tokens_tests.blood`** | |
+| a program says to each of the others what it says to nobody else | Bug: the number is not in it |
+| whoever says what only one can say is that one under another number | there and back. Somebody else who has the number later is not. Bug: what a number said before stays |
 | **`steam/aloud_tests.blood`** | |
 | what Steam says reaches the terminal without a name, a code or a whole number of Steam's | every record that we read, with its line, and Valve's own words with numbers and addresses in them. **Bug: they go through as they are** |
 | Valve's own words are read where they stand in a record | both packings, and nothing out of a record of another size |
@@ -1749,6 +1763,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | the host leaves and the lobby stays the door | another machine writes the data now. Bug: only who holds the room writes |
 | a lobby whose owner does not play is left for a new one | the owner is banned, or has had no seat for 30 s. Everybody is in the new lobby, and a friend comes in through it. **Bug: nobody looks at the owner** |
 | Steam closes in mid-match and opens again | the match goes on over the relayed line, then back over Steam. **Bug: an old number is used after the end** |
+| a player whose Steam comes back under another account stays who they are | the one who holds the match, then a guest, with a second way, with Steam alone and at a server. Both numbers stand in their ids. Banned, a third account does not bring them in, and whoever comes with the first one is somebody else. **Bug: they say nothing by which they are known, and are a second person** |
 | Steam offline for a minute ends nothing | |
 | a relay that has failed is asked for again | a start before the network is there, two in one home whose router starts again, the guest of a server. Bug: nobody asks |
 | a Steam that is only just starting is asked again | it runs and says no for 15 s, to a player and to a server. Bug: the no is the last word |
@@ -1967,6 +1982,7 @@ The first three need `tools\steam\first.cmd` and one account, the others two acc
 | May a game server open its door for calls before 101? | the last step of the first session | the order in "A server with tickets" |
 | Has a server another number after a break of its network? Do its lines go on, may it call players, and is it reached under the new number at once? | a player on `floe-server --steam`, the server's cable out for half a minute: whether its terminal shows a second link, and whether the player is back | "Another number" in "A server with tickets", `Habits.renumbers` |
 | Can a program start its session a second time after Steam was closed and opened again? | the first session, then end Steam and start it | "a whole new start" at 704 |
+| Does a game go on when its player signs Steam in to another account? | a match of two PCs over Steam, the other account on the second one | whether [Under another number](#under-another-number) ever happens to a player |
 | Does a lobby name the others at the moment of 504, or a moment later? | the first match of two people: how long after "in" the game's terminal says that there are 2 | step 3 of "Getting in", `Habits.alone` |
 | Does Valve's relay carry the 512 KB/s that we ask for? | two PCs in two homes, a newcomer gets the world | the rates of step 9 of the start, how long a newcomer waits |
 
