@@ -75,12 +75,21 @@ pub fn Plan.own_port(p: Plan) -> u16 { if p.port == 0 || p.room == 0 { 0 } else 
 /// Where pages reach this room directly: the port after that. 0, any, as long as nobody was told an address.
 pub fn Plan.page_port(p: Plan) -> u16 { if p.own_port() == 0 || p.address == "" { 0 } else { p.own_port() + 1 } }
 
-/// The parent. Starts this same program once for each room with `--room N` behind its own arguments, each in a job (`own_group`) that ends with it, and
+/// The parent. `app` is the number of the game on Steam: a server with `--steam` needs it around its rooms before Valve's library starts.
+/// Starts this same program once for each room with `--room N` behind its own arguments, each in a job (`own_group`) that ends with it, and
 /// starts one again that has ended: after 1 second, then 2, 4 and so on up to 60, and after 1 second again once a room has stood for 10 minutes. On Ctrl+C, which
 /// the rooms get as well, it waits 5 seconds for their goodbyes and returns. If it ends in any other way, the system ends the rooms with it.
-pub fn keep(p: Plan) -> u8 needs { std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
-    provide { Rooms.Real(p) } { watch(p.rooms) }
+pub fn keep(p: Plan, app: u32 = 0) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+    let around = p.around(app)
+    provide { Rooms.Real(p, around) } { watch(p.rooms) }
     0
+}
+/// What a room finds around itself. `.None`: the same as its parent.
+fn Plan.around(p: Plan, app: u32) -> Option<Vec<str>> needs { std.sys.Env } { if p.steam && app != 0 { try with_number(app) } else { .None } }
+/// All that is around this process, and the number of the game under both names by which Valve's library looks for it.
+fn with_number(app: u32) -> Vec<str> needs { std.sys.Env } fails { std.Malformed } {
+    let all = std.sys.Env.snapshot().set("SteamAppId", "$app")?.set("SteamGameId", "$app")?
+    ["${e.key.clone().into_str_lossy()}=${e.value.clone().into_str_lossy()}" for e in all.entries_bytes()]
 }
 
 /// The processes of the rooms. Tests put made-up ones in their place.
@@ -89,18 +98,23 @@ service Rooms {
     /// What has become of a room that was started: "ended with 101", "could not be started". `None`: it runs.
     fn gone(room: u32) -> Option<str>
 }
-layer Rooms.Real(p: Plan): Rooms needs { std.sys.Process } {
+layer Rooms.Real(p: Plan, around: Option<Vec<str>>): Rooms needs { std.sys.Process } {
     let all: Mutex<Vec<Child>> = Mutex.new([])
     defer end_all(move all)
-    fn start(room: u32) { if move launch(p, room) is .Some(own) { all.with { mut a => a.push(Child { room, own: move own }) } } }
+    fn start(room: u32) { if move launch(command_for(p, around, room)) is .Some(own) { all.with { mut a => a.push(Child { room, own: move own }) } } }
     fn gone(room: u32) -> Option<str> { all.with { mut a => end_of(mut a, room) } }
 }
 linear struct Child { room: u32, own: std.sys.IoChild }
 
-/// The room writes where its parent writes. So the two share a console as well, and Ctrl+C reaches both.
-fn launch(p: Plan, room: u32) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+/// This same program again, for one room.
+fn command_for(p: Plan, around: Option<Vec<str>>, room: u32) -> std.sys.Command needs { std.sys.Process } {
     let run = std.sys.command((try std.sys.Process.self_path()).ok() ?? "")
+    run.env = around.clone()
     for a in p.args_for(room) { std.sys.arg(mut run, a) }
+    run
+}
+/// The room writes where its parent writes. So the two share a console as well, and Ctrl+C reaches both.
+fn launch(run: std.sys.Command) -> Option<std.sys.IoChild> needs { std.sys.Process } {
     // On Windows a group is a job: however the parent ends, the system ends the room as well. Elsewhere a group of its own would keep Ctrl+C from the room.
     let group = std.os.target() is .Windows
     try std.sys.spawn_io(run, std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: group, reset_sigpipe: true })
@@ -168,12 +182,15 @@ fn is_told_to_end(stop: Option<std.sys.SignalWatcher>) -> bool needs { std.sys.S
 
 /// What a child does: it holds one room as long as it lives.
 ///
-///     house.hold(plan) { mut life =>
-///         net.play(World.new(), seats: 4, player: false) { mut room =>
+///     house.hold(plan) { mut life => play(mut life) }
+///
+///     fn play(mut life: house.Life) needs { net.Net, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
+///         net.play(World.new(), seats: SEATS, player: false) { mut room =>
 ///             room.admit(.Everybody)
 ///             while life.goes_on(room.players().len()) { life.tell(room.doors()); room.step(Pad.default()) }
 ///         }
 ///     }
+/// `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold`.
 pub fn hold<R>(p: Plan, work: (mut Life) -> R from { work }) -> R needs { std.sys.Signals } {
     let stop: Option<std.sys.SignalWatcher> = try std.sys.Signals.open([.Int, .Term])
     let life = Life { room: p.room, stop: move stop }
