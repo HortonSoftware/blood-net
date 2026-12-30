@@ -11,10 +11,10 @@ enum Ask {
     Search(str, u32), Within(i32, u32), Found(u32)
     Call(u64), Take(u32), Close(u32, i32, bool), Send(u32, Vec<u8>, bool), Waiting(u32), Mail
     Ticket(u64), Cancel(u32), Check(u64, Vec<u8>), EndCheck(u64), Unlock(str)
-    /// The program ends, and somebody starts it again.
-    Again
+    /// So many ms of sleep. `Again`: the program ends, and somebody starts it again.
+    Nap(u64), Again
 }
-fn asked(a: Ask, mut ticket: Vec<u8>) -> str needs { steam.Client } {
+fn asked(a: Ask, mut ticket: Vec<u8>) -> str needs { steam.Client, std.sys.Clock } {
     match a.clone() {
         .Start(role) => if steam.Client.start(role, 480) is .Some(no) { "$no" } else { "" }
         .Plays(app) => if steam.Client.start(.Player, app) is .Some(no) { "$no" } else { "" }
@@ -59,6 +59,7 @@ fn asked(a: Ask, mut ticket: Vec<u8>) -> str needs { steam.Client } {
         .Check(who, bytes) => "${steam.Client.check_ticket(who, bytes)}"
         .EndCheck(who) => { steam.Client.end_check(who); "" }
         .Unlock(name) => "${steam.Client.unlock(name)}"
+        .Nap(ms) => { std.sys.Clock.sleep(std.time.millis(ms.to_i64())); "" }
         .Again => ""
     }
 }
@@ -1144,6 +1145,24 @@ impl Scene for Ends {
         // Whoever gives up before the other side has heard of the call leaves no trace there.
         s.tell(1, .Call(person(2))); s.turn(); s.tell(1, .Close(LINE + 8, 0, false)); s.town.wait(200)
         s.is(s.heard(2), "")
+    }
+}
+
+test "standin: last words need a moment before Steam ends" { provide { Bare, Steam(nobody(), 0) } { assert play<Haste>(calm()) == "" } }
+struct Haste {}
+impl Scene for Haste {
+    fn plays(s: Stage) {
+        s.ready(); s.line(0)
+        s.tell(1, .Send(LINE, word(1), true)); s.tell(1, .Close(LINE, 1_000, true)); s.tell(1, .Stop); s.town.wait(9_000)
+        s.is((s.got(2), s.heard(2)), ([], ""))
+        s.town.wait(1_200)
+        s.is((s.got(2), s.heard(2)), ([], "#1 from P1: 5 (4001)")) // for Ben she has just fallen silent
+        s.tell(2, .Close(LINE + 1, 0, false))
+        // A tenth of a second is enough, although the town's clock stands still meanwhile.
+        s.tell(1, .Start(.Player)); s.ready(); s.line(2)
+        s.tell(1, .Send(LINE + 2, word(2), true)); s.tell(1, .Close(LINE + 2, 1_000, true)); s.tell(1, .Nap(100)); s.tell(1, .Stop); s.town.wait(300)
+        s.is((s.got(2), s.heard(2)), ([2], "#3 from P1: 4 (1000)"))
+        s.tell(2, .Close(LINE + 3, 0, false))
     }
 }
 

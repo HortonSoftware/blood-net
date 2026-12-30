@@ -117,10 +117,10 @@ const SECOND: u64 = 1_000_000_000
 const HANGS: u64 = 250 * MS
 const SLEPT: u64 = 2 * SECOND
 
-/// When a program calls, and how many turns it has had until then.
+/// When a program calls, how many turns it has had until then, and its own time, which also goes on while it sleeps.
 @derive(Copy)
-struct Moment { at: u64 = 0, turns: Option<u64> = .None }
-fn moment(me: u64) -> Moment needs { std.sys.Clock, Turns } { Moment { at: std.sys.Clock.now(), turns: Turns.had(me) } }
+struct Moment { at: u64 = 0, turns: Option<u64> = .None, own: u64 = 0 }
+fn moment(me: u64) -> Moment needs { std.sys.Clock, Turns } { let at = std.sys.Clock.now(); Moment { at, turns: Turns.had(me), own: at + Turns.slept() } }
 
 /// The Steam of one player, and what their program has of it.
 struct Own {
@@ -134,6 +134,8 @@ struct Own {
     signs: bool = false, tried: u64 = 0
     /// When the program last called anything, last asked for news, and since when nobody reaches its computer.
     called: u64 = 0, asked: Moment = Moment {}, away: Option<u64> = .None
+    /// Its own time at that call, and when it last said something that must arrive: the end of a line, or anything that is sent surely.
+    own: u64 = 0, spoke: u64 = 0
     /// `heap`: so many at the front of `post` were handed over together, and the program has not looked at them yet.
     news: Vec<steam.Word> = [], post: Vec<(u32, Vec<u8>)> = [], heap: u64 = 0
     /// What the program shows of itself, and what of it Valve's servers know. Friends read only the second.
@@ -371,7 +373,19 @@ fn Valve.stops(mut v: Valve, me: u64, now: Moment) {
     if now.turns is .Some(_) { v.is_patient(me, now) }
     for what in v.still_has(me, true) { v.blames(me, what); v.steams[me].left = true }
     v.wipes(me)
+    if now.own < v.steams[me].spoke + LEAVES * MS { v.swallows(me) }
     v.steams[me].session = 0
+}
+/// So long it takes until what a program has said has left its computer. A Steam that ends before that takes it along.
+const LEAVES: u64 = 50
+fn Valve.swallows(mut v: Valve, who: u64) {
+    let stay: Vec<Due> = []
+    for d in move std.mem.take(mut v.due) { if !(d.last_word() is .Some((i, side)) && v.wires[i].ends[1 - side].who == who) { stay.push(move d) } }
+    v.due = stay
+}
+/// The end of a line that hears with this that the line is closed, or gets something that was sent surely.
+fn Due.last_word(d: Due) -> Option<(u64, u64)> {
+    match d.what { .Shut { wire, side, .. } => .Some((wire, side)), .Packet { wire, side, sure, .. } => if sure == 0 { .None } else { .Some((wire, side)) }, _ => .None }
 }
 /// What `who` has not given back. `told`: only what the program knows of.
 fn Valve.still_has(v: Valve, who: u64, told: bool) -> Vec<str> {
@@ -398,7 +412,7 @@ fn Valve.calls(mut v: Valve, me: u64, now: Moment, what: str) -> bool {
     if v.steams[me].session == 0 { v.blames(me, "calls $what without a session"); return false }
     if v.steams[me].told { v.blames(me, "calls $what after Steam was closed"); return false }
     if v.now - v.steams[me].called >= SLEPT { let _ = try v.steams[me].news.insert(0, .Woke) }
-    v.steams[me].called = v.now
+    v.steams[me].called = v.now; v.steams[me].own = now.own
     v.is_patient(me, now)
     !v.steams[me].gone
 }
@@ -707,6 +721,7 @@ fn Valve.close(mut v: Valve, me: u64, line: u32, reason: i32, linger: bool) {
     let .Some((i, side)) = v.mine(me, line, "closes") else { return }
     let (e, other) = (v.wires[i].ends[side], v.wires[i].ends[1 - side])
     v.wires[i].ends[side].open = false
+    v.steams[me].spoke = v.steams[me].own
     let n = v.steams[me].post.len()
     while n > v.steams[me].heap { n -= 1; if v.steams[me].post[n].0 == line { let _ = v.steams[me].post.try_remove(n) } }
     v.says(i, side, steam.valve.k_ESteamNetworkingConnectionState_None, 0)
@@ -751,6 +766,7 @@ fn Valve.send(mut v: Valve, me: u64, line: u32, bytes: [u8], surely: bool) -> i3
         if v.dice.below(100) < v.habits.lost { at += 200 * MS }
         at = std.num.max(at, v.wires[i].ends[side].sure + 1)
         v.wires[i].ends[side].sure = at
+        v.steams[me].spoke = v.steams[me].own
         let sure = v.number()
         v.packet(at, to, i, 1 - side, bytes, sure)
         return steam.valve.k_EResultOK
