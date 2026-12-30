@@ -3,9 +3,14 @@
 namespace net
 
 /// What it keeps for that: when it came into its match, and when it may knock by itself again. `ended`: lives of this match that are over
-/// for good, one each. Either they have said their last words, or their player sits here again with another start of the game.
-struct Trail { entered: u64, again: u64, ended: Vec<u64> }
-fn Trail.new(now: u64) -> Trail { Trail { entered: now, again: 0, ended: [] } }
+/// for good, one each. Either they have said their last words, or their player started the game again on the same PC and sits here once more.
+/// `begun`: the highest number under which anybody here ever stood, by what they or an unknown room said.
+struct Trail { entered: u64, again: u64, ended: Vec<u64>, begun: u64 }
+fn Trail.new(now: u64) -> Trail { Trail { entered: now, again: 0, ended: [], begun: 0 } }
+
+/// Whether the second number is another start of the game on the same PC as the first. Then what ran there before is gone for good: the upper half comes
+/// from the player's key, which one running program has at a time. The same person at a second PC proves nothing, because the first may only be asleep.
+fn started_again(before: u64, now: u64) -> bool { before != now && before >> 32 == now >> 32 }
 
 /// Nothing has come forward here for a second, and it is not alone. Its player reads "The line is down. Trying to get back in ...".
 fn Core.stuck<W, P, C>(c: Core<W, P, C>) -> bool { !c.alone() && c.clock > c.moved + TOLD }
@@ -50,12 +55,14 @@ fn Core.hear_stranger<W, P, C>(mut c: Core<W, P, C>, start: u64, game: u64) {
 fn List.speaks_for(l: List, num: u64, start: u64) -> bool { l.has(owner(num), owner_life(num), start) }
 /// While this machine is stuck nobody whom it knows may be left to name the room. Then somebody who came, or came back, while it heard nothing shows
 /// it by speaking as the room, under a number that is no older than where this machine stands. It asks there for the list, by a knock with the visit
-/// that it is on, and takes the one that has them both. `true`: this came from such a machine.
+/// that it is on, and takes the one that has them both. `true`: this came from such a machine. While all is well it only notes that there is such a room.
 fn Core.hear_unknown<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer, start: u64, kind: u64, bytes: [u8], at: u64) -> bool fails { std.Malformed } {
     if kind != ROOM && kind != PIECE { return false }
     let on = at
     let x = if kind == PIECE { Piece.read(bytes, mut on)? } else { Piece { what: 1, num: take(bytes, mut on, 32)?, mark: 0, index: 0, total: 0 } }
     if x.what != 1 || x.num < c.term.num || c.list.speaks_for(x.num, start) { return false }
+    c.trail.begun = std.num.max(c.trail.begun, x.num)
+    if !c.stuck() { return false }
     if kind == ROOM {
         if c.clock >= c.trail.again { c.trail.again = c.clock + KNOCK_AGAIN; c.knock(from, c.game, c.list.chairs[c.me].visit.to_u64()) }
         return true
@@ -104,18 +111,19 @@ fn Core.open_anew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.put_row(c.tick + KEPT - 1, last)
     World.become(mut c.sure, c.world)
 }
-/// A new match without a press, when it is certain that this one is over (part 6.8). Whoever had a say in it has started their game again, so their old
-/// program will never speak again, and now they knock here, or sit here already. Without all of those not enough can ever come together. And nobody is
-/// missing: everybody else with a say is here and stuck as well. If somebody were missing, the match might go on with them.
+/// A new match without a press, when it is certain that this one is over (part 6.8). Whoever had a say in it has started their game again on the same PC,
+/// so their old program will never speak again, and now they knock here, or sit here already. Without all of those not enough can ever come together. And
+/// nobody is missing: everybody else with a say is here and stuck as well. If somebody were missing, the match might go on with them. So it might with
+/// somebody whom this machine does not know, once anybody stood under a newer number than its own.
 fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
-    if !c.stuck() || c.outdated() || c.strange || c.visit.on { return () }
+    if !c.stuck() || c.outdated() || c.strange || c.visit.on || c.trail.begun > c.term.num { return () }
     let (now, wait, over) = (c.clock, c.turn_comes(), 0u64)
     for x in c.peers {
         // They still knock, and have done so for long enough.
         if now > x.asked + 2 * KNOCK_AGAIN || now < x.asks + wait { continue }
         let .Some(i) = c.list.chair_of(x.who, x.house) else { continue }
         let p = c.list.place(i)
-        if i != c.me && c.list.chairs[i].start != x.who.start && c.others[p].heard + SILENT < now { over |= one(p, c.list.chairs[i].life.to_u64()) }
+        if i != c.me && started_again(c.list.chairs[i].start, x.who.start) && c.others[p].heard + SILENT < now { over |= one(p, c.list.chairs[i].life.to_u64()) }
     }
     // Whoever may still say something, and whose word is here or can never be anywhere.
     let (there, known): (u64, Vec<u64>) = (0, [over])
@@ -128,7 +136,10 @@ fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
         if i == c.me { known.push(it) } else if c.stuck_too(p) { known.push(it); known.push(c.others[p].said.speaks) }
     }
     if !c.term.over(c.settled, there) { return () }
-    for r in [c.term.rule, c.term.before] { for p in 0..PLACES { let life = life_of(r.members, p); if life > 0 && !known.any({ g => life_of(g, p) == life }) { return () } } }
+    // Whoever was playing here in the last tick has a say by now, if they had none yet.
+    let (last, needed): (Vec<Seat<P>>, Vec<u64>) = (c.row(c.confirmed + KEPT - 1), [c.term.rule.members, c.term.before.members])
+    for i in 0..last.len() { if c.list.chairs[i].taken && last[i] is .Here(_) { needed.push(one(i, c.list.chairs[i].life.to_u64())) } }
+    for n in needed { for p in 0..PLACES { let life = life_of(n, p); if life > 0 && !known.any({ g => life_of(g, p) == life }) { return () } } }
     c.open_anew()
 }
 /// The list of another match, while this machine is on no way to one. It goes there if that match came out of this one and nothing comes forward
