@@ -2,8 +2,9 @@
 /// It knows no game: packets and cards are sealed, and it could not read them if it wanted to.
 namespace meeting
 
-/// Something for one connection. After `last` it is closed.
-pub struct Post { pub to: u64, pub bytes: Vec<u8>, pub last: bool = false }
+/// Something for one connection. After `last` it is closed, without a word if `bytes` is empty, and the hall knows it no more. `packet`: another member passed it on.
+/// If `WAITING` bytes wait in front of their socket already, it is left out: a late packet is worth nothing.
+pub struct Post { pub to: u64, pub bytes: Vec<u8>, pub last: bool = false, pub packet: bool = false }
 
 /// People in one room. A match has at most 8 seats; the others are on their way in or out. Whoever has been here before and shows a ticket gets in beyond that, up to
 /// `WITH_TICKET`.
@@ -14,9 +15,11 @@ pub const GUESTS: u64 = 4_096
 /// A connection may send this much a second, and twice as much at once. What is more is dropped; at four times as much it is closed.
 pub const MESSAGES: u64 = 1_500
 pub const BYTES: u64 = 512 * 1024
+pub const WAITING: u64 = 64 * 1024
 
 const SECOND: u64 = 1_000_000_000
 /// Whoever brought a code without a room hears so only after this time, and then their connection ends. That is all a wrong code costs, and it costs nobody else.
+/// Whoever hangs up earlier keeps their place in the hall that long: a right code is answered at once, so nobody would wait for the answer to a wrong one.
 pub const WRONG: u64 = SECOND
 /// From the start of a connection to ENTER, and from its last sign of life to its end.
 const PATIENCE: u64 = 5 * SECOND
@@ -24,13 +27,30 @@ const SILENCE: u64 = 45 * SECOND
 /// Who has said something within LATELY is looked at in every round, everybody else every SELDOM.
 const LATELY: u64 = SECOND
 const SELDOM: u64 = SECOND / 20
+/// So many barred keys, dead codes and people who have just gone a room remembers, each. Then the oldest makes room, as with the bans of a match.
+const KEPT: u64 = 32
 
-pub struct Hall { secret: Vec<u8>, stun: Vec<str>, guests: Map<u64, Guest> = Map.new(), rooms: Map<str, Room> = Map.new(), given: u64 = 0, turn: u64 = 0 }
-/// `wrong`: when they brought a wrong code.
-struct Guest { since: u64, heard: u64, room: str = "", number: u16 = 0, badge: Vec<u8> = [], wrong: Option<u64> = .None, messages: u64 = 0, bytes: u64 = 0, counted: u64 = 0 }
-/// It goes with its last member. `members`: whoever has been in it the longest is first, and is its keeper. `given`: the last number; they go round, and one in use is left out.
-/// `barred` holds keys, "key:...".
-struct Room { members: Vec<u64> = [], given: u16 = 0, open: bool = true, barred: Vec<str> = [] }
+/// `codes`: whose code each is, also the dead ones of rooms that live. `given`: the last number of a guest or a room. The rest is for `due`: `lively` have said
+/// something lately, `turn` is the time of the last round, `at` where it stopped among the guests, and `owed` what was left over.
+pub struct Hall {
+    secret: Vec<u8>, stun: Vec<str>, guests: Map<u64, Guest> = Map.new(), rooms: Map<u64, Room> = Map.new(), codes: Map<str, u64> = Map.new(), given: u64 = 0
+    lively: Vec<u64> = [], turn: u64 = 0, at: u64 = 0, owed: u64 = 0
+}
+/// `room`: 0 before ENTER. `heard`: their last sign of life, `said`: their last message in a room. `wrong`: when they brought a wrong code. `lively`: they are in the
+/// list of the hall. `flood`: they sent four times too much. `left`: they have hung up, and only their second is not over.
+@derive(Copy)
+struct Guest {
+    since: u64, heard: u64, said: u64 = 0, room: u64 = 0, wrong: Option<u64> = .None, lively: bool = false, flood: bool = false, left: bool = false
+    share: Share = Share {}
+}
+/// Up to when a connection has used up its share: of what went through, and of everything that came.
+@derive(Copy)
+struct Share { messages: u64 = 0, bytes: u64 = 0, came: u64 = 0, came_bytes: u64 = 0 }
+/// It goes with its last member. `members`: whoever has been in it the longest is first, and is its keeper. `given`: the last number; they go round, and one in use is
+/// left out. `gone`: who left last. `dead`: the codes it had before it threw somebody out.
+struct Room { code: str, members: Vec<Member> = [], given: u16 = 0, open: bool = true, barred: Vec<[u8; 32]> = [], gone: Vec<Member> = [], dead: Vec<str> = [] }
+@derive(Copy)
+struct Member { guest: u64, number: u16, badge: net.Badge }
 
 /// `secret`: 32 bytes that the server keeps in a file, so that the tickets it gave out are good after a restart, too.
 pub fn Hall.new(secret: [u8], stun: Vec<str>) -> Hall { Hall { secret: secret.to_vec(), stun: stun.clone() } }
@@ -42,14 +62,196 @@ pub fn Hall.open(mut h: Hall, now: u64) -> Option<u64> {
     .Some(h.given)
 }
 /// One message of theirs. A message that is none closes the connection.
-pub fn Hall.heard(mut _h: Hall, _from: u64, _bytes: [u8], _now: u64, mut _out: Vec<Post>) needs { std.sys.Random } {} // STUB
-/// The answer to a ping.
-pub fn Hall.alive(mut h: Hall, from: u64, now: u64) { let _ = h.guests.modify(from) { mut g => g.heard = now } }
+pub fn Hall.heard(mut h: Hall, from: u64, bytes: [u8], now: u64, mut out: Vec<Post>) needs { std.sys.Random } {
+    let .Some(g) = h.guests.get_cloned(from) else { return }
+    let fits = g.counts(bytes.len(), now)
+    if g.room != 0 {
+        g.said = now
+        if !g.lively { g.lively = true; h.lively.push(from) }
+    }
+    h.guests.insert(from, g)
+    if g.flood { return h.end(from, [], now, mut out) }
+    if !fits || g.wrong is .Some(_) { return }
+    if g.room == 0 { return h.enter(from, bytes, now, mut out) }
+    match web.Ask.read(bytes) {
+        .Some(.Pass { to, bytes: said }) => h.pass(g.room, from, to, said, mut out)
+        .Some(.Door { open }) => { let _ = h.rooms.modify(g.room) { mut r => if r.members[0].guest == from { r.open = open } } }
+        .Some(.Out { who }) => h.throw_out(g.room, from, who, mut out)
+        _ => h.end(from, [], now, mut out)
+    }
+}
+/// The answer to a ping, or a ping of theirs. It counts like a message.
+pub fn Hall.alive(mut h: Hall, from: u64, now: u64) { let _ = h.guests.modify(from) { mut g => let _ = g.counts(0, now) } }
 /// The connection has ended.
-pub fn Hall.gone(mut h: Hall, from: u64, _now: u64, mut _out: Vec<Post>) { let _ = h.guests.remove(from) } // STUB
+pub fn Hall.gone(mut h: Hall, from: u64, now: u64, mut out: Vec<Post>) {
+    let .Some(g) = h.guests.get_cloned(from) else { return }
+    if g.wrong is .Some(then) && since(then, now) < WRONG { let _ = h.guests.modify(from) { mut g => g.left = true }; return }
+    let _ = h.guests.remove(from)
+    if g.room == 0 { return }
+    h.leave(g.room, [from], mut out)
+    let .Some(r) = h.rooms.get_view(g.room) else { return }
+    if !r.members.is_empty() { return }
+    let codes = r.dead.clone()
+    codes.push(r.code.clone())
+    for c in codes { let _ = h.codes.remove(c) }
+    let _ = h.rooms.remove(g.room)
+}
 /// Whose socket is looked at in this round, the next one 2 ms later: whoever has said something lately, and of the quiet ones as many as it takes to get round to
 /// each of them every 50 ms.
-pub fn Hall.due(mut h: Hall, now: u64) -> Vec<u64> { h.turn = now; h.guests.keys() } // STUB
+pub fn Hall.due(mut h: Hall, now: u64) -> Vec<u64> {
+    let named: Vec<u64> = []
+    for who in h.lively { let _ = h.guests.modify(who) { mut g => if since(g.said, now) < LATELY { named.push(who) } else { g.lively = false } } }
+    h.lively = named.clone()
+    h.owed += h.guests.len() * std.num.min(since(h.turn, now), SELDOM)
+    h.turn = now
+    while h.owed >= SELDOM {
+        h.owed -= SELDOM
+        h.at = if h.at + 1 < h.guests.len() { h.at + 1 } else { 0 }
+        if !h.guests.values_view()[h.at].lively { named.push(h.guests.keys_view()[h.at]) }
+    }
+    named
+}
 /// Ten times a second: patience, silence, and the answers to wrong codes.
-pub fn Hall.tick(mut _h: Hall, _now: u64, mut _out: Vec<Post>) {} // STUB
+pub fn Hall.tick(mut h: Hall, now: u64, mut out: Vec<Post>) {
+    let (left, wrong, silent): (Vec<u64>, Vec<u64>, Vec<u64>) = ([], [], [])
+    for i in 0..h.guests.len() {
+        let (who, g) = (h.guests.keys_view()[i], h.guests.values_view()[i])
+        if g.wrong is .Some(then) { if since(then, now) >= WRONG { if g.left { left.push(who) } else { wrong.push(who) } } }
+        else if g.flood || since(g.heard, now) >= SILENCE || g.room == 0 && since(g.since, now) >= PATIENCE { silent.push(who) }
+    }
+    for who in left { let _ = h.guests.remove(who) }
+    for who in wrong { h.end(who, no(.NoSuchRoom), now, mut out) }
+    for who in silent { h.end(who, [], now, mut out) }
+}
 pub fn Hall.rooms(h: Hall) -> u64 { h.rooms.len() }
+
+/// Somebody's first message. The first of these that fits is the answer.
+fn Hall.enter(mut h: Hall, who: u64, bytes: [u8], now: u64, mut out: Vec<Post>) needs { std.sys.Random } {
+    let version = web.version_of(bytes) ?? return h.end(who, [], now, mut out)
+    if version < web.MEETING { return h.end(who, no(.OlderGame), now, mut out) }
+    if version > web.MEETING { return h.end(who, no(.NewerGame), now, mut out) }
+    let .Some(.Enter { badge: shown, code, ticket }) = web.Ask.read(bytes) else { return h.end(who, [], now, mut out) }
+    let .Some(badge) = net.Badge.read(shown) else { return h.end(who, no(.NotProven), now, mut out) }
+    if code == "" { let fresh = h.new_code(); return h.let_in(h.new_room(fresh), who, badge, mut out) }
+    let back = std.crypto.ct_eq(ticket, h.ticket(code, badge.key))
+    let known = h.codes.get_cloned(code)
+    if back && known is .None { return h.let_in(h.new_room(code), who, badge, mut out) }
+    let room = known ?? 0
+    let refusal = match h.rooms.get_view(room) {
+        .Some(r) if back || r.code == code => r.refusal(badge.key, back)
+        _ => { let _ = h.guests.modify(who) { mut g => g.wrong = .Some(now) }; return }
+    }
+    if refusal is .Some(why) { return h.end(who, no(why), now, mut out) }
+    if back { h.throw(room, badge.key, .Elsewhere, mut out) } // their old self
+    h.let_in(room, who, badge, mut out)
+}
+/// `back`: they have shown a good ticket.
+fn Room.refusal(r: Room, key: [u8; 32], back: bool) -> Option<net.Why> {
+    if r.barred.contains(key) { return .Some(.Banned) }
+    if back { return if [m for m in r.members if m.badge.key != key].len() >= WITH_TICKET { .Some(.Full) } else { .None } }
+    if !r.open { return .Some(.Closed) }
+    if r.members.len() >= MEMBERS { .Some(.Full) } else { .None }
+}
+/// Good for this room and this key, and only this server can make it.
+fn Hall.ticket(h: Hall, code: str, key: [u8; 32]) -> [u8; 32] {
+    let text = std.bytes.of_str("blood-net ticket 1$code")
+    text.push_bytes(key)
+    std.crypto.hmac_sha256(h.secret, text)
+}
+fn Hall.new_code(h: Hall) -> str needs { std.sys.Random } {
+    let code = net.new_code()
+    while h.codes.contains(code) { code = net.new_code() }
+    code
+}
+/// Nobody is in it yet: whoever it is made for has to be let in at once.
+fn Hall.new_room(mut h: Hall, code: str) -> u64 {
+    h.given += 1
+    h.rooms.insert(h.given, Room { code: code.clone() })
+    h.codes.insert(code.clone(), h.given)
+    h.given
+}
+fn Hall.let_in(mut h: Hall, room: u64, who: u64, badge: net.Badge, mut out: Vec<Post>) {
+    let _ = h.guests.modify(who) { mut g => g.room = room }
+    let (me, there): (Member, Vec<Member>) = (Member { guest: who, number: 0, badge }, [])
+    let _ = h.rooms.modify(room) { mut r =>
+        me.number = r.next_number()
+        there = r.members.clone()
+        r.members.push(me)
+    }
+    h.show_room(room, me, mut out)
+    for m in there { out.push(Post { to: who, bytes: web.Answer.write(.Member { who: m.number, badge: m.badge.write() }) }) }
+    for m in there { out.push(Post { to: m.guest, bytes: web.Answer.write(.Member { who: me.number, badge: badge.write() }) }) }
+}
+fn Room.next_number(mut r: Room) -> u16 {
+    loop {
+        r.given = if r.given == 65_535 { 1 } else { r.given + 1 }
+        if !r.members.any({ m => m.number == r.given }) { return r.given }
+    }
+}
+fn Hall.show_room(h: Hall, room: u64, to: Member, mut out: Vec<Post>) {
+    let .Some(r) = h.rooms.get_view(room) else { return }
+    out.push(Post { to: to.guest, bytes: web.Answer.write(.Room { me: to.number, code: r.code.clone(), ticket: h.ticket(r.code, to.badge.key).to_vec(), stun: h.stun.clone() }) })
+}
+fn Hall.pass(h: Hall, room: u64, from: u64, to: u16, bytes: Vec<u8>, mut out: Vec<Post>) {
+    let .Some(r) = h.rooms.get_view(room) else { return }
+    let me = [m.number for m in r.members if m.guest == from]
+    for m in r.members { if m.number == to { out.push(Post { to: m.guest, bytes: web.Answer.write(.From { who: me[0], bytes: bytes.clone() }), packet: true }) } }
+}
+/// Only the keeper can. Whoever has just gone is barred as well, because they know the old code.
+fn Hall.throw_out(mut h: Hall, room: u64, keeper: u64, who: u16, mut out: Vec<Post>) needs { std.sys.Random } {
+    let .Some(r) = h.rooms.get_view(room) else { return }
+    let (own, named) = (r.members[0], [m.badge.key for m in r.members if m.number == who])
+    named.append_move([m.badge.key for m in r.gone if m.number == who])
+    if own.guest != keeper || named.is_empty() || named[0] == own.badge.key || r.barred.contains(named[0]) { return }
+    h.throw(room, named[0], .Banned, mut out)
+    let (fresh, forgotten, there): (str, Option<str>, Vec<Member>) = (h.new_code(), .None, [])
+    let _ = h.rooms.modify(room) { mut r =>
+        let _ = remember(mut r.barred, named[0])
+        forgotten = remember(mut r.dead, r.code.clone())
+        r.code = fresh.clone()
+        there = r.members.clone()
+    }
+    h.codes.insert(fresh, room)
+    if forgotten is .Some(old) { let _ = h.codes.remove(old) }
+    for m in there { h.show_room(room, m, mut out) }
+}
+/// Everybody with this key goes, and hears why.
+fn Hall.throw(mut h: Hall, room: u64, key: [u8; 32], why: net.Why, mut out: Vec<Post>) {
+    let .Some(r) = h.rooms.get_view(room) else { return }
+    let who = [m.guest for m in r.members if m.badge.key == key]
+    for w in who { out.push(Post { to: w, bytes: no(why), last: true }); let _ = h.guests.remove(w) }
+    h.leave(room, who, mut out)
+}
+/// These are in the room no more, and everybody else in it hears so.
+fn Hall.leave(mut h: Hall, room: u64, who: Vec<u64>, mut out: Vec<Post>) {
+    let _ = h.rooms.modify(room) { mut r =>
+        let gone = [m for m in r.members if who.contains(m.guest)]
+        r.members = [m for m in r.members if !who.contains(m.guest)]
+        for g in gone {
+            for m in r.members { out.push(Post { to: m.guest, bytes: web.Answer.write(.Gone { who: g.number }) }) }
+            let _ = remember(mut r.gone, g)
+        }
+    }
+}
+/// Their connection ends, with `word` as the last thing they hear.
+fn Hall.end(mut h: Hall, who: u64, word: Vec<u8>, now: u64, mut out: Vec<Post>) {
+    out.push(Post { to: who, bytes: word.clone(), last: true })
+    h.gone(who, now, mut out)
+}
+/// A sign of life. `false`: it is more than their share.
+fn Guest.counts(mut g: Guest, size: u64, now: u64) -> bool {
+    g.heard = now
+    let (message, bytes) = (SECOND / MESSAGES, SECOND / BYTES * size)
+    g.share.came = std.num.max(g.share.came, now) + message / 4
+    g.share.came_bytes = std.num.max(g.share.came_bytes, now) + bytes / 4
+    if std.num.max(g.share.came, g.share.came_bytes) > now + SECOND { g.flood = true }
+    let (messages, all) = (std.num.max(g.share.messages, now) + message, std.num.max(g.share.bytes, now) + bytes)
+    if std.num.max(messages, all) > now + 2 * SECOND { return false }
+    g.share.messages = messages
+    g.share.bytes = all
+    true
+}
+fn no(why: net.Why) -> Vec<u8> { web.Answer.write(.No { why }) }
+fn since(then: u64, now: u64) -> u64 { if now > then { now - then } else { 0 } }
+/// The newest at the end. What had to make room for it.
+fn remember<T>(mut list: Vec<T>, move one: T) -> Option<T> { list.push(one); if list.len() > KEPT { (try list.remove(0)).ok() } else { .None } }
