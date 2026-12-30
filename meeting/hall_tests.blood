@@ -153,6 +153,12 @@ test "a wrong code costs its sender a second and nobody else anything" {
         assert p.hears(sly).is_empty() && p.hears(host).is_empty() && !p.ended.contains(sly)
         p.waits(1_000)
         assert is_no(p.hears(sly), .NoSuchRoom)
+        // Whoever hangs up before the answer has not saved the second: it takes them a place in the hall.
+        for who in [p.enters(eve, wrong, []) for _ in 0..GUESTS - p.hall.guests.len()] { p.goes(who) }
+        p.waits(900)
+        assert p.hall.open(p.now) is .None
+        p.waits(100)
+        assert p.hall.open(p.now) is .Some(_) && p.hall.guests.len() == 2 && p.hears(host).is_empty()
     }
 }
 test "a thousand quiet visitors are 20,000 looks a second" {
@@ -477,13 +483,15 @@ test "one connection more than 4,096 is turned away, until another one goes" {
 
 /// What has to be true at any time.
 priv fn is_sound(h: Hall) -> bool {
-    let (seated, codes) = (0u64, 0u64)
-    for i in 0..h.rooms.len() {
-        let (n, r) = (h.rooms.keys_view()[i], h.rooms.values_view()[i])
+    let seated = 0u64
+    let codes = 0u64
+    for n in h.rooms.keys_view() {
+        let .Some(r) = h.rooms.get_view(n) else { return false }
         if r.members.is_empty() || r.members.len() > WITH_TICKET || r.barred.len() > KEPT || r.dead.len() > KEPT || r.gone.len() > KEPT { return false }
         for k in 0..r.members.len() {
             let m = r.members[k]
-            if m.number == 0 || h.guests.get_cloned(m.guest).map({ g => g.room }) != .Some(n) || r.barred.contains(m.badge.key) { return false }
+            let .Some(g) = h.guests.get_cloned(m.guest) else { return false }
+            if m.number == 0 || g.room != n || r.barred.contains(m.badge.key) { return false }
             for other in r.members[k + 1..] { if other.number == m.number || other.guest == m.guest { return false } }
         }
         for c in r.dead { if h.codes.get_cloned(c) != .Some(n) || c == r.code { return false } }
@@ -491,43 +499,55 @@ priv fn is_sound(h: Hall) -> bool {
         seated += r.members.len()
         codes += r.dead.len() + 1
     }
-    seated == [g for g in h.guests.values_view() if g.room != 0].len() && codes == h.codes.len() && h.lively.all({ who => !h.guests.contains(who) || (h.guests.get_cloned(who).map({ g => g.lively }) == .Some(true)) })
+    let in_rooms = 0u64
+    for g in h.guests.values_view() { if g.room != 0 { in_rooms += 1 } }
+    for who in h.lively { if h.guests.get_cloned(who) is .Some(g) && !g.lively { return false } }
+    seated == in_rooms && codes == h.codes.len()
 }
 test "any bytes from anybody end nothing" (seed: u64) {
     provide { Dice(seed) } {
         let (p, r) = (place(), std.rand.seeded(seed))
         let people = [somebody() for _ in 0..5]
-        let (there, passes): (Vec<u64>, Vec<(str, Vec<u8>)>) = ([], [("", [])])
-        let (rooms, thrown, back, crowd) = (0u64, 0u64, 0u64, 0u64)
-        for _ in 0..600 {
-            if there.is_empty() || r.below(8) == 0 { there.push(p.comes()) }
+        let there: Vec<u64> = []
+        let passes: Vec<(str, Vec<u8>, u64)> = [("", [], 0)] // codes and tickets that somebody was told, and who
+        let owner: Map<u64, u64> = Map.new() // whose badge each connection has shown
+        let (joined, thrown, back, wrong, shut, passed) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+        for _ in 0..800 {
+            if there.len() < 3 || r.below(6) == 0 { there.push(p.comes()) }
             let who = there[r.below(there.len())]
-            let (code, ticket) = passes[r.below(passes.len())].clone()
-            let word = match r.below(12) {
-                0 | 1 | 2 | 3 | 4 => web.Ask.write(.Enter { badge: people[r.below(5)].write(), code: if r.below(6) == 0 { "" } else { code }, ticket: if r.below(3) == 0 { [] } else { ticket } })
-                5 | 6 => web.Ask.write(.Pass { to: r.below(8).to_u16(), bytes: Vec.filled(1 + r.below(1_197), 3) })
-                7 => web.Ask.write(.Door { open: r.below(3) > 0 })
-                8 | 9 => web.Ask.write(.Out { who: r.below(8).to_u16() })
-                _ => [r.below(6).to_u8() for _ in 0..r.below(6)]
-            }
-            for _ in 0..if r.below(6) == 0 { 1 + r.below(4) } else { 0 } { if !word.is_empty() { word[r.below(std.num.min(word.len(), 200))] = r.below(256).to_u8() } }
+            let room = (p.hall.guests.get_cloned(who).map({ move g => g.room })) ?? 0
+            let (code, ticket, whose) = passes[passes.len() - 1 - r.below(std.num.min(passes.len(), 6))].clone()
+            let person = if r.below(4) == 0 { r.below(5) } else { whose }
+            let numbers: Vec<u16> = [r.below(9).to_u16()]
+            if p.hall.rooms.get_view(room) is .Some(at) { for m in at.members { numbers.push(m.number) }; for m in at.gone { numbers.push(m.number) } }
+            let to = numbers[r.below(numbers.len())]
+            let choice = if room == 0 { r.below(10) } else { 9 + r.below(24) }
+            let word = if choice < 9 || choice == 32 {
+                owner.insert(who, person)
+                web.Ask.write(.Enter { badge: people[person].write(), code: if r.below(8) == 0 { "" } else { code }, ticket: if r.below(3) == 0 { [] } else { ticket } })
+            } else if choice == 9 { [r.below(6).to_u8() for _ in 0..r.below(6)] }
+            else if choice < 13 { web.Ask.write(.Out { who: to }) }
+            else if choice < 16 { web.Ask.write(.Door { open: r.below(3) > 0 }) }
+            else { web.Ask.write(.Pass { to, bytes: Vec.filled(1 + r.below(1_197), 3) }) }
+            if r.below(25) == 0 && !word.is_empty() { for _ in 0..1 + r.below(4) { word[r.below(std.num.min(word.len(), 200))] = r.below(256).to_u8() } }
             p.says(who, word)
             match r.below(40) {
                 0 => p.waits(100 * r.below(80))
-                1 => { p.goes(who); let _ = p.hall.due(p.now) }
-                2 => { let out: Vec<Post> = []; p.hall.heard(r.below(p.hall.given + 9), word, p.now, mut out); p.deliver(out) }
-                3 => { p.hall.alive(who, p.now); p.hall.gone(p.hall.given + 5, p.now, mut []) }
+                1 | 2 => { p.goes(who); let _ = p.hall.due(p.now) }
+                3 => { let out: Vec<Post> = []; p.hall.heard(r.below(p.hall.given + 9), word, p.now, mut out); p.deliver(out) }
+                4 => { let out: Vec<Post> = []; p.hall.alive(who, p.now); p.hall.gone(p.hall.given + 5, p.now, mut out); assert out.is_empty() }
                 _ => p.now += r.below(SECOND / 5)
             }
             for w in there { for a in p.hears(w) { match a {
-                .Room { me, code, ticket, .. } => { passes.push((code.clone(), ticket.clone())); if me == 1 { rooms += 1 } else { crowd += 1 } }
-                .No { why } => { if why == .Banned { thrown += 1 }; if why == .Elsewhere { back += 1 } }
+                .Room { me, code, ticket, .. } => { passes.push((code.clone(), ticket.clone(), owner.get_cloned(w) ?? 0)); if me > 1 { joined += 1 } }
+                .No { why } => match why { .Banned => thrown += 1, .Elsewhere => back += 1, .NoSuchRoom => wrong += 1, .Closed => shut += 1, _ => {} }
+                .From { .. } => passed += 1
                 _ => {}
             } } }
             there = [w for w in there if !p.ended.contains(w)]
             assert is_sound(p.hall)
         }
-        std.dbg("rooms, crowd, thrown, back", (rooms, crowd, thrown, back))
+        assert joined > 20 && back > 5 && passed > 30 && thrown + wrong + shut > 5 // usually about 95, 50, 130 and 35
         // And two friends meet as if nothing had been.
         let (ann, bob) = (somebody(), somebody())
         let a = p.enters(ann, "", [])
