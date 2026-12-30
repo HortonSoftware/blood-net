@@ -9,6 +9,8 @@ if defined BLOOD_NET_TOOLS echo BLOOD_NET_TOOLS is set, but there is no "%tools%
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\setup.ps1" "%tools%" || exit /b 1
 :ready
 call "%tools%\env-%version%.cmd" || exit /b 1
+rem What a program with Steam links against is made once, and again when the list of Valve's functions is another one.
+fc /b "%~dp0tools\steam\steam_api64.def" "%~dp0steam\session\vendor\steam_api64.def" >nul 2>nul || powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\setup.ps1" "%BLOOD_CC%\..\.." -SteamOnly || exit /b 1
 rem Without this Blood 0.0.26 computes some whole-number loops wrongly in WebAssembly (Blood issue 4424).
 echo %* | findstr /r /c:"--target[ =]wasm32" >nul && set "BLOOD_CPU=-mno-simd128"
 blood %*
