@@ -62,6 +62,8 @@ struct Porter {
     quiet: u64
     /// The first tick that was closed after the last change of the list: whoever has it knows of that change.
     changed: u64
+    /// The door that this program itself asked for last, whoever has had the say since.
+    door: u8 = 0
 }
 fn Porter.new(chairs: u64) -> Porter { Porter { answers: [], chairs: Vec.filled(chairs, (0, 0)), wants: [], open: false, gaps: Vec.filled(PLACES, 0), quiet: 0, changed: 0 } }
 
@@ -310,9 +312,8 @@ fn Core.sit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, vis
     c.others[p].seated = c.clock
     c.others[p].heard = c.clock
     c.porter.answers.retain { x => x.peer != to }
-    // What they have said so far came from another match. And whoever was looking for others has found somebody.
+    // What they have said so far came from another match.
     c.speaks_of(to, 0)
-    if c.seek { c.stay() }
     c.send_list(p, to)
 }
 /// The room has changed its list. Every word tells its mark, and whoever does not have it yet says so.
@@ -342,6 +343,8 @@ fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
         }
         c.others[p].ids = c.list.chairs[i].ids.clone()
     }
+    // Whoever was looking for others has found somebody, also as a guest of a program without a player.
+    if c.seek && c.company() { c.stay() }
 }
 /// Whether the room is with somebody, or is to be, whom the list here does not know: they came after it was made. Then this machine
 /// speaks to everybody with a line, and they send it theirs.
@@ -672,6 +675,8 @@ fn Core.hear_there<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
         // My chair in there, on this visit.
         let (mine, count) = (c.mine.start, c.visit.count)
         let .Some(me) = l.chairs.find_index({ s => s.taken && s.start == mine && s.visit.to_u64() == count }) else { return () }
+        // The last chair is for a program without a player, and for nobody else.
+        if (me == c.setup.seats) == c.setup.player { return () }
         if c.visit.game == 0 { c.visit.parts = Parts.none(); c.visit.since = c.clock }
         c.visit.game = head.game
         c.visit.me = me
@@ -784,8 +789,9 @@ fn Core.stay<W, P, C>(mut c: Core<W, P, C>) {
     for peer in doors { c.part_from(peer, .Goodbye) }
     c.seek = false; c.visit.on = false; c.doorway.place = .None; c.out = .None
 }
-/// Out of the match and alone, with the world as it is.
+/// Out of the match and alone, with the world as it is. A program without a player begins again: nobody is there who could want that world, or open the door.
 fn Core.quit<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
+    if !c.setup.player { c.part_with(); c.first_again(); return () }
     if c.list.chairs.count({ x => x.taken }) > 1 {
         c.part_with()
         let last = c.row(c.tick + KEPT - 1)
@@ -930,7 +936,7 @@ fn Core.hand_over<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
 fn Voice.home(v: Voice) -> u64 { if v.place == HOUSE && v.fit > 1 { 4 } else { v.fit } }
 
 /// A program without a player begins again with the first world when the last seat is free, or when nobody with a seat was heard for ten seconds (part
-/// 6.8): with an empty list, and the door as it was. Whoever comes back after that is a stranger, and comes in like anybody else.
+/// 6.8). Whoever comes back after that is a stranger, and comes in like anybody else.
 fn Core.begins_again<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) -> bool {
     if c.setup.player { return false }
     let (used, taken, heard) = (false, false, false)
@@ -940,14 +946,18 @@ fn Core.begins_again<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>)
     }
     c.porter.quiet = if heard { 0 } else { c.porter.quiet + 1 }
     if !used || (taken && c.porter.quiet <= GIVE_UP) { return false }
+    c.first_again()
+    true
+}
+/// A program without a player with the first world, an empty list and the door that it asked for itself. A guest may have had the say meanwhile.
+fn Core.first_again<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     c.visit.on = false
-    c.begin_alone(c.list.guests, 0)
+    c.begin_alone(c.porter.door, 0)
     World.become(mut c.world, c.first[0])
     World.become(mut c.sure, c.world)
     c.ear = Ear { told: [], done: 0 }
     c.eye.fresh = true
     c.trouble = ""
-    true
 }
 
 // The sign, and what the host decides.
@@ -985,7 +995,8 @@ fn Core.invite<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<
 fn Core.look_for<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) { c.off(); c.seek = !c.company(); c.set_door(.Everybody) }
 fn Core.set_door<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, guests: Guests) {
     c.out = .None
-    c.want(Order { what: 0, place: match guests { .Nobody => 0, .Invited => 1, .Friends => 2, .Everybody => 3 }, life: 0 })
+    c.porter.door = match guests { .Nobody => 0, .Invited => 1, .Friends => 2, .Everybody => 3 }
+    c.want(Order { what: 0, place: c.porter.door.to_u64(), life: 0 })
     c.show()
     c.status = c.standing()
 }
@@ -1028,6 +1039,8 @@ fn Core.obey<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     let .Some(x) = next else { return () }
     if !c.list.owes(x) { return () }
     if x.what == 0 { c.list.guests = x.place.to_u8(); c.changed(); return () }
+    // Nobody sends a program without a player out of its match. No honest game asks for it.
+    if x.place == HOUSE { return () }
     let .Some(i) = c.chair(x.place) else { return () }
     // This machine leaves like anybody who holds the room. A ban is still owed then, and whoever holds it next hears of it.
     if i == c.me { c.quit(); c.turn_away(if x.what == 2 { .Banned } else { .Removed }); return () }
