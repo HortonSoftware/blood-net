@@ -157,8 +157,9 @@ struct Core<W, P, C> {
     /// Since when this player wants to leave and has to wait for whom its word is, and its next tick then. No since is no wish.
     leaving: (u64, u64)
     /// The last words of this machine to a match it has left, said again in every step until they were heard: since when, to which
-    /// match, and to whose place it gave its word.
+    /// match, and to whose place it gave its word. `turns`: the ticks that the heir may lack, one packet of them each time.
     parting: Vec<(Peer, Vec<u8>)>
+    turns: Vec<Vec<u8>>
     parted: u64
     left: (u64, Option<Peer>)
     ear: Ear<C>
@@ -190,7 +191,7 @@ fn Core.new<W: World + std.Storable, P: Pad + Copy + Default, C: Copy>(move worl
         list, listed, spoken: listed, strange: false, term: Term.first(num, 0), agreed: num, least: num, top: num, said: 0, tries: 0, room: true, began: 0, lately: LATELY, held: 0,
         mark: rank(num, 0), since: DAWN, adrift: false, lost: 0, height: (0, 0), moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], given: [], margin: .None, paced: 0, newest: (0, 0),
         lacks: false, wrong: .None, copy, wrongs: [], parts: Parts.none(), pages: Parts.none(), packs: [], pieces: 0, porter: Porter.new(set.seats + 1), visit: Visit.new(false, 0, 0), visits: 0, trail: Trail.new(0), hidden: false, page: std.os.target() is .Wasm, seek: false, status: .Alone, out: .None, trouble: "",
-        first, errands: [], doorway: Doorway {}, shown: (listed + 1, 0, false), leaving: (0, 0), parting: [], parted: 0, left: (0, .None), ear: Ear { told: [], done: 0 }, eye: Eye { tick: 0, part: 0.0, last, fresh: true },
+        first, errands: [], doorway: Doorway {}, shown: (listed + 1, 0, false), leaving: (0, 0), parting: [], turns: [], parted: 0, left: (0, .None), ear: Ear { told: [], done: 0 }, eye: Eye { tick: 0, part: 0.0, last, fresh: true },
     }
 }
 fn Other.new<P: Copy + Default>(life: u64) -> Other<P> {
@@ -250,7 +251,10 @@ fn Core.take_in<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default +
 /// Words of the room that came together: the number of each, the tick after its last row, and where in the mail it is.
 fn Core.read<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + std.Storable, C: Copy>(mut c: Core<W, P, C>, mail: [Mail], move words: Vec<(u64, u64, u64)>) {
     words.sort()
+    let newest = if words.len() > 1 { words[words.len() - 1].1 } else { 0 }
     for k in 0..words.len() { if mail[words[words.len() - 1 - k].2] is .Packet { from, bytes } { let _ = try c.hear(from, bytes) } }
+    // Last words bring the ticks in several packets, and each goes on where the one before ends.
+    if newest > c.confirmed { for x in words { if mail[x.2] is .Packet { from, bytes } { let _ = try c.hear(from, bytes) } } }
 }
 /// For a word of the room its number, the tick of its first row and how many there are; fails for every other packet.
 fn reach(bytes: [u8]) -> (u64, u64, u64) fails { std.Malformed } {
@@ -538,9 +542,9 @@ fn Core.far<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
 const ROWS: u64 = 960
 /// Tells somebody what each seat did in the ticks that they lack, the oldest first and as many as fit. `bare`: only who the room is
 /// and how far it has come.
-fn Core.tell<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, to: Peer, bare: bool) { if c.word_for(p, bare) is .Some(w) { c.send(to, w) } }
-fn Core.word_for<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, bare: bool) -> Option<Bits> {
-    let first = if bare { c.confirmed } else { c.has(p) }
+fn Core.tell<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, to: Peer, bare: bool) { if c.word_from(p, if bare { c.confirmed } else { c.has(p) }) is .Some(x) { c.send(to, x.0) } }
+/// The word for them from tick `first` on, and the tick after its last row.
+fn Core.word_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, first: u64) -> Option<(Bits, u64)> {
     let (before, rows, size): (Vec<Seat<P>>, Vec<Vec<Seat<P>>>, Bits) = (c.row(first + KEPT - 1), [], Bits.new())
     let old = before.clone()
     while rows.len() < 127 && first + rows.len() < c.confirmed {
@@ -559,7 +563,7 @@ fn Core.word_for<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Cor
     let term: Option<Term> = if c.others[p].said.state == c.term.num { .None } else { .Some(c.term) }
     let w = c.head(ROOM)
     Word { num: c.term.num, term, list: c.spoken, first, margin, lag: std.num.min(end.saturating_sub(c.settled), 255), sum: right, rows }.write(before, mut w)
-    .Some(w)
+    .Some((w, end))
 }
 
 /// One packet for each machine that gets one in this step, by the table of part 4.2.

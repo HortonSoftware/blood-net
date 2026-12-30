@@ -119,14 +119,14 @@ fn Core.forgets<W, P, C>(mut c: Core<W, P, C>, peer: Peer) {
 }
 /// So many numbers of lines that are gone for good are remembered.
 const OVER: u64 = 64
-/// That place does not let this player in, or is not there. Nothing is shown to somebody who is not on the way any more, and in a search,
-/// which goes on. Nor when this machine went there by itself: it tries that again after a while.
+/// That place does not let this player in, or is not there. Nothing is shown in a search, which goes on. Nor when this machine went there by itself:
+/// it tries that again after a while.
 fn Core.refused<W, P, C>(mut c: Core<W, P, C>, why: Why) {
-    if !c.visit.on { return () }
     c.visit.on = false
     if c.visit.goal != 0 { c.trail.again = c.clock + REFUSE } else if !c.seek { c.turn_away(why) }
 }
-/// The ways found nobody at that place, or were turned away there. It may come while they are still being told where to go.
+/// The ways found nobody at that place, or were turned away there. It may come while they are still being told where to go. Nothing is shown to
+/// somebody who is not on the way any more.
 fn Core.unreached<W, P, C>(mut c: Core<W, P, C>, why: Why) {
     if c.doorway.place is .Some(_) { c.doorway.refused = .Some(why); return () }
     if !c.travels() || c.visit.game != 0 { return () }
@@ -743,7 +743,8 @@ fn Core.go<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P
     c.stay()
     if c.list.chairs.count({ x => x.taken }) == 1 { return () }
     c.quit()
-    for _ in 0..3 { for k in 0..c.parting.len() { c.errands.push(.Send { to: c.parting[k].0, bytes: c.parting[k].1.clone() }) } }
+    // Of more than three packets with ticks the newest three: as a rule the heir has the rest by now.
+    for k in 0..3 { c.last_words(c.turns.len().saturating_sub(3) + k) }
 }
 /// The last words of this machine to its match (part 6.6). They give its word to another one: a guest's to the machine that it said yes
 /// to last, if it hears that one, the holder's to whoever is to be the next one. After that it closes no tick there and says yes to nothing.
@@ -763,13 +764,30 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     let heir = c.line(i)
     // The list, because they may not even have heard yet that somebody has come or gone, and the ticks that they lack.
     if heir is .Some(to) && room { for bytes in c.list_pieces() { c.parting.push((to, bytes.clone())) } }
-    if heir is .Some(to) && !c.far(p) && c.word_for(p, false) is .Some(w) { c.parting.push((to, w.finish())) }
+    c.turns = if heir is .Some(_) { c.last_ticks(p) } else { [] }
     let w = c.head(PLAYER)
     Said { heir: .Some(p), fit: 0, ..c.words() }.write(mut w)
     let bytes = w.finish()
     for k in 0..c.list.chairs.len() { if c.line(k) is .Some(to) { c.parting.push((to, bytes.clone())) } }
     c.parted = c.clock
     c.left = (c.game, heir)
+}
+/// The ticks that the heir may lack, in packets of which each goes on where the one before ends. By now it may have more than this machine has heard
+/// of, so they begin there. Whoever has just come can read nothing from before the world that they were sent, and has not said yet that it is here.
+fn Core.last_ticks<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64) -> Vec<Vec<u8>> {
+    let (state, sent, out): (u64, u64, Vec<Vec<u8>>) = (c.others[p].said.state, c.others[p].pack, [])
+    let loads = state == 0 || c.others[p].want is .Some(_)
+    // The room itself has every tick. And who sent a world, and from when it is, only the room knows.
+    if c.term.num & WHO == (c.others[p].life << 4 | p) || (loads && sent == 0) { return out }
+    let at = std.num.max(if loads { sent } else { c.has(p) }, std.num.max(c.floor, c.tick.saturating_sub(KEPT - 2)))
+    // Whoever stands in an older number takes this one with every tick up to its first, or not at all.
+    if state != c.term.num { at = std.num.max(at, c.term.start.saturating_sub(127)) }
+    while c.word_from(p, at) is .Some(x) {
+        out.push(x.0.finish())
+        if x.1 == at || x.1 >= c.confirmed { break }
+        at = x.1
+    }
+    out
 }
 /// Who gets the word of this machine when it does not hear the one that it is for: whoever has the most ticks of those whom it heard just
 /// now and who want to stay, else whom it heard last. Whoever has no world of this match yet is the last.
@@ -787,12 +805,18 @@ fn Core.nearest<W, P, C>(c: Core<W, P, C>) -> Option<u64> {
 fn Core.say_goodbye<W, P, C>(mut c: Core<W, P, C>) {
     if c.parting.len() == 0 { return () }
     if c.clock > c.parted + PARTING { c.close_lines(); return () }
+    c.last_words(c.clock - c.parted)
+}
+/// Once more to everybody, and to the heir the next packet with ticks.
+fn Core.last_words<W, P, C>(mut c: Core<W, P, C>, k: u64) {
+    if c.turns.len() > 0 && c.left.1 is .Some(to) { c.errands.push(.Send { to, bytes: c.turns[k % c.turns.len()].clone() }) }
     for k in 0..c.parting.len() { c.errands.push(.Send { to: c.parting[k].0, bytes: c.parting[k].1.clone() }) }
 }
 /// Whoever is only in the match that it has left needs no line any more. But if this match came out of that one, whoever has no chair here had left it
 /// before. They may have opened one out of it as well, in that moment, and then one of the two comes over.
 fn Core.close_lines<W, P, C>(mut c: Core<W, P, C>) {
     let (old, left) = (std.mem.take(mut c.parting), c.left.0)
+    c.turns = []
     if c.list.out_of.any({ g => g.to_u64() == left }) { return () }
     let done: Vec<Peer> = []
     for x in old {
