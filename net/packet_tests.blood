@@ -207,6 +207,24 @@ test "packets: their bytes are those of format 1" {
     Piece { what: 0, num: 10_289, mark: 1_000, index: 484, total: 485 }.write(mut piece)
     assert std.enc.hex_str(piece.finish()) == "010407000000c4a00000a00f000090a73c"
 }
+test "packets: the bytes of a list and of a world are those of format 1" {
+    let l = List {
+        guests: 2, host: 1, changes: 7, out_of: 0x12345678, banned: ["key:cd"]
+        chairs: [
+            Chair { life: 5, taken: true, start: 0x0102_0304_0506_0708, visit: 3, ids: ["steam:7", "key:ab"], name: "Ada" }, Chair { life: 127, taken: false, start: 9, visit: 255, ids: [], name: "" }
+            Chair { life: 0, taken: false, start: 0, visit: 0, ids: [], name: "" }
+        ]
+    }
+    assert std.enc.hex_str(bytes_of(l)) == "020107785634120300000005010807060504030201030200000007000000737465616d3a37060000006b65793a6162030000004164617f000900000000000000ff00000000000000000000000000000000000000000000000000000001000000060000006b65793a6364"
+    assert l.mark() == 0x7_c320
+    let term = Term {
+        num: 10_289, line: 8_208, from: 0, cut: 900, start: 1_000, rule: Rule { members: one(0, 1) | one(1, 3), chief: 1 }
+        before: Rule { members: one(0, 1) | one(1, 3) | one(8, 2), chief: 8 }
+    }
+    let last: Vec<Seat<net.lab.Press>> = [.Here(net.lab.Press { x: -2, push: true }), .Away, .Empty]
+    let pack = Parcel.pack(Parcel { tick: 1_200, term, settled: 1_190, last, world: Label { text: "Ada", more: ["a", ""] } })
+    assert std.enc.hex_str(pack) == "da51898fb004000031280000102000000000000084030000e80300008101000000000080080c000000000010a0290100c0f67f000300000041646102000000010000006100000000"
+}
 /// Sums and shapes travel too: with another way to compute them nobody could play with somebody who has the older game. These numbers
 /// were computed by a script as well.
 test "packets: a sum and a shape are those of format 1" {
@@ -383,16 +401,26 @@ test "list: what is written is read back the same, and one that cannot be is ref
 test "list: a long name, too many ids and too many bans still make a list that is accepted" (seed: u64, mut t: std.Tape) {
     let l = a_list(mut t)
     let i = t.pick(l.chairs.len())
-    let who = Who { name: a_text(300, mut t), ids: [a_text(100, mut t) for _ in 0..up_to(6, mut t)], start: any_of(64, mut t) }
+    let who = Who { name: a_text(300, mut t), ids: [if t.pick(4) == 0 { "" } else { a_text(100, mut t) } for _ in 0..up_to(6, mut t)], start: any_of(64, mut t) }
     let life = l.next_life(i, [])
     l.sit(i, who, life, 255)
     for k in 0..up_to(40, mut t) { l.ban(if t.bool() { a_text(100, mut t) } else { "$k" }) }
     let back = List.of(bytes_of(l))?
     let c = back.chairs[i]
     assert c.taken && c.life.to_u64() == life && c.start == who.start && c.visit == 255 && who.name.starts_with(c.name) && c.name.len() + 4 > std.num.min(who.name.len(), 128)
-    let fine: Vec<str> = [id.clone() for id in who.ids if id.len() <= 80]
+    let fine: Vec<str> = [id.clone() for id in who.ids if id.len() > 0 && id.len() <= 80]
     assert c.ids.len() == std.num.min(fine.len(), 3)
     for k in 0..c.ids.len() { assert c.ids[k] == fine[k] }
+}
+// After a crash two machines may have changed the same list, each in its own way, and counted alike. Then only the sum tells them apart. One of the
+// eight lists ends where a word of the sum ends.
+test "list: its mark sees also the last letter" {
+    for n in 0..8u64 {
+        let (one, other) = (List.new(2), List.new(2))
+        one.ban("${"x".repeat(n)}a")
+        other.ban("${"x".repeat(n)}b")
+        assert one.mark() != other.mark()
+    }
 }
 test "list: a ban is kept once, and the oldest of 32 makes room" {
     let l = List.new(2)
