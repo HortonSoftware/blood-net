@@ -41,13 +41,13 @@ priv fn signed(start: [u8; 32]) -> Vec<u8> {
 }
 
 /// This program's own half. Each way that needs one makes its own, so that no two ways ever count alike under one secret.
-pub struct Keys { pub badge: Badge, priv secret: [u8; 32], priv count: u64 }
-/// Takes this player's key from the shelf ("key", 32 bytes), or makes one and keeps it there.
+pub struct Keys { pub badge: Badge, secret: [u8; 32], count: u64 }
+/// Takes this player's key from the shelf ("net-key", 32 bytes), or makes one and keeps it there.
 pub fn new_keys() -> Keys needs { Shelf, std.sys.Random } {
-    let kept = Shelf.get("key")
+    let kept = Shelf.get("net-key")
     if kept.len() != 32 {
         kept = draw(32)
-        let _ = Shelf.put("key", kept)
+        let _ = Shelf.put("net-key", kept)
     }
     let (seed, secret): ([u8; 32], [u8; 32]) = ([0; 32], [0; 32])
     let _ = std.slice.copy_bytes(mut seed, kept)
@@ -63,14 +63,15 @@ pub const LATE: u64 = 1_024
 
 /// What two starts share, for one line in both directions.
 pub struct Seal { mine: [u8; 32], theirs: [u8; 32], newest: u64 = 0, seen: Vec<u64> }
-/// `.None`: their half is no key. Both ends come to the same two secrets, one for each direction.
+/// `.None`: their half is no key. Both ends come to the same two secrets, one for each direction, if both have seen the same two badges. So nobody on the way can
+/// sign somebody else's start and put their own name on a line that is not theirs.
 pub fn Keys.seal(k: Keys, theirs: Badge) -> Option<Seal> {
     let shared: Option<[u8; 32]> = try std.crypto.x25519_shared(k.secret, theirs.start)
     let secret = shared?
     let is_first = std.slice.cmp(k.badge.start, theirs.start) is .Less
     let salt = std.bytes.Bytes.new()
     salt.push_str("blood-net seal 1")
-    if is_first { salt.push_bytes(k.badge.start); salt.push_bytes(theirs.start) } else { salt.push_bytes(theirs.start); salt.push_bytes(k.badge.start) }
+    if is_first { salt.push_bytes(k.badge.write()); salt.push_bytes(theirs.write()) } else { salt.push_bytes(theirs.write()); salt.push_bytes(k.badge.write()) }
     let root = std.crypto.hkdf_sha256_extract(salt.view_of(), secret)
     let (up, down) = (std.crypto.hmac_sha256(root, std.bytes.of_str("up")), std.crypto.hmac_sha256(root, std.bytes.of_str("down")))
     .Some(Seal { mine: if is_first { up } else { down }, theirs: if is_first { down } else { up }, seen: Vec.filled(LATE / 64, 0) })
@@ -81,7 +82,7 @@ pub fn Keys.wrap(mut k: Keys, line: Seal, plain: [u8]) -> Vec<u8> {
     let out = std.bytes.Bytes.with_capacity(plain.len() + SEAL)
     out.push_u64_le(k.count)
     let sealed = std.bytes.Bytes.new()
-    std.crypto.chacha20_poly1305_seal(line.mine, nonce(k.count), [], plain, mut sealed) catch { _ => return [] }
+    std.crypto.chacha20_poly1305_seal(line.mine, nonce(k.count), [], plain, mut sealed) catch { std.crypto.AeadSealError.InputTooLong => return [] }
     out.push_bytes(sealed.view_of())
     out.into_vec()
 }
@@ -91,7 +92,7 @@ pub fn Seal.unwrap(mut s: Seal, bytes: [u8], mut into: Vec<u8>) -> bool {
     let count = std.bytes.load_u64_le(bytes, 0)
     if count == 0 || (s.newest >= LATE && count <= s.newest - LATE) || s.is_seen(count) { return false } // `count + LATE` could end the program
     let plain = std.bytes.Bytes.new()
-    std.crypto.chacha20_poly1305_open(s.theirs, nonce(count), [], bytes[8..], mut plain) catch { _ => return false }
+    std.crypto.chacha20_poly1305_open(s.theirs, nonce(count), [], bytes[8..], mut plain) catch { std.crypto.AeadOpenError.BadTag | std.crypto.AeadOpenError.InputTooLong => return false }
     s.mark(count)
     into = plain.into_vec()
     true
