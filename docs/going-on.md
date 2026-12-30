@@ -35,7 +35,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
     provide {
         std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Folder(net.folder("mine")), net.Ways.None
         udp.Live(udp.asked_port(), ""), web.wires.Live(0, ""), web.Live(web.at(MEETING))
-        steam.session.Real(steam.session.leave()), steam.Valve, steam.Live(APP), net.Lines(net.game("mine", 1))
+        steam.session.Real(steam.session.leave()), steam.Valve, steam.Live(APP), net.Lines(net.game("mine", mine.RULES))
     } { provide { window.Windows, window.Live("Mine") } { mine.play() } }
 }
 ```
@@ -46,11 +46,11 @@ It has no black window beside it any more. If it ends by itself, `start out\mine
 
 | Way | Who can come | What it takes |
 |---|---|---|
-| **Address** | somebody with the same program | You start with `out\mine.exe --port 4433`. In one home that is all. From elsewhere somebody has to open UDP port 4433 in your router for this PC, and you put your public address in front of the link: `203.0.113.7:4433/ABCDEFGHJK` |
+| **Address** | somebody with the same program | You start with `out\mine.exe --port 4433`. In one home that is all. From elsewhere somebody has to open UDP port 4433 in your router for this PC, and you put your public address in front of the link: `203.0.113.7:4433/ABCDEFGHJK`. The first Enter may copy this address, because it is there at once. Press Enter once more for the link of the page |
 | **Link** | anybody, in a browser or in the program, with a link or the ten letters | a meeting server that both can reach |
 | **Steam** | friends on Steam | Steam, and Valve's file beside the program |
 
-Windows may ask once whether the program may be reached through its firewall. Whoever only goes to others needs no port.
+Windows may ask once whether the program may be reached through its firewall. Whoever said no is not asked again: in "Windows Defender Firewall with Advanced Security", under Inbound Rules, delete the two rules with the program's name, and start it once more. Whoever only goes to others needs no port.
 
 **The meeting server** introduces people to each other, hands out the page of your game, and carries the packets of those whom nothing else connects. It takes no part in a match.
 
@@ -59,28 +59,31 @@ Windows may ask once whether the program may be reached through its firewall. Wh
 out\meeting.exe --folder out\mine
 ```
 
-It listens on `127.0.0.1:8787` and speaks plain http, so for now only this PC reaches it. For friends it runs on a machine with a public name, behind a web server or a tunnel on that same machine which speaks https (TLS 1.3) to the outside and hands everything on to port 8787, WebSockets too. Then that name stands in `MEETING`: `https://play.example.org`. Stop it and start it as you like: links stay good, because it keeps its secret, in `--keep FOLDER` if you give one.
+It listens on `127.0.0.1:8787` and speaks plain http, so for now only this PC reaches it. For friends it runs on a machine with a public name, behind a web server or a tunnel on that same machine which speaks https (TLS 1.3) to the outside and hands everything on to port 8787, WebSockets too. The certificate has to come from Let's Encrypt, Google Trust Services or SSL.com: those the game knows on every PC. Then that name stands in `MEETING`: `https://play.example.org`. Stop it and start it as you like: links stay good, because it keeps its secret, in `--keep FOLDER` if you give one.
 
 ## Your game as a page
 
 1. Copy the folder `games\stars_page` to `games\mine_page`. In its three files write `mine` for `stars` and `Mine` for `Stars`.
-2. If the number of your rules is not 1, change it in `exports.blood` as well.
-3. Build it, put its parts into one folder, and let the meeting server hand them out:
+2. Build it, put its parts into one folder, and let the meeting server hand them out:
 
 ```
+.\b run floe.tools.main -- page
 .\b build --release --target wasm32-unknown-unknown --emit cdylib mine.page -o out\mine\mine.wasm
 copy games\mine_page\index.html out\mine
 copy page\page.js out\mine
 copy web\page\web.js out\mine
+copy out\page\notices.txt out\mine
 out\meeting.exe --folder out\mine
 ```
 
-It says where the page is. The server reads the files when it starts, so start it again after a new build. Build only with `.\b`: it sets a switch without which Blood computes some loops differently in a browser.
+It says where the page is. The server reads the files when it starts, so start it again after a new build. Build only with `.\b`: it sets a switch without which Blood computes some loops differently in a browser. The first line writes `notices.txt`, which says whose work is in the page. It goes along with every page that others can reach.
 
-- **A phone has no keys.** `hands.fingers` says where fingers lie. [`floe/touch.blood`](../floe/touch.blood) makes a stick of the left half of the glass and a button of the right half. Copy it.
-- **Held upright**, a phone's picture is at least 180 wide and 320 high. The small game needs 320 across: turn the phone, or paint for both shapes, by `g.picture.wide` and `high`.
+- **Whoever opens the link is in the match.** Enter invites here as well. A browser lets a page copy only while a key goes down, and the link comes a moment later: the foot says when to press a key once more.
+- **A phone has no keys.** The left thumb is the stick. The game has that from `screen.Touch`, in three places: `touch` in `Game`, `read` before `step`, `paint` before `show`. The right thumb is a button, `thumb.2`. From a phone nobody can invite in the small game.
+- **Held upright**, a phone shows the same picture smaller, and the thumbs may lie below it.
 - **Sound** begins with the first press or tap. Browsers want it so.
 - **A page that nobody sees** goes on playing and gives the room to somebody else.
+- **The browser** has to be Chrome or Edge from 108 on, Firefox from 101 on, or Safari from 16 on. Nobody has tried it in Firefox and Safari yet.
 
 ## Steam
 
@@ -101,7 +104,8 @@ A program on a machine that is always on can hold matches. [`floe/house/main.blo
 | `floe.house` | `mine.house` |
 | `Dep { name: "floe" }` | `Dep { name: "mine" }` |
 | `floe.rules.World.new(net.Net.now())`, `floe.rules.Pad` | `mine.World.new()`, `mine.Pad` |
-| `net.game("floe", floe.RULES)`, `"Floe"` | `net.game("mine", 1)`, `"Mine"` |
+| `floe.SEATS`, `floe.RULES` | `mine.SEATS`, `mine.RULES` |
+| `"floe"`, `"Floe"` | `"mine"`, `"Mine"` |
 
 Then:
 
@@ -116,9 +120,9 @@ It prints a line for each room and each way, such as `room 1  Address: 203.0.113
 
 All machines run your rules, and nothing but the presses goes over the line. So the same world and the same presses have to give the same next world, on every machine. Blood refuses most of what would break that: the clock, chance from outside, files, the network, a `Map` in the world, a change that is made to a copy. What is left for you:
 
-1. **Raise the number in `net.game("mine", 1)` with every change of a rule**, in every place where it stands. Two versions that compute differently cannot meet then.
+1. **Raise `RULES` with every change of a rule.** Two versions that compute differently cannot meet then.
 2. **Chance** comes out of `rng` in the world. Every match of the small game begins with the same stars. For another one each time, give the first world a number from outside: `net.play(World.new(net.Net.now()))`, and `std.rand.seeded(seed)` in it.
-3. **Fractions are fine**: `f32`, `f64` and `std.math` gave the same to the last bit in twelve million trials on a PC, in both kinds of builds and in WebAssembly. A phone has not been tried. Never look at the bits of a number that is none (`0.0 / 0.0`), and never ask `std.os.target_os()`.
+3. **Fractions are fine**: `f32` and `f64`, `std.f32.cos` and `std.f64.sqrt` gave the same to the last bit in twelve million trials on a PC, in both kinds of builds and in WebAssembly. A phone has not been tried. Never look at the bits of a number that is none (`0.0 / 0.0`), and never ask `std.os.target_os()`. `std.num.clamp` lets such a number through. This does not: `if x >= low && x <= high { x } else if x > high { high } else { low }`.
 4. **Keep things in their place in a list.** Whoever is gone gets `alive: false`, or somebody new takes the place. If you take something out of the middle, every later thing has another number, and what named it names somebody else.
 5. **`room.trouble()`** tells you if two machines ever differ: the tick, and which number in the world. Show it while you build.
 6. **Test the rules.** All machines run the same ones, so no match ever finds a wrong rule. A test does.
@@ -127,16 +131,16 @@ All machines run your rules, and nothing but the presses goes over the line. So 
 
 | What happens | What the others see | What your game does |
 |---|---|---|
-| Somebody leaves, or closes the game | they are gone from `players()`, their seat is `.Empty` | what your rules say about an empty seat |
-| Somebody's line is down | `here` is `false`, their seat is `.Away` after a second. They come back to the same seat | the same |
+| Somebody leaves, or closes the game | they are gone from `players()`, and their seat is `.Empty` for at least one tick, also if somebody new takes it at once | clears away what was theirs |
+| Somebody's line is down | `here` is `false`, their seat is `.Away` after a second. They come back to the same seat | what your rules say: leave them standing, or let a bot play |
 | The one who held the room leaves | nothing | nothing |
 | The game that held the room crashes, three or more were playing | the picture may stand still for about a quarter of a second, seldom for a whole one | nothing |
-| The same, and no more than half of the players are left: one of two, or two of four when two vanished within a second | the match stands still, and after a second `room.status()` is `.Retrying`: from here nobody can tell whether the others play on without them. If the line comes back, so does the match | offer "Play on without them", and call `room.leave()`. The small game does it with Escape |
+| The same, and no more than half of the players are left: one of two, or two of four when two vanished within a second | the match stands still, and after a second `room.status()` is `.Retrying`: from here nobody can tell whether the others play on without them. If the line comes back, so does the match | offer "Play on without them", and call `room.play_on()`. The small game does it with Enter |
 
 ## Giving it away
 
-- `.\b build` makes the version for others. Beside the program go `THIRD_PARTY.md` of this repository, `THIRD-PARTY-NOTICES.md` of `.tools\blood-0.0.26`, and for Steam Valve's file.
+- `.\b build` makes the version for others. Beside the program go `LICENSE` and `THIRD_PARTY.md` of this repository, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` of `.tools\blood-0.0.26`, and for Steam Valve's file.
 - A program with an icon and a name: `windows: Windows { icon: "mine.ico", product: "Mine", description: "Mine", copyright: "Your name" }` in its `package.blood`.
 - It needs a processor with AVX2, which nearly every PC since 2013 has. For all others type `$env:BLOOD_CPU = "generic"` before you build.
 - Nobody has signed it, so Windows warns whoever starts it for the first time.
-- In [a repository of your own](first-game.md#a-repository-of-your-own) all ways need more of this repository. Take the list of `members` and the `grants` from its `workspace.blood`, put `blood-net/` in front of each name, and copy its `package.lock` beside yours.
+- In [a repository of your own](first-game.md#a-repository-of-your-own) all ways need more of this repository. Take the list of `members` and the `grants` from its `workspace.blood`, put `blood-net/` in front of each member, and copy its `package.lock` beside yours.

@@ -2,25 +2,96 @@
 namespace stars.more
 
 fn eight(first: net.Seat<Pad>) -> Vec<net.Seat<Pad>> {
-    let seats: Vec<net.Seat<Pad>> = Vec.filled(8, .Empty)
+    let seats: Vec<net.Seat<Pad>> = Vec.filled(SEATS, .Empty)
     seats[0] = first
     seats
 }
 
 test "whoever holds the button runs twice as fast" {
     let (slow, fast) = (World.new(), World.new())
-    for _ in 0..20 { slow.tick(eight(.Here(Pad { x: 100, y: 0, run: false })), mut []); fast.tick(eight(.Here(Pad { x: 100, y: 0, run: true })), mut []) }
-    assert slow.runners[0].x == 80 && fast.runners[0].x == 120
+    let from = slow.runners[0].x
+    for _ in 0..20 { slow.tick(eight(.Here(Pad { x: 100, ..Pad.default() })), mut []); fast.tick(eight(.Here(Pad { x: 100, run: true, ..Pad.default() })), mut []) }
+    assert slow.runners[0].x == from + 40 && fast.runners[0].x == from + 80
 }
 test "the tenth star is heard and begins a new round for all" {
     let (w, cues): (World, Vec<Cue>) = (World.new(), [])
+    let seats = eight(.Here(Pad.default()))
+    seats[5] = .Away
     w.runners[0].points = 9
     w.runners[5].points = 4
     let (x, y) = w.star_at()
     w.runners[0].x = x
     w.runners[0].y = y
-    w.tick(eight(.Here(Pad { x: 0, y: 0, run: false })), mut cues)
+    w.tick(seats, mut cues)
     assert cues == [.Caught { who: 0 }] && w.runners[0].points == 0 && w.runners[5].points == 0
+}
+test "a click that is held down counts once" {
+    let w = World.new()
+    let click = eight(.Here(Pad { put: 1, after: 0, ..Pad.default() }))
+    w.tick(click, mut [])
+    assert w.star == 0 && w.puts == 1
+    w.star = 77
+    for _ in 0..60 { w.tick(click, mut []) }
+    assert w.star == 77 && w.puts == 1
+}
+test "whoever presses Escape or goes to somebody else has stopped inviting" {
+    let stage = Shared.new_mutex(screen.Stage {})
+    defer { Shared.release_mutex(move stage) }
+    // The door of a program that was started without a port: it never has a link.
+    provide { std.sys.Host, net.Ways.None, net.Shelf.Forget, udp.Live(0, "127.0.0.1"), net.Lines(net.game("more", RULES)), screen.Acted(stage.share()) } {
+        let (room, g) = (net.open(World.new(), seats: SEATS), Game {})
+        let before = picture_after(stage, screen.Hands {}, mut g, mut room)
+        let asked = picture_after(stage, screen.Hands { yes: true }, mut g, mut room)
+        let after = picture_after(stage, screen.Hands { back: true }, mut g, mut room)
+        let _ = picture_after(stage, screen.Hands { yes: true }, mut g, mut room)
+        let _ = picture_after(stage, screen.Hands { text: "127.0.0.1:9/ABCDEFGHJK" }, mut g, mut room)
+        room.close()
+        assert asked != before && after == before && !g.inviting
+    }
+}
+test "while there is no link the foot says how the first way stands" {
+    let stage = Shared.new_mutex(screen.Stage {})
+    defer { Shared.release_mutex(move stage) }
+    provide { std.sys.Host } {
+        let .Some(other) = move udp.open_socket(0, "127.0.0.1") else { assert false; return () }
+        let port = other.port()
+        // Two ways: the port of the first one belongs to another program, the second one was given none.
+        let (foot, first, last) = provide { net.Ways.None, net.Shelf.Forget, udp.Live(0, "127.0.0.1"), udp.Live(port, "127.0.0.1"), net.Lines(net.game("more", RULES)), screen.Acted(stage.share()) } {
+            let (room, g) = (net.open(World.new(), seats: SEATS), Game {})
+            let dots = picture_after(stage, screen.Hands { yes: true }, mut g, mut room)
+            let (first, last) = (room.doors()[0].state.clone(), room.doors()[1].state.clone())
+            room.close()
+            (dots[160 * 320..].to_vec(), first, last)
+        }
+        (move other).close()
+        assert first != last && foot == foot_that_says(first)
+    }
+}
+fn foot_that_says(text: str) -> Vec<u32> {
+    let p = screen.Picture.new()
+    p.begin(screen.View { wide: 320, high: 180 }, screen.ink(0xF4F1E8))
+    p.write_middle(p.cut(text, 312), 160, 168, screen.ink(0x333333))
+    p.dots[160 * 320..].to_vec()
+}
+fn picture_after(stage: view Shared<Mutex<screen.Stage>>, move h: screen.Hands, mut g: Game, mut room: net.Room<World, Pad, Cue>) -> Vec<u32> needs { net.Net, screen.Screen } {
+    stage.with_mutex { mut s => s.hands.push(h) }
+    for _ in 0..2 { g.frame(mut room) } // the first one still has the hands from before
+    stage.with_mutex { mut s => s.dots.clone() }
+}
+test "a match that was kept goes on" {
+    provide { net.Shelf.Forget } {
+        let w = World.new()
+        w.runners[3].points = 7
+        w.star = 77
+        save(w)
+        let again = load()
+        assert again.runners[3].points == 7 && again.star == 77
+        // A world that had other fields then is not read as if it were one of today.
+        let bytes = net.Shelf.get("save")
+        bytes[0] ^= 1
+        let _ = net.Shelf.put("save", bytes)
+        assert load().runners[3].points == 0
+    }
 }
 test "the sound of a star is a tenth of a second, ends in silence and is never too loud" {
     let b = beep()
