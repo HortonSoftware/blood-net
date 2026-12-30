@@ -730,7 +730,7 @@ The price: whoever has a line to somebody who is stuck can draw them into a matc
 
 Without the visit a machine that left and came back at once would get its old life back, while somebody else still holds the word it gave away: one machine with two votes. And a knock that arrives late would give a chair to nobody (new; `steam-judge.md` met the second fault in its own version).
 
-## 3.5 `PLAYER`: 143 bits and the pads
+## 3.5 `PLAYER`: 144 bits and the pads
 
 "Yes to `num`. I have every tick before `first` of term `state`. From `first` on this is what I press."
 
@@ -749,7 +749,8 @@ Without the visit a machine that left and came back at once would get its old li
 | want | 1 or 140 | It needs a world: `at` 32, and of the one that is coming `tick` 32, `below` 11, `have` 64 | A tick that is not there: the newest world. Bits for a pack that nobody sends: it begins anew | - | It costs the holder three pieces a step. The host can send them out |
 | first | 32 | It has every tick before this one, and the pads begin here | In the present term beyond the last closed tick: the packet says only "heard". Under another number it may be anything, because it counts only up to `cut` (6.3, rule 6) | Smaller than before in the same term: late | Ticks count as settled that it does not have; after a crash they may be taken back |
 | count | 6 | 0 to 63 pads | - | - | - |
-| pads | each 1 bit, or 1 and its changes | What it holds down from tick `first` on. Each as the change from the one before, the first from `Default` | A tick 128 or more ahead: ignored | A tick that is closed: nothing | Their own presses, any value: see 1.9 |
+| pads | each 1 bit, or 1 and its changes | What it holds down from tick `first` on, up to the last tick for which its player pressed something (7.2). Each as the change from the one before, the first from `Default` | A tick 128 or more ahead: ignored | A tick that is closed: nothing | Their own presses, any value: see 1.9 |
+| idle | 1 or 7 | So many ticks more, 1 to 63, it has run without a press of its player, because its game is busy (7.2; new) | - | - | A room that catches up waits less for it (4.7) |
 
 **One wrong packet must not count for ever** (new). A packet is measured by the highest (num, state, first) that its sender has said before, and whatever is below that looks late. So a single packet that says too much, spoiled or false, would make the room deaf to every true one after it: with 5 of 100 player packets spoiled, 11 of 100 matches never got whole again (measured, breaker, `p-dirt0`). Here 24 packets in a row that look late prove the opposite (`DOUBT`): the last of them counts and is the new measure. Only `heir` is never taken back. The agreement does not suffer from it, because all is as if the packets before had been lost.
 
@@ -871,13 +872,13 @@ Reading before deciding and closing matters after a sleep: 2 worlds had to be se
 The room never waits for a player. In a step in which a tick is due it closes one: for each seat it takes
 
 1. the press that came for this tick: `Here(press)`;
-2. else the last press it took, for at most 60 ticks: `Here(last)`;
+2. else the last press it took from this start of the program, for at most 60 ticks: `Here(last)`;
 3. else `Away`, as long as the chair is somebody's;
 4. `Empty` for a chair that is free, for one tick when a chair goes to another person, and for a newcomer until their first press is in time. Whoever comes back to their own chair is `Away` until then.
 
 That row is the truth from now on, also for the player whose press came too late. A machine keeps the last 512 rows with their sums.
 
-**The room has no world of its own** (new). The proven code has two: the room's and that of its own player, who guesses like a guest. Here the world of the core is the room's: the holder's own player runs exactly at the room's tick, their press goes straight into the row, and nothing is guessed or run twice on that machine. That halves the holder's work. The rule for everybody else does not change: what the holder's player gives is one more press that is in time.
+**The room has no world of its own** (new). The proven code has two: the room's and that of its own player, who guesses like a guest. Here the world of the core is the room's: the holder's own player runs exactly at the room's tick, their press goes straight into the row, and nothing is guessed or run twice on that machine. That halves the holder's work. The rule for everybody else does not change: what the holder's player gives is one more press that is in time. And for a tick without one (7.2, 4.8) points 2 and 3 hold for their seat as for any other.
 
 **The sum** of a tick is taken the first time a word ends there, and kept with the row. A new holder therefore needs no sums for the ticks before it.
 
@@ -934,11 +935,11 @@ The `min` stands inside of the shift, because `<<` loses bits without a word and
 
 ## 4.7 The first steps of a new room
 
-Everybody ran on while there was no room. For the first 30 steps the new room closes more than one tick in a step, as long as `tick + 3 <= low` and it has run that tick itself (measured, moves: the players are with it again after one word). `low` is the first tick for which a press is missing of a seat that was `Here` in the last closed row and that the room heard lately: in the last 8 steps, after a goodbye in the last 90, because until then the guests spoke to each other only every 30. Whoever is still on the way in, whoever gave their word away and place 8 do not count: they press nothing.
+Everybody ran on while there was no room. For the first 30 steps the new room closes more than one tick in a step, as long as `tick + 3 <= low` and it has run that tick itself (measured, moves: the players are with it again after one word). `low` is the first tick for which a press is missing of a seat that was `Here` in the last closed row and that the room heard lately: in the last 8 steps; for a room that began after a goodbye it is the last 90 in these first 30 steps, and only in them, because until then the guests spoke to each other only every 30. The ticks that a guest has run without a press (`idle`, 3.5) are not missing: no press will come for them. Whoever is still on the way in, whoever gave their word away and place 8 do not count: they press nothing.
 
 New: in the first 12 steps it closes a tick **only** if it is before `low`. After a goodbye the presses of the last round trip went to the old room only, and the new one has to get them first. Without this 2 to 7 of 100 presses of the 40 ticks after a goodbye were replaced by the last ones; after a crash hardly any, because the change takes longer than the way (measured, breaker, `p-presses`).
 
-**The same after every hold** (new). When the lease has stopped a room and it goes on, it may close more than one tick in a step for 30 steps, in the same way. Without this everybody stays ahead of it: after one second without any line, with three players at 120 ms, its own player for 10 s and the guests' presses for 7 (reckoned), and so long each change of the others shows as a large correction.
+**The same after every hold, and after a stall of the room (4.8)** (new). When the lease has stopped a room and it goes on, it may close more than one tick in a step for 30 steps, in the same way. Without this everybody stays ahead of it: after one second without any line, with three players at 120 ms, its own player for 10 s and the guests' presses for 7 (reckoned), and so long each change of the others shows as a large correction.
 
 ## 4.8 After a stall
 
@@ -946,6 +947,7 @@ A machine that is more than 250 ms behind does not make up for it: the next tick
 
 - **A guest** whose whole program stood still takes the room's newest word, runs up to 128 ticks of it in one step, and is in the present. Its lead is gone, so its presses come late until the pace has made up for it: about half a second at 120 ms (reckoned: 9 ticks, 6 in one look, 16 steps between two looks). The room repeats their last press for that time.
 - **A holder** whose whole program stood still for more than 24 steps finds a new room and becomes its guest. Its own ticks that nobody has are taken back, at most 64.
+- **A room that is still the room afterwards**, because it was shorter or because only two are left, is as many ticks behind the others as it stood still, and they would stay so far ahead of it for good (measured: 60 ticks with two players). So it runs the ticks that its own player missed at once, at most 60, without a press of theirs (4.3), and catches up like after a hold (4.7). What its game presses in that step is for the ticks after them. Whoever is alone in a match makes nothing up (new).
 - **A game that is busy** is no stall: the stand-in goes on (part 7).
 - A guest that is more than 128 ticks behind gets a world instead of the rows, unless the pack it is already taking is newer. So does a guest in an older number when one packet does not hold all rows up to the first tick of the present one (new). It takes those at once or not at all (rule 7), so fewer would never help it. Without this a guest whose line was down for 75 steps stood still for 77, with 8 players and one stick each *(measured)*.
 
@@ -984,7 +986,6 @@ A machine that is more than 250 ms behind does not make up for it: the next tick
 | `REFUSE` | 120 steps | 6 times `NO`, so that one arrives. As long until a machine knocks once more at its own match (3.3) |
 | `PIECE_AGAIN`, `PIECES`, `PIECES_ALL` | 20 steps, 3, 6 | 3 is proven. 6 for all: 400 KB/s at the most, for a third of a second |
 | `PACK_OLD` | 480 ticks | A little less than `KEPT` |
-| `RUN` | 128 ticks | A step must end: 128 ticks of 1,000 things are 7 ms (reckoned) |
 | `BUSY` | 50 ms | Three ticks. The guests hold a margin of 2 to 5 (part 7) |
 | `FETCH` | 256 news | 8 machines on two lines are 960 a second |
 | `KEEP`, `NEAR`, `STALE` | 0.85, 12, 30 ticks | Part 8. Assumed, to be judged by eye and ear |
@@ -1348,7 +1349,9 @@ The code is `net/busy.blood`: `stand_in`, `fetch`, `run_errands`, `farewell`.
 4. The lock is held only for `Core.step`: under 1 ms as a rule, 3 to 4 ms after a crash with 1,000 things (part 10). `Net.next` and `Net.send` are never called inside it. So a busy game that comes back waits a few milliseconds at most.
 5. The game's next `step` finds the present: the world of now, and the cues of the last half second.
 
-**What the stand-in presses.** Nothing. It never invents a press. For the ticks it runs there is no press of this player, and what 4.3 says for anybody holds for them too: the last one again for 60 ticks, then `Away`. The holder's own player is no exception. When the game is back, a guest fills the hole in front of its first new press with the press before the hole, for at most 60 ticks, then with `Default`; the room has decided those ticks by then and ignores it.
+**What the stand-in presses.** Nothing. It never invents a press. For the ticks it runs there is no press of this player, and what 4.3 says for anybody holds for them too: the last one again for 60 ticks, not one more and not one less, then `Away` until the game is back. The holder's own player is no exception. When the game is back, a guest fills the hole in front of its first new press with the press before the hole, for at most 60 ticks, then with `Default`; the room has decided those ticks by then and ignores it.
+
+**For which ticks a press is** (new). For every tick that is due when the game calls `step` with it. If none is due, for the next one, whoever runs that, also the stand-in: so no press is lost when the two take turns. A guest names in its packets no press for any tick after that, but how many of them it has run (`idle`, 3.5). A press belongs to its match and to its tick: whoever goes into another match has pressed nothing there yet, and a tick that is run once more by the stand-in, because a world has set the machine back, has no press either.
 
 So nobody else stands still at all, with two players or with eight. The stand-in takes over 58 ms after the last `step`, on a PC with one processor 72, and then looks at least every 53 or 71 ms: 3 or 4 ticks close late, once (measured with real threads for 2 seconds, review of the ground).
 
@@ -1912,8 +1915,10 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | A holder closes more than 4.5 allows | a room went on alone |
 | Somebody who has said their last words closes a tick or says yes | went on after a goodbye |
 | A machine opens a new match by itself, and a tick of the old one is settled afterwards | a match was opened although the old one went on |
-| A press that was in time is not in its row | a press was lost |
-| A tick closes late, or a seat becomes `Away`, because a game is busy | a busy game held up the others |
+| A press that was in time is not in its row, of a guest or of the room's own player | a press was lost |
+| A seat is `Away` in a tick although a press for it, or for one of the 60 ticks before, was in time | a seat was away too early |
+| A seat is `Here` in a tick although no press for it, and none for the 60 ticks before, can have been there | a press went on for too long |
+| A machine whose game is busy closes no tick for 8 steps although it may, or says nothing for 40 | a busy game held up the others |
 | A cue of the player's own presses in a settled tick was heard twice, or never although it was known in time | a cue was heard N times |
 | `trouble()` says something, and no world was spoiled in this match | trouble without a cause |
 | A packet above 1,100 bytes; two of one kind from one machine to another in one step | too much was sent |
@@ -2186,7 +2191,7 @@ What is moved keeps its order of lines: the model and 38,000 matches speak for t
 | `Client` 5, `new` 48 | `Core`, `Core.new` | `now` is `tick`, `snaps` is `ring`, `used` is `rows` with 512 rows of `Seat<P>`. What it counted for the lab goes away; the lab looks at the core |
 | `Client.step` 63, `pace` 77 | the last two lines of `Core.step` | A tick has a length now: 1/16 longer or shorter (4.4). Only a jump of 3 and more is made at once, at most 6 |
 | `guess` 86 | `guess` | The last known word for each seat, `Away` and `Empty` too |
-| `run` 97, `roll_back` 105 | `Core.run` (there), `back` | At most 128 ticks in one step (`RUN`) |
+| `run` 97, `roll_back` 105 | `Core.run` (there), `back` | - |
 | `oldest` 117, `world_at` 162 | `oldest`, `Core.before` (there) | - |
 | `receive` 122 | `take_word` | `Word.read` has read it all already. Rows of the same tick are compared seat by seat, `Empty` and `Away` too. The sum is that of the bytes. When it is wrong: 5.6 |
 | `collect` 167, `adopt` 193 | `take_piece`, `adopt` | `below` and `have` instead of a list of `bool`; the world is taken only when `unpack` accepts it |
