@@ -21,7 +21,7 @@ export async function play(address, ...parts) {
   const main = document.querySelector('main'), canvas = document.querySelector('canvas'), field = document.querySelector('input')
   const down = new Map(), fingers = new Map()
   let e = null, game = 0n, busy = false, over = false, late = 0
-  let struck = 0, held = 0, leant = 0, pressed = -TAP, by = matchMedia('(pointer: coarse)').matches ? 2 : 0
+  let struck = 0, held = 0, leant = 0, pressed = -TAP, by = matchMedia('(pointer: coarse)').matches ? 2 : 0, laid = by
   let mouse = null, moved = false, turned = 0, rows = 0, taps = [], text = '', typing = false, sent = 0
   let paint = null, glass = [0, 0], times = 1, sea = -1, audio = null, ends = 0, lit = null, begun = false, here = '', shares = true
 
@@ -65,7 +65,9 @@ export async function play(address, ...parts) {
       glass = [Math.round(box.width * ratio()), Math.round(box.height * ratio())]
       view.setUint32(wide >>> 0, glass[0], true)
       view.setUint32(high >>> 0, glass[1], true)
-      return (by === 2 ? 1 : 0) | (document.hidden ? 2 : 0)
+      // The rows of a menu stand higher for fingers. A tap was meant for the row that stood there: for another hand they are laid out anew only behind it.
+      if (!taps.length && ![...fingers.values()].some(f => f.still)) laid = by
+      return (laid === 2 ? 1 : 0) | (document.hidden ? 2 : 0)
     },
     page_hands(at, room) {
       const now = performance.now(), pad = gamepad(), box = canvas.getBoundingClientRect(), fresh = pad.bits & ~held
@@ -123,7 +125,7 @@ export async function play(address, ...parts) {
     // marked in a field and copied from there: that says at once whether it went, which `clipboard` does not.
     page_copy(at, count) {
       const all = words(at, count)
-      if (by === 2 && shares && navigator.share) {
+      if (laid === 2 && shares && navigator.share) {
         navigator.share(/^https?:/.test(all) ? { url: all } : { text: all }).catch(error => { if (error.name === 'NotAllowedError') shares = false })
         return 2
       }
@@ -204,7 +206,7 @@ export async function play(address, ...parts) {
     if (typing) field.focus()
   }
   main.addEventListener('pointerdown', ev => {
-    if (ev.pointerType === 'mouse') { by = 0; return }
+    if (ev.pointerType === 'mouse') return
     ev.preventDefault() // else the browser makes up a mouse behind the finger, and its click takes the keyboard away
     by = 2
     const at = [ev.clientX, ev.clientY]
@@ -219,7 +221,7 @@ export async function play(address, ...parts) {
   })
   main.addEventListener('pointerup', ev => {
     const f = fingers.get(ev.pointerId & 0x7FFFFFFF)
-    if (ev.pointerType === 'mouse') { if (ev.button === 0) taps.push([ev.clientX, ev.clientY]) }
+    if (ev.pointerType === 'mouse') { by = 0; if (ev.button === 0) taps.push([ev.clientX, ev.clientY]) }
     else if (f) { f.gone = true; if (f.still) taps.push(f.from) }
     // On an iPhone it is not this event but `touchend`, right behind it, that counts as something the player did.
     if (ev.pointerType !== 'touch' || !('ontouchend' in window)) lifted()

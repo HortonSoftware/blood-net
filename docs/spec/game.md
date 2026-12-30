@@ -500,6 +500,7 @@ The loop of a game in a window is `while screen.Screen.next() { .. }`. In a page
 - **All gamepads count as one**: every button of each, and the stick that is pushed farthest.
 - **The mouse** is told only when it has moved. A click goes by the last picture that was shown. The wheel gives one row for each call of `hands`; at most ten wait.
 - `by` is what was used last. The game shows its signs.
+- **Another hand than before**: whether the rows are laid out for fingers (`View.touch`) changes only behind the first tap or click. It was meant for the row that stood there when it came down. A finger that moves on is no tap, and a key points at no row: there it changes at once.
 
 `screen/hands.blood` has `Hands.of`, `lean` and `cut_dead_zone`: pure, and the same for a window and a page.
 
@@ -587,7 +588,7 @@ Messages of Windows that the procedure answers itself: WM_DESTROY 0x0002, WM_MOV
 
 - **One canvas**, `getContext('2d', { alpha: false })`, `putImageData` with the picture's own memory, made larger by the style with `image-rendering: pixelated`. The margin gets the colour of the picture's first dot.
 - **Sizes** go through `devicePixelRatio`, so one dot of the picture is always a whole number of dots of the glass. Places are rounded down, not towards zero, so a finger just left of the picture is not in its column 0.
-- **`page_copy`**: with fingers and `navigator.share` the phone's own window for sending: `Asked`. Else the text goes into a field of its own, is marked, and `document.execCommand('copy')` is called inside the same press. It answers at once: `Copied` only if it said yes. If it said no, `clipboard.writeText` is tried as well, nobody waits for it, and the answer is `Failed`: the game shows the code. The browser inside a chat app has no window for sending and may refuse the clipboard *(read: MDN and issues of others; not tried on a phone)*.
+- **`page_copy`**: with rows for fingers and `navigator.share` the phone's own window for sending: `Asked`. Else the text goes into a field of its own, is marked, and `document.execCommand('copy')` is called inside the same press. It answers at once: `Copied` only if it said yes. If it said no, `clipboard.writeText` is tried as well, nobody waits for it, and the answer is `Failed`: the game shows the code. The browser inside a chat app has no window for sending and may refuse the clipboard *(read: MDN and issues of others; not tried on a phone)*.
 - **`page_typing`** puts the focus into one field that nobody sees, 1 px, and takes it away again. What the phone's keyboard makes of the text comes as so many characters 8 and the new text.
 - **No page may leave its own keys to the browser**: arrows and the space bar would move the page. `touch-action: none`, no selecting, no menu for a long press.
 - **A gamepad** counts if its mapping is `standard` and the page has the focus: button 0 `button` and `yes`, 1 `back`, 2 `button`, 9 `menu`, 12 to 15 the D-pad, axes 0 and 1 the stick *(read: MDN and W3C, Gamepad)*. A button that goes down turns on the sound, too. Chrome counts it as a press of the player; Firefox and Safari want one key, click or tap for that *(read: Chromium; the HTML standard)*.
