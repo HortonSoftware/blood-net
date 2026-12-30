@@ -1,0 +1,63 @@
+/// What is kept on a machine, and the codes that people type.
+namespace net
+
+/// Who this player is if the program starts now.
+priv fn player() -> str needs { Shelf, std.sys.Random } { new_keys().badge.id() }
+
+test "two programs in one folder are two players" {
+    provide { std.sys.MemFs, Keys.Dice(1) } {
+        provide { Shelf.Folder("home/floe") } {
+            let first = player()
+            provide { Shelf.Folder("home/floe") } {
+                let second = player()
+                assert second != first && player() == second // each way asks anew, and all of them are the same player
+                assert !Shelf.put("net-last", [1]) && Shelf.get("net-last") == [1]
+            }
+            assert player() == first && Shelf.get("net-last").is_empty()
+            provide { Shelf.Folder("home/other") } { assert player() != first && Shelf.get("net-key").len() == 32 }
+        }
+    }
+}
+
+test "the key is the same at the next start" {
+    provide { std.sys.MemFs, Keys.Dice(1) } {
+        let first = provide { Shelf.Folder("home/floe") } { new_keys().badge }
+        let second = provide { Shelf.Folder("home/floe") } { new_keys().badge }
+        assert first.id() == second.id() && first.start != second.start
+        let nowhere = provide { Shelf.Folder("") } { (player(), player()) }
+        assert nowhere.0 != first.id() && nowhere.0 == nowhere.1
+    }
+}
+
+test "what could not be written at first gives way to what could" {
+    provide { std.sys.MemFs } {
+        provide { Shelf.Folder("home/floe") } {
+            std.sys.Fs.make_dir_all("home/floe/save")? // stands in the way
+            assert !Shelf.put("save", [1]) && Shelf.get("save") == [1]
+            std.sys.Fs.remove_tree("home/floe/save")?
+            assert Shelf.put("save", [2]) && Shelf.get("save") == [2]
+        }
+        provide { Shelf.Folder("home/floe") } { assert Shelf.get("save") == [2] }
+    }
+}
+
+test "the shelf keeps 64 KB under one name and no more" {
+    provide { std.sys.MemFs, Shelf.Folder("home/floe") } { fill() }
+    provide { Shelf.Forget } { fill() }
+}
+priv fn fill() needs { Shelf } {
+    assert Shelf.get("secret").is_empty()
+    assert Shelf.put("secret", Vec.filled<u8>(65_536, 7)) && Shelf.get("secret").len() == 65_536
+    assert !Shelf.put("secret", Vec.filled<u8>(65_537, 8)) && Shelf.get("secret")[0] == 7
+    assert Shelf.put("secret", []) && Shelf.get("secret").is_empty()
+}
+
+test "a code is read as people type it" (seed: u64) {
+    provide { Keys.Dice(seed) } {
+        let code = new_code()
+        assert code_in(code) == .Some(code.clone())
+        assert code_in(" ${code[..3].lower()} ${code[3..6]}-${code[6..].lower()} ") == .Some(code.clone())
+        assert code_in(code[1..]) is .None && code_in("${code}A") is .None && code_in("") is .None
+        for wrong in ["O", "0", "1", "I", "l", "ä", "#", "\n"] { assert code_in("${code[1..]}$wrong") is .None }
+    }
+}
