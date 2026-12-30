@@ -12,6 +12,7 @@ struct Floor {
     pieces: Vec<u8> // 255: water
     marks: Vec<u8> // see below
     calm: Vec<u32> // the colour of a pixel while nothing happens to its piece. 0: it lies at an edge, so it depends on what is above and below
+    spans: Vec<(i32, i32)> // for each row, the first column with ice and the one after the last
 }
 const PLAIN: u8 = 0
 const SPECK: u8 = 1 // a grain of snow
@@ -42,7 +43,13 @@ fn Floor.new(ground: u64) -> Floor {
         let inside = i >= ACROSS.to_u64() && i + ACROSS.to_u64() < pieces.len() && pieces[i - ACROSS.to_u64()] == pieces[i] && pieces[i + ACROSS.to_u64()] == pieces[i]
         calm.push(if !inside || pieces[i] == 255 { 0 } else { resting(marks[i], pieces[i].to_u64()) })
     }
-    Floor { ground, ends, middles, pieces, marks, calm }
+    let spans: Vec<(i32, i32)> = []
+    for y in 0..ACROSS {
+        let (from, to): (i32, i32) = (ACROSS, 0)
+        for x in 0..ACROSS { if pieces[(y * ACROSS + x).to_u64()] != 255 { from = std.num.min(from, x); to = x + 1 } }
+        spans.push((from, to))
+    }
+    Floor { ground, ends, middles, pieces, marks, calm, spans }
 }
 /// The piece whose middle is nearest, as `rules.piece_under` finds it: it is one of the nine around the cell.
 fn nearest(middles: Vec<(i32, i32)>, column: i32, row: i32, x: i32, y: i32) -> u64 {
@@ -107,13 +114,20 @@ fn Floor.stand(f: Floor, piece: u64, age: u32, tick: u32) -> Stand {
 fn Floor.paint(f: Floor, mut p: screen.Picture, x: i32, y: i32, age: u32, tick: u32) {
     let stands = [f.stand(piece, age, tick) for piece in 0..rules.PIECES]
     let resting = [s.there && s.left > rules.WARNING for s in stands]
-    for i in 0..ACROSS * ACROSS {
+    // Hardly ever does the floe reach out of the picture. Inside, what rests is written straight into it: that is most of the ice.
+    let inside = x >= HALF && x + HALF <= p.wide.to_i32() && y >= HALF && y + HALF <= p.high.to_i32()
+    for row in 0..ACROSS { for column in f.spans[row.to_u64()].0..f.spans[row.to_u64()].1 {
+        let i = row * ACROSS + column
         let piece = f.pieces[i.to_u64()].to_u64()
         if piece == 255 { continue }
-        if resting[piece] && f.calm[i.to_u64()] != 0 { p.dot(x + i % ACROSS - HALF, y + i / ACROSS - HALF, f.calm[i.to_u64()]); continue }
+        let calm = f.calm[i.to_u64()]
+        if calm != 0 && resting[piece] {
+            if inside { p.dots[(y - HALF + row).to_u64() * p.wide + (x - HALF + column).to_u64()] = calm } else { p.dot(x - HALF + column, y - HALF + row, calm) }
+            continue
+        }
         if !stands[piece].there { continue }
         let s = stands[piece]
-        let (at_x, at_y) = (x + i % ACROSS - HALF + s.off, y + i / ACROSS - HALF + s.sunk)
+        let (at_x, at_y) = (x - HALF + column + s.off, y - HALF + row + s.sunk)
         let (above, below) = (f.level(stands, i - ACROSS), f.level(stands, i + ACROSS))
         if below != s.sunk {
             // The side of the ice, four pixels, and under it dark water and a line of foam.
@@ -126,7 +140,7 @@ fn Floor.paint(f: Floor, mut p: screen.Picture, x: i32, y: i32, age: u32, tick: 
         }
         p.dot(at_x, at_y, f.colour(i.to_u64(), piece, s, above, below))
         if above == GONE { p.tint(at_x, at_y - 1, 1, 1, screen.ink(FOAM), 90) }
-    }
+    } }
 }
 const GONE: i32 = 99
 /// How deep the ice stands at the pixel `i` of the map: 0 to 3, or `GONE`.
