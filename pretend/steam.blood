@@ -21,7 +21,7 @@ pub struct Habits {
     /// Until the relay is ready, and until Steam's own window can open.
     pub relay: u64 = 1_000
     pub window: u64 = 1_500
-    /// How long `start` holds up whoever calls it, in turns of the town.
+    /// How long `start` holds up whoever calls it, in 60ths of a second. Only for a test on a real clock: in a town no `sleep` takes any time.
     pub start: u64 = 0
     pub wish: u64 = 50
     pub ticket: u64 = 300
@@ -43,6 +43,8 @@ pub struct Habits {
     pub dropped: u64 = 30_000
     /// A Steam that does not reach its servers says so again each time it has tried in vain.
     pub retry: u64 = 10_000
+    /// So long after it has lost them it says that its player is out of the lobby. Valve's header has it so, Valve's page says that nobody is told.
+    pub kicked: u64 = NEVER
     /// A private lobby takes only who was invited, one for friends only friends. With an old game number such as 480 its number is enough.
     pub locked: bool = false
     /// The text of a start stands on the program's ordinary command line, not on Steam's.
@@ -76,6 +78,8 @@ pub struct Valve {
     pub friends: Vec<(u64, u64)> = [], pub blocked: Vec<(u64, u64)> = []
     /// Who has less than the full account that lobbies ask for.
     pub limited: Vec<u64> = []
+    /// Who hears so many milliseconds later than the others who has come into their lobby and who has left it.
+    pub slow: Vec<(u64, u64)> = []
     /// What Steam answers this player on joining any lobby, and on making one.
     pub turned_away: Vec<(u64, u32)> = [], pub no_lobby: Vec<(u64, i32)> = []
     /// Valve's numbers of news that nobody here reads. Every start brings them, and they stand before what somebody waits for.
@@ -89,7 +93,9 @@ pub struct Valve {
     /// From whom, to whom, and how many messages Steam took: for what must go out on every line.
     pub sent: Vec<(u64, u64, u64)> = []
 
-    priv now: u64 = 0, priv given: u64 = 0, priv dice: std.rand.Rng, priv due: Vec<Due> = []
+    /// Which packets are lost, late or doubled. The same in each run, unless a test puts in a seed of its own.
+    pub dice: std.rand.Rng
+    priv now: u64 = 0, priv given: u64 = 0, priv due: Vec<Due> = []
     /// What waits until its player reaches Valve's servers again, in the order in which it would have come.
     priv held: Vec<Due> = []
     priv steams: Vec<Own>, priv rooms: Vec<Room> = [], priv wires: Vec<Wire> = [], priv papers: Vec<Paper> = [], priv looks: Vec<Look> = []
@@ -305,6 +311,9 @@ fn Valve.looks_after(mut v: Valve, who: u64) {
     }
     let since = v.steams[who].away ?? v.now
     v.steams[who].away = .Some(since)
+    if v.offline.contains(who) && v.now - since >= v.habits.kicked * MS {
+        for r in 0..v.rooms.len() { if v.rooms[r].seats.any({ s => s.who == who }) { v.steps_out(who, r); v.rooms[r].put_out.push(who); v.tells(who, .Kicked { lobby: LOBBY + r }) } }
+    }
     if v.now - since < v.habits.dropped * MS { return }
     v.steams[who].shown = []
     for lobby in v.lobbies(who) {
@@ -314,7 +323,7 @@ fn Valve.looks_after(mut v: Valve, who: u64) {
             let knew = v.rooms[r].seats[s].knows.clone()
             v.remembers(who, lobby, knew)
             v.rooms[r].put_out.push(who)
-            // Valve's own page and header do not agree on whether this is told. So somebody whose Steam knew that it was offline hears nothing.
+            // Somebody whose Steam knew that it was offline is not told: see `kicked`.
             if !v.offline.contains(who) { v.later(0, who, true, .Tell(.Kicked { lobby })) }
         }
         v.leaves(r, who)
@@ -497,7 +506,7 @@ fn Valve.believes(v: Valve, me: u64, lobby: u64) -> Lobby { if v.seat(me, lobby)
 fn Valve.enters(mut v: Valve, r: u64, who: u64) {
     if v.rooms[r].is.members.is_empty() { v.rooms[r].is.owner = who }
     let owner = v.rooms[r].is.owner
-    for i in 0..v.rooms[r].seats.len() { let (seat, other) = (v.rooms[r].seats[i].id, v.rooms[r].seats[i].who); v.later(v.habits.members, other, true, .Seen { seat, whom: who, inside: true, owner }) }
+    v.spreads(r, who, true)
     v.rooms[r].is.members.push(who)
     v.rooms[r].put_out.retain({ w => w != who })
     let id = v.number()
@@ -512,9 +521,16 @@ fn Valve.leaves(mut v: Valve, r: u64, who: u64) {
     v.rooms[r].seats.retain({ s => s.who != who })
     let left = v.rooms[r].is.members.len()
     if left == 0 { v.rooms[r].ended = v.number(); v.rooms[r].is.owner = 0 } else if v.rooms[r].is.owner == who { v.rooms[r].is.owner = v.rooms[r].is.members[left - 1] }
-    let owner = v.rooms[r].is.owner
-    for i in 0..v.rooms[r].seats.len() { let (seat, other) = (v.rooms[r].seats[i].id, v.rooms[r].seats[i].who); v.later(v.habits.members, other, true, .Seen { seat, whom: who, inside: false, owner }) }
+    v.spreads(r, who, false)
     v.noted(r)
+}
+/// The others hear that somebody has come or gone, and only with that whose the lobby is.
+fn Valve.spreads(mut v: Valve, r: u64, whom: u64, inside: bool) {
+    let owner = v.rooms[r].is.owner
+    for i in 0..v.rooms[r].seats.len() {
+        let (seat, other) = (v.rooms[r].seats[i].id, v.rooms[r].seats[i].who)
+        v.later(v.habits.members + (of(v.slow, other) ?? 0), other, true, .Seen { seat, whom, inside, owner })
+    }
 }
 /// The lobby that `me` may write to now. Only its owner may, and a member's own Steam knows who that is.
 fn Valve.own(mut v: Valve, me: u64, lobby: u64, what: str) -> Option<u64> {

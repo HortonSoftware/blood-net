@@ -4,7 +4,8 @@ namespace pretend
 
 /// One thing that a program does with its Steam. Its answer comes back as text.
 enum Ask {
-    Start(steam.Role), Stop, Running, Text, SignIn, Me, Online, Owner, Name(u64), Friends, State(u64), LobbyOf(u64), TextOf(u64)
+    /// `Plays`: a start with the number of another game.
+    Start(steam.Role), Plays(u32), Stop, Running, Text, SignIn, Me, Online, Owner, Name(u64), Friends, State(u64), LobbyOf(u64), TextOf(u64)
     Show(str, str), Hide, Window, Pick(u64, str), Invite(u64, u64, str)
     Create(i32, u32), Join(u64), Leave(u64), Members(u64), OwnerOf(u64), Kind(u64, i32), Places(u64, u32), Doors(u64, bool), Write(u64, str, str), Read(u64, str)
     Search(str, u32), Within(i32, u32), Found(u32)
@@ -16,6 +17,7 @@ enum Ask {
 fn asked(a: Ask, mut ticket: Vec<u8>) -> str needs { steam.Client } {
     match a.clone() {
         .Start(role) => if steam.Client.start(role, 480) is .Some(no) { "$no" } else { "" }
+        .Plays(app) => if steam.Client.start(.Player, app) is .Some(no) { "$no" } else { "" }
         .Stop => { steam.Client.stop(); "" }
         .Running => "${steam.Client.is_running()}"
         .Text => steam.Client.launch_text()
@@ -110,7 +112,7 @@ fn act(town: Town, who: u64, parts: view Shared<Mutex<Vec<Part>>>) -> bool needs
         let again = false
         for a in asks {
             let answer = asked(a, mut ticket)
-            if a is .Start(_) { stands = stands || answer == "" }
+            if a is (.Start(_) | .Plays(_)) { stands = stands || answer == "" }
             if a is .Stop { stands = false }
             if a is .Again { stands = false; again = true }
             answers.push(answer)
@@ -576,6 +578,22 @@ impl Scene for OutOfReach {
     }
 }
 
+test "standin: whoever accepts an invitation gets into a locked lobby, and nobody else does" {
+    let v = three()
+    v.habits.locked = true
+    provide { Bare, Steam(nobody(), 0) } { assert play<Locked>(move v) == "" }
+}
+struct Locked {}
+impl Scene for Locked {
+    fn plays(s: Stage) {
+        s.ready(); s.tell(1, .Create(0, 4)); s.town.wait(300)
+        s.is(s.joins(2, LOBBY), "in 3 L0")
+        s.valve.with_mutex { mut v => v.accept(2, 1) }; s.town.wait(100)
+        s.is((s.joins(2, LOBBY), s.joins(3, LOBBY)), ("in 1 L0", "in 3 L0"))
+        s.tell(1, .Leave(LOBBY))
+    }
+}
+
 // ---- a gap in the network ----
 
 fn Stage.cuts(s: Stage, who: u64) { s.valve.with_mutex { mut v => v.cut.push(who) } }
@@ -712,6 +730,48 @@ impl Scene for OldText {
     }
 }
 
+test "standin: a Steam that has lost its servers may say that its player is out of the lobby" {
+    let v = two()
+    v.habits.kicked = 500
+    provide { Bare, Steam(nobody(), 0) } { assert play<PutOut>(move v) == "" }
+}
+struct PutOut {}
+impl Scene for PutOut {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby(); s.town.wait(2_500); s.forget()
+        s.valve.with_mutex { mut v => v.offline.push(1) }; s.town.wait(400)
+        s.is((s.heard(1), s.ask(1, .Members(LOBBY))), ("offline 3", "[P1, P2]"))
+        s.town.wait(150)
+        s.is((s.heard(1), s.ask(1, .Members(LOBBY)), s.ask(1, .Write(LOBBY, "taken", "1"))), ("kicked L0", "[]", "false"))
+        // The others have her in it still, until her Steam is back. Then she comes in again like anybody else.
+        s.is(s.valve.with_mutex { mut v => (v.lobby(LOBBY).members, v.lobby(LOBBY).owner) }, ([1, 2], 1))
+        s.valve.with_mutex { mut v => v.offline = [] }; s.town.wait(100)
+        s.is((s.heard(1), s.valve.with_mutex { mut v => (v.lobby(LOBBY).members, v.lobby(LOBBY).owner) }), ("online", ([2], 2)))
+        s.is(s.joins(1, LOBBY), "in 1 L0")
+        s.tell(2, .Leave(LOBBY))
+    }
+}
+
+test "standin: one member may hear later than the others who has come" {
+    let v = three()
+    v.slow = [(1, 4_000)]
+    provide { Bare, Steam(nobody(), 0) } { assert play<SlowEars>(move v) == "" }
+}
+struct SlowEars {}
+impl Scene for SlowEars {
+    fn plays(s: Stage) {
+        s.ready(); s.lobby(); s.town.wait(6_500)
+        s.tell(3, .Join(LOBBY)); s.town.wait(2_800)
+        // Ben knows of Cleo, and Ann, whose lobby it is, does not.
+        s.is((s.ask(1, .Members(LOBBY)), s.ask(2, .Members(LOBBY))), ("[P1, P2]", "[P1, P2, P3]"))
+        s.town.wait(4_000)
+        s.is(s.ask(1, .Members(LOBBY)), "[P1, P2, P3]")
+        s.tell(3, .Leave(LOBBY)); s.town.wait(2_800)
+        s.is((s.ask(1, .Members(LOBBY)), s.ask(2, .Members(LOBBY))), ("[P1, P2, P3]", "[P1, P2]"))
+        s.tell(1, .Leave(LOBBY)); s.tell(2, .Leave(LOBBY))
+    }
+}
+
 // ---- what takes a moment ----
 
 test "standin: the relay takes its time" { provide { Bare, Steam(nobody(), 0) } { assert play<RelayLate>(two()) == "" } }
@@ -727,6 +787,20 @@ impl Scene for RelayLate {
         s.town.wait(150)
         s.is(s.heard(1), "relay 100")
         s.is(s.heard(2), "relay 100; #1 from P1: 1")
+        s.tell(1, .Close(LINE, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false))
+    }
+}
+
+test "standin: a call waits for the caller's own relay, too" { provide { Bare, Steam(nobody(), 0) } { assert play<JustStarted>(two()) == "" } }
+struct JustStarted {}
+impl Scene for JustStarted {
+    fn plays(s: Stage) {
+        // Ben has been there for long. "Join Game" has just started Ann's program.
+        s.tell(1, .Stop); s.ready()
+        s.tell(1, .Start(.Player)); s.tell(1, .Call(person(2))); s.town.wait(950)
+        s.is((s.heard(1), s.heard(2)), ("relay 3; #0 to P2: 1", ""))
+        s.town.wait(150)
+        s.is((s.heard(1), s.heard(2)), ("relay 100", "#1 from P1: 1"))
         s.tell(1, .Close(LINE, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false))
     }
 }
@@ -1201,6 +1275,22 @@ impl Scene for Friends {
         s.valve.with_mutex { mut v => v.offline = [] }; s.turn()
         s.is(s.ask(1, .State(person(2))), "3")
         s.tell(2, .Leave(LOBBY)); s.tell(3, .Leave(LOBBY)); s.tell(2, .Hide)
+    }
+}
+
+test "standin: a friend's lobby shows only to whoever plays the same game" {
+    let v = two()
+    v.friends = [(1, 2)]
+    provide { Bare, Steam(nobody(), 0) } { assert play<OtherGame>(move v) == "" }
+}
+struct OtherGame {}
+impl Scene for OtherGame {
+    fn plays(s: Stage) {
+        s.ready(); s.tell(2, .Create(1, 4)); s.town.wait(300)
+        s.is(s.ask(1, .LobbyOf(person(2))), "L0")
+        s.tell(1, .Stop); s.turn(); s.tell(1, .Plays(4_000)); s.turn()
+        s.is((s.ask(1, .State(person(2))), s.ask(1, .LobbyOf(person(2)))), ("3", "0"))
+        s.tell(2, .Leave(LOBBY))
     }
 }
 
