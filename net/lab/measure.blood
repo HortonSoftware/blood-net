@@ -1,0 +1,166 @@
+/// What `rooms still` and `rooms time` measure: how long a picture stands still when the one who holds the room is gone, and how much of the time
+/// between two pictures the room takes (`docs/spec/room.md`, 11.7 and 10.3).
+namespace net.lab
+
+/// What those who are left saw of one change of the room: the longest row of steps without a new tick for each of them, and without a new word of the room.
+struct Gap { on: bool, stood: Vec<u64>, unheard: Vec<u64> }
+
+/// `n` players, each `way` steps from the others and now and then one more, with 1% loss. The one who holds the room crashes, or says goodbye.
+fn gap(n: u64, way: u64, leaves: bool, seed: u64) -> Gap {
+    let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(8), n, net.Setup { seats: 8 }, Line { way, more: 1, lost: 1 }, seed)
+    l.machines[0].core.admit(.Everybody)
+    for i in 1..n { l.join(i, 0); l.presses(100) }
+    l.presses(200 + l.rng.below(100))
+    let out = Gap { on: l.whole(), stood: Vec.filled(n - 1, 0), unheard: Vec.filled(n - 1, 0) }
+    let h = l.holder() ?? 0
+    let left = [i for i: u64 in 0..n if i != h]
+    let (game, settled) = (l.machines[h].core.game, l.machines[h].core.settled)
+    let (stood, unheard): (Vec<u64>, Vec<u64>) = (Vec.filled(n, 0), Vec.filled(n, 0))
+    if leaves { l.machines[h].core.leave() } else { l.crash(h) }
+    for step in 0..600 {
+        let before = [(l.machines[i].core.tick, l.machines[i].core.confirmed) for i: u64 in 0..n]
+        l.presses(1)
+        // Its last words are said, and what it plays alone is nothing to the others.
+        if step == 60 { l.crash(h) }
+        for k in 0..left.len() {
+            let i = left[k]
+            stood[i] = if l.machines[i].core.tick == before[i].0 { stood[i] + 1 } else { 0 }
+            unheard[i] = if l.machines[i].core.confirmed == before[i].1 { unheard[i] + 1 } else { 0 }
+            out.stood[k] = std.num.max(out.stood[k], stood[i])
+            out.unheard[k] = std.num.max(out.unheard[k], unheard[i])
+        }
+    }
+    for i in left { if l.machines[i].core.game != game || l.machines[i].core.settled < settled + 300 { out.on = false } }
+    out.on = out.on && l.whole()
+    out
+}
+/// `steps` in which everybody presses something else now and then.
+fn Lab.presses(mut l: Lab<Toy, Press, Heard>, steps: u64) {
+    for _ in 0..steps {
+        let pads = [Press { x: (net.mixed(i, l.step / (9 + i)) % 4).to_u8().to_i8(), push: net.mixed(i, l.step) % 40 == 0 } for i: u64 in 0..l.n]
+        l.turn(pads)
+    }
+}
+
+/// Of many changes: how many there were, how many of those matches went on, and of all who were left the middle and the longest.
+struct Gaps { all: u64, on: u64, stood: (u64, u64), unheard: (u64, u64) }
+/// `count` matches for each number of players, on all processors.
+fn gaps(players: [u64], way: u64, leaves: bool, count: u64) -> Gaps needs { std.tasks.Tasks } {
+    let (all, who) = (players.len() * count, players.to_vec())
+    let ends = std.tasks.for_n_bounded(all, 64, { k => gap(who[k % who.len()], way, leaves, k) })
+    let (on, stood, unheard): (u64, Vec<u64>, Vec<u64>) = (0, [], [])
+    for x in ends { if x.on { on += 1 }; stood.append_copy(x.stood); unheard.append_copy(x.unheard) }
+    Gaps { all, on, stood: middle(stood), unheard: middle(unheard) }
+}
+/// The one in the middle, and the largest.
+fn middle(some: [u64]) -> (u64, u64) {
+    let v = some.to_vec()
+    v.sort()
+    if v.len() == 0 { (0, 0) } else { (v[v.len() / 2], v[v.len() - 1]) }
+}
+fn Gaps.told(g: Gaps, what: str) -> str {
+    "${g.on} of ${g.all} matches went on after a $what: a picture stood still for ${g.stood.0} steps in the middle and ${g.stood.1} at most, the room's word was missing for ${g.unheard.0} and ${g.unheard.1}"
+}
+
+/// With 3 and 4 players at 120 ms there and back nobody's picture may stand still for more than a quarter of a second, and after a goodbye not at all.
+fn pictures(count: u64) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let some = (count + 9) / 10
+    for n in 5..9 {
+        for leaves in [false, true] { let g = gaps([n], 3, leaves, some); std.sys.Stdio.write_out("$n players, 120 ms: ${g.told(if leaves { "goodbye" } else { "crash" })}\n")? }
+    }
+    for way in [12u64, 15, 18] {
+        let g = gaps([3, 4], way, false, some)
+        std.sys.Stdio.write_out("3 and 4 players, ${way * 2 * 1_000 / 60} ms: ${g.told("crash")}\n")?
+    }
+    let (crash, bye) = (gaps([3, 4], 3, false, count), gaps([3, 4], 3, true, count))
+    let stopped = crash.all - crash.on + bye.all - bye.on
+    let all = if stopped == 0 { "every time the match went on" } else { "$stopped times the match did NOT go on" }
+    std.sys.Stdio.write_out("${crash.all} crashes and ${bye.all} goodbyes with 3 and 4 players, and $all. A picture stood still for ${crash.stood.0} steps in the middle and ${crash.stood.1} at most after a crash, for ${bye.stood.0} and ${bye.stood.1} after a goodbye. The room's word was missing for ${crash.unheard.0} and ${crash.unheard.1}, and for ${bye.unheard.0} and ${bye.unheard.1}\n")?
+    // 15 steps are a quarter of a second. Whoever slows down a little leaves out one tick now and then.
+    if count > 0 && stopped == 0 && crash.stood.0 <= 15 && crash.stood.1 <= 60 && bye.stood.0 == 0 && bye.stood.1 <= 2 { 0 } else { 1 }
+}
+
+// How long a step takes.
+
+/// The match on trial: the drones of the known match, of which each costs a square root, an `atan2`, a sine, a cosine and a random number in each tick.
+fn crowded(n: u64) -> Lab<known.Arena, known.Input, ()> {
+    let l: Lab<known.Arena, known.Input, ()> = Lab.new(known.Arena.new(7, 4, 996), n, net.Setup { seats: 4 }, Line { way: 3, more: 1, lost: 1 }, 1)
+    l.machines[0].core.admit(.Everybody)
+    l
+}
+/// One step of everybody, with the picture that their game gets: how many nanoseconds each took.
+fn Lab.timed(mut l: Lab<known.Arena, known.Input, ()>, held: [known.Input]) -> Vec<u64> {
+    l.step += 1
+    let took: Vec<u64> = Vec.filled(l.n, 0)
+    for i in 0..l.n {
+        if !l.machines[i].on || l.machines[i].asleep > l.step { continue }
+        let from = std.perf.now_ns()
+        l.wake(i, held[i])
+        let part = l.machines[i].core.part(l.step * net.TICK)
+        let view = l.machines[i].core.look(part)
+        took[i] = std.perf.now_ns() - from
+        assert view.world.bodies.len() == 1_000
+    }
+    took
+}
+fn shown(ns: u64) -> str { let hundredths = ns / 10_000; "${hundredths / 100}.${if hundredths % 100 < 10 { "0" } else { "" }}${hundredths % 100} ms" }
+
+/// A guest with 1,000 things at 120 ms there and back has 16.7 ms for each picture. Its room may take 2 of them.
+fn times() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let hands = known.script(7, 4_000)
+    let single = crowded(1)
+    let alone: Vec<u64> = []
+    for k in 0..300 { let took = single.timed(hands[k]); if k >= 60 { alone.push(took[0]) } }
+    std.sys.Stdio.write_out("alone: ${shown(middle(alone).0)} in the middle, ${shown(middle(alone).1)} at most\n")?
+
+    let l = crowded(4)
+    let k: u64 = 0
+    for i in 1..4 { l.join(i, 0); for _ in 0..200 { let _ = l.timed(hands[k]); k += 1 } }
+    let (room, guest): (Vec<u64>, Vec<u64>) = ([], [])
+    for _ in 0..900 { let took = l.timed(hands[k]); k += 1; room.push(took[0]); for i in 1..4 { guest.push(took[i]) } }
+    let four = l.holder() == .Some(0) && l.machines[3].core.list.chairs.count({ x => x.taken }) == 4 && l.machines[3].core.confirmed + 60 > l.machines[0].core.confirmed
+    std.sys.Stdio.write_out("holds the room: ${shown(middle(room).0)} in the middle, ${shown(middle(room).1)} at most\n")?
+
+    // One hears nothing and stands still for two seconds. Then all of it comes at once.
+    l.machines[3].asleep = l.step + 110
+    let long: Vec<u64> = []
+    for _ in 0..200 { let took = l.timed(hands[k]); k += 1; long.push(took[3]) }
+    std.sys.Stdio.write_out("back from a sleep of 110 steps: ${shown(middle(long).1)} at most\n")?
+    l.crash(0)
+    let late: Vec<u64> = []
+    for _ in 0..200 { let took = l.timed(hands[k]); k += 1; for i in 1..4 { late.push(took[i]) } }
+    let on = l.holder() is .Some(h) && h > 0
+    std.sys.Stdio.write_out("the one who holds the room crashes: ${shown(middle(late).1)} at most for the others\n")?
+
+    let packing: Vec<u64> = []
+    for _ in 0..100 {
+        let bytes: Vec<u8> = []
+        let from = std.perf.now_ns()
+        net.World.write(l.machines[1].core.world, mut bytes)
+        packing.push(std.perf.now_ns() - from)
+        assert bytes.len() > 10_000
+    }
+    let reads = readings()
+    std.sys.Stdio.write_out("a world as bytes: ${shown(middle(packing).0)}. One of 256 of the largest words of a room is read in ${middle(reads).0 / 1_000} microseconds, ${middle(reads).1 / 1_000} at most\n")?
+    let (most, good) = (middle(guest).0, four && on && reads.len() == 256)
+    std.sys.Stdio.write_out("1000 things at 120 ms there and back: a guest's step takes ${shown(most)} in the middle and ${shown(middle(guest).1)} at most${if good { "" } else { ", BUT THE MATCH DID NOT GO AS IT SHOULD" }}\n")?
+    if good && most < 2_000_000 { 0 } else { 1 }
+}
+/// How long it takes to read each of 256 words of a room that are as large as they get: eight seats, and everybody does something else in each tick.
+fn readings() -> Vec<u64> {
+    let rng = std.rand.seeded(3)
+    let out: Vec<u64> = []
+    for _ in 0..256 {
+        let (empty, rows): (Vec<net.Seat<known.Input>>, Vec<Vec<net.Seat<known.Input>>>) = (Vec.filled(8, .Empty), [])
+        // 26 bits and three more for each seat: 32 rows stay just below 960 bytes.
+        for _ in 0..32 { rows.push([.Here(known.Input { move_x: (rng.below(16).to_i32() - 8).to_i8(), move_y: (rng.below(16).to_i32() - 8).to_i8(), aim: rng.below(65_536).to_u16(), fire: rng.below(2) == 1 }) for _ in 0..8]) }
+        let w = net.Bits.new()
+        net.Word { num: net.number_above(0, 0, 1), term: .None, list: 1, first: 100, margin: 0, lag: 0, sum: 1, rows }.write(empty, mut w)
+        let bytes = w.finish()
+        let (from, at) = (std.perf.now_ns(), 0u64)
+        let word: Result<net.Word<known.Input>, std.Malformed> = try net.Word.read(bytes, mut at, { _t => .Some(empty.clone()) })
+        let took = std.perf.now_ns() - from
+        if word is .Ok(x) && x.rows.len() == 32 && bytes.len() > 900 { out.push(took) }
+    }
+    out
+}
