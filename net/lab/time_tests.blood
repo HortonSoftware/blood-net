@@ -118,3 +118,88 @@ test "agree: a piece of a world tells of its number like a word" {
         assert s.core().agreed >= n && (try s.said(2)) is .Ok(_)
     }
 }
+
+/// The same press of everybody for so many steps.
+fn Lab.presses_on(mut l: Lab<Toy, Press, Heard>, x: i8, steps: u64) { let pads: Vec<Press> = Vec.filled(l.n, Press { x, push: false }); for _ in 0..steps { l.turn(pads) } }
+/// What seat `i` did in tick `t`, as machine `of` has it.
+fn Lab.did(l: Lab<Toy, Press, Heard>, of: u64, t: u64, i: u64) -> str { match l.at_place(of).row(t)[i] { .Empty => "empty", .Away => "away", .Here(p) => "${p.x}" } }
+
+// The game of a guest, or of the holder, is busy for a third of a second, for a second and a half, and for longer. For everybody its last press goes on for 60
+// ticks, not one more and not one less, and then the seat is away until the game is back.
+test "busy: the last press counts for 60 ticks, and then the seat is away" {
+    for (who, steps) in [(1u64, 20u64), (1, 90), (1, 300), (0, 20), (0, 90), (0, 300)] {
+        let l = started(3, Line { way: 3 }, 1)
+        l.presses_on(7, 60)
+        let end = l.at_place(who).tick
+        l.machines[who].busy = l.step + steps + 1
+        l.presses_on(5, steps)
+        let back = l.at_place(who).tick
+        l.presses_on(5, 40)
+        for t in end - 1..back {
+            // Whatever the room had not closed yet when the game came back is no hole any more.
+            if t + 20 > back && steps > 60 { break }
+            assert "$who busy for $steps, ${t + 1 - end} later: ${l.did(2, t, who)}" == "$who busy for $steps, ${t + 1 - end} later: ${if t < end + 60 { "7" } else { "away" }}"
+        }
+        assert l.did(2, back, who) == "5" && l.whole()
+    }
+}
+// At 60 ms a picture the game and the stand-in take turns. For the others that looks like a game that is not slow.
+test "busy: a slow game looks the same to the others" {
+    let l = started(3, Line { way: 3 }, 1)
+    let ahead = l.at_place(1).tick - l.at_place(0).confirmed
+    for k in 0..400u64 {
+        l.machines[1].busy = if k % 4 == 0 { 0 } else { l.step + 2 }
+        l.presses_on((k / 40 % 5).to_u8().to_i8() + 1, 1)
+        let c = l.at_place(0)
+        assert c.row(c.confirmed - 1)[1] is .Here(_) && l.at_place(1).tick - std.num.min(c.confirmed, l.at_place(1).tick) <= ahead + 3
+    }
+    let (same, end) = (0u64, l.at_place(0).confirmed)
+    for t in end - 300..end - 100 { if l.did(0, t, 0) == l.did(0, t, 1) { same += 1 } }
+    assert same > 160
+}
+// The stand-in has run every tick that was due when the game calls. Its press is for the next one, and that one the stand-in runs, too.
+test "busy: a press for which no tick was due is not lost" {
+    let c: net.Core<Toy, Press, Heard> = net.Core.new(Toy.new(4), net.Setup { seats: 2 }, who(1, 77), 0)
+    let now: u64 = net.TICK
+    for k in 0..200u64 {
+        now += net.TICK
+        c.step(now, [], .None)
+        if k == 20 { c.step(now, [], .Some(Press { x: 3, push: false })) }
+        let row = c.row(c.confirmed - 1)
+        assert "$k: ${row[0] is .Here(p) && p.x == 3}, ${row[0] is .Away}" == "$k: ${k > 20 && k <= 81}, ${k > 81}"
+    }
+}
+
+/// How many ticks machine `i` is ahead of the room of machine `h`.
+fn Lab.ahead_of(l: Lab<Toy, Press, Heard>, i: u64, h: u64) -> u64 { l.at_place(i).tick.saturating_sub(l.at_place(h).confirmed) }
+// The whole program of the holder stands still, and B runs on. With two players nobody else can take the room, however long it takes. What the holder's
+// player held down before goes on for the ticks that it missed, and no tick is left out.
+test "pace: after a stall of its program the room catches up with those who ran on" {
+    for (n, gap) in [(3u64, 18u64), (3, 23), (2, 20), (2, 60), (2, 180)] {
+        let l = started(n, Line { way: 3 }, 1)
+        l.presses_on(7, 60)
+        let (before, end, num) = (l.ahead_of(1, 0), l.at_place(0).confirmed, l.at_place(0).term.num)
+        l.machines[0].asleep = l.step + gap + 1
+        l.presses_on(7, gap)
+        // It lets go in the step in which it is there again.
+        l.presses_on(4, 40)
+        assert "$n, $gap: ${l.ahead_of(1, 0) <= before + 3}, ${l.at_place(0).room}" == "$n, $gap: true, true"
+        let missed = std.num.min(gap, 60)
+        for t in end..end + missed + 20 { assert "$n, $gap, ${t - end}: ${l.did(1, t, 0)}" == "$n, $gap, ${t - end}: ${if t < end + missed { "7" } else { "4" }}" }
+        l.play(40)
+        assert l.whole() && l.at_place(0).term.line == l.at_place(1).term.line && l.at_place(1).opened == 1
+        let _ = num
+    }
+}
+// A has said goodbye, so B begins and waits for whoever it heard in the last 90 steps. That is for its first moment. Much later no line works for 50 steps, and
+// D's stays dead: nobody waits for a press of D.
+test "pace: a room waits for the silent only in its first steps" {
+    let l = started(4, Line { way: 3 }, 1)
+    l.machines[0].core.leave()
+    l.play(400)
+    let before = l.ahead_of(2, 1)
+    assert l.at_place(1).room
+    for (a, b) in [(1u64, 2u64), (1, 3), (2, 3)] { l.cut(a, b, if b == 3 { FOR_GOOD } else { 50 }) }
+    l.play(130)
+    assert l.ahead_of(2, 1) < before + 10 && l.at_place(1).room
+}
