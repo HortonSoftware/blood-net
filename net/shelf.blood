@@ -1,20 +1,33 @@
 namespace net
 
-/// A few small things that are still there when the program starts again: "key", which proves who this player is, "ticket" for their last room on the meeting
-/// server, "last", where their match can be found, and "secret" of the meeting server itself. `name` is lower-case letters. At most 64 KB each.
+/// A few small things that are still there when the program starts again. A game keeps its save here as well (`Room.sure`). `name` is lower-case letters
+/// and "-". What begins with "net-" belongs to the library: "net-key", which proves who this player is, "net-ticket" for their last room on the meeting
+/// server, "net-last", where their match can be found, and "net-secret" of the meeting server itself.
 pub shareable service Shelf {
     /// Empty if there is nothing.
     fn get(name: str) -> Vec<u8>;
-    /// `false`: it could not be kept. The game goes on without.
+    /// `false`: at the next start it will not be there. Until this program ends `get` has it all the same, but for more than 65,536 bytes: those are not taken.
     fn put(name: str, bytes: [u8]) -> bool;
 }
+/// The most bytes of one entry.
+const ENTRY: u64 = 65_536
 /// Files in `folder`. In `main`: `net.Shelf.Folder(net.folder("floe"))`. The first program that opens a folder has it until it ends. A second one that runs
-/// beside it finds nothing and keeps nothing, so that two games on one PC are two players.
+/// beside it finds nothing from before, and has what it puts there only until it ends, so that two games on one PC are two players.
 pub layer Shelf.Folder(folder: str): Shelf needs { std.sys.Fs } {
     let ours: Mutex<Vec<std.sys.Fs.Lock>> = take_folder(folder) // one, or none
     defer give_back(move ours)
-    fn get(name: str) -> Vec<u8> { if ours.with({ mut l => l.is_empty() }) { [] } else { read_small(folder, name) } }
-    fn put(name: str, bytes: [u8]) -> bool { !ours.with({ mut l => l.is_empty() }) && (try std.sys.Fs.write_atomic("$folder/$name", bytes)).is_ok() }
+    // What did not get into the folder. Every way asks for the player's key by itself, and all of them have to get the same one.
+    let here: Mutex<Map<str, Vec<u8>>> = Mutex.new(Map.new())
+    fn get(name: str) -> Vec<u8> {
+        let kept = here.with { mut h => h.get_cloned(name) }
+        if kept is .Some(bytes) { bytes } else if ours.with({ mut l => l.is_empty() }) { [] } else { read_small(folder, name) }
+    }
+    fn put(name: str, bytes: [u8]) -> bool {
+        if bytes.len() > ENTRY { return false }
+        let written = !ours.with({ mut l => l.is_empty() }) && (try std.sys.Fs.write_atomic("$folder/$name", bytes)).is_ok()
+        here.with { mut h => if written { let _ = h.remove(name) } else { h.insert(name.clone(), bytes.to_vec()) } }
+        written
+    }
 }
 priv fn take_folder(folder: str) -> Mutex<Vec<std.sys.Fs.Lock>> needs { std.sys.Fs } {
     let all: Vec<std.sys.Fs.Lock> = []
@@ -25,7 +38,7 @@ priv fn take_folder(folder: str) -> Mutex<Vec<std.sys.Fs.Lock>> needs { std.sys.
 }
 priv fn give_back(move ours: Mutex<Vec<std.sys.Fs.Lock>>) needs { std.sys.Fs } { for lock in move (move ours).into_inner() { (move lock).release() } }
 priv fn read_small(folder: str, name: str) -> Vec<u8> needs { std.sys.Fs } {
-    let bytes: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded("$folder/$name", 65_536)
+    let bytes: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded("$folder/$name", ENTRY)
     if move bytes is .Some(b) { (move b).into_vec() } else { [] }
 }
 /// This player's own folder for a game. On Windows %LOCALAPPDATA%/GAME, on macOS ~/Library/Application Support/GAME, elsewhere
@@ -42,7 +55,7 @@ pub fn folder(game: str) -> str needs { std.sys.Env } {
 pub layer Shelf.Forget: Shelf {
     let kept: Mutex<Map<str, Vec<u8>>> = Mutex.new(Map.new())
     fn get(name: str) -> Vec<u8> { kept.with { mut k => k.get_cloned(name) ?? [] } }
-    fn put(name: str, bytes: [u8]) -> bool { kept.with { mut k => k.insert(name.clone(), bytes.to_vec()) }; true }
+    fn put(name: str, bytes: [u8]) -> bool { if bytes.len() > ENTRY { return false }; kept.with { mut k => k.insert(name.clone(), bytes.to_vec()) }; true }
 }
 
 /// Random bytes. A machine without them ends the program: no key and no line would be safe there.
@@ -54,7 +67,7 @@ pub fn draw(n: u64) -> Vec<u8> needs { std.sys.Random } {
 /// `CODE` letters to read aloud and type: 23 letters without I, L and O, and the digits 2 to 9. 820 million million of them.
 pub fn new_code() -> str needs { std.sys.Random } {
     let code = ""
-    while code.len() < CODE { for b in draw(16) { if b < 248 && code.len() < CODE { code.push_byte(LETTERS.byte((b % 31).to_u64())) } } }
+    while code.len() < CODE { for b in draw(16) { if b < 248 && code.len() < CODE { let i = (b % 31).to_u64(); code.push(LETTERS[i..i + 1]) } } }
     code
 }
 pub const LETTERS: str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -62,8 +75,8 @@ pub const CODE: u64 = 10
 /// A code as people type it: lower case, spaces and "-" are fine. `.None`: not `CODE` letters of `LETTERS`.
 pub fn code_in(typed: str) -> Option<str> {
     if typed.len() > 64 { return .None }
-    let code = ""
-    for b in std.bytes.of_str(typed.upper()) { if b != ' ' && b != '-' { if !std.bytes.of_str(LETTERS).contains(b) { return .None }; code.push_byte(b) } }
+    let (code, text) = ("", typed.upper())
+    for i in 0..text.len() { let b = text.byte(i); if b != ' ' && b != '-' { if !std.bytes.of_str(LETTERS).contains(b) { return .None }; code.push(text[i..i + 1]) } }
     if code.len() == CODE { .Some(code) } else { .None }
 }
 /// The same as a number that is never 0.
