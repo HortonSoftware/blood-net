@@ -1171,6 +1171,7 @@ These are the rules of `peer.blood`, `server.blood` and `client.blood` in `F/roo
     agreed = n;  top = max(top, n);  said = now;  tries += 1
 
 **3. Who may say yes.** A machine that hears a number above `agreed` in somebody's packet says yes to it only if it is adrift, or if the speaker holds its term, or (new) if the speaker holds the word of the machine that held its term. A machine that hears its room does not help to replace it. The number may name anybody, not only the speaker.
+A room under whose number no tick is settled yet also says yes at once to a higher number that names it itself (new). Whoever said yes to that one takes no word under the present one any more, so perhaps nothing ever settles there, and only after a settled tick does the room ask everybody again by itself (6.4). In two matches it kept to its number for 181 and 192 steps, and nobody else could begin meanwhile *(measured: random matches, seeds 82677, 92449)*. The model lets anybody say yes at any moment, so it proves this as well.
 
 **4. Which words count.** A word or a piece under number n is taken if
 
@@ -1717,6 +1718,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | yes: between two numbers only the one it said yes to counts | rule 4 |
 | yes: whoever names itself afterwards is still bound | rule 2, first line |
 | yes: not while the room is heard | rule 3 |
+| yes: a room takes a higher number that names it as long as nothing is settled under its own | rule 3. Not one that names somebody else, and once a tick is settled 6.4 decides |
 | yes: whoever says yes to another is no room any more | rule 2, third line |
 | begin: both rules until a tick is settled | rule 5 |
 | begin: a yes does not say that somebody has a tick | rule 5, `had` |
@@ -2111,6 +2113,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever names itself forgets whom it said yes to before | rule 2, first line | nobody; the model after 10 steps | yes: whoever names itself afterwards is still bound |
 | A room goes on after its yes to somebody else | rule 2, third line | nobody | yes: whoever says yes to another is no room any more |
 | Whoever hears the room says yes all the same | rule 3 | moves: seed 0 | yes: not while the room is heard |
+| A room that has settled nothing keeps to its number, although it was named under a higher one; or takes one that names somebody else; or takes one as well when a tick is settled (three rows) | rule 3 | random matches, seeds 82677 and 92449 | yes: a room takes a higher number that names it as long as nothing is settled under its own |
 | Every word from `least` on counts | rule 4 | - | yes: between two numbers only the one it said yes to counts |
 | It begins although one of those who said yes knows more | rule 5 | moves: seed 3 | begin: waits for whoever knows more |
 | The rule before the last is not asked | rule 5 | nobody; nor the model, 20 million states with 3 players | begin: both rules until a tick is settled |
