@@ -744,6 +744,8 @@ Somebody can be back with another number of Steam's: a player whose Steam was si
 
 So the match goes on for them once Steam is back and the lobby has let them in again. Where another way carries it too, it never stops. Both numbers stand in their ids from then on, and a ban holds for both. All this ends with the program: whoever starts it again under yet another account is somebody new to us, unless the key of another way says who they are.
 
+**One case is left open.** The room gives a chair to whoever proves any id of it (`room.md`, 5.3). So whoever comes into the same match with the account that somebody had before gets the chair of that person, who is put out *(tried on the stand-in: mend-steam)*. For a chair only the present number would have to count, for a ban both.
+
 ### Kick and ban
 
 Steam has no call that puts somebody out of a lobby *(read)*.
