@@ -1,0 +1,116 @@
+/// The program out/meeting.exe on 127.0.0.1, with real browsers that get their page from it.
+namespace meeting.server
+
+priv const TWO_PAGES: str = r#"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Two pages</title>
+<link rel="icon" href="data:,">
+<script type="module" src="page.js"></script>
+"#
+/// It says what the test tells it to, and keeps what the server says: packets from the others in `came`, with who sent them, the rest in `words`.
+priv const TWO_PAGES_SCRIPT: str = r#"const line = new WebSocket('ws://' + location.host + '/meet')
+line.binaryType = 'arraybuffer'
+globalThis.words = []
+globalThis.came = []
+line.onmessage = ({ data }) => {
+    const bytes = new Uint8Array(data)
+    if (bytes[0] == 5) came.push([bytes[1] + 256 * bytes[2], bytes[3], bytes.length])
+    else words.push(bytes.toHex())
+}
+globalThis.say = hex => line.send(Uint8Array.fromHex(hex))
+// Sixty times a second a packet of 60 bytes, as a match sends them. The first byte is its number.
+globalThis.talk = (to, packets) => {
+    let n = 0
+    const beat = setInterval(() => {
+        const pass = new Uint8Array(63)
+        pass.set([2, to % 256, to >> 8, n])
+        line.send(pass)
+        n += 1
+        if (n == packets) clearInterval(beat)
+    }, 1000 / 60)
+}
+// A browser takes a module this way only if the server names its type. This is the smallest one there is.
+await WebAssembly.compileStreaming(fetch('small.wasm'))
+const { promise: open, resolve, reject } = Promise.withResolvers()
+line.addEventListener('close', () => reject(Error('the socket to the server has ended')))
+line.addEventListener('open', resolve)
+if (line.readyState != 1) await open
+globalThis.ready = true
+"#
+
+/// The server as a program of its own. It ends with `end`, and with this test.
+priv linear struct Server { child: std.sys.IoChild, address: str }
+priv fn start(folder: str, keep: str) -> Server needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { browser.Trouble } {
+    let there: Option<bool> = try std.sys.Fs.exists("out/meeting.exe")
+    if there != .Some(true) { fail browser.Trouble { what: "out/meeting.exe is missing. Was it built, or has Windows Defender taken it away?" } }
+    let run = std.sys.command("out/meeting.exe")
+    for a in ["--folder", folder.clone(), "--port", "0", "--keep", keep.clone()] { std.sys.arg(mut run, a) }
+    let heard = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let .Ok(child) = move (try std.sys.spawn_io(run, heard)) else { fail browser.Trouble { what: "out/meeting.exe did not start" } }
+    let (line, far) = (std.bytes.Bytes.new(), std.sys.Clock.now() + 20 * SECOND)
+    while std.bytes.find_byte_opt(line.view_of(), '\n') is .None && std.sys.Clock.now() < far { if (try child.read_stdout_within(mut line, SECOND / 10)) is .Ok(0) { break } }
+    let words = std.text.from_utf8_lossy(line.view_of())
+    let address: Option<str> = try std.text.strip_prefix(words.trim(), "The page is at ")
+    if address is .Some(a) { return Server { child: move child, address: a.clone() } }
+    (move child).abort()
+    fail browser.Trouble { what: "out/meeting.exe did not say where its page is, but: $words" }
+}
+priv fn Server.end(move s: Server) needs { std.sys.Process } { let Server { child, .. } = move s; (move child).abort() }
+
+priv fn browser.Page.says(p: browser.Page, ask: web.Ask) needs { browser.Browser } fails { browser.Trouble } { let _ = p.run("say('${std.enc.hex_str(web.Ask.write(ask))}'), 1")? }
+/// The next thing that the server says to this page, packets left out.
+priv fn browser.Page.hears(p: browser.Page) -> web.Answer needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    p.until("words.length > 0", 10_000)?
+    let hex = p.run("words.shift()")?
+    let bytes: Option<Vec<u8>> = try std.enc.hex_decode_vec(hex)
+    web.Answer.read(bytes ?? []) ?? fail browser.Trouble { what: "nobody can read what the server said: $hex" }
+}
+priv const PACKETS: u64 = 120
+/// Every packet of `other`, once and in order.
+priv fn browser.Page.has_all_from(p: browser.Page, other: u16) needs { browser.Browser, std.sys.Clock } fails { browser.Trouble } {
+    p.until("came.length >= $PACKETS", 20_000)?
+    assert p.run("came")? == "[${std.text.join([("[$other,$n,63]") for n in 0..PACKETS], ",")}]"
+}
+/// Two pages meet by a code, say 120 packets to each other at the pace of a match, and one of them is closed.
+priv fn visit(address: str) needs { browser.Browser, std.sys.Clock, std.sys.Random } fails { browser.Trouble } {
+    let (ann, bob) = (somebody(), somebody())
+    let (a, b) = (browser.open(address, "")?, browser.open(address, "")?)
+    a.until("ready", 10_000)?
+    b.until("ready", 10_000)?
+    a.says(.Enter { badge: ann.write(), code: "", ticket: [] })?
+    let room = a.hears()?
+    let code = code_of(.Some(.Said(room)))
+    assert code != ""
+    b.says(.Enter { badge: bob.write(), code: code.clone(), ticket: [] })?
+    assert b.hears()? is .Room { me: 2, code: same, .. } && same == code
+    assert b.hears()? == .Member { who: 1, badge: ann.write() } && a.hears()? == .Member { who: 2, badge: bob.write() }
+    let _ = a.run("talk(2, $PACKETS), 1")?
+    let _ = b.run("talk(1, $PACKETS), 1")?
+    a.has_all_from(2)?
+    b.has_all_from(1)?
+    (move b).close()?
+    assert a.hears()? == .Gone { who: 2 }
+    (move a).close()?
+    let wrong = browser.Browser.complaints()
+    assert std.text.join(wrong, "\n") == ""
+}
+priv fn why(visited: Result<(), browser.Trouble>) -> str { match visited { .Ok(_) => "", .Err(t) => t.what.clone() } }
+/// The same in every browser. `name`: the folder of its own that this test has.
+priv fn two_pages(name: str) -> str needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } {
+    let (home, page) = ("out/tests/$name", "out/tests/$name/page")
+    let _ = try std.sys.Fs.make_dir_all(page)
+    put("$page/index.html", std.bytes.of_str(TWO_PAGES))
+    put("$page/page.js", std.bytes.of_str(TWO_PAGES_SCRIPT))
+    put("$page/small.wasm", [0, 'a', 's', 'm', 1, 0, 0, 0])
+    match move (try start(page, "$home/keep")) {
+        .Ok(server) => { let said = why(try visit(server.address)); (move server).end(); said }
+        .Err(t) => t.what.clone()
+    }
+}
+@tag("browser") test "meeting: two pages from the server speak over it on 127.0.0.1 in Chrome" {
+    provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { assert two_pages("meeting-chrome") == "" }
+}
+@tag("browser") test "meeting: two pages from the server speak over it on 127.0.0.1 in Edge" {
+    provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Edge) } { assert two_pages("meeting-edge") == "" }
+}

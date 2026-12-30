@@ -1,0 +1,148 @@
+/// The talker over a net that does nothing by itself: what the test puts in comes out of it, and it writes down what it is told.
+namespace pretend
+
+struct Post { news: Vec<(net.News, Vec<u8>)> = [], wishes: Vec<str> = [], told: Vec<str> = [], sent: Vec<(u64, Vec<u8>)> = [], asked: u64 = 0 }
+/// Peers 1 and 3 are two starts of Ben, 2 is Cleo. The start of peer n has the number 100 + n, that of this player 7.
+layer Letterbox(move post: Shared<Mutex<Post>>): net.Net needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn open(sign: net.Sign) { post.with_mutex { mut p => p.told.push("open ${sign.name}") } }
+    fn dial(place: str) -> bool { post.with_mutex { mut p => p.told.push("dial $place") }; place.starts_with("steam:") }
+    fn wish() -> Option<str> { post.with_mutex { mut p => p.wishes.try_remove(0) } }
+    fn shut(why: net.Why) { post.with_mutex { mut p => p.told.push("shut $why") } }
+    fn send(to: net.Peer, bytes: [u8]) -> bool { post.with_mutex { mut p => p.sent.push((to.id, bytes.to_vec())) }; true }
+    fn next(mut into: Vec<u8>) -> Option<net.News> { post.with_mutex { mut p => if p.news.try_remove(0) is .Some((news, bytes)) { into = bytes; .Some(news) } else { .None } } }
+    fn part(peer: net.Peer, why: net.Why) { post.with_mutex { mut p => p.told.push("part ${peer.id} $why") } }
+    fn who(peer: Option<net.Peer>) -> net.Who { if peer is .Some(p) { net.Who { start: 100 + p.id, name: if p.id == 2 { "Cleo" } else { "Ben" } } } else { net.Who { start: 7, name: "Ann" } } }
+    fn doors() -> Vec<net.Door> { [net.Door { way: "Steam", open: true, state: "" }] }
+    fn invite(friend: str) { post.with_mutex { mut p => p.told.push("invite $friend") } }
+    fn friends() -> Vec<net.Friend> { [net.Friend { id: "steam:7", name: "Dan", online: true }] }
+    fn rooms() -> Vec<net.Found> { post.with_mutex { mut p => p.asked += 1 }; [net.Found { place: "steam:8", name: "Open", seats: 4, taken: 1 }] }
+}
+struct Desk { town: Town, post: Shared<Mutex<Post>>, diary: Shared<Mutex<Diary>> }
+fn Desk.brings(d: Desk, news: net.News, bytes: Vec<u8>) { d.post.with_mutex { mut p => p.news.push((news, bytes.clone())) } }
+fn Desk.says(d: Desk, move order: Do) { d.diary.with_mutex { mut x => x.todo.push(order) } }
+/// One turn.
+fn Desk.turn(d: Desk) { d.town.wait(17) }
+/// The news since somebody last looked, and what the net was told.
+fn Desk.news(d: Desk) -> str { std.text.join(d.diary.with_mutex({ mut x => std.mem.take(mut x.news) }), "; ") }
+fn Desk.told(d: Desk) -> str { std.text.join(d.post.with_mutex({ mut p => std.mem.take(mut p.told) }), "; ") }
+fn Desk.sent(d: Desk) -> Vec<(u64, Vec<u8>)> { d.post.with_mutex { mut p => std.mem.take(mut p.sent) } }
+trait Letters { fn play(d: Desk) -> Vec<(str, str)>; }
+/// What was not as it should be, "what, not what".
+fn at_desk<L: Letters>() -> str needs { std.tasks.Tasks, net.Net, std.sys.Clock, Turns } {
+    let d = Desk { town: Town.new(1), post: Shared.new_mutex(Post {}), diary: Shared.new_mutex(Diary {}) }
+    let wrong: Vec<str> = []
+    scope {
+        let ann = fork { provide { Clock(d.town.clock()) } { provide { Letterbox(d.post.share()) } { talk(d.town, 1, d.diary) } } }
+        d.town.enter(1)
+        for (got, wanted) in L.play(d) { if got != wanted { wrong.push("$got, not $wanted") } }
+        d.town.close(1)
+        (move ann).join_ok()
+    }
+    if d.told() != "shut Why.Goodbye" { wrong.push("it ends without a goodbye") }
+    let Desk { town, post, diary } = move d
+    Shared.release_mutex(move post); Shared.release_mutex(move diary); (move town).end()
+    std.text.join(wrong, "\n")
+}
+bundle Quiet = { Bare, net.Net.Alone }
+const BEN: net.Peer = net.Peer { id: 1 }
+const CLEO: net.Peer = net.Peer { id: 2 }
+const BEN_AGAIN: net.Peer = net.Peer { id: 3 }
+
+test "the talker writes down who comes and goes, and counts each packet once" { provide { Quiet } { assert at_desk<Comings>() == "" } }
+struct Comings {}
+impl Letters for Comings {
+    fn play(d: Desk) -> Vec<(str, str)> {
+        let out: Vec<(str, str)> = []
+        d.brings(.Came(BEN), [])
+        for n in [0u32, 0, 2] { d.brings(.Packet(BEN), packet_of(n, 101, 7)) }
+        d.turn()
+        out.push((d.news(), "Ben came"))
+        out.push(("${d.diary.with_mutex { mut x => (x.got.lookup("Ben"), x.gap.lookup("Ben")) }}", "(Option.Some { value: 2 }, Option.None)"))
+        out.push(("${d.diary.with_mutex { mut x => (x.who.len(), x.friends.len(), x.doors.len(), x.rooms.len()) }}", "(1, 1, 1, 1)"))
+        // 7 turns without a packet, then two late ones. The longest silence stays.
+        for _ in 0..7 { d.turn() }
+        d.brings(.Packet(BEN), packet_of(1, 101, 7)); d.brings(.Packet(BEN), packet_of(2, 101, 7))
+        d.turn(); d.turn()
+        out.push(("${d.diary.with_mutex { mut x => (x.got.lookup("Ben"), x.gap.lookup("Ben")) }}", "(Option.Some { value: 3 }, Option.Some { value: 133 })"))
+        d.brings(.Lost(BEN), []); d.brings(.Came(BEN), []); d.brings(.Refused(.Full), []); d.brings(.Hidden(true), []); d.brings(.Hidden(false), []); d.brings(.Left(BEN, .Silent), [])
+        d.turn()
+        out.push((d.news(), "Ben lost; Ben came; refused: Full; hidden; shown; Ben left: Silent"))
+        out.push(("${d.diary.with_mutex { mut x => x.who.len() }}", "0"))
+        out
+    }
+}
+
+test "the talker sees a packet that is damaged, or was meant for somebody else" { provide { Quiet } { assert at_desk<Wrong>() == "" } }
+struct Wrong {}
+impl Letters for Wrong {
+    fn play(d: Desk) -> Vec<(str, str)> {
+        let out: Vec<(str, str)> = []
+        d.brings(.Came(BEN), []); d.turn()
+        let _ = d.news()
+        let good = packet_of(5, 101, 7)
+        let (short, long, bent) = (good[..good.len() - 1].to_vec(), good.clone(), good.clone())
+        long.push(5); bent[good.len() - 1] ^= 1
+        for bytes in [short, long, bent, packet_of(5, 102, 7), packet_of(5, 101, 8), Vec<u8>.new(), [5, 0, 0, 0]] {
+            d.brings(.Packet(BEN), bytes); d.turn()
+            out.push((d.news(), "wrong packet from Ben"))
+        }
+        d.brings(.Packet(BEN), good); d.brings(.Packet(CLEO), packet_of(5, 102, 7)); d.turn()
+        out.push((d.news(), "packet from a stranger"))
+        out.push(("${d.diary.with_mutex { mut x => x.got.lookup("Ben") }}", "Option.Some { value: 1 }"))
+        out
+    }
+}
+
+test "the talker says one packet to everybody in every turn, of every size" { provide { Quiet } { assert at_desk<Says>() == "" } }
+struct Says {}
+impl Letters for Says {
+    fn play(d: Desk) -> Vec<(str, str)> {
+        d.brings(.Came(BEN), []); d.brings(.Came(CLEO), [])
+        for _ in 0..600 { d.turn() }
+        let (sent, wrong, sizes): (Vec<(u64, Vec<u8>)>, u64, Vec<u64>) = (d.sent(), 0, [])
+        for i in 0..sent.len() { if sent[i].0 != 1 + i % 2 || sent[i].1 != packet_of((i / 2).to_u32(), 7, 101 + i % 2) { wrong += 1 }; sizes.push(sent[i].1.len()) }
+        sizes.sort()
+        [("${(sent.len(), wrong)}", "(1200, 0)"), ("${(sizes[0] < 25, sizes[1199] > net.PACKET - 5, sizes[1199] <= net.PACKET)}", "(true, true, true)")]
+    }
+}
+
+test "the talker does what it is told at its next turn" { provide { Quiet } { assert at_desk<Does>() == "" } }
+struct Does {}
+impl Letters for Does {
+    fn play(d: Desk) -> Vec<(str, str)> {
+        let out: Vec<(str, str)> = []
+        d.says(.Open(net.Sign { name: "one" })); d.says(.Dial("steam:9")); d.says(.Dial("nowhere")); d.says(.Invite("steam:7")); d.turn()
+        out.push((d.told(), "open one; dial steam:9; dial nowhere; invite steam:7"))
+        out.push((d.news(), "no place: nowhere"))
+        // It follows the oldest wish, also one that comes only later, and keeps the others.
+        d.says(.Follow); d.turn()
+        out.push((d.told(), ""))
+        d.post.with_mutex { mut p => p.wishes = ["steam:1", "steam:2"] }; d.turn()
+        out.push((d.told(), "dial steam:1"))
+        out.push(("${d.diary.with_mutex { mut x => x.wishes.clone() }}", "[steam:2]"))
+        // Two are called Ben: the one who came last is meant.
+        for p in [BEN, CLEO, BEN_AGAIN] { d.brings(.Came(p), []) }
+        d.turn(); let _ = d.news()
+        d.says(.Part("Ben", .Removed)); d.says(.Part("Eve", .Removed)); d.turn()
+        out.push((d.told(), "part 3 Why.Removed"))
+        out.push((d.news(), "nobody is called Eve"))
+        // While it is busy it hears and says nothing, and what it is told waits.
+        let _ = d.sent()
+        d.says(.Busy(3)); d.says(.Dial("steam:3"))
+        d.brings(.Packet(BEN), packet_of(0, 101, 7))
+        for _ in 0..3 { d.turn() }
+        out.push(("${(d.told(), d.sent().len(), d.diary.with_mutex({ mut x => x.got.lookup("Ben") }))}", "(, 0, Option.Some { value: 1 })"))
+        d.turn()
+        out.push(("${(d.told(), d.sent().len())}", "(dial steam:3, 2)"))
+        // Whoever looks for any match has no list of them on the screen.
+        let before = d.post.with_mutex { mut p => p.asked }
+        d.says(.Open(net.Sign { name: "two", seek: true })); d.turn(); d.turn()
+        out.push(("${d.post.with_mutex({ mut p => p.asked }) - before}", "0"))
+        // After its goodbye it knows nobody.
+        let _ = d.told()
+        d.says(.Shut(.Closed)); d.turn()
+        out.push(("${(d.told(), d.diary.with_mutex({ mut x => x.who.len() }))}", "(shut Why.Closed, 0)"))
+        out
+    }
+}

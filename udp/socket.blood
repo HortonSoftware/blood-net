@@ -7,20 +7,33 @@ pub linear struct Socket { fd: std.os.Fd, six: bool, came: std.bytes.Bytes = std
 /// `shown` "127.0.0.1" or "::1": bound to that address alone, so nothing outside this PC reaches it. That is how tests open sockets. `.None`: the port is taken, or
 /// there is no network.
 pub fn open_socket(port: u16, shown: str) -> Option<Socket> needs { std.sys.Net } {
-    let home: Option<std.sys.IpAddr> = if shown == "127.0.0.1" || shown == "::1" { try std.sys.IpAddr.parse(shown) } else { .None }
-    if home is .None { if move both_kinds(port) is .Some(fd) { return .Some(ready(move fd, true)) } }
-    let four: Option<std.os.Fd> = try std.sys.bind_udp(if home is .Some(ip) { std.sys.SocketAddr.from_ip(ip, port) } else { std.sys.SocketAddr.unspecified(port) })
-    .Some(ready((move four)?, false))
+    if shown == "127.0.0.1" || shown == "::1" {
+        let home = if shown == "::1" { std.sys.SocketAddr.localhost_v6(port) } else { std.sys.SocketAddr.localhost(port) }
+        let one: Option<std.os.Fd> = try std.sys.bind_udp(home)
+        return ready((move one)?, false)
+    }
+    match move open_to_both(port) {
+        .Open(fd) => ready(move fd, true)
+        .Taken => .None
+        .Unknown => { let four: Option<std.os.Fd> = try std.sys.bind_udp(std.sys.SocketAddr.unspecified(port)); ready((move four)?, false) }
+    }
 }
-priv fn ready(move fd: std.os.Fd, six: bool) -> Socket needs { std.sys.Net } {
-    let _ = try std.sys.Net.set_nonblocking(fd, true)
-    Socket { fd: move fd, six }
+/// No call may ever wait: a socket that cannot be told so is none.
+fn ready(move fd: std.os.Fd, six: bool) -> Option<Socket> needs { std.sys.Net } {
+    if (try std.sys.Net.set_nonblocking(fd, true)).is_ok() { .Some(Socket { fd: move fd, six }) } else { std.sys.Net.close_quiet(move fd); .None }
 }
-priv fn both_kinds(port: u16) -> Option<std.os.Fd> needs { std.sys.Net } {
+/// An IPv6 socket that hears IPv4 as well. `Unknown`: this machine has no IPv6. `Taken`: another program has the port, be it for one of the two only. Whoever
+/// came to it that way would come to them.
+priv linear enum Both { Open(std.os.Fd), Taken, Unknown }
+priv fn open_to_both(port: u16) -> Both needs { std.sys.Net } {
     let made: Option<std.os.Fd> = try std.sys.Net.socket(.V6, .Datagram)
-    let fd = (move made)?
-    let shared = (try std.sys.Net.set_v6_only(fd, false)).is_ok() && (try std.sys.Net.bind(fd, std.sys.SocketAddr.unspecified_v6(port))).is_ok()
-    if shared { .Some(move fd) } else { std.sys.Net.close_quiet(move fd); .None }
+    let .Some(fd) = move made else { return .Unknown }
+    if (try std.sys.Net.set_v6_only(fd, false)).is_err() { std.sys.Net.close_quiet(move fd); return .Unknown }
+    let no: Option<std.sys.IoKind> = match (try std.sys.Net.bind(fd, std.sys.SocketAddr.unspecified_v6(port))) { .Ok(_) => .None, .Err(e) => .Some(e.kind) }
+    let .Some(kind) = no else { return .Open(move fd) }
+    std.sys.Net.close_quiet(move fd)
+    // Windows says "denied" about a port that somebody holds for themselves alone.
+    if kind == .Denied || kind == (.Other { code: std.os.EADDRINUSE }) { .Taken } else { .Unknown }
 }
 pub fn Socket.close(move s: Socket) needs { std.sys.Net } { let Socket { fd, .. } = move s; std.sys.Net.close_quiet(move fd) }
 pub fn Socket.port(s: Socket) -> u16 needs { std.sys.Net } { (try std.sys.Net.local_port(s.fd)).ok() ?? 0 }
@@ -40,19 +53,31 @@ pub fn Socket.receive(mut s: Socket) -> Option<std.sys.SocketAddr> needs { std.s
 pub fn Socket.send(s: Socket, to: std.sys.SocketAddr, bytes: [u8]) -> bool needs { std.sys.Net } {
     (try std.sys.Net.send_to(s.fd, if s.six { mapped(to) } else { to }, bytes)).is_ok()
 }
-priv fn plain(a: std.sys.SocketAddr) -> std.sys.SocketAddr {
+/// "::ffff:203.0.113.7" is 203.0.113.7.
+fn plain(a: std.sys.SocketAddr) -> std.sys.SocketAddr {
     if a.ip() is .V6(ip) { if ip.hi == 0 && ip.lo >> 32 == 0xFFFF { return std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: (ip.lo & 0xFFFF_FFFF).to_u32() }, a.port()) } }
     a
 }
-priv fn mapped(a: std.sys.SocketAddr) -> std.sys.SocketAddr {
+fn mapped(a: std.sys.SocketAddr) -> std.sys.SocketAddr {
     if a.ip() is .V4(ip) { std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: 0, lo: 0xFFFF_0000_0000 | ip.addr.to_u64() }, a.port()) } else { a }
 }
 /// The first of them, or "".
 pub fn own_address() -> str needs { std.sys.Net } { for a in own_addresses() { return a.text() }; "" }
-/// The addresses of this machine in its own networks. 127.0.0.1 only if it has no other.
+/// The addresses of this machine, first those at which others are the most likely to reach it.
 pub fn own_addresses() -> Vec<std.sys.Ipv4Addr> needs { std.sys.Net } {
     let all: Option<Vec<std.sys.Ipv4Addr>> = try std.sys.Net.local_addrs()
-    let known = all ?? []
-    let others = [a for a in known if a.addr >> 24 != 127]
-    if others.is_empty() { known } else { others }
+    best_first(all ?? [])
+}
+/// The system lists them as it likes, a private network across the internet or one that exists only inside this PC before that of the house. 127.0.0.1, and one
+/// that the machine gave itself because nobody else did, only if there is no other.
+fn best_first(known: Vec<std.sys.Ipv4Addr>) -> Vec<std.sys.Ipv4Addr> {
+    let best: Vec<std.sys.Ipv4Addr> = []
+    for rank in 0..4 { for a in known { if rank_of(a.addr) == rank { best.push(a) } } }
+    if best.is_empty() { known.clone() } else { best }
+}
+priv fn rank_of(a: u32) -> u64 {
+    if a >> 24 == 127 || a >> 16 == 0xA9FE { return 4 }      // 169.254.x.x
+    if a >> 22 == 0x191 { return 3 }                         // 100.64.0.0/10: private networks across the internet
+    if a >> 20 == 0xAC1 { return 2 }                         // 172.16.0.0/12: seldom a house, often virtual machines
+    if a >> 24 == 10 || a >> 16 == 0xC0A8 { 1 } else { 0 }   // 192.168.x.x; what is left is an address of the internet itself
 }

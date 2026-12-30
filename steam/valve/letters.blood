@@ -4,33 +4,49 @@ namespace steam.valve
 /// Copies out what C owns.
 pub shareable extern service Memory { fn copy(@ptr mut into: [u8], from: u64, n: std.ffi.CSize) -> u64 = "memcpy" }
 
-/// One record of Valve's, by its number.
-pub struct Record { pub number: i32, pub bytes: Vec<u8> }
-pub enum Letter { Answer(SteamAPICallCompleted), Other(Record) }
+/// One record that Valve's library hands out: Valve's number for its kind, and which call of ours it answers, or 0 for news.
+/// An answer without bytes: Steam could not ask its servers.
+pub struct Letter { pub number: i32, pub call: u64 = 0, pub bytes: Vec<u8> }
 
 pub fn next_letter(pipe: i32) -> Option<Letter> needs { Dispatch, Memory } {
-    let envelope: Vec<u8> = Vec.filled(CallbackMsg.size(Pack.here()), 0)
+    let p = Pack.here()
+    let envelope: Vec<u8> = Vec.filled(CallbackMsg.size(p), 0)
     if !Dispatch.get_next_callback(pipe, mut envelope) { return .None }
-    let m = CallbackMsg.read(envelope, 0, Pack.here())
-    let size = m.cub_param.to_u64()
-    let bytes: Vec<u8> = Vec.filled(size, 0)
-    if size > 0 { let _ = Memory.copy(mut bytes, m.pub_param, std.ffi.CSize.from_u64(size)) }
+    let m = CallbackMsg.read(envelope, 0, p)
+    let l = Letter { number: m.callback, bytes: copied(m.pub_param, m.cub_param) }
+    // The answer to a call is fetched before the letter that announces it goes back, as in Valve's own example.
+    if l.announces(p) is .Some(done) { l = answer(pipe, done) }
     Dispatch.free_last_callback(pipe)
-    if m.callback == SteamAPICallCompleted.NUMBER && size == SteamAPICallCompleted.size(Pack.here()) { return .Some(.Answer(SteamAPICallCompleted.read(bytes, 0, Pack.here()))) }
-    .Some(.Other(Record { number: m.callback, bytes }))
+    .Some(l)
 }
-/// The answer to a call of ours, once Valve says that it is there. `.None`: Steam could not ask its servers.
-pub fn answer(pipe: i32, done: SteamAPICallCompleted) -> Option<Vec<u8>> needs { Dispatch } {
+/// Which call of ours is answered now, if this letter says so.
+fn Letter.announces(l: Letter, p: Pack) -> Option<SteamAPICallCompleted> {
+    if l.number == SteamAPICallCompleted.NUMBER && l.bytes.len() == SteamAPICallCompleted.size(p) { .Some(SteamAPICallCompleted.read(l.bytes, 0, p)) } else { .None }
+}
+priv fn answer(pipe: i32, done: SteamAPICallCompleted) -> Letter needs { Dispatch } {
     let (bytes, failed) = (Vec<u8>.filled(done.param.to_u64(), 0), false)
-    if Dispatch.get_api_call_result(pipe, done.async_call, mut bytes, done.param.to_i32(), done.callback, mut failed) && !failed { .Some(bytes) } else { .None }
+    if !Dispatch.get_api_call_result(pipe, done.async_call, mut bytes, done.param.to_i32(), done.callback, mut failed) || failed { bytes = [] }
+    Letter { number: done.callback, call: done.async_call, bytes }
 }
 /// The bytes of one message, the message back to Valve, and the number of its line.
 pub fn take(message: u64, mut into: Vec<u8>) -> u32 needs { Memory, SteamNetworkingMessageFns } {
-    let head: Vec<u8> = Vec.filled(16, 0) // where the bytes are, how many, which line: the same on every system
-    let _ = Memory.copy(mut head, message, std.ffi.CSize.from_u64(16))
-    let size = std.bytes.load_u32_le(head, 8).to_u64()
-    into = Vec.filled(size, 0)
-    if size > 0 { let _ = Memory.copy(mut into, std.bytes.load_u64_le(head, 0), std.ffi.CSize.from_u64(size)) }
+    let p = Pack.here()
+    let m = SteamNetworkingMessage.read(copied(message, SteamNetworkingMessage.size(p).to_i32()), 0, p)
+    into = copied(m.data, m.size)
     SteamNetworkingMessageFns.release(message)
-    std.bytes.load_u32_le(head, 12)
+    m.conn
+}
+/// What a program has not got: a server these five, a player the last one. Whoever calls something of Valve's with them ends the program.
+pub fn ISteamMatchmaking.none() -> ISteamMatchmaking { ISteamMatchmaking { raw: 0 } }
+pub fn ISteamFriends.none() -> ISteamFriends { ISteamFriends { raw: 0 } }
+pub fn ISteamUser.none() -> ISteamUser { ISteamUser { raw: 0 } }
+pub fn ISteamUserStats.none() -> ISteamUserStats { ISteamUserStats { raw: 0 } }
+pub fn ISteamApps.none() -> ISteamApps { ISteamApps { raw: 0 } }
+pub fn ISteamGameServer.none() -> ISteamGameServer { ISteamGameServer { raw: 0 } }
+/// `n` bytes that C owns.
+pub fn copied(from: u64, n: i32) -> Vec<u8> needs { Memory } {
+    let size = std.num.max(n, 0).to_u64()
+    let bytes: Vec<u8> = Vec.filled(size, 0)
+    if size > 0 { let _ = Memory.copy(mut bytes, from, std.ffi.CSize.from_u64(size)) }
+    bytes
 }
