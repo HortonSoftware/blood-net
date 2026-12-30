@@ -400,11 +400,9 @@ test "a socket that does not stand after ten seconds is given up" {
 struct Told { all: Vec<str> = [], card: Vec<u8> = [] }
 fn Told.add(mut t: Told, h: web.Heard, bytes: [u8]) { if h is .Card(_) { t.card = bytes.to_vec() }; t.all.push(line(h, bytes)) }
 /// Two programs in one loop, and time that passes only here. Each has real sockets on 127.0.0.1.
-linear struct Pair { a: Desk, b: Desk, to_a: Told = Told {}, to_b: Told = Told {}, now: u64 = 5_000_000_000, wall: std.time.Timestamp = std.time.Timestamp { ns: 1_800_000_000_000_000_000 } }
-fn new_pair() -> Pair needs { std.sys.Net, std.sys.Random } {
-    let wall = std.time.Timestamp { ns: 1_800_000_000_000_000_000 }
-    Pair { a: new_desk(0, "127.0.0.1", wall), b: new_desk(0, "127.0.0.1", wall) }
-}
+linear struct Pair { a: Desk, b: Desk, to_a: Told = Told {}, to_b: Told = Told {}, now: u64 = 5_000_000_000, wall: std.time.Timestamp = TODAY }
+const TODAY: std.time.Timestamp = std.time.Timestamp { ns: 1_800_000_000_000_000_000 }
+fn new_pair() -> Pair needs { std.sys.Net, std.sys.Random } { Pair { a: new_desk(0, "127.0.0.1", TODAY), b: new_desk(0, "127.0.0.1", TODAY) } }
 fn Pair.close(move p: Pair) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let Pair { a, b, .. } = move p
     (move a).close()
@@ -463,4 +461,122 @@ fn two_games(offers: bool) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Dns
 }
 test "two games find a direct line over WebRTC on 127.0.0.1" {
     provide { std.sys.Host } { provide { std.sys.Threads.Live } { assert two_games(true) == "" && two_games(false) == "" } }
+}
+
+/// A server that says how a machine looks from outside. \`asked\`: how often it was asked.
+linear struct Mirror { socket: udp.Socket, asked: u64 = 0 }
+fn Mirror.address(m: Mirror) -> str needs { std.sys.Net } { "stun:127.0.0.1:${m.socket.port()}" }
+/// Reads what has come. It answers only if it \`speaks\`: everybody looks like 203.0.113.7 with port 4434 to it.
+fn Mirror.turn(mut m: Mirror, speaks: bool) needs { std.sys.Net } {
+    while m.socket.receive() is .Some(from) {
+        m.asked += 1
+        if speaks { if rtc.stun_answer(m.socket.came, 0xCB00_7107, 4434) is .Some(answer) { let _ = m.socket.send(from, answer) } }
+    }
+}
+fn cards() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let .Some(good) = udp.open_socket(0, "127.0.0.1") else { return "no socket" }
+    let .Some(mute) = udp.open_socket(0, "127.0.0.1") else { (move good).close(); return "no socket" }
+    let (good, mute) = (Mirror { socket: good }, Mirror { socket: mute })
+    let p = new_pair()
+    let wrong: Vec<str> = []
+    // Nobody to ask: the side that offers has its card at once, the other one when it has theirs.
+    p.a.begin(1, true, ["stun:stun.example.org:3478", "nonsense"], p.now, p.wall)
+    p.b.begin(1, false, [], p.now, p.wall)
+    p.run(5)
+    if p.to_a.all != ["card 1"] || !p.to_b.all.is_empty() { wrong.push("at once: ${p.to_a.all} ${p.to_b.all}") }
+    p.run(3_000)
+    if !p.to_b.all.is_empty() { wrong.push("before theirs: ${p.to_b.all}") }
+    p.b.meet(1, p.to_a.card, p.now)
+    p.run(5)
+    if p.to_b.all != ["card 1"] { wrong.push("after theirs: ${p.to_b.all}") }
+    // One that answers: its word is in the card, and nobody waits any longer.
+    p.a.begin(2, true, [good.address()], p.now, p.wall)
+    p.run(5)
+    if p.to_a.all.contains("card 2") { wrong.push("before the answer") }
+    good.turn(true)
+    p.run(5)
+    if !p.to_a.all.contains("card 2") || !std.text.from_utf8_lossy(p.to_a.card).contains("\ns 203.0.113.7 4434") { wrong.push("with the answer: ${p.to_a.all} ${std.text.from_utf8_lossy(p.to_a.card)}") }
+    // One that does not: it is asked again and again, for a second.
+    p.a.begin(3, true, [mute.address(), good.address()], p.now, p.wall)
+    p.run(995)
+    good.turn(true)
+    mute.turn(false)
+    if p.to_a.all.contains("card 3") || mute.asked < 3 { wrong.push("within a second: ${p.to_a.all}, asked ${mute.asked} times") }
+    p.run(10)
+    if !p.to_a.all.contains("card 3") || !std.text.from_utf8_lossy(p.to_a.card).contains("\ns 203.0.113.7 4434") { wrong.push("after a second: ${p.to_a.all}") }
+    // What is no card ends the line.
+    p.a.meet(3, std.bytes.of_str("1 no card"), p.now)
+    p.run(5)
+    if !p.to_a.all.contains("shut 3") { wrong.push("no card: ${p.to_a.all}") }
+    (move p).close()
+    let Mirror { socket: first, .. } = move good
+    let Mirror { socket: second, .. } = move mute
+    (move first).close()
+    (move second).close()
+    "${wrong}"
+}
+test "a card comes at once, or with what the servers outside have seen, a second later at most" {
+    provide { std.sys.Host } { assert cards() == "[]" }
+}
+
+fn over_and_out() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    let wrong: Vec<str> = []
+    let ahoi = std.bytes.of_str("ahoi")
+    if p.a.send(1, ahoi, p.now) { wrong.push("sent without a line") }
+    p.join(1)
+    if p.a.send(1, ahoi, p.now) { wrong.push("sent before it is open") }
+    p.run(500)
+    if !p.to_a.all.contains("open 1") || !p.to_b.all.contains("open 1") { wrong.push("not open") }
+    // The other end stands still, and at some point the next packet would come late.
+    let (taken, big): (u64, Vec<u8>) = (0, Vec.filled(1_000, 7))
+    while taken < 1_000 && p.a.send(1, big, p.now) { taken += 1 }
+    if taken < 16 || taken > 40 { wrong.push("$taken packets wait") }
+    // It goes on, and so does the line.
+    p.run(2_000)
+    if !p.a.send(1, ahoi, p.now) { wrong.push("still full") }
+    p.run(100)
+    if p.to_b.all[p.to_b.all.len() - 1] != "packet 1 ahoi" { wrong.push("the last one did not come") }
+    // Whoever drops a line hears no more of it, and the other end hears it at once.
+    let heard = p.to_a.all.len()
+    let _ = p.b.send(1, ahoi, p.now)
+    p.a.drop(1, p.now)
+    if p.a.send(1, ahoi, p.now) { wrong.push("sent after the end") }
+    p.run(300)
+    if p.to_b.all[p.to_b.all.len() - 1] != "shut 1" || p.b.send(1, ahoi, p.now) { wrong.push("the other end does not know: ${p.to_b.all[p.to_b.all.len() - 1]}") }
+    if p.to_a.all.len() != heard { wrong.push("told of a line that was dropped: ${p.to_a.all}") }
+    p.run(3_000)
+    if !p.a.left.is_empty() || !p.b.left.is_empty() || !p.b.lines.is_empty() { wrong.push("something stays behind") }
+    (move p).close()
+    "${wrong}"
+}
+test "a line takes only what goes out at once, and its end is heard on the other side" {
+    provide { std.sys.Host } { assert over_and_out() == "[]" }
+}
+
+/// The first program has forgotten the old line, and the second one still believes in it when the next one comes from the same address.
+fn anew() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let p = new_pair()
+    p.join(1)
+    p.run(500)
+    p.a.lines = []
+    p.join(2)
+    p.run(500)
+    let (first, second) = (p.to_a.all.contains("open 2"), p.to_b.all.contains("open 2"))
+    (move p).close()
+    if first && second { "" } else { "open on this side: $first, on the other: $second" }
+}
+test "a new line between the same two programs stands beside the old one" {
+    provide { std.sys.Host } { assert anew() == "" }
+}
+
+fn alone() -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let (d, told, now): (Desk, Told, u64) = (new_desk(0, "", TODAY), Told {}, 5_000_000_000)
+    for _ in 0..100 { now += 1_000_000_000; told.turn(mut d, now, TODAY) }
+    let (sockets, link) = (d.direct.len(), d.reachable())
+    (move d).close()
+    if sockets == 0 && link == "" && told.all.is_empty() { "" } else { "$sockets sockets, link $link, told ${told.all}" }
+}
+test "a game for one never opens a UDP socket" {
+    provide { std.sys.Host } { assert alone() == "" }
 }
