@@ -585,7 +585,7 @@ Messages of Windows that the procedure answers itself: WM_DESTROY 0x0002, WM_MOV
 | on a key press, a lifted finger or mouse button, a paste | `frame` at once, too: browsers let only a player's own press open a keyboard, a window for sending, or the sound *(read: MDN, user activation)* |
 | while nobody sees the page: it is hidden, or for 200 ms no picture was due | `frame` on each beat of a worker, every 16 ms, and when something has come in. Behind another tab a page gets no pictures, a worker keeps its beat of 60 a second *(measured: hidden-page)*. In a frame of another page that was scrolled out of sight it gets none either, and does not count as hidden *(measured: look1-page, Chrome 159)*. `seen` says `false`, so nobody paints |
 | on `pagehide` | `leave(game)`: goodbye at once |
-| on `elsewhere`, which `web.js` sends when a newer tab on this phone is the player now (`ways.md`) | `leave(game)`, and "This game goes on in another tab." in place of the picture |
+| on `elsewhere`, which `web.js` sends when a newer tab on this phone is the player now (`ways.md`) | `leave(game)`, and "This game goes on in another tab. Tap to play it here." in place of the picture. A tap loads the page anew: it goes back to its match, and the newer tab is the older one now |
 | on `pageshow` from the browser's store | it loads the page anew, because its match is gone |
 
 - **One canvas**, `getContext('2d', { alpha: false })`, `putImageData` with the picture's own memory, made larger by the style with `image-rendering: pixelated`. The margin gets the colour of the picture's first dot.
@@ -694,7 +694,7 @@ Every text of the game stands in this part, in 3.11, or comes from the room and 
 | the page Steam friends | "No friend is online." |
 | the foot | "Kim starts the match." for everybody but the first at the table; "Waiting for the others."; "Again?" with the sign of the button |
 | the page, until its first picture | after 15 s "The game is still on its way. If nothing comes, load the page again." |
-| the page, in place of the picture | "Something went wrong. Please load the page again.", "The game could not be loaded. Please load the page again.", "This browser is too old for this game.", "This game goes on in another tab." |
+| the page, in place of the picture | "Something went wrong. Please load the page again.", "The game could not be loaded. Please load the page again.", "This browser is too old for this game.", "This game goes on in another tab. Tap to play it here." |
 | a window that cannot be made | "This PC cannot show the picture. A newer graphics driver may help." |
 
 ### 6.5 In a match with friends, in the fewest steps
@@ -726,7 +726,7 @@ One line at the foot of the floe, and never more than one: what goes wrong now, 
 | Somebody leaves | their name is gone, a bot has their animal. No message: everybody can see it | |
 | The host leaves | nothing. The match goes on | |
 | Their own game crashed, and they start it again | within five minutes of the crash the game goes back to the match by itself, three seconds after the start (`ways.md`, "Back after a crash"). If the match is over by then, nothing is said | nothing to do |
-| They open the link in a new tab of their phone | in the old one "This game goes on in another tab." | play on in the new one, with the same seat |
+| They open the link in a new tab of their phone | in the old one "This game goes on in another tab. Tap to play it here." | play on in the new one, with the same seat, or tap the old one and play on there |
 | Steam, the meeting server or a port does not work | on the page Invite only: the row is missing, or the sentence of that door stands where the code would be. Steam's stands on the page Steam friends, and at the foot of a search | The game plays on without that way |
 | Two games do not compute the same | "The two games do not compute the same. Are both up to date?" | |
 

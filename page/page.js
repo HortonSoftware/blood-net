@@ -257,7 +257,8 @@ export async function play(address, ...parts) {
   // Goodbye to the others, so that nobody has to wait for this player.
   const leave = text => { if (!over) { stop(text); e.leave(game) } }
   addEventListener('pagehide', () => leave(''))
-  addEventListener('elsewhere', () => leave('This game goes on in another tab.'))
+  // That tab may be closed by the time somebody looks at this one again, so a tap takes the game back.
+  addEventListener('elsewhere', () => { if (over) return; leave('This game goes on in another tab. Tap to play it here.'); main.addEventListener('pointerup', () => location.reload()) })
   // The browser had put the page away and shows it again as it was. Its match is gone.
   addEventListener('pageshow', ev => { if (ev.persisted) location.reload() })
   // For tests: what the module tells about itself, as decimal text, and how many calls took longer than a tenth of a second.
