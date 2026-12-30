@@ -1,0 +1,87 @@
+/// Thumbs on the glass of a phone, made up.
+namespace screen
+
+const TALL: View = View { wide: 180, high: 400, touch: true }
+priv fn finger(id: u32, x: i32, y: i32) -> Finger { Finger { id, x, y } }
+
+test "the stick is where the thumb comes down, and it follows" {
+    // From every place on the left half, each way: under 4 pixels nothing, 14 all the way.
+    for (x, y) in [(5i32, 5i32), (45, 200), (89, 399), (0, 0)] {
+        for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+            let t = Touch.new()
+            assert t.read([finger(7, x, y)], TALL) == (0, 0, false)
+            assert t.read([finger(7, x + dx * 3, y + dy * 3)], TALL) == (0, 0, false)
+            assert t.read([finger(7, x + dx * 7, y + dy * 7)], TALL) == (dx * 63, dy * 63, false)
+            assert t.read([finger(7, x + dx * 14, y + dy * 14)], TALL) == (dx * 127, dy * 127, false)
+            // A thumb that slides on draws the stick after it, also over the middle of the glass. So 14 pixels back it rests, and 14 more turn it round.
+            assert t.read([finger(7, x + dx * 100, y + dy * 100)], TALL) == (dx * 127, dy * 127, false)
+            assert t.read([finger(7, x + dx * 86, y + dy * 86)], TALL) == (0, 0, false)
+            assert t.read([finger(7, x + dx * 72, y + dy * 72)], TALL) == (-dx * 127, -dy * 127, false)
+            // Lifted, it is gone, and the next thumb may come down anywhere.
+            assert t.read([], TALL) == (0, 0, false)
+            assert t.read([finger(8, 60, 60)], TALL) == (0, 0, false)
+            assert t.read([finger(8, 60, 74)], TALL) == (0, 127, false)
+        }
+    }
+    // Wherever a thumb slides, the way is the thumb's way: it never differs by more than a pixel on 14.
+    let t = Touch.new()
+    let _ = t.read([finger(1, 40, 200)], TALL)
+    let (x, y, _) = t.read([finger(1, 40 + 300, 200 - 400)], TALL)
+    assert x == 8 * 127 / 14 && y == -11 * 127 / 14
+}
+
+test "the right half is the button and never steers" {
+    let t = Touch.new()
+    // A thumb on the right alone, and one that slides there.
+    assert t.read([finger(1, 90, 350)], TALL) == (0, 0, true)
+    assert t.read([finger(1, 150, 300)], TALL) == (0, 0, true)
+    // Both at once, in either order, and the left one lets go first.
+    assert t.read([finger(1, 150, 300), finger(2, 30, 300)], TALL) == (0, 0, true)
+    assert t.read([finger(2, 44, 300), finger(1, 150, 300)], TALL) == (127, 0, true)
+    assert t.read([finger(1, 150, 300)], TALL) == (0, 0, true)
+    assert t.read([], TALL) == (0, 0, false)
+    // Two thumbs on the left: the first one steers, the other does nothing.
+    let _ = t.read([finger(3, 30, 300)], TALL)
+    assert t.read([finger(4, 60, 200), finger(3, 30, 314)], TALL) == (0, 127, false)
+}
+
+test "the corner is the menu and not the button" {
+    // One pixel beside it is the button, and so is all of it in a game that keeps none free.
+    for (x, y, pressed) in [(140i32, 39i32, false), (179, 0, false), (139, 39, true), (140, 40, true)] {
+        let t = Touch.new()
+        assert t.read([finger(1, x, y)], TALL, 40) == (0, 0, pressed)
+        assert t.read([finger(1, x, y)], TALL) == (0, 0, true)
+        // A thumb in it does not take the stick from the other one.
+        assert t.read([finger(1, 170, 5), finger(2, 30, 300)], TALL, 40) == (0, 0, false)
+        assert t.read([finger(1, 170, 5), finger(2, 30, 286)], TALL, 40) == (0, -127, false)
+    }
+}
+
+test "thumbs are painted where they lie, and no number ends it" {
+    let (t, p, ground, white) = (Touch.new(), Picture.new(), ink(0x102030), ink(0xFFFFFF))
+    // Nobody touches: the stick waits at the lower left, the button at the lower right.
+    p.begin(TALL, ground)
+    t.paint(mut p, white)
+    assert p.dots[362 * 180 + 38] != ground && p.dots[362 * 180 + 142] != ground && p.dots[200 * 180 + 60] == ground
+    // Without hints nothing is there until a thumb is.
+    p.begin(TALL, ground)
+    t.paint(mut p, white, false)
+    for dot in p.dots { assert dot == ground }
+    // The stick comes to the thumb, with its knob under it.
+    let _ = t.read([finger(1, 60, 200), finger(2, 170, 390)], TALL)
+    let _ = t.read([finger(1, 60, 190), finger(2, 170, 390)], TALL)
+    p.begin(TALL, ground)
+    t.paint(mut p, white)
+    assert p.dots[362 * 180 + 38] == ground && p.dots[200 * 180 + 60 + 17] != ground && p.dots[(190 - 8) * 180 + 60] != ground
+    p.begin(TALL, ground)
+    t.paint(mut p, white, false)
+    assert p.dots[362 * 180 + 142] == ground && p.dots[200 * 180 + 60 + 17] != ground
+    for x in [std.i32.MIN, -1, 0, 89, std.i32.MAX] { for y in [std.i32.MIN, -1, 0, 399, std.i32.MAX] {
+        for (a, b) in [(0i32, 0i32), (x, y)] {
+            let (x2, y2, _) = t.read([finger(1, a, b)], TALL, 40)
+            assert x2.abs() <= 127 && y2.abs() <= 127
+            t.paint(mut p, white)
+        }
+        let _ = t.read([], TALL)
+    } }
+}

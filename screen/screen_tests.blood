@@ -241,6 +241,19 @@ test "accents are dropped, other scripts are not written" {
     // All of them from U+00C0 to U+017F, but for the two that are no letters.
     for sign in 0xC0..=0x17Fu32 { assert p.can_write(std.text.from_scalar(sign)) == (sign != 0xD7 && sign != 0xF7) }
 }
+test "a long name is cut to its place" {
+    let p = Picture.new()
+    for text in ["Al", "Alexandra", "Łukasz Ångström", "WWWWWWWWWW", " a b  c", "Ζωή and Zoë", ""] {
+        for wide in 0..90i32 {
+            // The longest beginning that is not too wide.
+            let (longer, best) = ("", "")
+            for c in text.chars() { longer = "$longer${std.text.from_scalar(c)}"; if p.width(longer) <= wide { best = longer.clone() } }
+            assert p.cut(text, wide) == best
+        }
+        assert p.cut(text, 1_000) == text
+    }
+    assert p.cut("Al", -5) == ""
+}
 
 test "a stick in its dead zone rests, at its end it is 127" {
     for y in -82..=82i32 { for x in -82..=82i32 {
@@ -337,6 +350,24 @@ test "a sound has its loudness, its side and its pace" {
     assert m.mix([1, 2, 3, 4, 5, 6]) == [1, 2, 3, 4, 5, 6]
     m.play(1)
     assert m.mix([1, 2, 3, 4, 5, 6]) == [101, 102, 103, 104, 5, 6]
+}
+test "what nobody could hear is forgotten, not made up for" {
+    let m = Mixer.new([flat(4_800, 100)])
+    // A machine that has enough for the moment asks for none, and nothing is lost by that.
+    m.play(0)
+    for _ in 0..29u64 { assert m.mix([]).len() == 0 }
+    assert m.mix([0, 0]) == [100, 100]
+    // One that cannot sound asks for none all the time. When it can, it does not begin with everything at once.
+    for _ in 0..12u64 { m.play(0) }
+    for _ in 0..30u64 { assert m.mix([]).len() == 0 }
+    assert m.mix([0, 0]) == [0, 0]
+    m.play(0)
+    assert m.mix([0, 0]) == [100, 100]
+    // A game without music sends just as much as the machine wants.
+    let stage = Shared.new_mutex(Stage { hungry: 3 })
+    provide { std.sys.Clock.Test, Acted(stage.share()) } { m.play(0); m.send() }
+    stage.with_mutex { mut s => assert (s.heard, s.loudest) == (3, 200) }
+    Shared.release_mutex(move stage)
 }
 
 test "hands are taken one after the other" {
