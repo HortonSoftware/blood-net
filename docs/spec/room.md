@@ -10,7 +10,7 @@ The stub also has a made-up network (`net/lab`) and 79 tests, two more are in th
 
 **Marks.** *measured*: somebody ran it, with the place where it is written. *read*: read in a source, with the place. *checked*: `blood check` accepts or refuses it, in `F/spec/net`. *reckoned*: arithmetic from measured numbers. *new*: not in the proven code, nobody has run it; part 11 names the test. *assumed*: nobody knows yet; the list at the end of part 11 names the test.
 
-F is the folder `from` in the working folder of the build, `C:/Users/Stephen/AppData/Local/blood-net/from`, as in `BUILDING.md` there: what is left of the trials. `moves` is `F/reports/room-moves.md` with its code in `F/room-moves`. `breaker` is somebody who tried to break that code: `F/reports/room-breaker.md`, and a name such as `p-deaf4` is a file in `F/room-breaker/out`. Sections 1 and 2 of that report were there when this was finished; 11.4 says for each of its cases what answers it. `lead` is `docs/spec/findings-lead.md`.
+F is the folder `from` in the working folder of the build, `C:/Users/Stephen/AppData/Local/blood-net/from`, as in `BUILDING.md` there: what is left of the trials. `moves` is `F/reports/room-moves.md` with its code in `F/room-moves`. `breaker` is somebody who tried to break that code: `F/reports/room-breaker.md`, and a name such as `p-deaf4` is a file in `F/room-breaker/out`. 11.4 says for each case that they found what answers it. `lead` is `docs/spec/findings-lead.md`.
 
 Contents: changes in `Net` · 1 the interface · 2 states · 3 packets · 4 time · 5 coming, staying, going · 6 the change of the room · 7 a busy game · 8 picture and sound · 9 what a world is made of · 10 limits and costs · 11 tests, and what is new or assumed · 12 where everything comes from.
 
@@ -928,7 +928,7 @@ At 120 ms round trip a guest is 7 ticks for the way and 2 to 5 for the margin ah
 
 **Gone after 24 steps**, 0.4 s, in which nothing came forward. A silence of 300 ms never replaced a room in 1,200 tries, one of 500 ms did in 118 of 120 (measured, moves). It is shorter than the 60 ticks ahead, so there is time to change the room before anybody stands still.
 
-**Patience** (new). The proven code waits 24 steps for the one it said yes to, then names another. A new room needs three ways: the naming, the yes to it, its first word. When they take longer than the 24 steps, the names overtake each other. After a crash of the holder, with everybody 400 ms apart, 0 of 60 matches of three went on (measured, breaker, `p-distance`). With one of four players 400 ms away 23 of 40 stood still for good, at 500 ms all 40 (`p-onefar`). So:
+**Patience** (new). The proven code waits 24 steps for the one it said yes to, then names another. A new room needs three ways: the naming, the yes to it, its first word. When they take longer than the 24 steps, the names overtake each other. After a crash of the holder, with four players 400 ms apart, 30 of 30 matches stood still for good (measured, breaker, `p-distance`). With one of four that far away it was 23 of 40, at 500 ms all 40 (`p-onefar`). So:
 
     tries      how often this machine has said yes since a tick was last settled
     patience   min(24 << (tries - 1), 192) steps, from the last yes
@@ -1236,7 +1236,8 @@ The chair of whoever left is free from the next change of the list on, and their
 
 | What happens | What follows | Basis |
 |---|---|---|
-| The holder crashes, 3 to 8 players | The match goes on, after 43 to 55 steps at 120 ms. No picture stands still up to 200 ms round trip | measured, breaker, `p-distance` with 3 and 4 players, `p-stand` with up to 8 |
+| The holder crashes, 3 or 4 players | The match goes on, after 43 to 55 steps at 120 ms. No picture stands still up to 200 ms round trip | measured, breaker, `p-distance` |
+| The holder crashes, 5 to 8 players | The same in 94 to 97 of 100 crashes. In the others the room changes twice, and a picture can stand still, for at most 45 steps | measured with 32 ticks ahead, breaker, `p-stand`: 600 crashes with 1, 5 and 20% loss, at most 72 steps. 28 more ticks ahead make 44 of that (reckoned) |
 | The holder says goodbye, 2 to 8 players | The match goes on, no picture stands still | measured: 1,200 hand-overs (moves), 2 to 8 players (breaker, `p-farewell`); in a silence: new |
 | Everybody leaves, one after another | Goes on with the rest until one is left | measured, 899 of 900 (breaker, `p-exodus`), also when all but one of 8 go in the same step, 60 of 60 (`p-atonce`) |
 | A guest crashes, leaves, or sleeps | The others go on | measured, moves |
@@ -1652,7 +1653,7 @@ No test opens a socket, needs Steam or a browser, makes a sound or waits for rea
 | guess: every wrong guess is run again | Four players in four seats, 10% loss: all worlds equal, looked at 20 times |
 | wrong: a machine whose world is spoiled gets the room's, and the second time the field is named | 5.6 |
 | rule: a slow member does not set off new numbers | 6.4: the two matches of the trial, 4 players with one at 400 ms and 6 with one at 333 ms, and 7 players with ordinary ways of 5 steps and one of 9. One goodbye, two minutes: at most 6 new numbers, and none in the second minute |
-| patience: a match over 400 ms goes on after a crash | 4.6: three players 400 ms apart, and four of whom one is 400 or 500 ms away |
+| patience: a match over 400 ms goes on after a crash | 4.6: three and four players 400 ms apart, and four of whom one is 400 or 500 ms away |
 | gone: a silence of a third of a second changes nothing | 4.6 |
 | still: a crash of the holder stops nobody's picture | 3 and 4 players at 120 ms: never more than 2 steps without a tick |
 | still: a goodbye of the holder stops nobody's picture | The same with 2, 3 and 4 |
@@ -1682,7 +1683,7 @@ No test opens a socket, needs Steam or a browser, makes a sound or waits for rea
 |---|---|
 | line: two players who lose each other but not the room notice nothing | moves: two runs, with and without the cut, end in the same world at the same tick |
 | sleep: a room that slept finds out that it is not the room any more and plays on | moves: 60 to 460 steps, with a full and with an empty queue |
-| late: whatever the old room said comes once more after the change and does nothing | moves: 200 packets |
+| late: whatever the old room said comes once more after the change and does nothing | moves: 200 packets, 3 players. Now 4 to 6 players, two crashes in a row, and 30 old packets in every step from the first crash on (breaker, `p-ghosts`: 40 of 40 go on) |
 | again: the room crashes again and again and the match goes on until two are left | moves: from five down. Then the last guest stands still, and nobody opens a match |
 | two: the room crashes and the guest stands still | moves, and now: `Retrying` after 60 steps, and nothing else for 3,600 |
 | two: the guest crashes or leaves and the room goes on without a frame lost | moves |
@@ -1724,7 +1725,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 
 - 2 to 8 players, 0 to 2 more seats, at most 8. The machines get a home by chance: page, program, and in one of eight matches a program without a player.
 - Each direction has its own way: 1 to 3 steps and up to 6 more. In one of eight matches one machine is far away, 12 to 18 steps in each direction.
-- 0 to 900 steps with trouble, then 900 quiet ones: all lines are whole, everybody is awake, nothing happens any more. After 500 of them whoever is still `Retrying` presses "Play on without them".
+- 0 to 900 steps with trouble, then 1,000 quiet ones: all lines are whole, everybody is awake, nothing happens any more. After 600 of them whoever is still `Retrying` presses "Play on without them". By then every match that can go on has to have done so: 192 steps of patience at the most, the change itself, and once more if two were named.
 - During the trouble something happens every 10 to 100 steps, drawn once for each match.
 
 **What can happen.** The program counts in how many matches each kind struck.
@@ -1777,6 +1778,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | A packet above 1,100 bytes; two of one kind from one machine to another in one step | too much was sent |
 | At the end somebody who runs is in no match that goes on | stands still for good |
 | In the quiet end the holder begins a fourth number with the same rule and the same chief | asks without end |
+| 600 quiet steps are over, and somebody is still `Retrying` although their match can go on: `Term.over` is false for the lives of those who run and are in it, with the words they were given | goes on too late |
 | At the end the members of one match do not agree about the holder, the list or the last settled world | did not come together |
 | At the end two taken chairs belong to one start, or somebody who runs has no chair | the list is wrong |
 
@@ -1791,7 +1793,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | `known` | The known match, 11.6 |
 | `time` | A match with 1,000 things, 10.3 |
 
-It writes first how many matches each kind of trouble struck, and how many changes of the room there were. The last line is the proof:
+It writes first how many matches each kind of trouble struck, how many changes of the room there were, and how long after the trouble all played on: the middle and the longest (275 steps in the proven code; measured, breaker, `s-full`). The last line is the proof:
 
     100000 matches, N worlds compared, 0 differ, C changes of the room, P new matches by a press, R by a restart, K kinds of trouble, each in at least 5000 matches
 
