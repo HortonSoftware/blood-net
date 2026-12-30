@@ -37,7 +37,7 @@ pub struct Table {
     /// Why the first machine at that place was none for this player, and since when that is known. The others there have 3 s more. With no reason it is 33 s after the `dial`.
     reason: Option<Why> = .None, known: u64 = 0
     /// Since the last `open` this player has said goodbye to their match, or was sent out of it. The host of the sign that stands, if this machine has given them up: 0, or their number.
-    /// When this player was let into the present match, in counted time.
+    /// When this player was let into the present match by a host who named no place at that moment, in counted time. Else 0.
     parted: bool = false, silent: u64 = 0, let_in: u64 = 0
     /// "Back after a crash": whether the shelf was read, which places are left to try, whether this `dial` is such a try, of which nobody knows, what stands on the shelf now,
     /// and since when.
@@ -73,7 +73,7 @@ struct Known {
 /// One start of a game elsewhere: what it said last on any line, what the ways have proven on all of them, and some moments in counted time.
 struct Reached {
     peer: Peer, hello: Hello, who: Who
-    /// When something came from them, since when their greeting names its places, when they last had any business here, and when no ban was on them.
+    /// When something came from them, since when their greeting names its places (0: that is where this match is), when they last had any business here, and when no ban was on them.
     heard: u64, named: u64, idle: u64, fine: u64
     /// Whether they can be spoken to, whether the room has heard of them, and when `Came` was told last.
     stands: bool = false, told: bool = false, came: u64 = 0
@@ -363,10 +363,10 @@ fn Table.verdict(t: Table, h: Hello, line: Line) -> Option<(Why, Why)> needs { W
 fn Table.bans(t: Table, ids: Vec<str>, owner: str) -> bool { t.sign.banned.any({ b => !b.is_empty() && (ids.contains(b) || b == owner) }) }
 /// The newest that they say of themselves, on whatever line it came.
 fn Table.renew_peer(mut t: Table, id: u64, h: Hello) {
-    let age = t.age
+    let (age, waits) = (t.age, t.let_in != 0 && t.age <= t.let_in + SECOND && t.sign.host == .Some(Peer { id }))
     for r in mut t.peers {
         if r.peer.id == id && h.comes_after(r.hello.mine) {
-            if h.places != r.hello.places { r.named = age }
+            if h.places != r.hello.places { r.named = if waits { 0 } else { age }; if waits { t.let_in = 0 } }
             r.hello = h.clone()
         }
     }
@@ -625,7 +625,10 @@ fn Table.leave_all(mut t: Table) needs { Ways } {
 fn Table.move_over(mut t: Table) needs { Ways } {
     t.leave_all()
     for s in t.tried { if Stay.kind(s.place) == 0 { t.address = s.place.clone(); t.gate = t.met_there() } else if s.way != 0 { t.places.push(Stay { place: s.place.clone(), way: s.way }) } }
-    t.asked = 0; t.quiet = false; t.tried = []; t.let_in = t.age
+    t.asked = 0; t.quiet = false; t.tried = []; t.let_in = 0
+    // Where the host is when it lets this player in is where the match is. If it has just come back from a way of its own, it says so in a moment.
+    let (host, age) = (t.sign.host, t.age)
+    for r in mut t.peers { if host == .Some(r.peer) { if r.hello.places.is_empty() { t.let_in = age } else { r.named = 0 } } }
 }
 /// The start of whoever is at the address that was asked for: the first who came that way. If nobody did, that one was here before, and holds the match now.
 fn Table.met_there(t: Table) -> u64 {
@@ -705,13 +708,13 @@ fn Table.take_places(mut t: Table) needs { Ways } {
     t.places = places
 }
 /// Where the machine that holds the room has been for 3 s, this one goes too. Not at once: a host who goes to another match names its places for half a second before
-/// the goodbye to this one arrives. But where they are when they let this player in, or name within a second after it, is where the match is.
+/// the goodbye to this one arrives. Only where it was when it let this player in needs no such wait.
 fn Table.follow_host(mut t: Table) needs { Ways } {
     let age = t.age
     t.denied.retain({ s => age - s.since < 30 * SECOND })
     let .Some(host) = t.sign.host else { return () }
     let .Some(n) = t.index(host.id) else { return () }
-    let settled = t.peers[n].named <= t.let_in + SECOND || age - t.peers[n].named >= MUTE
+    let settled = t.peers[n].named == 0 || age - t.peers[n].named >= MUTE
     if !settled || age - t.peers[n].heard > SECOND { return () }
     let moved = false
     for kind: u64 in 1..3 {
