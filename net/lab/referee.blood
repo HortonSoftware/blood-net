@@ -6,6 +6,12 @@ namespace net.lab
 
 /// What went wrong first, when, and in which machine.
 struct Wrong { step: u64, machine: u64, what: str }
+/// The sentence without its numbers: two matches that go wrong in the same way have the same one.
+fn sentence(what: str) -> str {
+    let end: u64 = 0
+    for c in std.bytes.of_str(what) { if c == 44 || c == 58 || (c >= 48 && c <= 57) { break }; end += 1 }
+    what[0..end].trim()
+}
 
 /// The ticks that one room closed, under numbers that began with `line`. What was before tick `cut` is in the history `up`; a match that
 /// somebody opened has none.
@@ -48,8 +54,10 @@ struct Referee {
     ears: Vec<Hearing>
     /// The last words of each machine: the match, the number, the term, and the first tick that they lack. Match 0 for none.
     last: Vec<(u64, u64, u64, u64)>
-    /// How far each machine was, and for how many steps of a busy game it has not come further.
-    height: Vec<(u64, u64)>
+    /// How far each machine was as the room, for how many steps of a busy game it has not come further, and for how many it has told nobody anything.
+    height: Vec<(u64, u64, u64)>
+    /// The match of each machine and how much of it was settled, a hundred steps before the end.
+    late: Vec<(u64, u64)>
     gone: Vec<Gone>
     /// Words that were with a machine when it crashed, with their match.
     lost: Vec<(u64, u64)>
@@ -75,7 +83,7 @@ fn Referee.new(n: u64, seats: u64) -> Referee {
     Referee {
         step: 0, seats, histories: [], matches: [], seen: Vec.filled(n, Seen { start: 0, game: 0, word: 0, at: 0, line: 0, num: 0, floor: 0, confirmed: 0, settled: 0, odd: 0 }),
         in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)),
-        height: Vec.filled(n, (0, 0)), gone: [], lost: [], quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
+        height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], lost: [], quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
     }
 }
 fn Referee.wrong(r: Referee, machine: u64, what: str) -> Wrong { Wrong { step: r.step, machine, what: what.clone() } }
@@ -160,7 +168,7 @@ fn Referee.moved(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     }
     for x in mut r.in_time[i] { x.tick = 0 }
     r.last[i] = (0, 0, 0, 0)
-    r.height[i] = (0, 0)
+    r.height[i] = (0, 0, 0)
     r.seen[i].odd = 0
     r.ears[i].mute = true
 }
@@ -323,13 +331,24 @@ fn Referee.listens(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, cues:
     r.ears[i].could.clear()
     r.ears[i].heard = 0
 }
-/// While its game is busy a machine goes on all the same: as the room it closes ticks, as a guest it runs them, unless it is too far ahead.
-fn Referee.goes_on(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, busy: bool) fails { Wrong } {
-    let height = if c.room { c.confirmed } else { c.tick }
-    let waits = if c.room { height >= std.num.max(c.settled, c.term.start) + 32 || height >= c.settled + 64 || c.clock < c.began + 12 } else { height >= c.confirmed + 60 || height + 1 >= c.settled + 128 }
-    if !busy || waits || height != r.height[i].0 { r.height[i] = (height, 0); return () }
-    r.height[i].1 += 1
-    if r.height[i].1 > 8 { fail r.wrong(i, "a busy game held up the others") }
+/// While its game is busy a machine goes on all the same. As the room it closes ticks, if it may, and nobody's seat becomes empty because nothing is heard
+/// of them.
+fn Referee.goes_on(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, busy: bool) fails { Wrong } {
+    if !busy { r.height[i] = (0, 0, 0); return () }
+    let (height, settled, start) = (l.machines[i].core.confirmed, l.machines[i].core.settled, l.machines[i].core.term.start)
+    let may = l.machines[i].core.room && height < std.num.max(settled, start) + 32 && height < settled + 64 && l.machines[i].core.clock >= l.machines[i].core.began + 12
+    r.height[i] = (height, if may && height == r.height[i].0 { r.height[i].1 + 1 } else { 0 }, if r.speaks(l, i) { 0 } else { r.height[i].2 + 1 })
+    if r.height[i].1 > 8 || r.height[i].2 > 40 { fail r.wrong(i, "a busy game held up the others") }
+}
+/// Whether machine `i` has just told somebody of its match how it stands, or can reach nobody there.
+fn Referee.speaks(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> bool {
+    let game = l.machines[i].core.game
+    if r.counts.any({ x => x.2 == game && (x.1 == 2 || x.1 == 3) }) { return true }
+    for k in 0..l.n {
+        let start = l.machines[k].start
+        if k != i && (l.machines[i].reach >> k) & 1 == 1 && l.lines[i * l.n + k].dead <= l.step && l.machines[i].core.list.chairs.any({ x => x.taken && x.start == start }) { return false }
+    }
+    true
 }
 
 // What goes out.
@@ -426,13 +445,13 @@ fn Referee.in_time_again(mut r: Referee, l: Lab<Toy, Press, Heard>) fails { Wron
     for i in 0..l.n { if l.machines[i].on && l.machines[i].core.status is .Retrying && r.can_go_on(l, l.machines[i].core.game) { fail r.wrong(i, "goes on too late") } }
 }
 /// How far everybody is, a hundred steps before the end.
-fn Referee.remember(mut r: Referee, l: Lab<Toy, Press, Heard>) { for i in 0..l.n { r.height[i] = (l.machines[i].core.game, l.machines[i].core.settled) } }
+fn Referee.remember(mut r: Referee, l: Lab<Toy, Press, Heard>) { for i in 0..l.n { r.late[i] = (l.machines[i].core.game, l.machines[i].core.settled) } }
 /// The end: everybody who runs plays in some match, and all in one match agree about it.
 fn Referee.finish(mut r: Referee, l: Lab<Toy, Press, Heard>) fails { Wrong } {
     r.step = l.step
     for i in 0..l.n {
         if !l.machines[i].on { continue }
-        let (game, settled) = r.height[i]
+        let (game, settled) = r.late[i]
         if l.machines[i].core.status is .Retrying || l.machines[i].core.game != game || l.machines[i].core.settled < settled + 50 { fail r.wrong(i, "stands still for good") }
     }
     for i in 0..l.n {
