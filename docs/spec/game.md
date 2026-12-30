@@ -159,18 +159,18 @@ The ice is whole, everybody plays about, whoever fell climbs back. From tick 151
 
 ### 1.8 Bots
 
-Bots are part of the tick. They see only the world and use only its dice, so they are the same on every machine, and nobody sends anything about them. A bot thinks in every 24th, 12th or 6th tick and keeps to its plan (`plan`, `press`) in between. The seats take turns in equal steps, 6 ticks for easy ones and 3 for normal and hard ones, so of the hard ones two think at a time. With unequal steps one seat won 26 of 100 rounds; when all hard ones thought in the same tick they copied each other, and a quarter of their rounds lasted 41 s or more *(measured)*. For 14 ticks after a hit harder than 30 it thinks nothing: people need as long to see what happened to them. The numbers stand in `Skill` in `floe/rules/bots.blood`, tuned by counting rounds.
+Bots are part of the tick. They see only the world and use only its dice, so they are the same on every machine, and nobody sends anything about them. A bot thinks in every 36th, 24th or 12th tick and keeps to its plan (`plan`, `press`) in between. The seats take turns in equal steps, a quarter of that. With unequal steps one seat won 26 of 100 rounds; when all hard ones thought in the same tick they copied each other, and a quarter of their rounds lasted 41 s or more *(measured)*. For 14 ticks after a hit harder than 30, an easy one for 26, it thinks nothing: people need as long to see what happened to them. The numbers stand in `Skill` in `floe/rules/bots.blood`, tuned by counting rounds, and with a model of somebody who plays for the first time: they aim up to 22 degrees beside, see the others 13 ticks late and themselves 7. Alone against three bots they win 40 of 100 rounds against easy ones, 26 against normal and 8 against hard ones *(measured; 25 would be even)*. The game begins with normal ones, and a first game that one always loses is the last one.
 
 | | Easy | Normal | Hard |
 |---|---|---|---|
-| Thinks every | 24 ticks | 12 | 6 |
-| Aims | up to 3 of 32 directions off | up to 2 off | exactly |
+| Thinks every | 36 ticks | 24 | 12 |
+| Aims | up to 5 of 32 directions off | up to 4 off | up to 1 off |
 | Aims at where the other one will be in | 0 ticks | 0 | 7 |
 | Whom | the nearest | the nearest | within 22 px whoever has the most fish, else the nearest |
-| Begins to puff up, once a push would go outwards | at 1 in 8 thoughts | 1 in 4 | 1 in 8 |
+| Begins to puff up, once a push would go outwards | at 1 in 12 thoughts | 1 in 4 | 1 in 5 |
 | Holds the button | 10 to 45 ticks, by chance | as long as the way needs | as long as the way needs |
 | Looks whether a dash that misses ends on ice | never | every other time | always |
-| Saves itself with a dash when it hangs over the water | never | every other time | always |
+| Saves itself with a dash when it hangs over the water | never | never | always |
 | Throws, once it is lined up | 1 in 6 thoughts | 1 in 6 | 1 in 3 |
 
 On the ice, the first that fits:
@@ -859,15 +859,15 @@ The names below are the names in the code, word for word. No name stands twice i
 
 | Test | Shows |
 |---|---|
-| a bot thinks every 24th, 12th or 6th tick, and the seats take turns in equal steps | also from the last seat to the first. **Bug:** seven ticks from each to the next |
+| a bot thinks every 36th, 24th or 12th tick, and the seats take turns in equal steps | also from the last seat to the first. **Bug:** seven ticks from each to the next |
 | a bot goes for the nearest one who stands, a hard one for whoever has the most fish close by | as its name says |
 | a bot pushes only outwards, and else first goes behind the other one | **Bug:** the spot behind them never lies beyond the middle |
-| easy bots aim badly, normal ones less so, and hard ones exactly and ahead | as its name says |
+| easy bots aim badly, normal ones less so, and hard ones well and ahead | as its name says |
 | how long and how often a bot holds the button | as its name says |
 | a hard bot dashes only where a miss ends on ice, a normal one asks every other time, an easy one never | as its name says |
 | a bot that slides off or whose ice goes turns back, and a good one dashes when it hangs over the water | **Bugs:** it looks only every twelfth tick; it dashes while it still has ice under it |
 | what a bot thinks on one side it thinks on every side | 100 scenes for each of 8 seeds and three strengths, four who stand or swim anywhere, turned by one, two and three quarters: the bot goes the same way, turned back. **Bug:** it goes behind the other one only across |
-| a bot thinks nothing for 14 ticks after a hard hit | as its name says |
+| a bot thinks nothing for 14 ticks after a hard hit, an easy one for 26 | as its name says |
 | a bot with nobody to push goes to the middle and stays there | as its name says |
 | a bot in the water lines its ball up and throws at one thought in six, a hard one in three | as its name says. Hard ones go for the nearest as well, and with nobody to throw at it lies still |
 | no bot walks into the water, stands pressed against another one for long, or trembles | **Bug:** it does not look where it slides |
@@ -878,12 +878,13 @@ The names below are the names in the code, word for word. No name stands twice i
 |---|---|
 | rounds between bots are fair to every seat and corner, and none is too short or too long | 250 rounds each of normal, easy and hard bots. Of those decided every seat and every corner won 13 to 37 of 100. At most a tenth are draws. The shortest takes 3 s or more, the middle one 20 to 40 s, 95 of 100 at most 55 s, the longest 62 s. In more than 40 of 100 whole pieces of ten seconds after the first one somebody falls. At least one snowball in twenty hits. **Bug:** bots dash at every thought |
 | hard bots beat normal ones, and normal ones easy ones | Two against two in every order of seats, 200 rounds each: the stronger ones win 60 of 100 or more. Between equal ones it is 43 to 58, by chance *(measured)*. **Bug:** hard ones play like normal ones |
+| somebody who plays for the first time wins about every fourth round against normal bots | The model of 1.8, 400 rounds alone against three of them: 72 to 136 won. In the long run 26 of 100, and chance alone goes up to 8 beside that. **Bug:** normal ones think every 12th tick and aim up to 2 directions off |
 | rounds are counted as they were played | 80 rounds of easy bots and 40 of hard ones, written down one by one and counted in another way: the same numbers. **Bug:** the last piece of a round, which always has a fall, counts as well |
 | whoever counts rounds sees what is wrong with them | Counts made by hand, each with one bound broken: `Rounds.wrong` names that one |
 
 **Thousands:** `out/floe-tools.exe rounds 10000`, in the acceptance: ten thousand rounds each of easy, normal and hard bots with the same bounds, but 23 to 27 of 100 for every seat and every corner and a fall in more than half of the pieces, and 1,000 rounds for each pair of strengths. In 250 rounds chance alone goes farther than that, and a test that is red by chance sends somebody to look for nothing. If a bound does not hold, the numbers of 1.4 and 1.8 are turned, never the bound. The first to turn: too long, `45` in `breaks_at` up; too many draws, the 70 px from which bots push; hard bots too weak, `lead`; too many very short ones, `dashes` up; a seat better than the others, when the seats think (1.8).
 
-*(measured)*: the shortest round takes 3.2 s, the middle one 26 to 28 s, 95 of 100 at most 37 s, the longest 45.5 s. Of 600,000 other rounds between hard bots none was over in less than 3 s, and four in less than 3.25. Every seat and every corner wins 24.4 to 26.0 of 100. Two against two, hard bots win 90 of 100 rounds against easy and 72 against normal ones, normal ones 82 against easy.
+*(measured)*: the shortest round takes 3.2 s, the middle one 29 to 31 s, 95 of 100 at most 41 s, the longest 48.2 s. In 51 to 54 of 100 whole pieces somebody falls. Every seat and every corner wins 24.3 to 26.0 of 100. Two against two, hard bots win 97 of 100 rounds against easy and 90 against normal ones, normal ones 78 against easy.
 
 `floe/whole/guess_tests.blood`:
 
@@ -1346,7 +1347,7 @@ Nothing of this can be tried by an agent on this PC. Each is one short look.
 | Steam | first `tools\steam\first.cmd`, then the game, then a second account (`ways.md`, "The first real session") | the overlay lies on the picture, the invitation arrives, "Join Game" leads into the match |
 | Two homes, 40, 120 and 200 ms apart, also with 2 of 100 packets lost | some matches each | hardly ever "but I was gone already", and the numbers STALL and REPEAT of `room.md` annoy nobody |
 | Fun | four people who talk to each other while they play | they laugh, and somebody asks for another match |
-| How strong the bots are | somebody who has never played plays ten rounds alone against normal bots, with which the game begins, and ten against easy ones | they win some of each. Whoever plays no better than an easy bot wins 25 of 100 rounds against three easy ones, 5 against normal and 2 against hard ones *(measured)*. If the normal ones nearly always win, the game begins with easy ones: `bots: u8 = 1` in `floe/taste.blood`. Or `every` and `off` of `NORMAL` go up in `floe/rules/bots.blood`, and with them every known picture changes |
+| How strong the bots are | somebody who has never played plays ten rounds alone against normal bots, with which the game begins, and ten against easy ones | they win two or three of ten against normal ones and about four against easy ones, as the model of 1.8 does. If they win hardly any, `every` and `off` of `NORMAL` go up in `floe/rules/bots.blood`, and with them the known pictures change |
 | The guide | somebody who has never seen this repository goes by it | they get to two windows that play with each other without asking (8.6) |
 
 ## A Letters
