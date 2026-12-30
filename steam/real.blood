@@ -26,11 +26,12 @@ const BESIDE_THE_PROGRAM: u32 = 0x200
 
 pub layer Valve: Client needs { C, Opener } {
     let session: Mutex<Vec<Session>> = Mutex.new([]) // one, or none
+    let is_read: Mutex<bool> = Mutex.new(false) // the ordinary command line. It counts once, also if Steam was closed and opened again
     fn start(role: Role, app: u32) -> Option<NoSteam> { begin(session, role, app) }
     fn stop() { end(session) }
     fn is_running() -> bool { file() is .None && Kernel.is_steam_running() }
     fn word() -> Option<Word> { session.with { mut s => s[0].word() } }
-    fn launch_text() -> str { session.with { mut s => s[0].launch_text() } }
+    fn launch_text() -> str { session.with { mut s => s[0].launch_text(!is_read.with({ mut r => std.mem.replace(mut r, true) })) } }
     fn sign_in(title: str) { session.with { mut s => s[0].sign_in(title) } }
 
     fn me() -> u64 { session.with { mut s => s[0].me() } }
@@ -85,7 +86,7 @@ struct Session {
     lobbies: steam.valve.ISteamMatchmaking, friends: steam.valve.ISteamFriends, user: steam.valve.ISteamUser, stats: steam.valve.ISteamUserStats
     apps: steam.valve.ISteamApps, server: steam.valve.ISteamGameServer
     listens: u32 = 0, group: u32 = 0
-    begun: bool = false // the ordinary command line has been read
+
     asking: bool = false // Valve still has letters for this round
     waiting: Vec<u64> = Vec.filled(64, 0), next: u64 = 0, have: u64 = 0 // messages that Valve handed over and nobody has read
 }
@@ -213,16 +214,13 @@ fn said(l: steam.valve.Letter, p: steam.valve.Pack) -> Word {
     }
 }
 
-fn Session.launch_text(mut s: Session) -> str needs { C } {
+/// Where the text of a friend arrives depends on a setting on Valve's site: Steam tells it, or it stands on the ordinary command line.
+fn Session.launch_text(s: Session, first: bool) -> str needs { C } {
     if s.role is .Server { return "" }
     let line: Vec<u8> = Vec.filled(1024, 0)
     let _ = steam.valve.Apps.get_launch_command_line(s.apps, mut line, 1024)
-    let end = line.find_index({ b => b == 0 }) ?? line.len()
-    let own = std.text.from_utf8_lossy(line[0..end])
-    // Where the text of a friend arrives depends on a setting on Valve's site: here, or on the ordinary command line. That one counts only at the start.
-    if s.begun { return own }
-    s.begun = true
-    "$own ${text(Kernel.command_line())}"
+    let own = std.text.from_utf8_lossy(line[0..line.find_index({ b => b == 0 }) ?? line.len()])
+    if first { "$own ${windows_text(Kernel.command_line())}" } else { own }
 }
 fn Session.me(s: Session) -> u64 needs { C } { if s.role is .Server { steam.valve.GameServer.get_steam_id(s.server) } else { steam.valve.User.get_steam_id(s.user) } }
 fn Session.is_online(s: Session) -> bool needs { C } { if s.role is .Server { steam.valve.GameServer.b_logged_on(s.server) } else { steam.valve.User.b_logged_on(s.user) } }
@@ -292,3 +290,7 @@ fn Session.end_check(s: Session, who: u64) needs { C } { if s.role is .Server { 
 /// For the time of one call. Text with a zero byte in it becomes "".
 fn c(text: str) -> std.ffi.CStr needs { std.mem.Arena } { std.ffi.CStr.from_str(text) ?? c"" }
 fn text(from: Option<std.ffi.CStr>) -> str { if from is .Some(t) { t.to_str() ?? "" } else { "" } }
+/// The folder of the game may have any name, and Windows writes it in the letters of the country. What is no UTF-8 is replaced, and all behind it is read as it is.
+fn windows_text(from: Option<std.ffi.CStr>) -> str needs { steam.valve.Memory } {
+    if from is .Some(t) { std.text.from_utf8_lossy(steam.valve.copied(t.as_ptr(), t.len().to_i32())) } else { "" }
+}
