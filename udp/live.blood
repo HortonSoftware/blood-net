@@ -75,7 +75,7 @@ linear struct Desk {
     port: u16, shown: str
     /// What a stranger has to know. Drawn when the program starts, and nowhere but in the link at the door.
     word: str
-    /// One, or none: nobody was called so far, or there is no network. `taken`: another program has the port.
+    /// One, or none: nobody was called so far, or there is no network. `taken`: the port cannot be had.
     sockets: Vec<Socket>, taken: bool
     keys: net.Keys
     /// For the cookies: the newer secret, the one before it, and when the newer one was due.
@@ -202,7 +202,7 @@ fn Desk.proof(mut d: Desk, on: Option<net.Line>) -> Vec<net.Proof> {
 }
 fn Desk.door(mut d: Desk) -> net.Door needs { std.sys.Net } {
     let no = if d.port == 0 { "Nobody can come in by address: the game was started without --port." }
-        else if d.taken { "The port ${d.port} is taken by another program." }
+        else if d.taken { "The port ${d.port} is not free. Try another one." }
         else if d.sign.guests == .Nobody { "Nobody can join just now." }
         else if d.sign.taken >= d.sign.seats { "The match is full." }
         else { "" }
@@ -248,7 +248,7 @@ priv fn Desk.take(mut d: Desk, from: std.sys.SocketAddr, mut into: Vec<u8>) -> O
         .Hi { session, start } => { let badge = d.keys.badge.write(); let _ = d.out(from, Word.write(.Cookie { session, cookie: cookie(d.secrets[0], from, session, start), badge })); .None }
         .Cookie { session, cookie: proof, badge } => { d.take_cookie(from, session, move proof, badge); .None }
         .Show { session, cookie: proof, badge, sealed } => { d.take_show(from, session, proof, badge, sealed); .None }
-        .Ok { session, mine, sealed } => { d.take_ok(from, session, mine, sealed); .None }
+        .Ok { session, sealed } => { d.take_ok(from, session, sealed); .None }
         .Box { session, sealed } => d.take_box(from, session, sealed, mut into)
     }
 }
@@ -297,7 +297,7 @@ priv fn Desk.take_show(mut d: Desk, from: std.sys.SocketAddr, session: u64, proo
     if d.known(badge) is .Some(i) {
         // This badge was here before. To open it costs next to nothing, so it needs no share, and nobody who copied one can use that up.
         if !d.met[i].seal.unwrap(sealed, mut shown) { return }
-        match d.refusal(badge, shown) { .Some(why) => { let no = d.keys.wrap(d.met[i].seal, [why.number()]); d.answer(from, session, 0, move no) }, .None => d.let_in(i, from, session) }
+        match d.refusal(badge, shown) { .Some(why) => { let no = d.keys.wrap(d.met[i].seal, in_ok(0, .Some(why))); d.answer(from, session, move no) }, .None => d.let_in(i, from, session) }
         return
     }
     // Nothing in the badge is proven yet, and everybody gets a machine's key with its COOKIE. So whoever shows this one's own counts as a stranger although it may have a
@@ -307,7 +307,7 @@ priv fn Desk.take_show(mut d: Desk, from: std.sys.SocketAddr, session: u64, proo
     if !seal.unwrap(sealed, mut shown) { return }
     let place = d.free_place()
     let no: Option<net.Why> = if d.refusal(badge, shown) is .Some(why) { .Some(why) } else if place is .None { .Some(.Busy) } else { .None }
-    if no is .Some(why) { let sealed_no = d.keys.wrap(seal, [why.number()]); d.answer(from, session, 0, move sealed_no); return }
+    if no is .Some(_) { let sealed_no = d.keys.wrap(seal, in_ok(0, no)); d.answer(from, session, move sealed_no); return }
     if net.Badge.read(bytes) is .None { return }
     if place is .Some(at) { d.remember(at, badge, move seal); d.let_in(at, from, session) }
 }
@@ -338,25 +338,25 @@ priv fn Desk.let_in(mut d: Desk, met: u64, from: std.sys.SocketAddr, session: u6
     let there = d.ends.find_index({ e => e.met == met && e.theirs == session && same(e.address, from) })
     if there is .None && !d.lines.take(from, d.belongs(d.met[met].key), d.now) { return }
     let mine = if there is .Some(i) { d.ends[i].mine } else { net.draw_number() }
-    let sealed = d.keys.wrap(d.met[met].seal, [])
-    d.answer(from, session, mine, move sealed)
+    let sealed = d.keys.wrap(d.met[met].seal, in_ok(mine, .None))
+    d.answer(from, session, move sealed)
     if there is .None { d.stand(met, from, mine, session) }
 }
-priv fn Desk.answer(mut d: Desk, to: std.sys.SocketAddr, session: u64, mine: u64, move sealed: Vec<u8>) needs { std.sys.Net } { let _ = d.out(to, Word.write(.Ok { session, mine, sealed: move sealed })) }
+priv fn Desk.answer(mut d: Desk, to: std.sys.SocketAddr, session: u64, move sealed: Vec<u8>) needs { std.sys.Net } { let _ = d.out(to, Word.write(.Ok { session, sealed: move sealed })) }
 /// The answer to a SHOW of this program. Of an earlier try as well: the way there and back may take longer than one try.
-priv fn Desk.take_ok(mut d: Desk, from: std.sys.SocketAddr, session: u64, theirs: u64, sealed: Vec<u8>) needs { std.sys.Net } {
+priv fn Desk.take_ok(mut d: Desk, from: std.sys.SocketAddr, session: u64, sealed: Vec<u8>) needs { std.sys.Net } {
     let .Some(i) = d.calls.find_index({ c => c.session == session && same(c.address, from) }) else { return }
     let .Some(met) = d.calls[i].met else { return }
     let said: Vec<u8> = []
     if !d.met[met].seal.unwrap(sealed, mut said) { return }
     let dialled = d.calls[i].goal == .Dial
-    if said.is_empty() {
+    if said.len() == 8 {
         if dialled { let word = d.calls[i].word.clone(); d.at_home(from, word, met) }
         let _ = try d.calls.swap_remove(i)
-        d.stand(met, from, session, theirs)
+        d.stand(met, from, session, std.bytes.load_u64_le(said, 0))
     } else if dialled {
         let _ = try d.calls.swap_remove(i)
-        d.tidings.push(.Refused(WAY, net.Why.from(said[0])))
+        d.tidings.push(.Refused(WAY, net.Why.from(said[8])))
     } // else they may not have heard yet who belongs there, and this call goes on
 }
 priv fn Desk.take_box(mut d: Desk, from: std.sys.SocketAddr, session: u64, sealed: Vec<u8>, mut into: Vec<u8>) -> Option<net.Line> needs { std.sys.Random } {

@@ -23,17 +23,18 @@ export async function play(address, ...parts) {
   let e = null, game = 0n, busy = false, over = false, late = 0
   let struck = 0, held = 0, leant = 0, pressed = -TAP, by = matchMedia('(pointer: coarse)').matches ? 2 : 0
   let mouse = null, moved = false, turned = 0, rows = 0, taps = [], text = '', typing = false, sent = 0
-  let paint = null, glass = [0, 0], times = 1, sea = -1, audio = null, ends = 0, lit = null, begun = false, here = ''
+  let paint = null, glass = [0, 0], times = 1, sea = -1, audio = null, ends = 0, lit = null, begun = false, here = '', shares = true
 
   const ratio = () => devicePixelRatio || 1
   const bytes = (at, count) => new Uint8Array(e.memory.buffer, at >>> 0, count >>> 0)
   const words = (at, count) => new TextDecoder().decode(bytes(at, count).slice())
   const put = (text, at, room) => { const from = new TextEncoder().encode(text).subarray(0, room >>> 0); bytes(at, from.length).set(from); return from.length }
 
-  // All gamepads count as one: every button of each, and the stick that is pushed farthest.
+  // All gamepads count as one: every button of each, and the stick that is pushed farthest. A site that shows this page in a frame may forbid them.
+  const gamepads = () => { try { return navigator.getGamepads?.() ?? [] } catch { return [] } }
   const gamepad = () => {
     let bits = 0, x = 0, y = 0
-    if (!document.hidden && document.hasFocus()) for (const pad of navigator.getGamepads?.() ?? []) {
+    if (!document.hidden && document.hasFocus()) for (const pad of gamepads()) {
       if (pad?.mapping !== 'standard') continue
       for (const [i, bit] of PAD) if (pad.buttons[i]?.pressed) bits |= bit
       if (Math.hypot(pad.axes[0], pad.axes[1]) > Math.hypot(x, y)) [x, y] = pad.axes
@@ -118,11 +119,14 @@ export async function play(address, ...parts) {
       source.start(ends)
       ends += n / RATE
     },
-    // A phone has a window of its own for sending things. Else the text is marked in a field and copied from there: that says at once whether it went, which
-    // `clipboard` does not.
+    // A phone has a window of its own for sending things. If the browser refuses it, which it says too late for this press, the next one copies. Else the text is
+    // marked in a field and copied from there: that says at once whether it went, which `clipboard` does not.
     page_copy(at, count) {
       const all = words(at, count)
-      if (by === 2 && navigator.share) { navigator.share(/^https?:/.test(all) ? { url: all } : { text: all }).catch(() => {}); return 2 }
+      if (by === 2 && shares && navigator.share) {
+        navigator.share(/^https?:/.test(all) ? { url: all } : { text: all }).catch(error => { if (error.name === 'NotAllowedError') shares = false })
+        return 2
+      }
       const box = Object.assign(document.createElement('textarea'), { value: all, readOnly: true })
       box.style.cssText = 'position: fixed; top: 0; left: 0; opacity: 0; font-size: 16px'
       document.body.append(box)
@@ -171,7 +175,8 @@ export async function play(address, ...parts) {
   // Nobody sees a hidden page, and it is not painted, but its match goes on.
   const clock = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 16)'])))
   clock.onmessage = () => { if (document.hidden) frame() }
-  document.addEventListener('visibilitychange', () => { if (begun && !document.hidden) wake() })
+  const let_go = () => { down.clear(); fingers.clear() }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) let_go(); else if (begun) wake() })
 
   addEventListener('keydown', ev => {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return
@@ -188,7 +193,7 @@ export async function play(address, ...parts) {
   })
   // A Mac does not say which keys were let go while its command key was down.
   addEventListener('keyup', ev => { if (ev.key === 'Meta') down.clear(); else down.delete(ev.code) })
-  addEventListener('blur', () => { down.clear(); fingers.clear() })
+  addEventListener('blur', let_go)
   addEventListener('paste', ev => { if (!typing) { text += ev.clipboardData.getData('text/plain').slice(0, 1000); wake(); frame() } })
   // The game's text becomes what stands in the field, whatever a phone's keyboard does with it.
   field.addEventListener('input', () => { if (typing) { text += '\b'.repeat(sent) + field.value; sent = [...field.value].length } })

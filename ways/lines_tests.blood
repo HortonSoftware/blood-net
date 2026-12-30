@@ -1124,17 +1124,34 @@ test "a server that stands again is found at its address, and whoever has left i
         assert s.knows(1) == [2, 3] && s.knows(2) == [1, 3]
         // And that is where they are now.
         for me: u64 in 2..4 { s.homes[me].news = []; s.dials(me, address); s.wait(17); assert s.heard(me, ["refused: NoAnswer"]) }
-        // The network of 2 is away, and its player asks for the same address once more. The machine there has no seat and cannot call back, but 2 goes on calling.
-        let here = s.homes[2].party
-        s.parties[here].seated = [2, 3]
-        s.parties[here].guests = .Nobody
+        (move s).end()
+    }
+}
+
+test "whoever asks for the address of their match once more does not lose it" {
+    provide { Bare } {
+        // 1 is a server without a player. The router of 2 lets no call in, so 2 has to call as often as their line breaks.
+        let s = Stage.new(3)
+        s.only(UDP)
+        s.homes[1].house = true
+        s.roads[UDP].with_mutex { mut r => r.behind.push(2) }
+        s.hosts(1)
+        s.wait(100)
+        let address = s.link(1, UDP)
+        s.joins([2, 3], 1, UDP)
+        s.wait(1_000)
+        assert s.knows(2) == [1, 3]
+        // The network of 2 is away. Its player asks for the same address again and again, then for another one, and nobody answers.
         for x in [1u64, 3] { s.cuts(UDP, 2, x, true) }
         s.wait(13_000)
-        s.homes[2].news = []
-        s.dials(2, address)
-        s.wait(7_000)
-        assert s.heard(2, ["refused: NoAnswer"]) && s.homes[2].party == here
-        s.wait(20_000)
+        for place in [address.clone(), "10.0.0.9"] {
+            s.homes[2].news = []
+            s.dials(2, address)
+            s.wait(500)
+            s.dials(2, place)
+            s.wait(7_000)
+            assert s.heard(2, ["refused: NoAnswer"]) && s.homes[2].party == s.homes[1].party
+        }
         for x in [1u64, 3] { s.cuts(UDP, 2, x, false) }
         s.wait(6_000)
         assert s.ways(1, 2) == [UDP] && s.ways(2, 3) == [UDP]
@@ -1809,6 +1826,26 @@ test "silent lines push nobody out who has a seat and comes back" {
         for x in 3..23 { s.dials(x, place) }
         s.wait(2_200)
         assert s.heard(1, ["2 came"])
+        (move s).end()
+        // The same at the door of a guest: whoever comes back holds the room and has no player, so no seat.
+        s = Stage.new(22)
+        s.only(UDP)
+        s.homes[1].house = true
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([2], 1, UDP)
+        place = s.link(2, UDP)
+        for x in 3..23 { s.starts(x) }
+        s.cuts(UDP, 1, 2, true)
+        s.wait(20_000)
+        assert s.heard(2, ["1 came", "1 lost"])
+        s.roads[UDP].with_mutex { mut r => r.delay = 1_000; for x in 3..23 { r.dumb.push(x) } }
+        s.cuts(UDP, 1, 2, false)
+        for _ in 0..400 { if s.roads[UDP].with_mutex({ mut r => r.lines(1, 2) }) == 0 { s.wait(17) } }
+        s.wait(250)
+        for x in 3..23 { s.dials(x, place) }
+        s.wait(2_200)
+        assert s.heard(2, ["1 came"])
         (move s).end()
     }
 }

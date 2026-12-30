@@ -15,7 +15,7 @@ fn a_word(mut t: std.Tape) -> Word {
         0 => .Hi { session, start: a_key(mut t) }
         1 => .Cookie { session, cookie: some_bytes(32, mut t), badge: some_bytes(128, mut t) }
         2 => .Show { session, cookie: some_bytes(32, mut t), badge: some_bytes(128, mut t), sealed: some_bytes(34, mut t) }
-        3 => .Ok { session, mine: t.draw<u64>(), sealed: some_bytes(24 + t.pick(2), mut t) }
+        3 => .Ok { session, sealed: some_bytes(32 + t.pick(2), mut t) }
         _ => .Box { session, sealed: some_bytes(25 + t.pick(1_101), mut t) }
     }
 }
@@ -44,8 +44,9 @@ test "words: each thing of a packet is at its place" {
     assert answer.len() == 170 && answer[..2] == [129, 1] && answer[2..10] == [1, 2, 3, 4, 5, 6, 7, 8] && answer[10..42] == cookie_ && answer[42..] == badge
     let show = Word.write(.Show { session, cookie: cookie_.clone(), badge: badge.clone(), sealed: Vec.filled(34, 9) })
     assert show.len() == 204 && show[..2] == [130, 1] && show[2..10] == [1, 2, 3, 4, 5, 6, 7, 8] && show[10..42] == cookie_ && show[42..170] == badge && show[170..] == Vec.filled(34, 9u8)
-    let ok = Word.write(.Ok { session, mine: 0x18, sealed: Vec.filled(25, 9) })
-    assert ok.len() == 42 && ok[0] == 131 && ok[1..9] == [1, 2, 3, 4, 5, 6, 7, 8] && ok[9..17] == [0x18, 0, 0, 0, 0, 0, 0, 0] && ok[17..] == Vec.filled(25, 9u8)
+    let ok = Word.write(.Ok { session, sealed: Vec.filled(33, 9) })
+    assert ok.len() == 42 && ok[0] == 131 && ok[1..9] == [1, 2, 3, 4, 5, 6, 7, 8] && ok[9..] == Vec.filled(33, 9u8)
+    assert in_ok(session, .None) == [1, 2, 3, 4, 5, 6, 7, 8] && in_ok(0, .Some(.Banned)) == [0, 0, 0, 0, 0, 0, 0, 0, 6]
     let box = Word.write(.Box { session, sealed: Vec.filled(1_125, 9) })
     assert box.len() == 1_134 && box[0] == 132 && box[1..9] == [1, 2, 3, 4, 5, 6, 7, 8] && box[9..] == Vec.filled(1_125, 9u8)
     let six = Note.write(.Meet { address: std.sys.SocketAddr.parse("[2001:db8::7]:4433")?, key: start })
@@ -120,23 +121,26 @@ test "words: a cookie is another one as soon as anything in it is" (seed: u64, m
     assert good != cookie(secret, moved, session, start)
 }
 
-/// How a machine stands to IPv6, and whether another program has the port there. `Unplugged`: it has no network at all.
-@derive(Copy, Eq) enum Six { Works, Missing, Alone, Taken, Nowhere, Unplugged }
-/// A made-up machine, for what is not to be tried here: a socket on all addresses would make Windows ask the person in front of this PC. `held` counts the sockets
-/// that are open. Every socket gives `errors` errors, and then packets from ::ffff:203.0.113.7.
-layer Machine(six: Six, errors: u64, move held: Shared<Mutex<u64>>): std.sys.Net {
+/// How a machine stands to IPv6, and whether the port is free there: another program has it, or the system keeps it for itself. `Unplugged`: it has no network at all.
+@derive(Copy, Eq) enum Six { Works, Missing, Alone, Taken, Kept, Nowhere, Unplugged }
+/// How many sockets are open on it, and the addresses to which any was bound.
+struct Used { open: u64 = 0, bound: Vec<str> = [] }
+/// A made-up machine, for what is not to be tried here: a socket on all addresses would make Windows ask the person in front of this PC. Every socket gives `errors`
+/// errors, and then packets from ::ffff:203.0.113.7.
+layer Machine(six: Six, errors: u64, move used: Shared<Mutex<Used>>): std.sys.Net {
     let left: Mutex<u64> = Mutex.new(errors)
     fn socket(family: std.sys.IpFamily, _kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } {
         if six == .Unplugged || (family == .V6 && six == .Missing) { fail std.sys.io_of(std.os.EAFNOSUPPORT, "") }
-        held.with_mutex { mut h => h += 1 }
+        used.with_mutex { mut u => u.open += 1 }
         std.os.from_raw(if family == .V6 { 6 } else { 4 })
     }
     fn set_v6_only(_fd: std.os.Fd, on: bool) fails { std.sys.IoError } { if on || six == .Alone { fail std.sys.io_of(std.os.ENOPROTOOPT, "") } }
-    fn bind(fd: std.os.Fd, _addr: std.sys.SocketAddr) fails { std.sys.IoError } {
-        if fd.borrow().raw_fd() == 6 && six == .Taken { fail std.sys.io_of(std.os.EADDRINUSE, "") }
-        if fd.borrow().raw_fd() == 6 && six == .Nowhere { fail std.sys.io_of(std.os.EADDRNOTAVAIL, "") }
+    fn bind(fd: std.os.Fd, addr: std.sys.SocketAddr) fails { std.sys.IoError } {
+        let no: i32 = match six { .Taken => std.os.EADDRINUSE, .Kept => std.os.EACCES, .Nowhere => std.os.EADDRNOTAVAIL, _ => 0 }
+        if fd.borrow().raw_fd() == 6 && no != 0 { fail std.sys.io_of(no, "") }
+        used.with_mutex { mut u => u.bound.push(addr.text()) }
     }
-    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd); held.with_mutex { mut h => h -= 1 } }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd); used.with_mutex { mut u => u.open -= 1 } }
     fn recv_from(_fd: std.os.Fd, mut into: std.bytes.Bytes, _max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } {
         if left.with({ mut n => if n > 0 { n -= 1; true } else { false } }) { fail std.sys.io_of(std.os.ECONNRESET, "") }
         into.push_byte(9)
@@ -163,18 +167,25 @@ layer Machine(six: Six, errors: u64, move held: Shared<Mutex<u64>>): std.sys.Net
 }
 /// What `open_socket` on all addresses makes on such a machine: 6 or 4, or 0 for none. And how many sockets are open in the end.
 fn opened(six: Six) -> (u64, u64) {
-    let held: Shared<Mutex<u64>> = Shared.new_mutex(0)
-    defer Shared.release_mutex(move held)
-    let kind: u64 = provide { Machine(six, 0, held.share()) } {
+    let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
+    defer Shared.release_mutex(move used)
+    let kind: u64 = provide { Machine(six, 0, used.share()) } {
         if move open_socket(4433, "") is .Some(s) { let (k, fd): (u64, i32) = (if s.six { 6 } else { 4 }, s.fd.borrow().raw_fd()); (move s).close(); if fd.to_u64() == k { k } else { 1 } } else { 0 }
     }
-    (kind, held.with_mutex { mut h => h })
+    (kind, used.with_mutex { mut u => u.open })
+}
+/// Where a socket for `shown` hears something.
+fn bound(six: Six, shown: str) -> Vec<str> {
+    let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
+    defer Shared.release_mutex(move used)
+    provide { Machine(six, 0, used.share()) } { if move open_socket(4433, shown) is .Some(s) { (move s).close() } }
+    used.with_mutex { mut u => u.bound.clone() }
 }
 /// The first packet that one call of `receive` finds behind so many errors.
 fn behind(errors: u64) -> Option<std.sys.SocketAddr> {
-    let held: Shared<Mutex<u64>> = Shared.new_mutex(0)
-    defer Shared.release_mutex(move held)
-    provide { Machine(.Works, errors, held.share()) } {
+    let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
+    defer Shared.release_mutex(move used)
+    provide { Machine(.Works, errors, used.share()) } {
         let .Some(s) = move open_socket(4433, "") else { return .None }
         defer (move s).close()
         s.receive()
@@ -186,7 +197,12 @@ fn far() -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 
 test "socket: IPv6 and IPv4 at once, IPv4 alone where there is no IPv6, and none if the port is taken for one of the two" {
     assert opened(.Works) == (6, 0)
     for without in [Six.Missing, .Alone, .Nowhere] { assert opened(without) == (4, 0) }
-    assert opened(.Taken) == (0, 0) && opened(.Unplugged) == (0, 0)
+    for no in [Six.Taken, .Kept, .Unplugged] { assert opened(no) == (0, 0) }
+}
+test "socket: for 127.0.0.1 and ::1 nothing outside this PC reaches it, for anything else everybody does" {
+    for six in [Six.Works, .Missing] { assert bound(six, "127.0.0.1") == ["127.0.0.1:4433"] }
+    assert bound(.Works, "::1") == ["[::1]:4433"] && bound(.Missing, "::1").is_empty()
+    for shown in ["", "203.0.113.7", "localhost"] { assert bound(.Works, shown) == ["[::]:4433"] && bound(.Missing, shown) == ["0.0.0.0:4433"] }
 }
 test "socket: a good packet behind many errors is found, and errors without end hold nobody up" {
     assert behind(0) == .Some(far()) && behind(63) == .Some(far()) && behind(std.u64.MAX) is .None
@@ -499,9 +515,9 @@ fn Stranger.show(mut s: Stranger, session: u64, proof: [u8], badge: [u8], word: 
 fn Stranger.verdict(s: Stranger, answers: Vec<Vec<u8>>, badge: [u8]) -> Option<Option<net.Why>> {
     let .Some(seal) = s.keys.seal(claimed(badge)) else { return .None }
     for a in answers {
-        if Word.read(a) is .Some(.Ok { session: _, mine: _, sealed }) {
+        if Word.read(a) is .Some(.Ok { session: _, sealed }) {
             let said: Vec<u8> = []
-            if seal.unwrap(sealed, mut said) { return .Some(if said.is_empty() { .None } else { .Some(net.Why.from(said[0])) }) }
+            if seal.unwrap(sealed, mut said) { return .Some(if said.len() == 8 { .None } else { .Some(net.Why.from(said[8])) }) }
         }
     }
     .None
@@ -1511,7 +1527,7 @@ test "the door says how it stands, and gives a link only when somebody can come 
         ann.desk.open(none)
         assert ann.desk.door() == closed("Nobody can join just now.")
         ann.desk.taken = true
-        assert ann.desk.door() == closed("The port 4433 is taken by another program.")
+        assert ann.desk.door() == closed("The port 4433 is not free. Try another one.")
         ann.desk.port = 0
         assert ann.desk.door() == closed("Nobody can come in by address: the game was started without --port.")
         (move ann).end()
@@ -1614,10 +1630,28 @@ test "one tiding of this way and one from below in turn" {
         end_desk((move desk).into_inner())
     }
 }
+test "without --port nothing listens before the first call" {
+    let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
+    defer Shared.release_mutex(move used)
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimClock, std.sim.SimRandom, net.Shelf.Forget, net.Ways.None, Machine(.Works, 0, used.share()) } {
+        provide { Live(0, "") } {
+            // An ordinary game: its door is open to friends, and it runs for a while.
+            net.Ways.open("floe 1", net.Sign { guests: .Invited, seats: 4 })
+            let into: Vec<u8> = []
+            for _ in 0..100 { std.sim.ClockCtrl.advance(SECOND); assert net.Ways.next(mut into) is .None && !net.Ways.doors()[0].open }
+            assert used.with_mutex { mut u => u.open == 0 && u.bound.is_empty() }
+            // One socket for all calls, on any free port.
+            for place in ["203.0.113.7:4433", "203.0.113.8:4433"] { assert net.Ways.dial(place) == WAY && net.Ways.next(mut into) is .None }
+            assert used.with_mutex { mut u => u.open == 1 && u.bound == ["[::]:0"] }
+        }
+        assert used.with_mutex { mut u => u.open } == 0
+        provide { Live(4_433, "") } { assert used.with_mutex { mut u => u.open == 1 && u.bound == ["[::]:0", "[::]:4433"] } }
+    }
+}
 test "a call without any network comes to nothing at once" {
-    let held: Shared<Mutex<u64>> = Shared.new_mutex(0)
-    defer Shared.release_mutex(move held)
-    provide { std.sim.SimTapeStore, std.sim.SimRandom, net.Shelf.Forget, Machine(.Unplugged, 0, held.share()) } {
+    let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
+    defer Shared.release_mutex(move used)
+    provide { std.sim.SimTapeStore, std.sim.SimRandom, net.Shelf.Forget, Machine(.Unplugged, 0, used.share()) } {
         let desk = new_desk(0, "", 0)
         desk.dial(far(), "", 0)
         let into: Vec<u8> = []
@@ -1690,7 +1724,7 @@ test "nobody on the way learns the word, or is of any use with what they saw" {
             assert seal.unwrap(sealed, mut shown)
         }
         assert shown.len() == net.CODE && shown != std.bytes.of_str(word)
-        for size in [24u64, 25] { let _ = liar.socket.send(ben, Word.write(.Ok { session, mine: 1, sealed: Vec.filled(size, 1) })) }
+        for size in [32u64, 33] { let _ = liar.socket.send(ben, Word.write(.Ok { session, sealed: Vec.filled(size, 1) })) }
         w.run(20)
         assert w.ben.opened == 0 && w.ben.refused.is_empty() // an answer without their seal is none
         // They show Ann what they got. It is no word there.
@@ -1714,6 +1748,29 @@ test "nobody on the way learns the word, or is of any use with what they saw" {
         assert w.road.seen.len() >= 6
         for (_, _, bytes) in w.road.seen { assert std.bytes.rfind(bytes, std.bytes.of_str(word)) is .None && std.bytes.rfind(bytes, secret[2..]) is .None }
         for ended in [0u64, 1] { let into: Vec<u8> = []; let _ = if ended == 0 { w.ann.desk.next(mut into, now) } else { w.ben.desk.next(mut into, now) }; assert into == secret }
+        (move w).end()
+    }
+}
+test "a changed bit in an OK opens nothing" {
+    provide { Pretend } {
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+        w.ben.dial(w.by_road())
+        while w.ann.opened == 0 { w.run(10) }
+        // Somebody on the road keeps Ann's answer, and gives Ben copies of it, each with another bit changed.
+        w.road.cut = true
+        w.run(10)
+        let ok: Vec<u8> = []
+        for (_, up, bytes) in w.road.seen { if !up && bytes[0] == 131 { ok = bytes.clone() } }
+        assert ok.len() == 41
+        for i in 0..8 * ok.len() { let copy = ok.clone(); copy[i / 8] ^= (1 << i % 8).to_u8(); assert w.road.near.send(ben_at(), copy) }
+        w.run(20)
+        assert w.ben.opened == 0 && w.ben.refused.is_empty()
+        assert w.road.near.send(ben_at(), ok)
+        w.run(20)
+        w.road.cut = false
+        w.run(100)
+        assert w.ben.opened == 1 && w.ann.opened == 1 && w.ann.hears() && w.ben.hears()
         (move w).end()
     }
 }
@@ -1981,7 +2038,7 @@ test "a port that is taken is told at the door on 127.0.0.1" {
         let port = other.port()
         provide { net.Shelf.Forget, net.Ways.None, Live(port, "127.0.0.1") } {
             net.Ways.open("floe 1", net.Sign { guests: .Everybody, seats: 2 })
-            assert net.Ways.doors() == [net.Door { way: "Address", open: false, state: "The port $port is taken by another program." }]
+            assert net.Ways.doors() == [net.Door { way: "Address", open: false, state: "The port $port is not free. Try another one." }]
             // This program goes to others all the same: whoever has the port hears it knock, from another one.
             assert net.Ways.dial("127.0.0.1:$port/ABCDEFGHJK") == 3
             let into: Vec<u8> = []
