@@ -44,8 +44,8 @@ pub struct Table {
     /// moment, in counted time. Else 0.
     silent: u64 = 0, let_in: u64 = 0
     /// "Back after a crash": whether the shelf was read, which places are left to try, whether this `dial` is such a try, of which nobody knows, what stands on the shelf now,
-    /// and since when.
-    read: bool = false, back: Vec<str> = [], quiet: bool = false, kept: str = "", wrote: u64 = 0
+    /// and since when. `to_write`: what is to stand there next.
+    read: bool = false, back: Vec<str> = [], quiet: bool = false, kept: str = "", wrote: u64 = 0, to_write: Option<str> = .None
 }
 /// How much is taken from somebody: `left` more things now, and more with the time. `counted` is up to when that was reckoned.
 struct Share { left: u64 = 0, counted: u64 = 0 }
@@ -180,13 +180,14 @@ pub fn game(name: str, rules: u32) -> Shared<Mutex<Table>> {
 
 /// All ways together, as one `Net`. It stands last in `provide`, over every way.
 pub layer Lines(move table: Shared<Mutex<Table>>): Net needs { Ways, Shelf, std.sys.Clock, std.sys.Random } {
+    let pen: Mutex<bool> = Mutex.new(true) // whoever has it writes to the shelf
     fn now() -> u64 { std.sys.Clock.now() }
     fn open(sign: Sign) { table.with_mutex { mut t => t.open(sign) } }
     fn dial(place: str) -> bool { let now = std.sys.Clock.now(); table.with_mutex { mut t => t.dial(place, now) } }
     fn wish() -> Option<str> { table.with_mutex { mut t => t.wish() } }
-    fn shut(why: Why) { table.with_mutex { mut t => t.shut(why) } }
+    fn shut(why: Why) { table.with_mutex { mut t => t.shut(why) }; write_down(table, pen) }
     fn send(to: Peer, bytes: [u8]) -> bool { table.with_mutex { mut t => t.send(to, bytes) } }
-    fn next(mut into: Vec<u8>) -> Option<News> { next_of(table, mut into) }
+    fn next(mut into: Vec<u8>) -> Option<News> { next_of(table, pen, mut into) }
     fn part(peer: Peer, why: Why) { table.with_mutex { mut t => t.part(peer, why) } }
     fn who(peer: Option<Peer>) -> Who { table.with_mutex { mut t => t.who(peer) } }
     fn doors() -> Vec<Door> { Ways.doors() }
@@ -195,11 +196,19 @@ pub layer Lines(move table: Shared<Mutex<Table>>): Net needs { Ways, Shelf, std.
     fn rooms() -> Vec<Found> { Ways.rooms() }
 }
 
+/// A slow disk takes several turns of the game for a few bytes. So they are written while nobody holds the table, and by one thread after the other: the newest stays.
+fn write_down(table: view Shared<Mutex<Table>>, pen: view Mutex<bool>) needs { Shelf } {
+    pen.with { mut p =>
+        let text = table.with_mutex { mut t => std.mem.replace(mut t.to_write, .None) }
+        if text is .Some(words) { p = Shelf.put("net-last", std.bytes.of_str(words)) }
+    }
+}
 /// Steam's start may take a moment. So the ways are asked while nobody holds the table, and the room's other thread goes on with the rest.
-fn next_of(table: view Shared<Mutex<Table>>, mut into: Vec<u8>) -> Option<News> needs { Ways, Shelf, std.sys.Clock, std.sys.Random } {
+fn next_of(table: view Shared<Mutex<Table>>, pen: view Mutex<bool>, mut into: Vec<u8>) -> Option<News> needs { Ways, Shelf, std.sys.Clock, std.sys.Random } {
     for _ in 0..ROUND {
         let now = std.sys.Clock.now()
-        let waiting = table.with_mutex { mut t => t.look_after(now) }
+        let (waiting, writes) = table.with_mutex { mut t => let news = t.look_after(now); (news, t.to_write is .Some(_)) }
+        if writes { write_down(table, pen) }
         if waiting is .Some(_) { return waiting }
         let .Some(tiding) = Ways.next(mut into) else { return .None }
         let news = table.with_mutex { mut t => t.take(tiding, mut into, now) }
@@ -818,11 +827,11 @@ fn Table.ask_around(mut t: Table) needs { Ways } {
 // ---- The end, and back after a crash ----
 
 /// Says goodbye to everybody and forgets all but the numbers that must not come again.
-fn Table.shut(mut t: Table, why: Why) needs { Ways, Shelf } {
+fn Table.shut(mut t: Table, why: Why) needs { Ways } {
     for k in t.lines { say_bye(k.line, why) }
     Ways.shut(why)
-    if !t.read || !t.kept.is_empty() { let _ = Shelf.put("net-last", []) }
-    t = Table { game: t.game.clone(), rules: t.rules, given: t.given, age: t.age, last: t.last, read: true }
+    let to_write: Option<str> = if !t.read || !t.kept.is_empty() { .Some("") } else { .None }
+    t = Table { game: t.game.clone(), rules: t.rules, given: t.given, age: t.age, last: t.last, read: true, to_write }
 }
 /// Once in each start of the program: where its match was, if it ended without a goodbye not long ago.
 fn Table.recall(mut t: Table, wall: std.time.Timestamp) needs { Shelf } {
@@ -854,12 +863,12 @@ fn Table.remember(mut t: Table) needs { Ways, Shelf, std.sys.Clock } {
         for s in t.places { if !inside.contains(s.place) { places.push(" "); places.push(s.place) } }
     }
     if places.is_empty() {
-        if !t.kept.is_empty() && t.back.is_empty() && t.asked == 0 { let _ = Shelf.put("net-last", []); t.kept = "" }
+        if !t.kept.is_empty() && t.back.is_empty() && t.asked == 0 { t.to_write = .Some(""); t.kept = "" }
         return ()
     }
     if places == t.kept && t.last - t.wrote < 60 * SECOND { return () }
     let seconds = std.num.max(std.sys.Clock.wall().ns, 0).to_u64() / SECOND
-    let _ = Shelf.put("net-last", std.bytes.of_str("$seconds$places"))
+    t.to_write = .Some("$seconds$places")
     t.kept = places
     t.wrote = t.last
 }

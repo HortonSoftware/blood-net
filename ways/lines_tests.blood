@@ -42,6 +42,17 @@ const UDP: u64 = 2
 /// Under every test: no way, no shelf, no chance. Only whoever holds a service may put a layer over it, and every program of a stage brings its own.
 bundle Bare = { net.Ways.None, net.Shelf.Forget, net.Net.Alone, std.sys.Clock.Fixed, std.sys.Random.Fixed }
 
+/// As `pretend.Drawer`, for the program with this table. "waits" is in it once something was written while the lines were locked: then every packet waits for the disk. The key of a
+/// player may: it is written once, before anybody plays.
+layer Drawer(move kept: Shared<Mutex<Map<str, Vec<u8>>>>, move table: Shared<Mutex<net.Table>>): net.Shelf {
+    fn get(name: str) -> Vec<u8> { kept.with_mutex { mut k => k.get_cloned(name) ?? [] } }
+    fn put(name: str, bytes: [u8]) -> bool {
+        let free = name == "net-key" || table.try_with_mutex { mut t => true } is .Some(_)
+        kept.with_mutex { mut k => k.insert(name.clone(), bytes.to_vec()); if !free { k.insert("waits", [1]) } }
+        true
+    }
+}
+fn Home.has(h: Home, name: str) -> bool { h.shelf.with_mutex { mut m => (m.get_cloned(name) ?? []).len() > 0 } }
 fn Stage.new(count: u64) -> Stage {
     let names: Vec<str> = ["", "Ann", "Ben", "Cem", "Dee", "Eve", "Fay"]
     let (steam, keys): (Vec<net.Proof>, Vec<net.Proof>) = ([], [])
@@ -56,7 +67,7 @@ fn Stage.end(move s: Stage) needs { Bare } {
     for me in 1..s.homes.len() { if s.homes[me].runs { let _ = s.does(me, .Shut(.Goodbye)); s.homes[me].runs = false } }
     s.wait(500)
     for r in s.roads { let (broken, empty) = r.with_mutex { mut x => (x.broken.clone(), x.is_empty()) }; assert s.sure(broken.is_empty() && empty, "broken $broken, and nothing is left: $empty") }
-    for h in s.homes { assert s.sure(h.wrong.is_empty(), "${h.wrong}") }
+    for h in s.homes { assert s.sure(h.wrong.is_empty() && !h.has("waits"), "${h.wrong}, and the lines waited for the shelf: ${h.has("waits")}") }
     let Stage { town, roads, homes, .. } = move s
     for r in move roads { Shared.release_mutex(move r) }
     for h in move homes { let Home { table, shelf, .. } = move h; Shared.release_mutex(move table); Shared.release_mutex(move shelf) }
@@ -75,7 +86,7 @@ fn Stage.wait(mut s: Stage, ms: u64) needs { Bare } {
 fn Stage.does(mut s: Stage, me: u64, act: Act) -> Vec<str> needs { Bare } {
     s.homes[me].chance += 1
     provide {
-        pretend.Clock(s.town.clock()), pretend.Dice(s.homes[me].chance), pretend.Drawer(s.homes[me].shelf.share()), net.Ways.None
+        pretend.Clock(s.town.clock()), pretend.Dice(s.homes[me].chance), Drawer(s.homes[me].shelf.share(), s.homes[me].table.share()), net.Ways.None
         pretend.Road(s.roads[UDP].share(), me), pretend.Road(s.roads[WEB].share(), me), pretend.Road(s.roads[STEAM].share(), me)
     } {
         if s.homes[me].claims.is_empty() { provide { net.Lines(s.homes[me].table.share()) } { s.acts(me, act) } }
@@ -2058,6 +2069,24 @@ test "whoever was refused and stays at the line is let go after 30 s" {
         assert s.heard(3, ["1 came", "no: Full"]) && s.heard(1, ["2 came", "3 came"])
         s.wait(8_000)
         assert s.heard(3, ["1 left: NotInvited"]) && s.heard(1, ["3 left: NotInvited"]) && s.heard(2, ["1 came"])
+        (move s).end()
+    }
+}
+
+test "nothing is written to the shelf while the lines are locked" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        assert s.homes[1].has("net-last") && s.homes[2].has("net-last")
+        // Once more after a minute, and nothing any more after a goodbye: by the one who is left, and by the end of a program.
+        s.wait(61_000)
+        s.leaves(2, true)
+        s.wait(1_000)
+        assert !s.homes[1].has("net-last") && !s.homes[2].has("net-last")
+        s.joins([2], 1, STEAM)
+        s.wait(1_000)
+        assert s.homes[2].has("net-last")
+        let _ = s.does(2, .Shut(.Goodbye))
+        assert !s.homes[2].has("net-last") && !s.homes[1].has("waits") && !s.homes[2].has("waits")
         (move s).end()
     }
 }
