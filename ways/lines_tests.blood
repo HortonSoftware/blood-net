@@ -18,8 +18,8 @@ struct Home {
     out: u64 = 0, old: u64 = 0, goodbye: u64 = 0, lingers: u64 = 200
     /// When somebody came last, and when it woke up last.
     came: u64 = 0, woke: u64 = 0
-    /// So many packets more than one it sends to everybody in each turn. Whose id it says is its own, if not the true one.
-    chatter: u64 = 0, claims: str = ""
+    /// So many packets more than one it sends to everybody in each turn. Whose id, and then also whose start, it says are its own, if not the true ones.
+    chatter: u64 = 0, claims: str = "", copies: u64 = 0
     /// Everybody who came, the last one last, and everything that its room was told: "2 came", "2 lost", "2 left: Goodbye", "refused: Full", "hidden".
     met: Vec<Met> = [], news: Vec<str> = []
     /// The numbers that anybody had since this program started, and everything that a `Net` must not do.
@@ -30,7 +30,7 @@ struct Home {
 struct Met { peer: net.Peer, who: net.Who, program: u64, run: u64 = 0, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
 /// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested. `full`: the room says so to everybody new, though its sign does not.
 struct Party { host: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [], full: bool = false }
-enum Act { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut(net.Why), Links, Start }
+enum Act { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut(net.Why), Links, Start, Send(net.Peer, u64) }
 
 const STEAM: u64 = 0
 const WEB: u64 = 1
@@ -76,7 +76,7 @@ fn Stage.does(mut s: Stage, me: u64, act: Act) -> Vec<str> needs { Bare } {
         pretend.Road(s.roads[UDP].share(), me), pretend.Road(s.roads[WEB].share(), me), pretend.Road(s.roads[STEAM].share(), me)
     } {
         if s.homes[me].claims.is_empty() { provide { net.Lines(s.homes[me].table.share()) } { s.acts(me, act) } }
-        else { provide { pretend.Claims(s.homes[me].claims.clone()), net.Lines(s.homes[me].table.share()) } { s.acts(me, act) } }
+        else { provide { pretend.Claims(s.homes[me].claims.clone()), pretend.Copies(s.homes[me].copies), net.Lines(s.homes[me].table.share()) } { s.acts(me, act) } }
     }
 }
 fn Stage.acts(mut s: Stage, me: u64, act: Act) -> Vec<str> needs { net.Net } {
@@ -104,6 +104,7 @@ fn Stage.acts(mut s: Stage, me: u64, act: Act) -> Vec<str> needs { net.Net } {
         .Shut(why) => { s.on_the_way(me, false); net.Net.shut(why); s.homes[me].run += 1; s.homes[me].met = []; s.homes[me].sign = ""; s.homes[me].out = 0; s.homes[me].goodbye = 0 }
         .Links => for d in net.Net.doors() { said.push(d.link.clone()) }
         .Start => said.push("${net.Net.who(.None).start}")
+        .Send(peer, bytes) => { let all: Vec<u8> = Vec.filled(bytes, 9); if net.Net.send(peer, all[..]) { said.push("yes") } }
     }
     said
 }
@@ -516,6 +517,10 @@ test "a packet goes out on every line of a pair" {
         }
         assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"])
         assert s.missing(1, 2) == 0 && s.missing(2, 1) == 0
+        // Nothing is no packet, and neither is more than one may hold.
+        let them = s.homes[1].met[0].peer
+        assert !s.does(1, .Send(them, 1_100)).is_empty()
+        for (peer, bytes) in [(them, 0u64), (them, 1_101), (net.Peer { id: 99 }, 8)] { assert s.does(1, .Send(peer, bytes)).is_empty() }
         (move s).end()
     }
 }
@@ -566,6 +571,25 @@ test "a start number that somebody copied joins nothing" {
         // Their own lines do not belong together either: what the ways prove on them stands in no greeting.
         assert s.heard(1, ["2 came", "3 came", "3 came", "3 came"]) && s.heard(2, ["1 came"]) && s.knows(1) == [2, 3, 3, 3]
         for m in s.homes[1].met { if m.program == 2 { assert m.who.ids == ["steam:2", "key:2"] } else { assert m.who.ids == ["steam:3"] || m.who.ids == ["key:3"] } }
+        // Somebody who came with a number of their own says later that it is another one. And whoever has that of this very program is taken for it.
+        s.parties[s.homes[1].party].full = true
+        s.homes[1].news = []
+        s.starts(4)
+        let place = s.link(1, UDP)
+        s.dials(4, place)
+        s.wait(1_000)
+        let own = s.homes[1].met[4].who.start
+        s.homes[4].copies = s.homes[1].met[0].who.start
+        s.homes[4].claims = "key:2"
+        s.wait(3_000)
+        assert s.heard(1, ["4 came"]) && s.homes[1].met[4].who.start == own && own != s.homes[1].met[0].who.start
+        let start: Option<u64> = try std.num.parse_u64(s.does(1, .Start)[0])
+        s.dies(4)
+        s.homes[4].copies = start ?? 0
+        s.starts(4)
+        s.dials(4, place)
+        s.wait(4_000)
+        assert s.heard(1, ["4 lost"]) && s.homes[1].met.len() == 5
         (move s).end()
     }
 }
@@ -947,7 +971,7 @@ test "a `dial` to where this player is already says so at once" {
         for me: u64 in 1..3 {
             for way in [STEAM, WEB] {
                 let place = s.link(me, way)
-                s.dials(me, place)
+                s.dials(me, if me == 1 { place } else { place.upper() }) // as people type it
                 s.wait(17)
                 assert s.heard(me, ["refused: NoAnswer"])
                 s.wait(1_000)
@@ -1026,6 +1050,8 @@ test "a server that stands again is found at its address, and whoever has left i
         for me in [3u64, 2] { s.dials(me, address) }
         s.wait(5_000)
         assert s.homes[3].party == s.homes[1].party && s.homes[2].party == s.homes[1].party && s.knows(1) == [2, 3] && s.knows(2) == [1, 3]
+        // And that is where they are now.
+        for me: u64 in 2..4 { s.homes[me].news = []; s.dials(me, address); s.wait(17); assert s.heard(me, ["refused: NoAnswer"]) }
         (move s).end()
     }
 }
@@ -1191,6 +1217,15 @@ test "a host who goes to another match leads nobody after them" {
             s.parties[s.homes[1].party].host = 1
             s.wait(1_000)
         }
+        // They have named the place where they went, and then nothing gets through any more, not even a goodbye.
+        s.homes[1].lingers = 20_000
+        let place = s.link(3, WEB)
+        s.dials(1, place)
+        for _ in 0..100 { if s.homes[1].out != 0 { s.wait(17) } }
+        s.wait(300)
+        for way in [STEAM, WEB, UDP] { s.cuts(way, 1, 2, true) }
+        s.wait(9_000)
+        assert s.heard(2, ["1 lost"]) && s.places(2, STEAM) == [lobby] && s.places(2, WEB) == [room]
         (move s).end()
     }
 }
@@ -1502,7 +1537,10 @@ test "a program that ended without a goodbye goes back by itself" {
     provide { Bare } {
         let s = Stage.of_four()
         let (p, first, second) = (s.homes[1].party, s.link(1, STEAM), s.link(1, WEB))
+        // After five minutes in it the shelf knows it as well as at the beginning.
+        s.wait(301_000)
         assert s.shelf(2).ends_with(" $first $second")
+        s.homes[2].news = []
         // Killed and started again: it is back after 3 s.
         s.dies(2)
         s.wait(4_000)
