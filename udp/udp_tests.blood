@@ -15,7 +15,7 @@ fn a_word(mut t: std.Tape) -> Word {
         0 => .Hi { session, start: a_key(mut t) }
         1 => .Cookie { session, cookie: some_bytes(32, mut t), badge: some_bytes(128, mut t) }
         2 => .Show { session, cookie: some_bytes(32, mut t), badge: some_bytes(128, mut t), sealed: some_bytes(34, mut t) }
-        3 => .Ok { session, mine: t.draw<u64>(), sealed: some_bytes(24 + t.pick(2), mut t) }
+        3 => .Ok { session, sealed: some_bytes(32 + t.pick(2), mut t) }
         _ => .Box { session, sealed: some_bytes(25 + t.pick(1_101), mut t) }
     }
 }
@@ -44,8 +44,9 @@ test "words: each thing of a packet is at its place" {
     assert answer.len() == 170 && answer[..2] == [129, 1] && answer[2..10] == [1, 2, 3, 4, 5, 6, 7, 8] && answer[10..42] == cookie_ && answer[42..] == badge
     let show = Word.write(.Show { session, cookie: cookie_.clone(), badge: badge.clone(), sealed: Vec.filled(34, 9) })
     assert show.len() == 204 && show[..2] == [130, 1] && show[2..10] == [1, 2, 3, 4, 5, 6, 7, 8] && show[10..42] == cookie_ && show[42..170] == badge && show[170..] == Vec.filled(34, 9u8)
-    let ok = Word.write(.Ok { session, mine: 0x18, sealed: Vec.filled(25, 9) })
-    assert ok.len() == 42 && ok[0] == 131 && ok[1..9] == [1, 2, 3, 4, 5, 6, 7, 8] && ok[9..17] == [0x18, 0, 0, 0, 0, 0, 0, 0] && ok[17..] == Vec.filled(25, 9u8)
+    let ok = Word.write(.Ok { session, sealed: Vec.filled(33, 9) })
+    assert ok.len() == 42 && ok[0] == 131 && ok[1..9] == [1, 2, 3, 4, 5, 6, 7, 8] && ok[9..] == Vec.filled(33, 9u8)
+    assert in_ok(session, .None) == [1, 2, 3, 4, 5, 6, 7, 8] && in_ok(0, .Some(.Banned)) == [0, 0, 0, 0, 0, 0, 0, 0, 6]
     let box = Word.write(.Box { session, sealed: Vec.filled(1_125, 9) })
     assert box.len() == 1_134 && box[0] == 132 && box[1..9] == [1, 2, 3, 4, 5, 6, 7, 8] && box[9..] == Vec.filled(1_125, 9u8)
     let six = Note.write(.Meet { address: std.sys.SocketAddr.parse("[2001:db8::7]:4433")?, key: start })
@@ -499,9 +500,9 @@ fn Stranger.show(mut s: Stranger, session: u64, proof: [u8], badge: [u8], word: 
 fn Stranger.verdict(s: Stranger, answers: Vec<Vec<u8>>, badge: [u8]) -> Option<Option<net.Why>> {
     let .Some(seal) = s.keys.seal(claimed(badge)) else { return .None }
     for a in answers {
-        if Word.read(a) is .Some(.Ok { session: _, mine: _, sealed }) {
+        if Word.read(a) is .Some(.Ok { session: _, sealed }) {
             let said: Vec<u8> = []
-            if seal.unwrap(sealed, mut said) { return .Some(if said.is_empty() { .None } else { .Some(net.Why.from(said[0])) }) }
+            if seal.unwrap(sealed, mut said) { return .Some(if said.len() == 8 { .None } else { .Some(net.Why.from(said[8])) }) }
         }
     }
     .None
@@ -1690,7 +1691,7 @@ test "nobody on the way learns the word, or is of any use with what they saw" {
             assert seal.unwrap(sealed, mut shown)
         }
         assert shown.len() == net.CODE && shown != std.bytes.of_str(word)
-        for size in [24u64, 25] { let _ = liar.socket.send(ben, Word.write(.Ok { session, mine: 1, sealed: Vec.filled(size, 1) })) }
+        for size in [32u64, 33] { let _ = liar.socket.send(ben, Word.write(.Ok { session, sealed: Vec.filled(size, 1) })) }
         w.run(20)
         assert w.ben.opened == 0 && w.ben.refused.is_empty() // an answer without their seal is none
         // They show Ann what they got. It is no word there.
@@ -1714,6 +1715,29 @@ test "nobody on the way learns the word, or is of any use with what they saw" {
         assert w.road.seen.len() >= 6
         for (_, _, bytes) in w.road.seen { assert std.bytes.rfind(bytes, std.bytes.of_str(word)) is .None && std.bytes.rfind(bytes, secret[2..]) is .None }
         for ended in [0u64, 1] { let into: Vec<u8> = []; let _ = if ended == 0 { w.ann.desk.next(mut into, now) } else { w.ben.desk.next(mut into, now) }; assert into == secret }
+        (move w).end()
+    }
+}
+test "a changed bit in an OK opens nothing" {
+    provide { Pretend } {
+        let w = new_world()
+        w.ann.desk.open(net.Sign { guests: .Invited, seats: 3 })
+        w.ben.dial(w.by_road())
+        while w.ann.opened == 0 { w.run(10) }
+        // Somebody on the road keeps Ann's answer, and gives Ben copies of it, each with another bit changed.
+        w.road.cut = true
+        w.run(10)
+        let ok: Vec<u8> = []
+        for (_, up, bytes) in w.road.seen { if !up && bytes[0] == 131 { ok = bytes.clone() } }
+        assert ok.len() == 41
+        for i in 0..8 * ok.len() { let copy = ok.clone(); copy[i / 8] ^= (1 << i % 8).to_u8(); assert w.road.near.send(ben_at(), copy) }
+        w.run(20)
+        assert w.ben.opened == 0 && w.ben.refused.is_empty()
+        assert w.road.near.send(ben_at(), ok)
+        w.run(20)
+        w.road.cut = false
+        w.run(100)
+        assert w.ben.opened == 1 && w.ann.opened == 1 && w.ann.hears() && w.ben.hears()
         (move w).end()
     }
 }
