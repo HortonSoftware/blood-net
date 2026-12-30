@@ -992,7 +992,7 @@ Only the holder answers a knock; the others keep silent, because the ways connec
 | 2 | Another `shape`: another world, another pad or another number of seats | `NO` `Differs`: "The two games do not compute the same. Are both up to date?" |
 | 3 | One of `ids`, or `owner`, is on the list of bans | `NO` `Banned`: "You cannot join this match." |
 | 4 | They are the machine of a chair (3.1), and the visit is the one of that chair | The list again. If that visit has ended: no answer |
-| 5 | They are the machine of a chair with a later visit, or have proven one of the ids of a chair | They come back (5.3). With a later visit only when nobody has sat down on that chair in the last 20 steps: an honest program waits that long before it knocks again, and each chair costs every machine a new list (new) |
+| 5 | They are the machine of a chair with a later visit, or have proven one of the ids of a chair | They come back (5.3), but only when this room has given that chair to nobody in the last 20 steps: an honest program waits that long before it knocks again, and each chair costs every machine a new list (new) |
 | - | Somebody else has that `start` for their own | No answer (3.1) |
 | 6 | The door is `Nobody` | `NO` `Closed`: "This match lets nobody in." |
 | 7 | `house` | `NO` `Closed` (new). Place 8 belongs to the program that opened the match. It comes back by line 5, also after a goodbye, because nobody else ever gets that chair. Nobody can check the bit `house`, and place 8 is the best home of a room (6.5) |
@@ -1020,7 +1020,7 @@ A chair belongs to a person, by any one of their ids. So whoever comes back gets
 
 - **The line was down, the program ran on.** The same start: nothing to do, also when the ways give them another `Peer` after a minute of silence. It has kept what it promised. It gets the rows it missed if it is less than 128 ticks behind, else a world. In between its seat was `Here` with the last press for 60 ticks and then `Away`.
 - **The program was started again, or they left and came back.** Another start, or a later visit of the same one: the chair gets it and a new life. For the rule it is somebody new, because it has forgotten what it promised; the old life drops out of the rule when the holder asks again. The world is sent as to a newcomer.
-- **The same person sits down at a second machine.** The same. The old start hears `NO` with `Elsewhere`: "You joined from another place." If it is the holder's own chair that they ask for, the holder first names somebody else (6.5) and gives the chair as its last act; if there is nobody else, the newcomer hears `NO` with `Elsewhere` (new).
+- **The same person sits down at a second machine.** The same. The old start hears `NO` with `Elsewhere`: "You joined from another place." If it is the holder's own chair that they ask for, the holder first names somebody else (6.5), and that one gives the chair when the newcomer knocks there; if there is nobody else, the newcomer hears `NO` with `Elsewhere` (new). The room moves once for each visit: if it is here again and the same knock still comes, the next one cannot hear the newcomer, who hears `Elsewhere` as well (new).
 - **Without an id** nobody can be recognised. They get a free seat, and the old one goes to somebody else after five minutes.
 
 ## 5.4 Sleep
@@ -1200,6 +1200,8 @@ A guest that loses every line to the holder, but not to the others, stands still
 
 - `Hidden(true)`: `fit` is 1, and the holder names somebody better at once, if there is one.
 - A better home than itself has been heard without a gap for 300 steps: a program instead of a page, a program without a player instead of anything.
+
+For the sake of a better home it moves only when it has been here for 40 steps (new). It may have come because the holder's player sits down at another machine (5.3), and that one has to have knocked here before it goes back.
 
 In both cases every member in its number counts, and the home comes before the knowledge. The holder says yes to the new number, its room ends, and it stays in the match as a guest.
 
@@ -1763,6 +1765,8 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | door: whoever comes and goes 64 times between two steps does not stop the room | 5.8, lives: every life of a chair counts, and the next knock is heard |
 | door: words that nobody counts any more take no life | 5.8 |
 | door: whoever knocks again and again with another visit is given a chair three times a second | 5.1, line 5 |
+| door: the holder's player gets their chair at a second machine also from a page that gives the room back at once | 5.3 and 6.5. The page is hidden. A new room has given nobody a chair yet, and keeps the match for 40 steps |
+| door: the room moves once for a machine of the holder's player that cannot reach the next one | 5.3. There and back again, and the newcomer hears `Elsewhere`. Its next visit is tried anew |
 | joiner: whoever asks for another world in every step keeps nobody out | 5.2, the last paragraph |
 | door: a place where they are already changes nothing | `Refused(NoAnswer)` in the first 60 steps: no `Out`. After 300 steps: `Out(NoAnswer)` |
 | door: no sign goes up while a `dial` is under way | A newcomer sits down here meanwhile: one `Open` afterwards, with them in it |
@@ -1922,6 +1926,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever was wrong twice is as good as anybody | 5.6 | - | wrong: whoever was wrong twice is not named while there is somebody else |
 | The visit is not looked at | 5.1, line 4 | - | door: a knock that comes late gives no chair |
 | A later visit gets a new chair at once, whoever sat down there last | 5.1, line 5 | every knock costs every machine a new list | door: whoever knocks again and again with another visit is given a chair three times a second |
+| A room that has just begun gives its better home the room back at once, or the holder gives it away for the same knock again and again | 5.3, 6.5 | the room goes to and fro three times a second, and the newcomer never comes in | door: the holder's player gets their chair at a second machine also from a page that gives the room back at once; door: the room moves once for a machine of the holder's player that cannot reach the next one |
 | A dropped word still takes a life; the search for one goes round without end | 5.8 | the room stands still for good | door: words that nobody counts any more take no life; door: whoever comes and goes 64 times between two steps does not stop the room |
 | Whoever is not `there` counts as well: their `NO`, their list, a knock of theirs after 60 steps | 5.1 | the player reads the reason of a stranger, or is in their match | door: whoever only stands at the door neither ends the way to somebody else nor leads it to themselves |
 | A new pack takes the place of one that somebody is taking | 5.2 | nobody else ever gets a world | joiner: whoever asks for another world in every step keeps nobody out |
