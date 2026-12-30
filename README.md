@@ -38,7 +38,7 @@ The last one says where the page is, and runs until you press Ctrl+C. Open the p
 ## How it works
 
 - A game is three types and one function: the world, what a player holds down, what is heard once, and the rules that take the world from one sixtieth of a second to the next.
-- Every machine has the whole world and runs the same rules with the same presses, so all of them get the same world. Only the presses travel. With four players who never keep still, each guest sends about 5 KB a second and gets about 8, and the machine that holds the room sends about 24.
+- Every machine has the whole world and runs the same rules with the same presses, so all of them get the same world. Only the presses travel. With four players who never keep still, each guest sends about 7 KB a second and gets about 10, and the machine that holds the room sends about 29.
 - What you press counts on your own screen at once. What the others press is guessed until it arrives. If a guess was wrong, the world goes back and the last ticks run again, all within one picture.
 - One machine holds the room: it says which presses counted in which tick, and waits for nobody. If it falls silent, the others agree on another one. If too few of them are left to be sure, they stand still, because a match must never become two.
 - Blood itself refuses rules that look at the clock, draw chance from the machine, read a file, or lose a change in a copy. And sixty times a second each machine compares a sum of its world with the one that holds the room: if two of them ever compute differently, the game can say when, and in which number of the world.
