@@ -1,16 +1,16 @@
 /// Text to and from the clipboard, as UTF-16 (CF_UNICODETEXT, 13).
 namespace window
 
-fn copy(window: u64, text: str) -> screen.Sent needs { User32, Kernel32, Memory } {
+fn copy(window: u64, text: str) -> screen.Sent needs { User32, Kernel32, Memory, std.sys.Clock } {
     let units = wide_text(text)
     let bytes: Vec<u8> = []
-    for u in units { bytes.push((u & 255).to_u8()); bytes.push((u >> 8).to_u8()) }
+    for u in units { bytes.push_u16_le(u) }
     let size = std.ffi.CSize.from_u64(bytes.len())
     let memory = Kernel32.alloc(2, size)
     if memory == 0 { return .Failed }
     let at = Kernel32.lock(memory)
     if at != 0 { let _ = Memory.put(at, bytes, size); let _ = Kernel32.unlock(memory) }
-    let done = at != 0 && User32.open_clipboard(window) != 0 && {
+    let done = at != 0 && open_clipboard(window) && {
         let put = User32.empty_clipboard() != 0 && User32.set_clipboard(13, memory) != 0
         let _ = User32.close_clipboard()
         put
@@ -18,22 +18,35 @@ fn copy(window: u64, text: str) -> screen.Sent needs { User32, Kernel32, Memory 
     if !done { let _ = Kernel32.free(memory) } // from `set_clipboard` on the memory belongs to Windows
     if done { .Copied } else { .Failed }
 }
-/// What lies there, at most 1,000 bytes, up to its closing 0.
-fn clipboard(window: u64) -> Vec<u16> needs { User32, Kernel32, Memory } {
+/// The text that lies there, up to its closing 0, and not more of it than `Hands.text` promises.
+fn clipboard(window: u64) -> str needs { User32, Kernel32, Memory, std.sys.Clock } {
     let units: Vec<u16> = []
-    if User32.open_clipboard(window) == 0 { return units }
+    if !open_clipboard(window) { return "" }
     let memory = User32.get_clipboard(13)
     if memory != 0 {
-        let many = std.num.min(Kernel32.size(memory).to_u64(), 1_000)
+        let many = std.num.min(Kernel32.size(memory).to_u64(), 2 * PASTED)
         let bytes: Vec<u8> = Vec.filled(many, 0)
         let at = Kernel32.lock(memory)
         if at != 0 { let _ = Memory.take(mut bytes, at, std.ffi.CSize.from_u64(many)); let _ = Kernel32.unlock(memory) }
-        for i in 0..many / 2 {
-            let u = bytes[i * 2].to_u16() | (bytes[i * 2 + 1].to_u16() << 8)
-            if u == 0 { break }
-            units.push(u)
-        }
+        let r = std.bytes.Reader.new(bytes)
+        while r.u16_le() is .Some(u) { if u == 0 { break }; units.push(u) }
     }
     let _ = User32.close_clipboard()
-    units
+    beginning(std.utf16.utf16_to_utf8_lossy(units))
+}
+/// One program at a time has the clipboard, and some look into it whenever it changes. So this waits a little for its turn.
+priv fn open_clipboard(window: u64) -> bool needs { User32, std.sys.Clock } {
+    for _ in 0u64..10 {
+        if User32.open_clipboard(window) != 0 { return true }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    false
+}
+
+const PASTED: u64 = 1_000 // bytes
+/// As many whole letters as fit into 1,000 bytes.
+fn beginning(text: str) -> str {
+    let end = std.num.min(text.len(), PASTED)
+    while !text.is_char_boundary(end) { end -= 1 }
+    text[0..end].clone()
 }
