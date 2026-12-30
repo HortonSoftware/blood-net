@@ -12,7 +12,8 @@ struct Eye<W> { tick: u64, part: f64, last: W, fresh: bool }
 /// what is held down right now, so the picture is not a tick late.
 fn Core.paint<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>, part: f64) -> W {
     let draft = World.fresh(c.world)
-    let row = [if p == c.me { Seat<P>.Here(c.pad.clone()) } else { c.rows[(c.tick + RING - 1) % RING * c.setup.seats + p].clone() } for p: u64 in 0..c.setup.seats]
+    let (seats, kept) = (c.setup.seats, c.rows.len() / c.setup.seats)
+    let row = [if p == c.me { Seat<P>.Here(c.pad.clone()) } else { c.rows[(c.tick + kept - 1) % kept * seats + p].clone() } for p: u64 in 0..seats]
     let unheard: Vec<C> = []
     draft.tick(row, mut unheard)
     let out = between(c.world, draft, part)
@@ -49,22 +50,19 @@ const STALE: u64 = 30
 
 /// The cues that this player has not heard yet.
 fn Core.listen<W, P, C: Copy + Eq>(mut c: Core<W, P, C>) -> Vec<C> {
-    let from = std.num.max(c.ear.done, c.tick.saturating_sub(RING))
+    // Ticks before what was final: this is another match, with sounds of its own.
+    if c.tick < c.ear.done { c.ear.told = []; c.ear.done = c.confirmed }
     let open: Vec<Told<C>> = []
-    for t in from..c.tick { for i in 0..c.heard[t % RING].len() { open.push(Told { tick: t, cue: c.heard[t % RING][i].clone() }) } }
-    // The nearest ones find each other first, so that two equal cues in a row stay two.
-    let free: Vec<bool> = Vec.filled(c.ear.told.len(), true)
+    for t in std.num.max(c.ear.done, c.tick.saturating_sub(RING))..c.tick { for i in 0..c.heard[t % RING].len() { open.push(Told { tick: t, cue: c.heard[t % RING][i].clone() }) } }
+    // The numbers of the told ones by their ticks, so that a cue is compared only with those that are near it.
+    let free: Vec<Vec<u64>> = [[] for _ in 0..RING]
+    for k in 0..c.ear.told.len() { free[c.ear.told[k].tick % RING].push(k) }
     let spent: Vec<bool> = Vec.filled(c.ear.told.len(), false)
+    // The nearest ones find each other first, so that two equal cues in a row stay two.
     for far in 0..NEAR + 1 {
-        let i: u64 = 0
-        while i < open.len() {
-            let x = open[i]
-            let hit = [k for k: u64 in 0..c.ear.told.len() if free[k] && c.ear.told[k].cue == x.cue && std.num.max(c.ear.told[k].tick, x.tick) - std.num.min(c.ear.told[k].tick, x.tick) == far]
-            if hit.len() == 0 { i += 1; continue }
-            free[hit[0]] = false
-            spent[hit[0]] = x.tick < c.confirmed
-            let _ = try open.remove(i)
-        }
+        let left: Vec<Told<C>> = []
+        for x in open { match c.ear.find(mut free, x, far) { .Some(k) => spent[k] = x.tick < c.confirmed, .None => left.push(x.clone()) } }
+        open = left
     }
     c.ear.told = [c.ear.told[k].clone() for k: u64 in 0..c.ear.told.len() if !spent[k] && c.ear.told[k].tick + NEAR >= c.confirmed]
     let out: Vec<C> = []
@@ -73,6 +71,17 @@ fn Core.listen<W, P, C: Copy + Eq>(mut c: Core<W, P, C>) -> Vec<C> {
         out.push(x.cue.clone())
         if x.tick >= c.confirmed { c.ear.told.push(x.clone()) }
     }
-    c.ear.done = c.confirmed
+    // A new room may take back what was final. What was heard of it stays heard.
+    c.ear.done = std.num.max(c.ear.done, c.confirmed)
     out
+}
+/// An equal cue that was told `far` ticks before or after `x`. It is no longer `free` then: each one is found only once.
+fn Ear.find<C: Copy + Eq>(e: Ear<C>, mut free: Vec<Vec<u64>>, x: Told<C>, far: u64) -> Option<u64> {
+    for t in [x.tick.saturating_sub(far), x.tick + far] {
+        for i in 0..free[t % RING].len() {
+            let k = free[t % RING][i]
+            if e.told[k].tick == t && e.told[k].cue == x.cue { return (try free[t % RING].remove(i)).ok() }
+        }
+    }
+    .None
 }
