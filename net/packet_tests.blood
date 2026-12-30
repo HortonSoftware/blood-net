@@ -100,6 +100,19 @@ fn said_comes_back<P: Pad + Copy + Default + Eq>(mut t: std.Tape) fails { std.Ma
     assert b.life == s.life && b.num == s.num && b.state == s.state && b.hears == s.hears && b.adrift == s.adrift && b.heir == s.heir && b.speaks == s.speaks
     assert b.fit == s.fit && b.listed == s.listed && b.order == s.order && b.want == s.want && b.first == s.first && b.pads == s.pads
 }
+/// Handed on it is the same with a place and a start in front, and only last words are.
+test "packets: last words that are handed on are read back the same" {
+    let num = number_above(8 << 11, 2, 5)
+    let last = Said { life: 5, heir: .Some(9 << 4 | 1), speaks: one(3, 4), ..plain(num) }
+    let press = net.lab.Press { x: 1, push: false }
+    for (place, said, fine) in [(8u64, last.clone(), true), (9, last.clone(), false), (0, plain(num), false), (0, Said { pads: [press], ..last.clone() }, false)] {
+        let (w, at): (Bits, u64) = (Bits.new(), 0)
+        Passed { place, start: 0x8000_0000_0000_0001, said: said.clone() }.write(mut w)
+        let back = try Passed.read<net.lab.Press>(w.finish(), mut at)
+        assert back.is_ok() == fine
+        if back is .Ok(b) { assert b.place == place && b.start == 0x8000_0000_0000_0001 && b.said.life == 5 && b.said.num == num && b.said.heir == last.heir && b.said.speaks == last.speaks }
+    }
+}
 test "packets: what a player says is read back the same" (seed: u64, mut t: std.Tape) {
     said_comes_back<net.lab.Press>(mut t)?
     said_comes_back<Full>(mut t)?
@@ -120,7 +133,7 @@ test "packets: the room's word is read back the same" (seed: u64, mut t: std.Tap
 }
 
 test "packets: a head, a knock and a piece are read back the same" (seed: u64, mut t: std.Tape) {
-    let h = Head { kind: t.pick(6), why: t.pick(32), game: any_of(32, mut t) }
+    let h = Head { kind: t.pick(7), why: t.pick(32), game: any_of(32, mut t) }
     let k = Knock { shape: any_of(32, mut t), house: t.bool(), visit: any_of(8, mut t) }
     let p = a_piece(mut t)
     let (a, b, c, at): (Bits, Bits, Bits, u64) = (Bits.new(), Bits.new(), Bits.new(), 0)
@@ -311,11 +324,11 @@ test "packets: one that goes on after its end is refused" {
     // No and "I do not know you" are nothing but a head; after the other kinds something follows. Nothing is longer than 1,100 bytes.
     for kind in 0..8u64 {
         let bytes = after_head(kind, 0, 7).finish()
-        assert reads_head(bytes) == (kind < 6)
+        assert reads_head(bytes) == (kind < 7)
         bytes.push(0)
-        assert reads_head(bytes) == (kind != NO && kind < 5)
+        assert reads_head(bytes) == (kind != NO && kind != STRANGER && kind < 7)
         while bytes.len() < 1_100 { bytes.push(0) }
-        assert reads_head(bytes) == (kind != NO && kind < 5)
+        assert reads_head(bytes) == (kind != NO && kind != STRANGER && kind < 7)
         bytes.push(0)
         assert !reads_head(bytes)
     }
@@ -479,10 +492,11 @@ fn lives_with_list(l: List, mut t: std.Tape) {
 
 fn hostile_packets<P: Pad + Copy + Default>(mut t: std.Tape) {
     let (w, before): (Bits, Vec<Seat<P>>) = (Bits.new(), a_row(1 + up_to(7, mut t), mut t))
-    let kind = t.pick(6)
+    let kind = t.pick(7)
     Head { kind, why: t.pick(32), game: any_of(32, mut t) }.write(mut w)
     if kind == KNOCK { Knock { shape: any_of(32, mut t), house: t.bool(), visit: any_of(8, mut t) }.write(mut w) }
     if kind == PLAYER { a_said<P>(mut t).write(mut w) }
+    if kind == PASSED { Passed { place: up_to(HOUSE, mut t), start: any_of(64, mut t), said: a_said<P>(mut t) }.write(mut w) }
     if kind == ROOM { a_word(before, mut t).write(before, mut w) }
     if kind == PIECE { a_piece(mut t).write(mut w) }
     let bytes = w.finish()
@@ -494,6 +508,8 @@ fn hostile_packets<P: Pad + Copy + Default>(mut t: std.Tape) {
         let _ = try Head.read(bytes, mut at)
         at = from
         let _ = try Knock.read(bytes, mut at)
+        at = from
+        let _ = try Passed.read<P>(bytes, mut at)
         at = from
         let said: Said<P> = Said.read(bytes, mut at) ?? a_said(mut t)
         let voices: Vec<Voice> = [Voice { place: up_to(15, mut t), life: any_of(7, mut t), state: said.state, first: said.first, hears: said.hears, speaks: said.speaks, adrift: t.bool(), fit: said.fit } for _ in 0..up_to(9, mut t)]

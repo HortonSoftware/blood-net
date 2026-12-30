@@ -116,6 +116,72 @@ test "goodbye: the last words of whoever had the chair before still count" {
     }
 }
 
+/// The last words of whoever has place `p`, handed on by `by`. A life that is left out is the one that the real machine knows there.
+fn Scene.hands_on(mut s: Scene, by: u64, p: u64, start: u64, x: net.Said<Press>) {
+    let w = s.head(net.PASSED)
+    net.Passed { place: p, start, said: s.filled(p, x) }.write(mut w)
+    s.hand(by, w.finish())
+}
+// A has left and given its word to C, and not one of those packets came through. B has heard them and hands them on. They count like A's own: from the
+// second one on, only for the life and the start that sat there, and not when they are for somebody else. No answer to B is needed.
+test "goodbye: last words that somebody hands on count like the leaver's own" {
+    for case in 0..5 {
+        let s = scene(3, 2)
+        let (m, t, a) = (s.num(), s.first(), s.lab.machines[0].start)
+        let x = net.Said { life: if case == 1 { s.life(0) % 127 + 1 } else { s.life(0) }, heir: .Some(if case == 3 { 1 } else { 2 }), ..farewell(m, m, t) }
+        let times: u64 = if case == 4 { 1 } else { 2 }
+        for _ in 0..times { s.hands_on(1, 0, if case == 2 { a + 1 } else { a }, x); s.steps(1) }
+        assert s.core().given == (if case == 0 { [s.group([0])] } else { [] }) && s.sent(net.NO) == 0
+        // It is no sign of life of A.
+        assert s.core().others[0].heard + 2 < s.core().clock
+    }
+}
+// The other side. B is the real machine and has heard A's last words, C has not. B hands them on once in 8 steps, until C says that it has the word. But not
+// when C is silent or has left as well (its own word is with B), and when the word is B's it has nothing to hand on.
+// Nor when A has no say.
+test "goodbye: whoever has heard last words hands them on to the heir" {
+    for case in 0..6 {
+        let s = scene(3, 1)
+        let (m, t) = (s.num(), s.first())
+        if case == 5 { let r = s.rule([1, 2], 1); s.lab.machines[1].core.term.rule = r; s.lab.machines[1].core.term.before = r }
+        for k in 0..100 {
+            let c = net.Said { speaks: if case == 1 { s.group([0]) } else { 0 }, ..voice(s.names(m, 2), m, t) }
+            if case == 3 { c.heir = .Some(1) }
+            if case != 2 || k < 2 { s.says(2, c) }
+            if k > 10 && k < 14 { s.says(0, net.Said { heir: .Some(if case == 4 { 1 } else { 2 }), ..farewell(s.names(m, 2), m, t) }) }
+            s.steps(1)
+        }
+        assert if case == 0 { s.sent(net.PASSED) == 11 } else { s.sent(net.PASSED) == 0 }
+    }
+}
+// A holds the room and leaves, and its word is for C. B takes the last ticks before it says yes: C may get none of them, and after its yes they count no more.
+// It does not wait for them once C asks for itself.
+test "goodbye: a guest takes the last ticks of its room before it says yes to the heir" {
+    for lost in [false, true] {
+        let s = scene(3, 1)
+        let (m, t) = (s.num(), s.first())
+        for _ in 0..3 { s.says(0, farewell(s.names(m, 2), m, t + 2)); s.steps(1) }
+        assert s.core().agreed == m
+        if lost { s.says(2, net.Said { speaks: s.group([0]), ..voice(s.names(m, 2), m, t + 2) }) } else { s.rules(0, s.word(m, t, 2)); s.steps(1); s.says(0, farewell(s.names(m, 2), m, t + 2)) }
+        s.steps(1)
+        assert s.core().agreed == s.names(m, 2) && s.first() == t + (if lost { 0 } else { 2 })
+    }
+}
+// Four, and D has crashed. A leaves and gives its word to C, because B is hidden. Nothing of A has reached C for a while, and B hears everything. Two of four are
+// too few without the word.
+test "goodbye: a word that only somebody else has heard finds its heir" (seed: u64) {
+    let l = started(4, Line { way: 1 + seed % 3, more: seed % 2 }, seed)
+    l.machines[1].news.push(.Hidden { on: true })
+    l.play(30)
+    l.crash(3)
+    l.lines[2].dead = l.step + 200
+    l.play(10)
+    l.machines[0].core.leave()
+    l.play(150)
+    l.crash(0)
+    assert l.machines[2].core.room && l.plays(1, l.at_place(2).game) && l.whole()
+}
+
 // The same when the last words are here before the chair is somebody else's, but C could not take them yet: it lacks a tick.
 test "goodbye: a word that waits for a tick waits on when the chair has somebody else" {
     let s = scene(3, 2)
