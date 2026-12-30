@@ -34,8 +34,8 @@ test "players get addresses of the STUN servers, never names" {
 
 /// Everything that the program needs, with its files in memory.
 priv layer Here = { std.sys.MemFs, std.sys.Clock.Live, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Random.Live, std.sys.Env.Empty, std.sys.Dns.Memory, std.sys.Signals.Test, std.sys.Stdio.Capture, std.tasks.PoolTasks }
-/// The server in front, as `main` has it, and `visit` beside it, which gets the port and says what went wrong. The server stops when `visit` is done.
-priv fn beside(p: Plan, visit: u16 -> str) -> (u8, str)
+/// The server in front, as `main` has it, and `visit` beside it, which says what went wrong. The server stops when `visit` is done.
+priv fn beside(p: Plan, visit: http.ServerHandle -> str) -> (u8, str)
     needs { std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     let ready: std.sync.Channel<http.ServerHandle> = std.sync.Channel.unbounded()
     defer (move ready).close_drain { move h => h.release() }
@@ -43,7 +43,7 @@ priv fn beside(p: Plan, visit: u16 -> str) -> (u8, str)
         let guest = fork {
             let handle: Option<http.ServerHandle> = try ready.recv()
             match move handle {
-                .Some(h) => { let said = visit(h.port()); h.shutdown(); h.release(); said }
+                .Some(h) => { let said = visit(h); h.shutdown(); h.release(); said }
                 .None => "it did not start"
             }
         }
@@ -68,19 +68,193 @@ priv fn ask(port: u16, words: str) -> (str, Vec<u8>) needs { std.sys.Clock, std.
     std.sys.Net.close_quiet(move fd)
     let cut = std.bytes.find(all.view_of(), 0, all.len(), std.bytes.of_str("\r\n\r\n"))
     if cut == all.len() { return ("no answer", []) }
-    let head = std.text.from_utf8_lossy(all.view_of()[..cut])
-    let rest = all.view_of()[cut + 4..].to_vec()
-    (head, rest)
+    let (head, body, at): (str, Vec<u8>, u64) = (std.text.from_utf8_lossy(all.view_of()[..cut]), [], cut + 4)
+    if !head.contains("Transfer-Encoding: chunked") || at == all.len() { return (head, all.view_of()[at..].to_vec()) }
+    loop {
+        let line = std.bytes.find(all.view_of(), at, all.len(), std.bytes.of_str("\r\n"))
+        let size: Option<u64> = try std.num.parse_u64_radix(std.text.from_utf8_lossy(all.view_of()[at..line]), 16)
+        let n = size ?? 0
+        if n == 0 { return (if size is .Some(_) { head } else { "cut off" }, body) }
+        if line + 2 + n > all.len() { return ("cut off", body) }
+        body.push_bytes(all.view_of()[line + 2..line + 2 + n])
+        at = line + 4 + n
+    }
 }
-priv fn see_page(port: u16) -> str needs { std.sys.Clock, std.sys.Net } {
-    let (head, body) = ask(port, "GET / HTTP/1.1\r\nHost: here\r\n\r\n")
-    "$head | ${body.len()}"
+priv fn get(port: u16, path: str, more: str) -> (str, Vec<u8>) needs { std.sys.Clock, std.sys.Net } { ask(port, "GET $path HTTP/1.1\r\nHost: here\r\n${more}Connection: close\r\n\r\n") }
+priv fn put(path: str, bytes: Vec<u8>) needs { std.sys.Fs } { let done: Option<()> = try std.sys.Fs.write(path, bytes); assert done is .Some(_) }
+priv fn make_page() needs { std.sys.Fs } { let _ = try std.sys.Fs.make_dir_all("page"); put("page/index.html", std.bytes.of_str(PAGE)) }
+/// What the test's page consists of: address, kind, bytes.
+priv fn whole_page() -> Vec<(str, str, Vec<u8>)> {
+    let (html, page) = ("text/html; charset=utf-8", std.bytes.of_str(PAGE))
+    [("/", html.clone(), page.clone()), ("/index.html", html.clone(), page.clone()), ("/?from=friend", html, page), ("/page.js", "text/javascript", std.bytes.of_str(SCRIPT)), ("/game.wasm", "application/wasm", module())]
 }
-test "trial" {
+/// A module of 700 KB, more than any buffer on the way holds.
+priv fn module() -> Vec<u8> { let r = std.rand.seeded(1); [r.below(256).to_u8() for _ in 0..700_000] }
+priv fn mark(bytes: [u8]) -> str { "\"${std.enc.hex_32(std.crypto.sha256(bytes))[..16]}\"" }
+priv const PAGE: str = "<!doctype html><title>game</title>"
+priv const SCRIPT: str = "console.log(1)"
+
+/// Whether a head has the status `code`, and this kind and mark if they are named.
+priv fn is_head(head: str, code: u64, kind: str, mark: str) -> bool {
+    head.starts_with("HTTP/1.1 $code ") && head.contains("Cache-Control: no-cache") && (kind == "" || head.contains("\r\nContent-Type: $kind\r\n")) && head.contains("\r\nETag: ") == (mark != "")
+        && (mark == "" || head.contains("\r\nETag: $mark\r\n"))
+}
+priv fn see_files(h: http.ServerHandle) -> str needs { std.sys.Clock, std.sys.Net } {
+    let port = h.port()
+    for (path, kind, bytes) in whole_page() {
+        let (head, body) = get(port, path, "")
+        if !is_head(head, 200, kind, mark(bytes)) || body != bytes { return "$path: $head, ${body.len()} bytes" }
+        for had in [mark(bytes), "W/${mark(bytes)}", "\"0123\", ${mark(bytes)}"] {
+            let (again, nothing) = get(port, path, "If-None-Match: $had\r\n")
+            if !is_head(again, 304, "", mark(bytes)) || !nothing.is_empty() { return "$path had $had: $again" }
+        }
+        let (changed, whole) = get(port, path, "If-None-Match: \"0123456789abcdef\"\r\n")
+        if !is_head(changed, 200, kind, mark(bytes)) || whole != bytes { return "$path had another: $changed" }
+    }
+    // Whatever else lies in the folder or beside it, no way of writing a path leads there.
+    for path in ["/notes.txt", "/.env.js", "/a%20b.js", "/old/index.html", "/old", "/secret.js", "/../secret.js", "/%2e%2e/secret.js", "/..%2fsecret.js", "/..%5csecret.js", "/..\\secret.js", "/page/../../secret.js", "//secret.js", "/C:/secret.js", "/page.js/", "/page.js%00", "/PAGE.JS", "/index"] {
+        let (head, body) = get(port, path, "")
+        if !(head.starts_with("HTTP/1.1 404 ") || head.starts_with("HTTP/1.1 400 ")) || std.text.from_utf8_lossy(body).contains("hidden") { return "$path: $head" }
+    }
+    let (only_head, nothing) = ask(port, "HEAD /game.wasm HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n")
+    if !is_head(only_head, 200, "application/wasm", mark(module())) || !nothing.is_empty() { return "HEAD: $only_head, ${nothing.len()} bytes" }
+    let (posted, _) = ask(port, "POST / HTTP/1.1\r\nHost: here\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    if !posted.starts_with("HTTP/1.1 405 ") { return "POST: $posted" }
+    let (meet, words) = get(port, "/meet", "")
+    if !is_head(meet, 400, "", "") || words != std.bytes.of_str("This address is for the game.") { return "/meet: $meet" }
+    ""
+}
+test "the meeting server hands out the page as it is, and nothing else from this machine" {
     provide { Here } {
-        let _ = try std.sys.Fs.make_dir_all("page")
-        let _ = try std.sys.write_text("page/index.html", "<!doctype html><title>game</title>")
-        let (code, said) = beside(Plan { folder: "page", port: 0, keep: "keep" }, see_page)
-        assert "$code $said" == "0"
+        for path in ["page/old", "keep"] { let _ = try std.sys.Fs.make_dir_all(path) }
+        make_page()
+        put("page/page.js", std.bytes.of_str(SCRIPT))
+        put("page/game.wasm", module())
+        for path in ["page/notes.txt", "page/.env.js", "page/a b.js", "page/old/index.html", "secret.js", "keep/hidden.js"] { put(path, std.bytes.of_str("hidden")) }
+        let (code, said) = beside(Plan { folder: "page", port: 0, keep: "keep" }, see_files)
+        assert said == "" && code == 0
+        let told: Option<str> = try std.sys.Stdio.Capture.stderr_text()
+        assert told == .Some("")
+    }
+}
+test "a meeting server without a page or without its port says so and ends" {
+    provide { Here } {
+        let _ = try std.sys.Fs.make_dir_all("empty")
+        put("empty/page.js", std.bytes.of_str(SCRIPT))
+        make_page()
+        let door = fd_of(try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}))
+        let taken: Option<u16> = try std.sys.Net.local_port(door)
+        let port = taken ?? 0
+        for (p, sentence) in [
+            (Plan { folder: "nowhere", port: 0 }, "There is no page in \"nowhere\".\n")
+            (Plan { folder: "empty", port: 0 }, "There is no page in \"empty\".\n")
+            (Plan { folder: "page", port, keep: "keep" }, "Port $port of 127.0.0.1 is not free.\n")
+        ] {
+            std.sys.Stdio.CaptureControl.clear_stderr()
+            assert beside(p, { _ => "it runs" }) == (1, "it did not start")
+            let told: Option<str> = try std.sys.Stdio.Capture.stderr_text()
+            assert told == .Some(sentence.clone())
+        }
+        std.sys.Net.close_quiet(move door)
+    }
+}
+
+/// Somebody who comes over the program's port, as a browser does. `rx`: what they send right behind the handshake.
+priv fn dial(port: u16, rx: [u8]) -> Caller needs { std.sys.Clock, std.sys.Net } {
+    let c = Caller { fd: fd_of(try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)), got: [] }
+    c.sends(both(std.bytes.of_str("GET /meet HTTP/1.1\r\nHost: here\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"), rx.to_vec()))
+    let _ = try std.sys.Net.set_nonblocking(c.fd, true)
+    let (all, far): (std.bytes.Bytes, u64) = (std.bytes.Bytes.new(), std.sys.Clock.now() + 10 * SECOND)
+    loop {
+        let _ = try std.sys.Net.recv_upto(c.fd, mut all, 65_536)
+        let cut = std.bytes.find(all.view_of(), 0, all.len(), std.bytes.of_str("\r\n\r\n"))
+        if cut < all.len() {
+            let head = std.text.from_utf8_lossy(all.view_of()[..cut])
+            assert head.starts_with("HTTP/1.1 101 ") && head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+            c.got = all.view_of()[cut + 4..].to_vec()
+            break
+        }
+        assert std.sys.Clock.now() < far
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    move c
+}
+/// The next thing they hear, within 10 seconds.
+fn Caller.hears(mut c: Caller) -> Option<Heard> needs { std.sys.Clock, std.sys.Net } {
+    let far = std.sys.Clock.now() + 10 * SECOND
+    while std.sys.Clock.now() < far { if c.heard() is .Some(h) { return .Some(h) }; std.sys.Clock.sleep(std.time.millis(1)) }
+    .None
+}
+/// Makes a room and stays in it until the server stops. Its code and their ticket.
+priv fn stay(h: http.ServerHandle, badge: net.Badge) -> (str, Vec<u8>) needs { std.sys.Clock, std.sys.Net } {
+    let c = dial(h.port(), enter(badge, "", []))
+    let room = c.hears()
+    h.shutdown()
+    let ended = c.hears()
+    c.close()
+    if room is .Some(.Said(.Room { code, ticket, stun, .. })) && stun == ["stun:203.0.113.5:3478"] && ended == .Some(.Ended) { (code.clone(), ticket.clone()) } else { ("", []) }
+}
+priv fn come_back(h: http.ServerHandle, badge: net.Badge, code: str, ticket: [u8]) -> str needs { std.sys.Clock, std.sys.Net } {
+    let c = dial(h.port(), enter(badge, code, ticket))
+    let answer = c.hears()
+    c.close()
+    if answer is .Some(.Said(.Room { code, .. })) { code.clone() } else if answer is .Some(.Said(.No { why })) { "$why" } else { "nothing" }
+}
+test "a meeting server that starts again has its port at once, and its tickets are still good" {
+    provide { Here } {
+        make_page()
+        std.sys.DnsTable.set("stun.example.org", ["203.0.113.5"])
+        let ann = somebody()
+        let p = Plan { folder: "page", port: 0, keep: "keep", stun: ["stun.example.org:3478"] }
+        let (code, said) = beside(p, { h => let (code, ticket) = stay(h, ann); "$code ${std.enc.hex_str(ticket)} ${h.port()}" })
+        let words = std.text.split(said, " ")
+        assert code == 0 && words.len() == 3 && words[0].len() == 10
+        let shown: Option<Vec<u8>> = try std.enc.hex_decode_vec(words[1])
+        let ticket = shown ?? []
+        p.port = number(words[2]) ?? 0
+        let (second, back) = beside(p, { h => come_back(h, ann, words[0], ticket) })
+        assert second == 0 && back == words[0]
+        // Another server has another secret. Its door is a stranger's.
+        p.keep = "elsewhere"
+        let (third, no) = beside(p, { h => come_back(h, ann, words[0], ticket) })
+        assert third == 0 && no == "Why.NoSuchRoom"
+    }
+}
+priv fn throw_bytes(h: http.ServerHandle, ann: net.Badge, bob: net.Badge, seed: u64) -> str needs { std.sys.Clock, std.sys.Net } {
+    let r = std.rand.seeded(seed)
+    let there: Vec<Caller> = []
+    for i in 0..120 {
+        let any: Vec<u8> = [r.below(256).to_u8() for _ in 0..r.below(if i % 10 == 0 { 40_000 } else { 300 })]
+        if r.below(3) == 0 {
+            // To the page's door: any bytes, or a request that breaks off.
+            let c = Caller { fd: fd_of(try std.sys.Net.connect(std.sys.SocketAddr.localhost(h.port()), .None)), got: [] }
+            c.sends(if r.below(2) == 0 { any } else { std.bytes.of_str("GET /meet HTTP/1.1\r\nHost: here\r\nUpgrade: websocket\r\nSec-WebSocket-Key: ")[..r.below(70)].to_vec() })
+            there.push(move c)
+        } else {
+            let first: Vec<u8> = match r.below(4) { 0 => any.clone(), 1 => [], _ => enter(ann, "", []) }
+            let c = dial(h.port(), first)
+            c.sends(if r.below(3) == 0 { any } else { frame(r.below(9) > 0, r.below(16).to_u8(), any[..std.num.min(any.len(), 1_300)]) })
+            there.push(move c)
+        }
+        if r.below(3) == 0 { let gone: Option<Caller> = try there.swap_remove(r.below(there.len())); if move gone is .Some(c) { c.close() } }
+    }
+    for c in move there { c.close() }
+    // Two friends meet as if nothing had been.
+    let a = dial(h.port(), enter(ann, "", []))
+    let code = code_of(a.hears())
+    let b = dial(h.port(), enter(bob, code, []))
+    let came = a.hears()
+    b.says(.Pass { to: 1, bytes: [1, 2, 3] })
+    let word = a.hears()
+    a.close()
+    b.close()
+    if came == .Some(.Said(.Member { who: 2, badge: bob.write() })) && word == .Some(.Said(.From { who: 2, bytes: [1, 2, 3] })) { "" } else { "they did not meet" }
+}
+test "any bytes to the port of the meeting server end nothing" (seed: u64) {
+    provide { Here } {
+        make_page()
+        let (ann, bob) = (somebody(), somebody())
+        let (code, said) = beside(Plan { folder: "page", port: 0, keep: "keep" }, { h => throw_bytes(h, ann, bob, seed) })
+        assert said == "" && code == 0
     }
 }

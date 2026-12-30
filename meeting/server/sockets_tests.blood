@@ -1,0 +1,245 @@
+/// The rounds over the sockets, with real sockets on 127.0.0.1 and made-up time.
+namespace meeting.server
+
+const MASK: [u8; 4] = [9, 200, 77, 1]
+fn frame(fin: bool, kind: u8, bytes: [u8]) -> Vec<u8> { http.ws_encode_frame(fin, kind, bytes, .Some(MASK)).into_vec() }
+fn both(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> { let all = a.clone(); all.push_bytes(b); all }
+
+test "what comes over a WebSocket in any pieces says the same" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let (wire, meant): (Vec<u8>, Vec<Said>) = ([], [])
+    for _ in 0..40 {
+        let bytes: Vec<u8> = [r.below(256).to_u8() for _ in 0..if r.below(3) == 0 { r.below(web.MESSAGE + 1) } else { r.below(30) }]
+        match r.below(5) {
+            0 => { wire.append_move(frame(true, http.WS_OPCODE_PING, bytes[..std.num.min(bytes.len(), 125)])); meant.push(.Ping(bytes[..std.num.min(bytes.len(), 125)].to_vec())) }
+            1 => { wire.append_move(frame(true, http.WS_OPCODE_PONG, [])); meant.push(.Alive) }
+            2 => {
+                // In pieces, with a ping between them.
+                let (a, b) = (r.below(bytes.len() + 1), r.below(bytes.len() + 1))
+                let (from, to) = (std.num.min(a, b), std.num.max(a, b))
+                wire.append_move(frame(false, http.WS_OPCODE_BINARY, bytes[..from]))
+                wire.append_move(frame(true, http.WS_OPCODE_PING, [1]))
+                wire.append_move(frame(false, http.WS_OPCODE_CONTINUATION, bytes[from..to]))
+                wire.append_move(frame(true, http.WS_OPCODE_CONTINUATION, bytes[to..]))
+                meant.push(.Ping([1]))
+                meant.push(.Message(bytes))
+            }
+            _ => { wire.append_move(frame(true, http.WS_OPCODE_BINARY, bytes)); meant.push(.Message(bytes)) }
+        }
+    }
+    let (ear, heard, at): (Ear, Vec<Said>, u64) = (Ear {}, [], 0)
+    while at < wire.len() {
+        let to = std.num.min(wire.len(), at + 1 + if r.below(4) == 0 { r.below(4_000) } else { r.below(9) })
+        heard.append_move(ear.hear(wire[at..to]))
+        at = to
+    }
+    assert heard == meant && ear.rest.is_empty() && ear.part is .None
+    // A byte that has changed on its way, or any bytes at all: they are read, or it is the end. Nothing longer than a message ever comes out.
+    for _ in 0..30 {
+        let spoiled: Vec<u8> = if r.below(2) == 0 { wire[..std.num.min(wire.len(), 3_000)].to_vec() } else { [r.below(256).to_u8() for _ in 0..r.below(2_000)] }
+        for _ in 0..r.below(5) { if !spoiled.is_empty() { spoiled[r.below(spoiled.len())] = r.below(256).to_u8() } }
+        let fresh = Ear {}
+        let all = fresh.hear(spoiled)
+        for i in 0..all.len() { assert (all[i] == .End) <= (i + 1 == all.len()); if all[i] is .Message(m) { assert m.len() <= web.MESSAGE } }
+        assert fresh.rest.len() < web.MESSAGE + 14
+    }
+}
+test "what no game would send ends the connection" {
+    let long: Vec<u8> = Vec.filled(700, 1)
+    for wire in [
+        http.ws_encode_frame(true, http.WS_OPCODE_BINARY, [1, 2], .None).into_vec() // nobody may send without a mask
+        frame(true, http.WS_OPCODE_TEXT, std.bytes.of_str("hello"))
+        frame(true, http.WS_OPCODE_CLOSE, [])
+        frame(true, http.WS_OPCODE_CONTINUATION, [1])
+        both(frame(false, http.WS_OPCODE_BINARY, [1]), frame(true, http.WS_OPCODE_BINARY, [2]))
+        frame(true, http.WS_OPCODE_BINARY, Vec.filled<u8>(web.MESSAGE + 1, 0))
+        both(frame(false, http.WS_OPCODE_BINARY, long), frame(true, http.WS_OPCODE_CONTINUATION, long))
+        std.bytes.of_str("GET / HTTP/1.1\r\n\r\n")
+    ] {
+        let ear = Ear {}
+        assert ear.hear(wire) == [.End]
+    }
+}
+
+/// Somebody at the other end of a socket. `got`: what has come and nobody has looked at yet.
+linear struct Caller { fd: std.os.Fd, got: Vec<u8> }
+@derive(Eq, Show)
+enum Heard { Said(web.Answer), Ping, Pong(Vec<u8>), Bye, Ended }
+fn Caller.sends(c: Caller, wire: [u8]) needs { std.sys.Net } { let _ = try std.sys.Net.send(c.fd, wire) }
+fn Caller.says(c: Caller, ask: web.Ask) needs { std.sys.Net } { c.sends(frame(true, http.WS_OPCODE_BINARY, web.Ask.write(ask))) }
+/// What has come, if anything has.
+fn Caller.heard(mut c: Caller) -> Option<Heard> needs { std.sys.Net } {
+    let into = std.bytes.Bytes.new()
+    let ended = match (try std.sys.Net.recv_upto(c.fd, mut into, 65_536)) { .Ok(n) => n == 0, .Err(e) => e.kind != .WouldBlock }
+    c.got.push_bytes(into)
+    match http.ws_decode_frame(c.got, 65_536) {
+        .Frame { frame, consumed } => {
+            assert frame.fin && !frame.masked
+            c.got = c.got[consumed..].to_vec()
+            if frame.opcode == http.WS_OPCODE_PING { return .Some(.Ping) }
+            if frame.opcode == http.WS_OPCODE_PONG { return .Some(.Pong(frame.payload)) }
+            if frame.opcode == http.WS_OPCODE_CLOSE { return .Some(.Bye) }
+            let answer = web.Answer.read(frame.payload)
+            assert frame.opcode == http.WS_OPCODE_BINARY && answer is .Some(_)
+            if answer is .Some(a) { .Some(.Said(a.clone())) } else { .None }
+        }
+        .Incomplete => if ended { .Some(.Ended) } else { .None }
+        _ => { assert false; .None }
+    }
+}
+fn Caller.close(move c: Caller) needs { std.sys.Net } { let Caller { fd, .. } = move c; std.sys.Net.close_quiet(move fd) }
+
+/// The server's side without its front. Each step is a round, 2 ms of made-up time later.
+linear struct Stage { s: Sockets, now: u64, door: std.os.Fd, port: u16 }
+fn stage() -> Stage needs { std.sys.Net } {
+    let door = fd_of(try std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {}))
+    let port: Option<u16> = try std.sys.Net.local_port(door)
+    Stage { s: Sockets.new(meeting.Hall.new([5; 32], ["stun:203.0.113.5:3478"])), now: 100 * SECOND, door: move door, port: port ?? 0 }
+}
+fn fd_of(move got: Result<std.os.Fd, std.sys.IoError>) -> std.os.Fd {
+    match move got { .Ok(fd) => fd, .Err(e) => { assert "${e.kind}" == "a socket"; std.os.from_raw(-1) } }
+}
+/// `rx`: what they send right behind the handshake.
+fn Stage.comes(mut t: Stage, rx: [u8]) -> Caller needs { std.sys.Net, std.sys.Random } {
+    let fd = fd_of(try std.sys.Net.connect(std.sys.SocketAddr.localhost(t.port), .None))
+    let there = fd_of(try std.sys.Net.accept(t.door))
+    let _ = try std.sys.Net.set_nonblocking(fd, true)
+    let _ = try std.sys.Net.set_nonblocking(there, true)
+    t.s.arrive(move there, rx, t.now)
+    Caller { fd: move fd, got: [] }
+}
+fn Stage.step(mut t: Stage) needs { std.sys.Net, std.sys.Random } { t.now += ROUND; t.s.round(t.now) }
+/// Rounds until they hear something, at most so many; between them a little real time, because even on one machine a packet needs some.
+fn Stage.next(mut t: Stage, mut c: Caller) -> Option<Heard> needs { std.sys.Clock, std.sys.Net, std.sys.Random } {
+    for i in 0..5_000 { t.step(); if c.heard() is .Some(h) { return .Some(h) }; if i > 5 { std.sys.Clock.sleep(std.time.millis(1)) } }
+    .None
+}
+fn Stage.close(move t: Stage) needs { std.sys.Net } { let Stage { s, door, .. } = move t; s.close_all(); std.sys.Net.close_quiet(move door) }
+fn enter(badge: net.Badge, code: str, ticket: [u8]) -> Vec<u8> { frame(true, http.WS_OPCODE_BINARY, web.Ask.write(.Enter { badge: badge.write(), code: code.clone(), ticket: ticket.to_vec() })) }
+fn somebody() -> net.Badge needs { std.sys.Random } { provide { net.Shelf.Forget } { net.new_keys().badge } }
+fn code_of(h: Option<Heard>) -> str { if h is .Some(.Said(.Room { code, .. })) { code.clone() } else { "" } }
+
+test "two hear each other over real sockets, and a socket that ends is a member who has gone" {
+    provide { std.sys.Host } {
+        let (t, ann, bob) = (stage(), somebody(), somebody())
+        let a = t.comes(enter(ann, "", []))
+        let room = t.next(mut a)
+        let code = code_of(room)
+        assert room is .Some(.Said(.Room { me: 1, stun, .. })) && stun == ["stun:203.0.113.5:3478"] && code != ""
+        let b = t.comes([])
+        b.sends(enter(bob, code, []))
+        assert t.next(mut b) is .Some(.Said(.Room { me: 2, .. })) && t.next(mut b) == .Some(.Said(.Member { who: 1, badge: ann.write() }))
+        assert t.next(mut a) == .Some(.Said(.Member { who: 2, badge: bob.write() }))
+        for i in 0..50u8 {
+            a.says(.Pass { to: 2, bytes: [i, 1] })
+            b.says(.Pass { to: 1, bytes: [i, 2] })
+            assert t.next(mut b) == .Some(.Said(.From { who: 1, bytes: [i, 1] })) && t.next(mut a) == .Some(.Said(.From { who: 2, bytes: [i, 2] }))
+        }
+        b.sends(frame(true, http.WS_OPCODE_PING, [4, 5, 6]))
+        assert t.next(mut b) == .Some(.Pong([4, 5, 6]))
+        // One is torn off, one says goodbye.
+        b.close()
+        assert t.next(mut a) == .Some(.Said(.Gone { who: 2 }))
+        let c = t.comes(enter(bob, code, []))
+        assert t.next(mut a) == .Some(.Said(.Member { who: 3, badge: bob.write() }))
+        c.sends(frame(true, http.WS_OPCODE_CLOSE, []))
+        assert t.next(mut a) == .Some(.Said(.Gone { who: 3 }))
+        assert t.next(mut c) is .Some(.Said(.Room { .. })) && t.next(mut c) is .Some(.Said(.Member { .. })) && t.next(mut c) == .Some(.Bye) && t.next(mut c) == .Some(.Ended)
+        assert t.s.all.len() == 1 && t.s.places.len() == 1 && t.s.hall.rooms() == 1
+        a.close()
+        c.close()
+        t.close()
+    }
+}
+test "a ping goes out every 15 seconds, and whoever answers none for 45 is gone" {
+    provide { std.sys.Host } {
+        let (t, ann) = (stage(), somebody())
+        let a = t.comes(enter(ann, "", []))
+        let code = code_of(t.next(mut a))
+        let (start, pings, gone): (u64, Vec<u64>, u64) = (t.now, [], 0) // in seconds, rounded
+        let b = t.comes(enter(ann, code, []))
+        for _ in 0..620 {
+            t.now += SECOND / 10
+            t.step()
+            std.sys.Clock.sleep(std.time.millis(1))
+            while b.heard() is .Some(h) {
+                let at = (t.now - start + SECOND / 2) / SECOND
+                if h == .Ping { pings.push(at); b.sends(frame(true, http.WS_OPCODE_PONG, [])) }
+                if h == .Said(.Gone { who: 1 }) { gone = at }
+            }
+        }
+        assert pings == [15, 30, 45, 60] && gone == 45 && t.next(mut a) is .Some(.Said(.Member { .. }))
+        assert t.next(mut a) == .Some(.Ping) && t.next(mut a) == .Some(.Ping)
+        a.close()
+        b.close()
+        t.close()
+    }
+}
+test "the last word gets through, also to somebody who goes on talking" {
+    provide { std.sys.Host } {
+        let (t, ann) = (stage(), somebody())
+        let a = t.comes(enter(ann, "AAAAAAAAAA", []))
+        // They look only after 1.5 seconds, and talk all the time.
+        for _ in 0..750 { a.says(.Pass { to: 1, bytes: Vec.filled(400, 0) }); t.step(); if t.now % (SECOND / 100) == 0 { std.sys.Clock.sleep(std.time.millis(1)) } }
+        assert t.next(mut a) == .Some(.Said(.No { why: .NoSuchRoom })) && t.next(mut a) == .Some(.Bye) && t.next(mut a) == .Some(.Ended)
+        assert t.s.all.is_empty() && t.s.places.is_empty()
+        a.close()
+        t.close()
+    }
+}
+test "whoever reads nothing loses packets and holds up nobody" {
+    provide { std.sys.Host } {
+        let (t, ann) = (stage(), somebody())
+        let a = t.comes(enter(ann, "", []))
+        let code = code_of(t.next(mut a))
+        let (b, c) = (t.comes(enter(ann, code, [])), t.comes(enter(ann, code, [])))
+        for _ in 0..3 { let _ = t.next(mut c) }
+        let (n, stuck) = (0u32, 0u64)
+        // 1,000 bytes to each of them every 4 ms. One of them does not read, until what waits for them has been at its limit for a second.
+        while stuck < 250 && n < 40_000 {
+            for to in [2u16, 3] {
+                let bytes: Vec<u8> = Vec.filled(1_000, 0)
+                bytes[0] = (n & 255).to_u8()
+                bytes[1] = (n >> 8).to_u8()
+                a.says(.Pass { to, bytes })
+                t.step()
+            }
+            assert t.next(mut c) is .Some(.Said(.From { who: 1, bytes })) && bytes[0] == (n & 255).to_u8() && bytes[1] == (n >> 8).to_u8()
+            let waits = t.s.all[1].tx.len()
+            assert waits <= meeting.WAITING + 1_007
+            if waits >= meeting.WAITING { stuck += 1 }
+            n += 1
+        }
+        assert stuck == 250
+        // Now they read: at first what waited, in order, then a gap, and then what is new.
+        let (last, came): (u64, u64) = (0, 0)
+        for _ in 0..3 { let _ = t.next(mut b) }
+        a.says(.Pass { to: 2, bytes: [255, 255, 1] })
+        while t.next(mut b) is .Some(.Said(.From { bytes, .. })) {
+            let k = bytes[0].to_u64() + bytes[1].to_u64() * 256
+            assert came == 0 || k > last
+            last = k
+            came += 1
+            if bytes.len() == 1_000 && k + 1 == n.to_u64() || bytes.len() == 3 { break }
+        }
+        a.says(.Pass { to: 2, bytes: [9, 9, 9] })
+        let after = t.next(mut b)
+        while after is .Some(.Said(.From { bytes, .. })) && bytes != [9, 9, 9] { after = t.next(mut b) }
+        assert after == .Some(.Said(.From { who: 1, bytes: [9, 9, 9] })) && came < n.to_u64() && t.s.all[1].tx.is_empty()
+        a.close()
+        b.close()
+        c.close()
+        t.close()
+    }
+}
+test "a socket too many is closed at once" {
+    provide { std.sys.Host } {
+        let t = stage()
+        for _ in 0..meeting.GUESTS - 1 { let _ = t.s.hall.open(t.now) }
+        let (a, b) = (t.comes([]), t.comes([]))
+        assert t.next(mut b) == .Some(.Ended) && a.heard() is .None && t.s.all.len() == 1
+        a.close()
+        b.close()
+        t.close()
+    }
+}
