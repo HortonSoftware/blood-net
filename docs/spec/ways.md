@@ -1864,7 +1864,7 @@ So the page's own script starts a worker that posts every 16 ms, and runs a fram
 After 10 s without step 5: `Down`, and `web.Live` calls again later. `http.WsConn` is not used: in a loop that does not wait it showed none of 900 answers *(measured)*.
 
 - **Step 1 can take seconds.** Nobody waits for it, and it cannot be stopped. If the socket is no longer wanted meanwhile, its answer is thrown away. Only the end of the program waits for it. How long that is without a network is open.
-- **Roots.** Windows lists only the ones that some program has needed so far, 27 on this PC *(measured)*. So six are brought along as text in `ask.blood`: ISRG Root X1 and X2 (Let's Encrypt), GTS Root R1 and R4 (Google Trust Services), SSL.com TLS ECC and RSA Root CA 2022, fetched from their makers. With them a game knows whoever signs for the tunnels and web servers that people use most: often that is not the owner's choice, and it may change at any renewal *(read: Cloudflare, Caddy)*. A test compares the SHA-256 of each: X1 `96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6`, X2 `69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470`, R1 `D947432ABDE7B7FA90FC2E6B59101B1280E0E1C7E4E40FA3C6887FFF57A7F4CF`, R4 `349DFA4058C5E263123B398AE795573C4E1313C83FE68F93556CD5E8031B3C7D`, SSL.com ECC `C32FFD9F46F936D16C3673990959434B9AD60AAFBB9E7CF33654F144CC1BA143`, RSA `8FAF7D2E2CB4709BB8E0B33666BF75A5DD45B5DE480F8EA8D4BFE6BEBC17F2ED` *(measured: all six fetched from their makers)*.
+- **Roots.** Windows lists only the ones that some program has needed so far, 27 on this PC *(measured)*. So eight are brought along as text in `ask.blood`: ISRG Root X1, X2, YE and YR (Let's Encrypt), GTS Root R1 and R4 (Google Trust Services), SSL.com TLS ECC and RSA Root CA 2022, fetched from their makers. YE and YR are not needed yet, because Let's Encrypt still sends a bridge to X1 and X2 along; a game that is given away now has to work when that ends *(read: https://letsencrypt.org/certificates/, 29 December 2026)*. With them a game knows whoever signs for the tunnels and web servers that people use most: often that is not the owner's choice, and it may change at any renewal *(read: Cloudflare, Caddy)*. A test compares the SHA-256 of each: X1 `96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6`, X2 `69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470`, R1 `D947432ABDE7B7FA90FC2E6B59101B1280E0E1C7E4E40FA3C6887FFF57A7F4CF`, R4 `349DFA4058C5E263123B398AE795573C4E1313C83FE68F93556CD5E8031B3C7D`, SSL.com ECC `C32FFD9F46F936D16C3673990959434B9AD60AAFBB9E7CF33654F144CC1BA143`, RSA `8FAF7D2E2CB4709BB8E0B33666BF75A5DD45B5DE480F8EA8D4BFE6BEBC17F2ED`, YE `E14FFCAD5B0025731006CAA43A121A22D8E9700F4FB9CF852F02A708AA5D5666`, YR `E57B7E6F150C419102E8D5C055729FF967B9D1A829BF00CEC89CA604EBF4A86F` *(measured: all eight fetched from their makers)*.
 - **One UDP socket** serves WebRTC and WebTransport. The first byte of a packet tells them apart: below 64 WebRTC, 64 to 127 and 192 to 255 WebTransport *(read: RFC 9443; the two have not run on one socket yet)*. It opens with the first direct line, not before: a game for one never asks for the network. With `shown` it opens at the start.
 - The package `rtc` knows IPv4 only. Over IPv6 a program has the relayed line.
 
@@ -2519,7 +2519,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a certificate that nobody vouches for is refused on 127.0.0.1 | |
 | the second address of a name is tried on 127.0.0.1 | `::1` first, where nobody listens |
 | looking up a name holds nobody up | a made-up `std.sys.Dns` that takes 300 ms; no call takes more than 20. **Bug: the thread is joined at once** |
-| the six roots are those of their makers | SHA-256 |
+| the roots are those of their makers | SHA-256 of all eight |
 | two games find a direct line over WebRTC on 127.0.0.1 | |
 | a program that runs for twelve days has a new link in time on 127.0.0.1 | the date is made up. Ten days and a second later if no page is in; with one in only after eleven days, and that page has heard it at once. **Bug: it waits until nobody is in** |
 | **`webtransport`**, **`webtransport/visits`** | come with the package: without a socket, and with the real Chrome and Edge on 127.0.0.1 |
@@ -2630,7 +2630,7 @@ Which tests to run after a change, word by word. Line 4 and what else in the pla
 | `web/pipes.blood`, `web/sums.blood` | stubs | nothing | 4 |
 | `web/page/page.blood`, `web/page/web.js` | stubs | two functions; the script needs its first run | 4 |
 | `web/wires/{road,socket}.blood` | stubs | tests | 4 |
-| `web/wires/{wires,ask}.blood` | stubs. The lead's trial `tlstry` has run the road, the trials `browser-lines` and `churn` the lines | six functions, and the six roots | 4 |
+| `web/wires/{wires,ask}.blood` | stubs. The lead's trial `tlstry` has run the road, the trials `browser-lines` and `churn` the lines | six functions, and the eight roots | 4 |
 | `meeting/hall.blood` | stubs | the rules | 4 |
 | `meeting/server/main.blood` | stubs. The trials `browser-lines` and `churn` have run Blood's server in front and the lines on other threads | the page's files, the round | 4 |
 | `udp/socket.blood` | stubs, out of the trial `spike-transports` | tests | 5 |
@@ -2656,7 +2656,7 @@ Which tests to run after a change, word by word. Line 4 and what else in the pla
 | Part | Line |
 |---|---|
 | `bquic` 0.4.0: QUIC, HTTP/3 and WebTransport, in every program that uses `web.wires` | fetched from https://github.com/deepso7/bquic by its tag. MIT License, Copyright (c) 2026 Deepso. Its own `THIRD-PARTY-NOTICES.md` names Blood, whose notice is there already |
-| The six root certificates in `web/wires/ask.blood` | ISRG Root X1 and X2 of Let's Encrypt, from https://letsencrypt.org/certificates/. GTS Root R1 and R4 of Google Trust Services, from https://pki.goog/repository/. SSL.com TLS ECC and RSA Root CA 2022, from https://www.ssl.com/repository/. Nobody asks for a notice *(assumed)*; the line says where they are from |
+| The eight root certificates in `web/wires/ask.blood` | ISRG Root X1, X2, YE and YR of Let's Encrypt, from https://letsencrypt.org/certificates/. GTS Root R1 and R4 of Google Trust Services, from https://pki.goog/repository/. SSL.com TLS ECC and RSA Root CA 2022, from https://www.ssl.com/repository/. Nobody asks for a notice *(assumed)*; the line says where they are from |
 
 Whoever gives a game away with Steam in it gets `steam_api64.dll` from Valve and passes it on under Valve's terms. The repository only says so.
 
