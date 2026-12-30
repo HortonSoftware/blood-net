@@ -2,6 +2,8 @@
 
 What this library is, and what was decided before the first line of it. The details are in `spec/`. Where the two differ, the specification is newer and wins.
 
+**While the specification is being written:** `spec/findings-lead.md` holds what the lead measured and found by running the drafts, 27 points. Critics: read it first and do not find it again. Editor: settle each point like every other finding, then delete that file and this paragraph. Where a report says something else, the lead's points are newer.
+
 ## What it is for
 
 Fast games for a few friends: arenas, races, brawlers, co-op. Up to 8 people in a match, everybody on their own screen, up to about 1,000 moving things. No secrets from other players and no ranked play: every machine knows the whole world, and a changed game can see all of it.
