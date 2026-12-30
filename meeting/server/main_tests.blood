@@ -86,13 +86,14 @@ priv fn make_page() needs { std.sys.Fs } { let _ = try std.sys.Fs.make_dir_all("
 /// What the test's page consists of: address, kind, bytes.
 priv fn whole_page() -> Vec<(str, str, Vec<u8>)> {
     let (html, page) = ("text/html; charset=utf-8", std.bytes.of_str(PAGE))
-    [("/", html.clone(), page.clone()), ("/index.html", html.clone(), page.clone()), ("/?from=friend", html, page), ("/page.js", "text/javascript", std.bytes.of_str(SCRIPT)), ("/game.wasm", "application/wasm", module())]
+    [("/", html.clone(), page.clone()), ("/index.html", html.clone(), page.clone()), ("/?from=friend", html, page), ("/page.js", "text/javascript", std.bytes.of_str(SCRIPT)), ("/game.wasm", "application/wasm", module()), ("/notices.txt", "text/plain; charset=utf-8", std.bytes.of_str(NOTICES))]
 }
 /// A module of 700 KB, more than any buffer on the way holds.
 priv fn module() -> Vec<u8> { let r = std.rand.seeded(1); [r.below(256).to_u8() for _ in 0..700_000] }
 priv fn mark(bytes: [u8]) -> str { "\"${std.enc.hex_32(std.crypto.sha256(bytes))[..16]}\"" }
 priv const PAGE: str = "<!doctype html><title>game</title>"
 priv const SCRIPT: str = "console.log(1)"
+priv const NOTICES: str = "Whose work is in here"
 
 /// Whether a head has the status `code`, and this kind and mark if they are named.
 priv fn is_head(head: str, code: u64, kind: str, mark: str) -> bool {
@@ -105,7 +106,7 @@ priv fn see_files(h: http.ServerHandle) -> str needs { std.sys.Clock, std.sys.Ne
     for (path, kind, bytes) in whole_page() {
         let (head, body) = get(port, path, "")
         if !is_head(head, 200, kind, mark(bytes)) || body != bytes { return "$path: $head, ${body.len()} bytes" }
-        for had in [mark(bytes), "W/${mark(bytes)}", "\"0123\", ${mark(bytes)}"] {
+        for had in [mark(bytes), "W/${mark(bytes)}", "\"0123\", ${mark(bytes)}", "*"] {
             let (again, nothing) = get(port, path, "If-None-Match: $had\r\n")
             if !is_head(again, 304, "", mark(bytes)) || !nothing.is_empty() { return "$path had $had: $again" }
         }
@@ -113,7 +114,7 @@ priv fn see_files(h: http.ServerHandle) -> str needs { std.sys.Clock, std.sys.Ne
         if !is_head(changed, 200, kind, mark(bytes)) || whole != bytes { return "$path had another: $changed" }
     }
     // Whatever else lies in the folder or beside it, no way of writing a path leads there.
-    for path in ["/notes.txt", "/.env.js", "/a%20b.js", "/old/index.html", "/old", "/secret.js", "/../secret.js", "/%2e%2e/secret.js", "/..%2fsecret.js", "/..%5csecret.js", "/..\\secret.js", "/page/../../secret.js", "//secret.js", "/C:/secret.js", "/page.js/", "/page.js%00", "/PAGE.JS", "/index"] {
+    for path in ["/notes.md", "/.env.js", "/a%20b.js", "/old/index.html", "/old", "/secret.js", "/../secret.js", "/%2e%2e/secret.js", "/..%2fsecret.js", "/..%5csecret.js", "/..\\secret.js", "/page/../../secret.js", "//secret.js", "/C:/secret.js", "/page.js/", "/page.js%00", "/PAGE.JS", "/index"] {
         let (head, body) = get(port, path, "")
         if !(head.starts_with("HTTP/1.1 404 ") || head.starts_with("HTTP/1.1 400 ")) || std.text.from_utf8_lossy(body).contains("hidden") { return "$path: $head" }
     }
@@ -131,7 +132,8 @@ test "the meeting server hands out the page as it is, and nothing else from this
         make_page()
         put("page/page.js", std.bytes.of_str(SCRIPT))
         put("page/game.wasm", module())
-        for path in ["page/notes.txt", "page/.env.js", "page/a b.js", "page/{any}.js", "page/old/index.html", "secret.js", "keep/hidden.js"] { put(path, std.bytes.of_str("hidden")) }
+        put("page/notices.txt", std.bytes.of_str(NOTICES))
+        for path in ["page/notes.md", "page/.env.js", "page/a b.js", "page/{any}.js", "page/old/index.html", "secret.js", "keep/hidden.js"] { put(path, std.bytes.of_str("hidden")) }
         let (code, said) = beside(Plan { folder: "page", port: 0, keep: "keep" }, see_files)
         assert said == "" && code == 0
         let told: Option<str> = try std.sys.Stdio.Capture.stderr_text()
