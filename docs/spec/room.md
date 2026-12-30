@@ -1825,6 +1825,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | still: whoever comes back after a little more than a second goes on at once, however much changes | 5.2, 4.8. Eight players with 16 changing bits, three with 48: the picture stands still for a few steps, not for the length of the outage once more |
 | still: nobody waits for a room that lacks more than one packet brings | 6.5, point 7 |
 | agree: nobody names somebody who lacks more than their packets bring | 6.5, point 7 |
+| agree: nobody waits for somebody who lacks more than their packets bring | 6.5, point 7. They have named themselves, and it has said yes |
 | agree: a piece of a world tells of its number like a word | 6.2 |
 | goodbye: the heir gets the world when it lacks more than one packet brings | 6.6, point 2 |
 | joiner: a world that is on its way outlives a new number | 5.2 |

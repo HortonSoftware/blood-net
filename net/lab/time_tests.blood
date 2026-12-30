@@ -20,8 +20,9 @@ fn Lab.changes(mut l: Lab<Bag, Wide, Heard>, steps: u64, bits: u64, i: u64) -> u
     }
     most
 }
-/// The line between B and each of the others is dead for so many steps.
-fn Lab.without_b(mut l: Lab<Bag, Wide, Heard>, steps: u64) { for k in 0..l.n { if k != 1 { l.lines[k * l.n + 1].dead = l.step + steps; l.lines[l.n + k].dead = l.step + steps } } }
+/// The line between machine `i` and each of the others is dead for so many steps.
+fn Lab.without(mut l: Lab<Bag, Wide, Heard>, i: u64, steps: u64) { for k in 0..l.n { if k != i { l.lines[k * l.n + i].dead = l.step + steps; l.lines[i * l.n + k].dead = l.step + steps } } }
+fn Lab.without_b(mut l: Lab<Bag, Wide, Heard>, steps: u64) { l.without(1, steps) }
 
 // The room asks again when somebody was silent for a second. B comes back into a newer number then, and takes all rows up to its first tick at once or none.
 // When so much changes that they do not fit into one packet, B gets the world.
@@ -36,23 +37,23 @@ test "still: whoever comes back after a little more than a second goes on at onc
     }
 }
 
-// B is the only one whose window is not hidden, so it names itself when A crashes, and all say yes. But it stands in an older number and lacks more than the
-// others can bring it in one packet, and without that it can never begin. They see it at once and name somebody else. In the second case B still has a say,
-// because H left while B's line was down for less than a second. So the others would name it as well.
+// H is the only one whose window is not hidden, so it would be named when A crashes. But it stands in an older number and lacks more than the others can bring it
+// in one packet, and without that it can never begin. They see it and name somebody else at once. In the first case H still has a say, because B left while H's
+// line was down for less than a second.
 test "still: nobody waits for a room that lacks more than one packet brings" {
     for down in [50u64, 150] {
         let l = many(8)
-        for i in 2..8u64 { l.machines[i].news.push(.Hidden { on: true }) }
-        l.without_b(down)
+        for i in 1..7u64 { l.machines[i].news.push(.Hidden { on: true }) }
+        l.without(7, down)
         let _ = l.changes(20, 48, 2)
-        if down == 50 { l.machines[7].core.leave() }
+        if down == 50 { l.machines[1].core.leave() }
         let _ = l.changes(down - 20, 48, 2)
         l.crash(0)
-        l.crash(7)
+        l.crash(1)
         let (steps, num) = (0u64, l.machines[2].core.term.num)
         while steps < 300 && l.machines[2].core.term.num == num { steps += 1; let _ = l.changes(1, 48, 2) }
         let numbers = (l.machines[2].core.term.num >> 11) - (num >> 11)
-        assert "$down steps: $numbers numbers, ${steps < 45}" == "$down steps: ${if down == 50 { 1u64 } else { 2 }} numbers, true"
+        assert "$down steps: $numbers numbers, ${steps < 45}" == "$down steps: 1 numbers, true"
         let _ = l.changes(60, 48, 2)
         assert l.whole()
     }
@@ -67,6 +68,16 @@ test "agree: nobody names somebody who lacks more than their packets bring" {
         assert net.owner(s.core().agreed) != 1
     }
     assert s.core().tries > 3
+}
+// The same, but B names itself, and C says yes to it before it knows how far behind it is. By none of C's packets B can begin, so C does not wait for it.
+test "agree: nobody waits for somebody who lacks more than their packets bring" {
+    let s = scene(3, 2)
+    let (m, t) = (s.num(), s.first())
+    while !s.core().adrift { s.says(1, lost(m, m, t)); s.steps(1) }
+    let n = s.names(s.names(s.core().agreed, 1), 1)
+    let steps: u64 = 0
+    while s.core().agreed <= n { steps += 1; assert steps < 5; s.says(1, lost(n, m, t - 200)); s.steps(1) }
+    assert net.owner(s.core().agreed) == 2
 }
 // A leaves in the moment in which B's line is back. There are only two, so nobody else can bring B what it lacks.
 test "goodbye: the heir gets the world when it lacks more than one packet brings" {
@@ -97,11 +108,11 @@ test "joiner: a world that is on its way outlives a new number" {
     assert k < 40 && pieces <= all && l.at_place(3).term.num > num && l.whole()
 }
 
-// A is gone, and B has the room. E gets its world in one piece and has heard nothing else under that number. Then B is gone, too. What E names after that lies
-// above the number that it stands in, or the others can read no packet of it.
+// A is gone, and B has the room, after a second try. E gets its world in one piece and has heard nothing else under that number. Then B is gone, too. What E names
+// after that lies above the number that it stands in, or the others can read no packet of it.
 test "agree: a piece of a world tells of its number like a word" {
     let s = scene(5, 4)
-    let (m, t, n) = (s.num(), s.first(), s.names(s.num(), 1))
+    let (m, t, n) = (s.num(), s.first(), s.names(s.names(s.num(), 1), 1))
     assert n > s.names(m, 4)
     let term = net.Term { num: n, line: n, from: s.core().term.line, cut: t, start: t, rule: s.rule([1, 2, 3, 4], 1), before: s.core().term.rule }
     let bytes = net.Parcel { tick: t + 2, term, settled: t, last: s.row(t + 2), world: s.core().before(t + 2) }.pack()
