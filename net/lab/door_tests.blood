@@ -499,3 +499,140 @@ test "door: a stranger's words change nothing" {
     }
     for i in 0..3 { assert ends[i] == ends[i + 3] }
 }
+
+// ---- two whole rooms
+
+/// Two rooms in one program and a wire between them: what one sends lies in the mail of the other at once. `found` is what the ways find for the second
+/// one. `sent` counts the packets of each, `said` is what else they were told, and `line` counts the lines that there were.
+struct Wire { now: u64 = 0, mail: Vec<Vec<(net.News, Vec<u8>)>> = [[], []], sent: Vec<u64> = [0, 0], said: Vec<str> = [], found: Vec<str> = [], line: u64 = 0, up: bool = false }
+layer OnWire(move wire: Shared<Mutex<Wire>>, side: u64): net.Net {
+    fn now() -> u64 { Shared.with_mutex(wire) { mut w => w.now } }
+    fn open(sign: net.Sign) { Shared.with_mutex(wire) { mut w => w.said.push("$side opens to ${sign.guests} seeking ${sign.seek}") } }
+    fn dial(place: str) -> bool {
+        Shared.with_mutex(wire) { mut w =>
+            w.said.push("$side goes to $place")
+            if !w.up { w.up = true; w.line += 1; for k in 0..2 { w.mail[k].push((.Came(net.Peer { id: w.line }), [])) } }
+        }
+        true
+    }
+    fn wish() -> Option<str> { Shared.with_mutex(wire) { mut w => if side == 1 && w.found.len() > 0 { .Some(w.found.remove(0) ?? "") } else { .None } } }
+    fn shut(_why: net.Why) {}
+    fn send(to: net.Peer, bytes: [u8]) -> bool {
+        Shared.with_mutex(wire) { mut w =>
+            w.sent[side] += 1
+            if w.up && to.id == w.line { w.mail[1 - side].push((.Packet(to), bytes.to_vec())) }
+        }
+        true
+    }
+    fn next(mut into: Vec<u8>) -> Option<net.News> {
+        into.clear()
+        let first: Vec<(net.News, Vec<u8>)> = Shared.with_mutex(wire) { mut w => if w.mail[side].len() == 0 { [] } else { [w.mail[side].remove(0) ?? (.Hidden(false), [])] } }
+        if first.len() == 0 { return .None }
+        into.append_copy(first[0].1)
+        .Some(first[0].0)
+    }
+    fn part(peer: net.Peer, why: net.Why) { Shared.with_mutex(wire) { mut w => if w.up && peer.id == w.line { w.up = false; w.mail[1 - side].push((.Left(peer, why), [])) } } }
+    fn who(peer: Option<net.Peer>) -> net.Who { let k = if peer is .None { side } else { 1 - side }; who(k, 1_000 + k * 1_000) }
+    fn doors() -> Vec<net.Door> { [net.Door { way: "Wire", open: true, state: "", link: "wire:$side" }] }
+    fn invite(_friend: str) {}
+    fn friends() -> Vec<net.Friend> { [] }
+    fn rooms() -> Vec<net.Found> { [] }
+}
+fn on_wire(wire: Shared<Mutex<Wire>>, side: u64, setup: net.Setup, things: u64 = 4) -> net.Room<Toy, Press, Heard> { provide { OnWire(wire.share(), side) } { net.open(Toy.new(things), setup) } }
+/// Both rooms take `times` steps, and so many nanoseconds pass before each.
+fn both(wire: Shared<Mutex<Wire>>, mut a: net.Room<Toy, Press, Heard>, mut b: net.Room<Toy, Press, Heard>, times: u64, pass: u64 = net.TICK) {
+    for _ in 0..times {
+        Shared.with_mutex(wire) { mut w => w.now += pass }
+        provide { OnWire(wire.share(), 0) } { a.step(Press.default()) }
+        provide { OnWire(wire.share(), 1) } { b.step(Press.default()) }
+    }
+}
+fn told(wire: Shared<Mutex<Wire>>) -> Vec<str> { Shared.with_mutex(wire) { mut w => std.mem.take(mut w.said) } }
+/// Both rooms and the wire are put away.
+fn put_away(move wire: Shared<Mutex<Wire>>, move a: net.Room<Toy, Press, Heard>, move b: net.Room<Toy, Press, Heard>) {
+    provide { OnWire(wire.share(), 0) } { a.close() }
+    provide { OnWire(wire.share(), 1) } { b.close() }
+    Shared.release_mutex(move wire)
+}
+
+// B searches and thinks better of it: it only wants its door open, or it wants to go to A, who lets nobody in. Then it searches, and the ways find A's match,
+// first while the door is closed and then once more when it is open. Later both play alone again, B searches, and A comes to B.
+test "search: a found match is tried at once, and a refusal lets the search go on" {
+    let wire = Shared.new_mutex(Wire {})
+    let (a, b) = (on_wire(wire, 0, net.Setup {}), on_wire(wire, 1, net.Setup {}))
+    for wants_away in [false, true] {
+        provide { OnWire(wire.share(), 1) } { b.seek() }
+        both(wire, mut a, mut b, 1)
+        assert b.status() is .Seeking
+        provide { OnWire(wire.share(), 1) } { if wants_away { b.join("wire:0") } else { b.admit(.Everybody) } }
+        both(wire, mut a, mut b, 100)
+        assert if wants_away { b.status() is .Out(.Closed) } else { b.status() is .Open }
+    }
+    provide { OnWire(wire.share(), 1) } { b.seek() }
+    both(wire, mut a, mut b, 200)
+    let _ = told(wire)
+    Shared.with_mutex(wire) { mut w => w.found = ["wire:0"] }
+    both(wire, mut a, mut b, 1)
+    assert told(wire) == ["1 goes to wire:0"]
+    for _ in 0..300 { both(wire, mut a, mut b, 1); assert b.status() is .Seeking }
+    assert told(wire) == ["1 opens to Guests.Everybody seeking true"]
+    provide { OnWire(wire.share(), 0) } { a.admit(.Everybody) }
+    Shared.with_mutex(wire) { mut w => w.found = ["wire:0"] }
+    for _ in 0..100 { assert !(b.status() is .Out(_)); both(wire, mut a, mut b, 1) }
+    assert a.status() is .Joined && b.status() is .Joined && b.me() == 1
+    provide { OnWire(wire.share(), 1) } { b.leave() }
+    both(wire, mut a, mut b, 100)
+    provide { OnWire(wire.share(), 1) } { b.seek() }
+    provide { OnWire(wire.share(), 0) } { a.join("wire:1") }
+    let _ = told(wire)
+    both(wire, mut a, mut b, 100)
+    assert a.status() is .Joined && b.status() is .Joined
+    let said = told(wire)
+    assert said.contains("1 opens to Guests.Everybody seeking false") && !said.contains("1 opens to Guests.Everybody seeking true")
+    put_away(move wire, a, b)
+}
+
+test "room: any number of calls a second sends 60 packets a second" {
+    for calls in [20u64, 60, 144, 240] {
+        let wire = Shared.new_mutex(Wire {})
+        let (a, b) = (on_wire(wire, 0, net.Setup {}), on_wire(wire, 1, net.Setup {}))
+        provide { OnWire(wire.share(), 0) } { a.admit(.Everybody) }
+        provide { OnWire(wire.share(), 1) } { b.join("wire:0") }
+        both(wire, mut a, mut b, 200)
+        assert a.status() is .Joined && b.status() is .Joined
+        Shared.with_mutex(wire) { mut w => w.sent = [0, 0] }
+        both(wire, mut a, mut b, 3 * calls, 1_000_000_000 / calls)
+        let sent = Shared.with_mutex(wire) { mut w => w.sent.clone() }
+        assert sent[0] >= 179 && sent[0] <= 181 && sent[1] >= 179 && sent[1] <= 181
+        put_away(move wire, a, b)
+    }
+}
+
+// A is a program without a player. B comes, plays for half a second and leaves, again and again. What stays afterwards has a fixed size: the rings, and short
+// lists such as the 64 lines that ended last. `heap_bytes` counts what was ever taken and only grows, so this looks at the whole program, after it gave back what it
+// does not use. That number moves by itself by about 100 KB. 512 KB for 800 matches are 655 bytes for each, less than one world or one packet that is kept.
+test "memory: a thousand matches need no more than two hundred" {
+    let wire = Shared.new_mutex(Wire {})
+    let (early, late): (u64, u64) = (0, u64.MAX)
+    let (a, b) = (on_wire(wire, 0, net.Setup { player: false }, 100), on_wire(wire, 1, net.Setup {}, 100))
+    provide { OnWire(wire.share(), 0) } { a.admit(.Everybody) }
+    for round in 1..1_001 {
+        provide { OnWire(wire.share(), 1) } { b.join("wire:0") }
+        both(wire, mut a, mut b, 40)
+        assert b.status() is .Joined
+        provide { OnWire(wire.share(), 1) } { b.leave() }
+        both(wire, mut a, mut b, 40)
+        assert a.players().len() == 0
+        let _ = told(wire)
+        if round % 100 != 0 { continue }
+        let _ = std.mem.trim_heap()
+        let now = std.perf.rss_bytes() ?? 0
+        assert now > 0
+        if round == 200 { early = now }
+        if round > 700 { late = std.num.min(late, now) }
+    }
+    assert late <= early + 524_288
+    let lists = Shared.with_mutex(a.core) { mut c => (c.over.len(), c.peers.len() + c.parting.len() + c.porter.answers.len() + c.packs.len() + c.given.len() + c.errands.len()) }
+    assert lists.0 == 64 && lists.1 <= 8
+    put_away(move wire, a, b)
+}
