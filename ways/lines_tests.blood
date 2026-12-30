@@ -1,0 +1,2256 @@
+/// `net.Lines` over two or three ways at once, on made-up time. The ways are `pretend.Roads`: one like Steam, one like the meeting server, one like plain UDP.
+namespace ways
+
+/// Some programs, each on a machine of its own. They take their turns by hand, one after the other every 16.67 ms, and what one of them knows is kept from turn to turn, as in
+/// a page. So a test can look at everything, and do anything in between. Programs go by number, 0 is nobody. `answers`: how many ms a room takes to let somebody in. `story`: what
+/// the test did, and when.
+struct Stage { town: pretend.Town, roads: Vec<Shared<Mutex<pretend.Roads>>>, homes: Vec<Home>, parties: Vec<Party> = [Party {}], turns: u64 = 0, answers: u64 = 100, story: Vec<str> = [] }
+struct Home {
+    table: Shared<Mutex<net.Table>>, shelf: Shared<Mutex<Map<str, Vec<u8>>>>
+    /// `run` counts its starts. `house`: it has no player, so it takes no seat, goes nowhere, and holds its room as long as it runs.
+    runs: bool = false, awake: bool = true, chance: u64, run: u64 = 0, house: bool = false
+    /// Which party it is in, 0: none, and what its sign says of it now. `thrown`: it was sent out while it slept, and has not heard of it yet. `mates`: who had a seat in its last
+    /// party, as far as it knew.
+    party: u64 = 0, sign: str = "", thrown: bool = false, mates: Vec<u64> = []
+    /// The last sign that came from the machine that holds its room.
+    last: net.Sign = net.Sign {}
+    /// When its player set out for another one, 0: they did not. When it says goodbye to its last party, 0: it has, and how many ms that takes after the new sign.
+    out: u64 = 0, old: u64 = 0, goodbye: u64 = 0, lingers: u64 = 200
+    /// The place that they asked for last. Whose address has led them into their party, and the start of that one, for as long as both are in it. 0: nobody's.
+    asked: str = "", by: u64 = 0, by_run: u64 = 0
+    /// When somebody came last, and when it woke up last.
+    came: u64 = 0, woke: u64 = 0
+    /// So many packets more than one it sends to everybody in each turn. Whose id, and then also whose start, it says are its own, if not the true ones.
+    chatter: u64 = 0, claims: str = "", copies: u64 = 0
+    /// Everybody who came, the last one last, and everything that its room was told: "2 came", "2 lost", "2 left: Goodbye", "refused: Full", "hidden".
+    met: Vec<Met> = [], news: Vec<str> = []
+    /// The numbers that anybody had since this program started, and everything that a `Net` must not do.
+    given: Vec<u64> = [], wrong: Vec<str> = []
+}
+/// Somebody whom a program knows. Every program sends its number, its start and its count of turns to all of them in every turn: `last` is the highest count that came, and `holes`
+/// are those below it that did not.
+struct Met { peer: net.Peer, who: net.Who, program: u64, run: u64 = 0, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
+/// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested. `full`: the room says so to everybody new, though its sign does not.
+struct Party { host: u64 = 0, house: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [], full: bool = false }
+enum Act { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut(net.Why), Links, Start, Send(net.Peer, u64) }
+
+const STEAM: u64 = 0
+const WEB: u64 = 1
+const UDP: u64 = 2
+
+/// Under every test: no way, no shelf, no chance. Only whoever holds a service may put a layer over it, and every program of a stage brings its own.
+bundle Bare = { net.Ways.None, net.Shelf.Forget, net.Net.Alone, std.sys.Clock.Fixed, std.sys.Random.Fixed }
+
+fn Stage.new(count: u64) -> Stage {
+    let names: Vec<str> = ["", "Ann", "Ben", "Cem", "Dee", "Eve", "Fay"]
+    let (steam, keys): (Vec<net.Proof>, Vec<net.Proof>) = ([], [])
+    for i in 0..count + 1 { steam.push(net.Proof { id: "steam:$i", name: names[i % 7].clone() }); keys.push(net.Proof { id: "key:$i" }) }
+    let roads: Vec<Shared<Mutex<pretend.Roads>>> = [pretend.Roads.new(1, "steam:", move steam, 1), pretend.Roads.new(2, "web:", keys.clone(), 2), pretend.Roads.new(3, "10.0.0.", keys, 3)]
+    let homes: Vec<Home> = Vec.new()
+    for i in 0..count + 1 { homes.push(Home { table: net.game("floe", 3), shelf: Shared.new_mutex(Map.new()), chance: 1_000 * i }) }
+    Stage { town: pretend.Town.new(0), roads, homes }
+}
+/// Ends all programs that still run, and wants to see nothing left behind, and nothing done that no way allows.
+fn Stage.end(move s: Stage) needs { Bare } {
+    for me in 1..s.homes.len() { if s.homes[me].runs { let _ = s.does(me, .Shut(.Goodbye)); s.homes[me].runs = false } }
+    s.wait(500)
+    for r in s.roads { let (broken, empty) = r.with_mutex { mut x => (x.broken.clone(), x.is_empty()) }; assert s.sure(broken.is_empty() && empty, "broken $broken, and nothing is left: $empty") }
+    for h in s.homes { assert s.sure(h.wrong.is_empty(), "${h.wrong}") }
+    let Stage { town, roads, homes, .. } = move s
+    for r in move roads { Shared.release_mutex(move r) }
+    for h in move homes { let Home { table, shelf, .. } = move h; Shared.release_mutex(move table); Shared.release_mutex(move shelf) }
+    (move town).end()
+}
+fn Stage.now(s: Stage) -> u64 { s.town.now() }
+/// Everybody who runs and does not sleep has a turn every 16.67 ms, for so long.
+fn Stage.wait(mut s: Stage, ms: u64) needs { Bare } {
+    for _ in 0..ms * 60 / 1000 {
+        s.town.wait(17)
+        s.turns += 1
+        for me in 1..s.homes.len() { if s.homes[me].runs && s.homes[me].awake { for place in s.does(me, .Turn) { s.dials(me, place) }; s.room(me) } }
+    }
+}
+/// One thing that the program of `me` asks of its lines.
+fn Stage.does(mut s: Stage, me: u64, act: Act) -> Vec<str> needs { Bare } {
+    s.homes[me].chance += 1
+    provide {
+        pretend.Clock(s.town.clock()), pretend.Dice(s.homes[me].chance), pretend.Drawer(s.homes[me].shelf.share()), net.Ways.None
+        pretend.Road(s.roads[UDP].share(), me), pretend.Road(s.roads[WEB].share(), me), pretend.Road(s.roads[STEAM].share(), me)
+    } {
+        if s.homes[me].claims.is_empty() { provide { net.Lines(s.homes[me].table.share()) } { s.acts(me, act) } }
+        else { provide { pretend.Claims(s.homes[me].claims.clone()), pretend.Copies(s.homes[me].copies), net.Lines(s.homes[me].table.share()) } { s.acts(me, act) } }
+    }
+}
+fn Stage.acts(mut s: Stage, me: u64, act: Act) -> Vec<str> needs { net.Net } {
+    let (said, turns, now): (Vec<str>, u64, u64) = ([], s.turns, s.town.now())
+    match act {
+        .Turn => {
+            let into: Vec<u8> = []
+            for _ in 0..256 {
+                let .Some(news) = net.Net.next(mut into) else { break }
+                if news is .Refused(_) { s.on_the_way(me, false) }
+                let before = s.homes[me].news.len()
+                s.homes[me].hears(news, into, if news is .Came(p) { net.Net.who(.Some(p)) } else { net.Who {} }, now)
+                if s.homes[me].news.len() > before { let what = s.homes[me].news[before].clone(); s.tells("  $me: $what") }
+            }
+            let word = std.bytes.Bytes.with_capacity(8)
+            word.push_u64_le((me * 1_000 + s.homes[me].run) * 1_000_000_000 + turns)
+            for m in s.homes[me].met { if m.stands { for _ in 0..1 + s.homes[me].chatter { let _ = net.Net.send(m.peer, word.view_of()) } } }
+            if turns % 60 == 0 { for m in mut s.homes[me].met { m.who = net.Net.who(.Some(m.peer)) } }
+            if net.Net.wish() is .Some(place) { said.push(place) }
+            for r in s.roads { r.with_mutex { mut x => x.look_at(me) } }
+        }
+        .Open(sign) => { s.on_the_way(me, false); net.Net.open(sign) }
+        .Dial(place) => { s.on_the_way(me, true); if net.Net.dial(place) { said.push("yes") } else { s.on_the_way(me, false) } }
+        .Part(peer, why) => { net.Net.part(peer, why); s.homes[me].met.retain({ m => m.peer != peer }) }
+        .Shut(why) => { s.on_the_way(me, false); net.Net.shut(why); s.homes[me].run += 1; s.homes[me].met = []; s.homes[me].sign = ""; s.homes[me].out = 0; s.homes[me].goodbye = 0 }
+        .Links => for d in net.Net.doors() { said.push(d.link.clone()) }
+        .Start => said.push("${net.Net.who(.None).start}")
+        .Send(peer, bytes) => { let all: Vec<u8> = Vec.filled(bytes, 9); if net.Net.send(peer, all[..]) { said.push("yes") } }
+    }
+    said
+}
+/// The ways are told that the player of `me` is on the way, or not any more.
+fn Stage.on_the_way(s: Stage, me: u64, on: bool) { for r in s.roads { r.with_mutex { mut x => x.sets_out(me, on) } } }
+fn Home.hears(mut h: Home, news: net.News, bytes: [u8], who: net.Who, now: u64) {
+    match news {
+        .Came(peer) => {
+            let programs: Vec<u64> = []
+            for id in who.ids { let n: Option<u64> = try std.num.parse_u64(id.split(":")[1]); if !programs.contains(n ?? 0) { programs.push(n ?? 0) } }
+            h.must(programs.len() == 1, "${who.ids} is one peer")
+            let program = if programs.is_empty() { 0 } else { programs[0] }
+            if h.met.find_index({ m => m.peer == peer }) is .Some(i) {
+                h.must(!h.met[i].stands && h.met[i].program == program, "$program came, and was ${h.met[i].program} before")
+                h.met[i].stands = true
+            } else {
+                h.must(!h.given.contains(peer.id), "${peer.id} came for the second time")
+                h.given.push(peer.id)
+                h.met.push(Met { peer, who: who.clone(), program, since: now })
+            }
+            h.came = now
+            h.news.push("$program came")
+        }
+        .Packet(peer) => {
+            if bytes.len() != 8 { return () } // a flood
+            let n = std.bytes.load_u64_le(bytes, 0)
+            let (from, run) = (n / 1_000_000_000_000, n / 1_000_000_000 % 1_000)
+            let .Some(i) = h.met.find_index({ m => m.peer == peer }) else { h.must(false, "a packet of ${peer.id}, who is not here"); return () }
+            h.must(h.met[i].stands, "a packet of $from, who is lost")
+            h.must(from == h.met[i].program && (run == h.met[i].run || h.met[i].run == 0), "a packet of start $run of $from came as one of start ${h.met[i].run} of ${h.met[i].program}")
+            h.met[i].run = run
+            h.met[i].hears(n % 1_000_000_000)
+        }
+        .Lost(peer) => {
+            let they = h.program(peer)
+            h.must(h.met.any({ m => m.peer == peer && m.stands }), "$they was lost for the second time")
+            h.news.push("$they lost")
+            for m in mut h.met { if m.peer == peer { m.stands = false } }
+        }
+        .Left(peer, why) => {
+            let they = h.program(peer)
+            h.must(they != 0, "${peer.id} left, who was not here")
+            h.news.push("$they left: ${short(why)}")
+            h.met.retain({ m => m.peer != peer })
+        }
+        .Refused(why) => {
+            h.must(h.out != 0, "refused, but nobody had asked")
+            h.news.push("refused: ${short(why)}")
+            h.out = 0
+            h.sign = ""
+        }
+        .Hidden(on) => h.news.push(if on { "hidden" } else { "shown" })
+    }
+}
+fn Home.must(mut h: Home, ok: bool, otherwise: str) { if !ok && h.wrong.len() < 20 && !h.wrong.contains(otherwise) { h.wrong.push(otherwise.clone()) } }
+fn short(why: net.Why) -> str { "$why".replace("Why.", "") }
+fn Home.program(h: Home, peer: net.Peer) -> u64 { for m in h.met { if m.peer == peer { return m.program } }; 0 }
+fn Met.hears(mut m: Met, n: u64) {
+    m.got += 1
+    if m.last == 0 { m.last = n; return () }
+    if n > m.last { for x in m.last + 1..n { m.holes.push(x) }; m.last = n } else { m.holes.retain({ x => x != n }) }
+}
+
+// ---- What the rooms do ----
+
+/// The program of `me` starts, also once more after its end. It is alone, behind a shut door.
+fn Stage.starts(mut s: Stage, me: u64) needs { Bare } {
+    for r in s.roads { r.with_mutex { mut x => x.starts(me) } }
+    s.homes[me].runs = true
+    s.homes[me].awake = true
+    s.homes[me].run += 1
+    s.is_alone(me, .Nobody)
+}
+/// It ends without a goodbye. Its seat is kept, and whoever is next holds the room.
+fn Stage.dies(mut s: Stage, me: u64) {
+    for r in s.roads { r.with_mutex { mut x => x.ends(me) } }
+    s.installs(me, "floe", 3)
+    if s.homes[me].goodbye != 0 { s.hands_on(s.homes[me].old, me) }
+    s.homes[me].runs = false; s.homes[me].met = []; s.homes[me].news = []; s.homes[me].sign = ""; s.homes[me].out = 0; s.homes[me].goodbye = 0; s.homes[me].given = []
+    s.hands_on(s.homes[me].party, me)
+}
+/// The game on this machine, from its next start on.
+fn Stage.installs(mut s: Stage, me: u64, game: str, rules: u32) { Shared.release_mutex(std.mem.replace(mut s.homes[me].table, net.game(game, rules))) }
+/// Somebody else holds this room now, if `me` did.
+fn Stage.hands_on(mut s: Stage, party: u64, me: u64) {
+    if s.parties[party].host != me { return () }
+    s.parties[party].host = 0
+    for x in s.parties[party].seated { if x != me && s.homes[x].runs && s.homes[x].awake && s.homes[x].party == party && s.parties[party].host == 0 { s.parties[party].host = x } }
+}
+/// A party of `me` alone.
+fn Stage.is_alone(mut s: Stage, me: u64, guests: net.Guests) {
+    s.homes[me].thrown = false
+    s.forgets_address(me)
+    s.parties.push(Party { host: me, house: if s.homes[me].house { me } else { 0 }, seated: if s.homes[me].house { [] } else { [me] }, guests })
+    s.homes[me].party = s.parties.len() - 1
+}
+/// Starts, and lets others in.
+fn Stage.hosts(mut s: Stage, me: u64) needs { Bare } {
+    s.starts(me)
+    s.is_alone(me, .Invited)
+}
+/// Where `me` can be found on this way, for others.
+fn Stage.link(mut s: Stage, me: u64, way: u64) -> str needs { Bare } {
+    let kind = ["steam:", "web:", "10.0.0."][way]
+    for link in s.does(me, .Links) { if link.starts_with(kind) { return link.clone() } }
+    ""
+}
+/// `me` goes to another party. Nobody calls them at the address any more that has led into this one.
+fn Stage.forgets_address(mut s: Stage, me: u64) { s.homes[me].by = 0; for h in mut s.homes { if h.by == me { h.by = 0 } } }
+fn Stage.dials(mut s: Stage, me: u64, place: str) needs { Bare } {
+    if s.homes[me].goodbye != 0 { s.says_goodbye(me) }
+    s.homes[me].asked = place.clone()
+    s.tells("$me dials '$place'")
+    s.homes[me].sign = "" // whatever comes of it, a sign goes up at its end, also one that is word for word the last one
+    if s.does(me, .Dial(place.clone())).is_empty() { s.homes[me].news.push("no place"); s.homes[me].out = 0 } else { s.homes[me].out = s.now() }
+}
+fn Stage.tells(mut s: Stage, what: str) { s.story.push("${s.now() / 1_000_000} ms: $what") }
+/// Starts them and brings them into the party of `host`, one after the other.
+fn Stage.joins(mut s: Stage, all: Vec<u64>, host: u64, way: u64) needs { Bare } {
+    for me in all {
+        if !s.homes[me].runs { s.starts(me); s.wait(100) }
+        let place = s.link(host, way)
+        s.dials(me, place)
+        for _ in 0..100 { if s.homes[me].out != 0 { s.wait(100) } }
+    }
+}
+/// What the sign of `me` has to say. While it slept or had no line, somebody may have come whom it does not know, and they may hold the room now. Then it only knows what it knew,
+/// and whoever is with them leads it there. Nobody is: nothing new.
+fn Stage.sign_of(mut s: Stage, me: u64) -> Option<net.Sign> {
+    let (p, host): (u64, Option<net.Peer>) = (s.homes[me].party, .None)
+    let holder = s.parties[p].host
+    if holder != me {
+        for m in s.homes[me].met { if m.program == holder { host = .Some(m.peer) } }
+        if host is .None {
+            for m in s.homes[me].met { if m.stands && s.homes[m.program].party == p && s.homes[m.program].met.any({ x => x.stands && x.program == holder }) { host = .Some(m.peer) } }
+            return if host is .None { .None } else { .Some(net.Sign { host, ..s.homes[me].last.clone() }) }
+        }
+    }
+    let seated: Vec<str> = []
+    for x in s.parties[p].seated { seated.push("steam:$x"); seated.push("key:$x") }
+    s.homes[me].last = net.Sign { guests: s.parties[p].guests, seats: s.parties[p].seats, taken: s.parties[p].seated.len(), seated, banned: s.parties[p].banned.clone(), host }
+    .Some(s.homes[me].last.clone())
+}
+/// After every turn: a goodbye that is due, the answer of the party for which this player has set out, and the sign, if it has to say something new.
+fn Stage.room(mut s: Stage, me: u64) needs { Bare } {
+    let now = s.now()
+    if s.homes[me].thrown {
+        // Whoever they meet of that match tells them. If nobody is left of it, or nobody lets them in there, their player gives it up.
+        let p = s.homes[me].party
+        let left = [x for x in 1..s.homes.len() if x != me && s.homes[x].runs && s.homes[x].party == p]
+        if left.is_empty() || now > s.homes[me].woke + 20_000_000_000 || s.homes[me].met.any({ m => m.stands && left.contains(m.program) }) { s.leaves(me, false) }
+    }
+    if s.homes[me].goodbye != 0 && s.homes[me].goodbye <= now { s.says_goodbye(me) }
+    if s.homes[me].out != 0 { s.knocks(me) }
+    if s.homes[me].out != 0 && now > s.homes[me].out + 37_000_000_000 {
+        let nobody = s.homes[me].came < s.homes[me].out && !s.homes[me].met.any({ m => s.homes[m.program].party != s.homes[me].party })
+        s.homes[me].must(!nobody, "37 s after a dial nobody had come, and nothing was refused")
+        s.homes[me].news.push("nobody answered"); s.homes[me].out = 0; s.homes[me].sign = ""
+    }
+    // During a `dial` no sign goes up, but the match that it is in goes on beside it, and its room hears who comes there.
+    if s.homes[me].out == 0 { s.puts_up_sign(me) } else { let _ = s.sign_of(me) }
+}
+fn Stage.puts_up_sign(mut s: Stage, me: u64) needs { Bare } {
+    let .Some(sign) = s.sign_of(me) else { return () }
+    let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.banned} ${sign.host}"
+    if text != s.homes[me].sign { let _ = s.does(me, .Open(sign)); s.homes[me].sign = text }
+}
+/// Whoever has set out knocks at everybody who is not in the same party. Only the one that holds the other room answers, and not while they sleep or are on the way themselves.
+fn Stage.knocks(mut s: Stage, me: u64) {
+    for m in s.homes[me].met.clone() {
+        let (q, theirs) = (m.program, s.homes[m.program].party)
+        if !m.stands || s.now() < std.num.max(m.since, s.homes[me].out) + s.answers * 1_000_000 || theirs == s.homes[me].party || s.parties[theirs].host != q || !s.homes[q].awake || s.homes[q].out != 0 || !s.homes[q].met.any({ x => x.program == me && x.stands }) { continue }
+        let no: Option<net.Why> = if s.parties[theirs].banned.any({ b => b == "steam:$me" || b == "key:$me" }) { .Some(.Banned) } else if s.parties[theirs].seated.contains(me) { .None }
+            else if s.parties[theirs].guests is .Nobody { .Some(.Closed) } else if s.parties[theirs].full || s.parties[theirs].seated.len() >= s.parties[theirs].seats { .Some(.Full) } else { .None }
+        s.homes[me].out = 0
+        s.tells("  $q answers $me: ${if no is .Some(why) { short(why) } else { "party $theirs" }}")
+        if no is .Some(why) { s.homes[me].news.push("no: ${short(why)}"); s.homes[me].sign = ""; return () }
+        if !s.parties[theirs].seated.contains(me) { s.parties[theirs].seated.push(me) }
+        s.moves(me, theirs)
+        return ()
+    }
+}
+/// `me` belongs to this party from now on. The old one hears of it a little later: until then its seat there is taken, and it holds that room if it did.
+fn Stage.moves(mut s: Stage, me: u64, party: u64) {
+    s.homes[me].thrown = false
+    s.forgets_address(me)
+    s.homes[me].mates = s.seated_with(me)
+    // With a host who was in the old one already the address has led nowhere.
+    let host = s.parties[party].host
+    if s.homes[me].asked == "10.0.0.$host" && !s.homes[me].mates.contains(host) && s.roads[UDP].with_mutex({ mut r => r.calls(me, host) && r.lines(me, host) > 0 }) { s.homes[me].by = host; s.homes[me].by_run = s.homes[host].run }
+    s.homes[me].old = s.homes[me].party
+    s.homes[me].party = party
+    s.homes[me].goodbye = s.now() + s.homes[me].lingers * 1_000_000
+}
+fn Stage.says_goodbye(mut s: Stage, me: u64) needs { Bare } {
+    let (old, party) = (s.homes[me].old, s.homes[me].party)
+    s.homes[me].goodbye = 0
+    for m in s.homes[me].met.clone() { if s.homes[me].mates.contains(m.program) && !s.parties[party].seated.contains(m.program) { let _ = s.does(me, .Part(m.peer, .Goodbye)) } }
+    s.parties[old].seated.retain({ x => x != me })
+    s.hands_on(old, me)
+}
+/// Who belongs together with `me`: whoever has a seat by its last sign or was let in here since, and the house that has opened this party, whoever holds it now.
+fn Stage.seated_with(s: Stage, me: u64) -> Vec<u64> {
+    let p = s.homes[me].party
+    [x for x in 1..s.homes.len() if s.homes[me].last.seated.contains("steam:$x") || s.parties[p].host == me && s.parties[p].seated.contains(x) || s.parties[p].house == x]
+}
+/// Leaves its party to be alone. The goodbye comes before the new sign or after it.
+fn Stage.leaves(mut s: Stage, me: u64, goodbye_first: bool) needs { Bare } {
+    if s.homes[me].goodbye != 0 { s.says_goodbye(me) }
+    if s.homes[me].out != 0 { s.homes[me].out = 0; s.homes[me].sign = "" }
+    let (old, mates) = (s.homes[me].party, s.seated_with(me))
+    s.is_alone(me, .Nobody)
+    s.homes[me].old = old
+    s.homes[me].mates = mates
+    if !goodbye_first { s.puts_up_sign(me) }
+    s.says_goodbye(me)
+    if goodbye_first { s.puts_up_sign(me) }
+}
+/// Nothing gets through between them on this way, in both directions, or everything does again.
+fn Stage.cuts(s: Stage, way: u64, a: u64, b: u64, on: bool) {
+    s.roads[way].with_mutex { mut r => r.cut.retain({ c => c != (a, b) && c != (b, a) }); if on { r.cut.push((a, b)); r.cut.push((b, a)) } }
+}
+/// From now on there is only this way.
+fn Stage.only(s: Stage, way: u64) { for w in 0..3 { if w != way { s.roads[w].with_mutex { mut r => for x in 1..s.homes.len() { r.down.push(x) } } } } }
+
+// ---- What a test looks at ----
+
+/// Whom `me` can speak to now, in order.
+fn Stage.knows(s: Stage, me: u64) -> Vec<u64> { let all = [m.program for m in s.homes[me].met if m.stands]; all.sort(); all }
+/// Whether `me` was told just this since the last look. If not, how everything stands is printed.
+fn Stage.heard(mut s: Stage, me: u64, want: Vec<str>) -> bool { let got = std.mem.take(mut s.homes[me].news); s.sure(got == want, "$me was told $got and not $want") }
+/// The same, but only what it was told of this one.
+fn Stage.heard_of(mut s: Stage, me: u64, them: u64, want: Vec<str>) -> bool { s.homes[me].news.retain({ x => x.starts_with("$them ") }); s.heard(me, want) }
+fn Stage.sure(s: Stage, ok: bool, otherwise: str) -> bool { if !ok { let _ = dbg("$otherwise\n${s.state()}") }; ok }
+/// How many packets of `from` did not come, before the last one that did.
+fn Stage.missing(s: Stage, me: u64, from: u64) -> u64 { let n: u64 = 0; for m in s.homes[me].met { if m.program == from { n += m.holes.len() } }; n }
+/// How many packets of `from` came.
+fn Stage.got(s: Stage, me: u64, from: u64) -> u64 { for m in s.homes[me].met { if m.program == from { return m.got } }; 0 }
+/// Where this way has `me` now.
+fn Stage.places(s: Stage, me: u64, way: u64) -> Vec<str> { s.roads[way].with_mutex { mut r => r.places_of(me) } }
+/// Where its last match was, as the shelf of `me` has it.
+fn Stage.shelf(s: Stage, me: u64) -> str { let kept = s.homes[me].shelf.with_mutex { mut m => m.get_cloned("net-last") }; let text: Option<str> = try (kept ?? []).to_str(); text ?? "?" }
+/// The number under which `me` knows this program now, 0: it does not.
+fn Stage.peer(s: Stage, me: u64, of: u64) -> u64 { for m in s.homes[me].met { if m.program == of { return m.peer.id } }; 0 }
+/// The ways that carry packets between these two.
+fn Stage.ways(s: Stage, a: u64, b: u64) -> Vec<u64> { [i for i in 0..s.roads.len() if s.roads[i].with_mutex { mut r => r.carries(a, b) }] }
+
+/// Everything at a glance, for whoever looks into a run that failed.
+fn Stage.state(s: Stage) -> str {
+    let text = "after ${s.now() / 1_000_000} ms\n"
+    for me in 1..s.homes.len() {
+        let p = s.homes[me].party
+        text.push("$me runs ${s.homes[me].runs} awake ${s.homes[me].awake} out ${s.homes[me].out / 1_000_000} in party $p of ${s.parties[p].seated} held by ${s.parties[p].host} | sign ${s.homes[me].sign} | wrong ${s.homes[me].wrong} | news ${s.homes[me].news} | knows")
+        for m in s.homes[me].met { text.push(" ${m.program}(${m.peer.id} ${m.stands} ${m.who.ids} last ${m.last} missing ${m.holes.len()})") }
+        text.push("\n")
+    }
+    for r in s.roads { text.push(r.with_mutex { mut x => x.state() }) }
+    for what in s.story { text.push(what); text.push("\n") }
+    text
+}
+
+// ---- Whatever happens ----
+
+/// Something that is over after a while.
+enum Over { Sleep(u64), Stop(u64), Cut(u64, u64, u64), Down(u64, u64), Rough(u64), Noise(u64), Holder(u64, u64) }
+/// A time in which anything happens. `lacks`: ways that a machine never has, as (way, program).
+struct Storm { dice: std.rand.Rng, over: Vec<(u64, Over)> = [], lacks: Vec<(u64, u64)> }
+
+/// One thing that nobody expected, for one of them.
+fn Stage.strikes(mut s: Stage, mut st: Storm) needs { Bare } {
+    let n = s.homes.len() - 1
+    let (me, way, now) = (1 + st.dice.below(n), st.dice.below(3), s.now())
+    let other = 1 + (me + st.dice.below(n - 1)) % n
+    let (what, end) = (st.dice.below(100), now + (500 + st.dice.below(if st.dice.below(3) == 0 { 90_000 } else { 9_000 })) * 1_000_000)
+    if !s.homes[me].runs || !s.homes[me].awake { return () }
+    let (p, holds) = (s.homes[me].party, s.parties[s.homes[me].party].host == me)
+    if s.homes[me].house && (what < 38 || what >= 48 && what < 55) { what = 60 }
+    // Somebody alone soon lets others in: else hardly anybody would meet after a while.
+    if holds && s.parties[p].seated.len() <= 1 && s.parties[p].guests is .Nobody && st.dice.below(3) != 0 { s.parties[p].guests = .Invited; s.tells("$me opens its door") }
+    if what < 30 {
+        let place = if !s.homes[other].runs || !s.homes[other].awake { "" } else { s.link(other, way) }
+        if st.dice.below(12) == 0 { place = ["steam:1", "web:1", "10.0.0.99", "nonsense", s.link(me, way)][st.dice.below(5)].clone() }
+        if st.dice.below(4) == 0 { place = s.homes[me].asked.clone() } // once more, because nothing seems to happen
+        if !place.is_empty() { s.dials(me, place) }
+    } else if what < 38 {
+        s.tells("$me leaves")
+        s.leaves(me, st.dice.below(2) == 0)
+    } else if what < 42 {
+        s.tells("$me ends its room")
+        if s.homes[me].goodbye != 0 { s.says_goodbye(me) }
+        let _ = s.does(me, .Shut(.Goodbye))
+        s.parties[p].seated.retain({ x => x != me })
+        s.hands_on(p, me)
+        s.is_alone(me, .Nobody)
+    } else if what < 48 {
+        s.tells("$me dies")
+        s.dies(me)
+        st.over.push((end, .Stop(me)))
+    } else if what < 55 {
+        s.tells("$me sleeps")
+        s.homes[me].awake = false
+        st.over.push((end, .Sleep(me)))
+        st.over.push((now + (400 + st.dice.below(4_000)) * 1_000_000, .Holder(p, me)))
+    } else if what < 68 {
+        if holds { s.parties[p].guests = [net.Guests.Nobody, .Invited, .Invited, .Friends, .Everybody][st.dice.below(5)]; s.tells("the door of $me: ${s.parties[p].guests}") }
+    } else if what < 78 {
+        s.tells("way $way is cut from $me to $other")
+        s.roads[way].with_mutex { mut r => r.cut.push((me, other)); if end % 3 != 0 { r.cut.push((other, me)) } }
+        st.over.push((end, .Cut(way, me, other)))
+    } else if what < 83 {
+        s.tells("way $way is down for $me")
+        s.roads[way].with_mutex { mut r => r.down.push(me) }
+        st.over.push((end, .Down(way, me)))
+    } else if what < 88 {
+        s.tells("way $way is rough")
+        s.roads[way].with_mutex { mut r => r.loss = end % 30; r.jitter = end % 100; r.delay = 10 + end % 190 }
+        st.over.push((end, .Rough(way)))
+    } else if what < 91 {
+        s.tells("way $way loses some")
+        s.roads[way].with_mutex { mut r => r.lose = 20 + end % 40 }
+    } else if what < 94 {
+        s.tells("$other is deaf for $me on way $way")
+        s.roads[way].with_mutex { mut r => r.mutes(me, other) }
+    } else if what < 97 {
+        if holds && s.homes[other].party == p { s.throws_out(me, other, end % 2 == 0) }
+    } else if what < 98 {
+        for place in s.places(me, way) { s.tells("$place is no more"); s.roads[way].with_mutex { mut r => r.forgets(place) } }
+    } else {
+        s.tells("$me makes noise, and way $way floods it")
+        s.homes[me].chatter = 20
+        s.roads[way].with_mutex { mut r => r.flood.push(me) }
+        st.over.push((std.num.min(end, now + 3_000_000_000), .Noise(me))) // a flood of a minute would show no more, and take the test half a minute
+    }
+}
+/// The one that holds the room removes somebody, and bans them or not. They are alone then.
+fn Stage.throws_out(mut s: Stage, me: u64, other: u64, ban: bool) needs { Bare } {
+    let p = s.homes[me].party
+    s.tells("$me throws out $other, ban $ban")
+    s.parties[p].seated.retain({ x => x != other })
+    if ban { s.parties[p].banned.push("steam:$other"); s.parties[p].banned.push("key:$other") }
+    for m in s.homes[me].met.clone() { if m.program == other { let _ = s.does(me, .Part(m.peer, if ban { .Banned } else { .Removed })) } }
+    if !s.homes[other].runs { s.is_alone(other, .Nobody) } else if s.homes[other].awake { s.leaves(other, false) } else { s.homes[other].thrown = true }
+}
+/// What was to end by now ends.
+fn Stage.passes(mut s: Stage, mut st: Storm) needs { Bare } {
+    let now = s.now()
+    while st.over.find_index({ o => o.0 <= now }) is .Some(i) {
+        let what = (st.over.remove(i) ?? (0, Over.Rough(0))).1
+        match what {
+            .Sleep(me) => if s.homes[me].runs && !s.homes[me].awake { s.wakes(me) }
+            .Stop(me) => if !s.homes[me].runs { s.tells("$me starts again"); s.starts(me) }
+            .Cut(way, a, b) => { s.tells("way $way is whole again from $a to $b"); s.roads[way].with_mutex { mut r => r.cut.retain({ c => c != (a, b) && c != (b, a) }) } }
+            .Down(way, me) => if !st.lacks.contains((way, me)) { s.tells("way $way is up for $me"); s.roads[way].with_mutex { mut r => r.down.retain({ x => x != me }) } }
+            .Rough(way) => s.roads[way].with_mutex { mut r => r.loss = 0; r.jitter = 0; r.delay = 20 }
+            .Noise(me) => { s.homes[me].chatter = 0; for r in s.roads { r.with_mutex { mut x => x.flood.retain({ y => y != me }) } } }
+            .Holder(p, me) => if !s.homes[me].awake {
+                s.hands_on(p, me)
+                if s.homes[me].goodbye != 0 { s.hands_on(s.homes[me].old, me) }
+                s.tells("party $p is held by ${s.parties[p].host}")
+            }
+        }
+    }
+}
+fn Stage.wakes(mut s: Stage, me: u64) {
+    s.tells("$me wakes")
+    s.homes[me].awake = true
+    s.homes[me].woke = s.now()
+    // The time of a `dial` begins again, and whoever had come by then has come.
+    if s.homes[me].out != 0 { if s.homes[me].came >= s.homes[me].out { s.homes[me].came = s.now() }; s.homes[me].out = s.now() }
+    if s.parties[s.homes[me].party].host == 0 { s.parties[s.homes[me].party].host = me }
+}
+/// Everybody runs, and every machine has all its ways. Nobody has a seat where they are not.
+fn Stage.calms_down(mut s: Stage, mut st: Storm) needs { Bare } {
+    s.tells("all is quiet")
+    for o in mut st.over { o.0 = 0 }
+    s.passes(mut st)
+    for r in s.roads { r.with_mutex { mut x => x.lose = 0 } }
+    for p in 1..s.parties.len() { s.frees(p) }
+}
+fn Stage.frees(mut s: Stage, p: u64) {
+    let there = [x for x in s.parties[p].seated if s.homes[x].party == p || s.homes[x].goodbye != 0 && s.homes[x].old == p]
+    s.parties[p].seated = there
+    let host = s.parties[p].host
+    if !s.parties[p].seated.contains(host) && !(s.homes[host].house && s.homes[host].party == p) { s.parties[p].host = if s.parties[p].seated.is_empty() { 0 } else { s.parties[p].seated[0] } }
+}
+fn Stage.is_down(s: Stage, way: u64, me: u64) -> bool { s.roads[way].with_mutex { mut r => r.down.contains(me) } }
+/// What is not as it has to be, after everything was quiet for long enough. "": all is well.
+fn Stage.fault(s: Stage) -> str {
+    for r in s.roads { let broken = r.with_mutex { mut x => x.broken.clone() }; if !broken.is_empty() { return "$broken" } }
+    for a in 1..s.homes.len() {
+        let (p, host) = (s.homes[a].party, s.parties[s.homes[a].party].host)
+        if !s.homes[a].wrong.is_empty() { return "$a: ${s.homes[a].wrong}" }
+        if s.homes[a].out != 0 { return "$a is still on the way" }
+        if s.homes[a].thrown { return "$a has not heard that it was sent out" }
+        for b in 1..s.homes.len() {
+            if a == b { continue }
+            let (known, could, does): (u64, Vec<u64>, Vec<u64>) = (s.homes[a].met.count({ m => m.program == b }), [w for w in 0..3 if s.roads[w].with_mutex { mut r => r.could(a, b) }], s.ways(a, b))
+            // A line may stand that its way would not lay today: to a house, which has no seat, or to somebody behind a router.
+            for w in does { if !could.contains(w) { could.push(w) } }
+            could.sort()
+            // Whoever came in by an address goes on calling there.
+            if s.homes[a].by == b && s.homes[a].by_run == s.homes[b].run && !s.roads[UDP].with_mutex({ mut r => r.calls(a, b) }) { return "$a does not call the address of $b any more" }
+            let want: u64 = if s.homes[b].party == p && !could.is_empty() { 1 } else { 0 }
+            if known != want { return "$a knows $b $known times and not $want" }
+            if want == 1 && (does != could || !s.homes[a].met.any({ m => m.program == b && m.stands })) { return "$a and $b have ways $does and not $could" }
+        }
+        for way in [STEAM, WEB] {
+            let (mine, there) = (s.places(a, way), s.places(host, way))
+            if mine.len() > 1 { return "$a is in $mine" }
+            if !s.is_down(way, host) && !(s.parties[p].guests is .Nobody) && there.is_empty() { return "$host holds the room and is nowhere on way $way" }
+            // Whoever never was at the place of the match, and has no line to whoever holds it, cannot know it.
+            let told = s.homes[a].met.any({ m => m.program == host && m.stands }) || s.roads[way].with_mutex({ mut r => r.has_been(a, host) })
+            if !there.is_empty() && mine != there && !s.is_down(way, a) && told { return "$a is in $mine and $host in $there" }
+            for b in 1..s.homes.len() { if s.homes[b].party != p && !mine.is_empty() && s.places(b, way) == mine { return "$a and $b are both in $mine" } }
+        }
+    }
+    ""
+}
+
+/// Two in one party, and three ways between them. Two more programs have not started.
+fn Stage.of_two() -> Stage needs { Bare } {
+    let s = Stage.new(4)
+    s.hosts(1)
+    s.wait(1_000)
+    s.joins([2], 1, STEAM)
+    s.wait(6_000)
+    s
+}
+
+test "a packet goes out on every line of a pair" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        assert s.ways(1, 2) == [STEAM, WEB, UDP]
+        // Two of the three ways are cut for a while, and nothing is missing.
+        for cut in [[STEAM, WEB], [WEB, UDP], [STEAM, UDP]] {
+            for w in cut { s.cuts(w, 1, 2, true) }
+            s.wait(9_000)
+            for w in cut { s.cuts(w, 1, 2, false) }
+            s.wait(6_000)
+        }
+        assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"])
+        assert s.missing(1, 2) == 0 && s.missing(2, 1) == 0
+        // Nothing is no packet, and neither is more than one may hold.
+        let them = s.homes[1].met[0].peer
+        assert !s.does(1, .Send(them, 1_100)).is_empty()
+        for (peer, bytes) in [(them, 0u64), (them, 1_101), (net.Peer { id: 99 }, 8)] { assert s.does(1, .Send(peer, bytes)).is_empty() }
+        (move s).end()
+    }
+}
+
+test "two lines of one start are one peer" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"])
+        assert s.ways(1, 2) == [STEAM, WEB, UDP]
+        assert s.homes[1].met[0].who.ids == ["steam:2", "key:2"] && s.homes[1].met[0].who.name == "Ben"
+        (move s).end()
+    }
+}
+
+test "a line that came up while the other one was mute belongs to it in the end" {
+    provide { Bare } {
+        let s = Stage.new(2)
+        s.roads[UDP].with_mutex { mut r => r.down = [1, 2] }
+        s.roads[STEAM].with_mutex { mut r => r.down = [2] }
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([2], 1, WEB)
+        s.wait(3_000)
+        assert s.heard(1, ["2 came"]) && s.homes[1].met[0].who.ids == ["key:2"]
+        // Steam is there at last, while the web carries nothing. What 2 says of its new id is not heard on the old line, so these are two for now.
+        s.cuts(WEB, 1, 2, true)
+        s.roads[STEAM].with_mutex { mut r => r.down = [] }
+        s.wait(7_000)
+        assert s.heard(1, ["2 came", "2 lost"]) && s.homes[1].met.len() == 2
+        s.cuts(WEB, 1, 2, false)
+        s.wait(3_000)
+        assert s.heard(1, ["2 came", "2 left: Silent"]) && s.homes[1].met.len() == 1 && s.homes[1].met[0].who.ids == ["steam:2", "key:2"] && s.ways(1, 2) == [STEAM, WEB]
+        assert s.heard(2, ["1 came"])
+        (move s).end()
+    }
+}
+
+test "a start number that somebody copied joins nothing" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        // The third one draws the same number as the second, and says that it is them.
+        s.homes[3].chance = 2_000
+        s.homes[3].claims = "steam:2"
+        s.starts(3)
+        s.wait(1_000)
+        assert s.does(3, .Start) == s.does(2, .Start)
+        for way in [STEAM, WEB, UDP] { let place = s.link(1, way); s.dials(3, place); s.wait(6_000) }
+        // Their own lines do not belong together either: what the ways prove on them stands in no greeting.
+        assert s.heard(1, ["2 came", "3 came", "3 came", "3 came"]) && s.heard(2, ["1 came"]) && s.knows(1) == [2, 3, 3, 3]
+        for m in s.homes[1].met { if m.program == 2 { assert m.who.ids == ["steam:2", "key:2"] } else { assert m.who.ids == ["steam:3"] || m.who.ids == ["key:3"] } }
+        // Somebody who came with a number of their own says later that it is another one. And whoever has that of this very program is taken for it.
+        s.parties[s.homes[1].party].full = true
+        s.homes[1].news = []
+        s.starts(4)
+        let place = s.link(1, UDP)
+        s.dials(4, place)
+        s.wait(1_000)
+        let own = s.homes[1].met[4].who.start
+        s.homes[4].copies = s.homes[1].met[0].who.start
+        s.homes[4].claims = "key:2"
+        s.wait(3_000)
+        assert s.heard(1, ["4 came"]) && s.homes[1].met[4].who.start == own && own != s.homes[1].met[0].who.start
+        let start: Option<u64> = try std.num.parse_u64(s.does(1, .Start)[0])
+        s.dies(4)
+        s.homes[4].copies = start ?? 0
+        s.starts(4)
+        s.dials(4, place)
+        s.wait(4_000)
+        assert s.heard(1, ["4 lost"]) && s.homes[1].met.len() == 5
+        (move s).end()
+    }
+}
+
+test "a greeting is repeated until it was answered" {
+    provide { Bare } {
+        let s = Stage.new(2)
+        s.only(STEAM)
+        s.hosts(1)
+        s.wait(1_000)
+        s.starts(2)
+        let place = s.link(1, STEAM)
+        s.dials(2, place)
+        s.roads[STEAM].with_mutex { mut r => r.lose = 20 }
+        s.wait(3_000)
+        assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"])
+        (move s).end()
+    }
+}
+
+test "another game, an older one and a newer one are told so" {
+    provide { Bare } {
+        let s = Stage.new(4)
+        s.installs(2, "reef", 3)
+        s.installs(3, "floe", 2)
+        s.installs(4, "floe", 4)
+        for me in 1..5 { s.hosts(me) }
+        s.wait(1_000)
+        let others: Vec<(u64, str, str)> = [(2, "OtherGame", "OtherGame"), (3, "OlderGame", "NewerGame"), (4, "NewerGame", "OlderGame")]
+        for way in [STEAM, WEB, UDP] {
+            for (them, theirs, ours) in others {
+                let place = s.link(1, way)
+                s.dials(them, place)
+                s.wait(5_000)
+                assert s.heard(1, []) && s.heard(them, ["refused: $theirs"])
+                place = s.link(them, way)
+                s.dials(1, place)
+                s.wait(5_000)
+                assert s.heard(them, []) && s.heard(1, ["refused: $ours"])
+            }
+        }
+        (move s).end()
+    }
+}
+
+test "somebody with another version in the lobby keeps nobody out" {
+    provide { Bare } {
+        let s = Stage.new(3)
+        s.only(STEAM)
+        s.installs(3, "floe", 2)
+        s.hosts(1)
+        s.starts(2)
+        s.starts(3)
+        s.wait(1_000)
+        let place = s.link(1, STEAM)
+        s.dials(2, place)
+        s.dials(3, place)
+        s.homes[1].awake = false
+        s.wait(1_900)
+        assert s.heard(2, [])
+        s.homes[1].awake = true
+        s.wait(4_000)
+        assert s.heard(2, ["1 came"]) && s.homes[2].party == s.homes[1].party && s.heard(3, ["refused: OlderGame"])
+        (move s).end()
+    }
+}
+
+test "a banned player gets in by no way" {
+    provide { Bare } {
+        let s = Stage.new(2)
+        s.hosts(1)
+        s.starts(2)
+        s.wait(1_000)
+        // Every id of theirs keeps them out on every way, also the one that this way does not know. The ways look at the bans too, or not.
+        for lax in [false, true] {
+            for r in s.roads { r.with_mutex { mut x => x.lax = lax } }
+            for id in ["key:2", "steam:2"] {
+                s.parties[s.homes[1].party].banned = [id.clone()]
+                for way in [STEAM, WEB, UDP] {
+                    s.wait(100)
+                    let place = s.link(1, way)
+                    s.dials(2, place)
+                    s.wait(6_000)
+                    assert s.heard(1, []) && s.heard(2, ["refused: Banned"])
+                }
+            }
+        }
+        // A ban for somebody whose line stands holds after 3 s: the room wants to tell them first.
+        s.parties[s.homes[1].party].banned = []
+        s.wait(100)
+        s.joins([2], 1, STEAM)
+        s.wait(5_000)
+        assert s.heard(2, ["1 came"]) && s.heard(1, ["2 came"])
+        s.parties[s.homes[1].party].banned = ["key:2"]
+        s.wait(2_800)
+        assert s.heard(2, []) && s.heard(1, [])
+        s.wait(500)
+        assert s.heard(2, ["1 left: Banned"]) && s.heard(1, ["2 left: Banned"])
+        // Whose copy of the game it is, Steam finds out later. Then the room reads it, and has 3 s as well.
+        s.parties[s.homes[1].party].banned = ["steam:92"]
+        s.wait(8_000)
+        assert s.heard(2, ["1 came"]) && s.heard(1, ["2 came"])
+        s.roads[STEAM].with_mutex { mut r => r.lends(2, "steam:92") }
+        s.wait(1_100)
+        assert s.homes[1].met[0].who.owner == "steam:92" && s.heard(1, [])
+        s.wait(3_000)
+        assert s.heard(2, ["1 left: Banned"]) && s.heard(1, ["2 left: Banned"])
+        (move s).end()
+    }
+}
+
+test "whoever comes back within a minute is the same peer, and later another one" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        let (a, b) = (s.peer(1, 2), s.peer(2, 1))
+        for way in 0..3 { s.cuts(way, 1, 2, true) }
+        s.wait(50_000)
+        for way in 0..3 { s.cuts(way, 1, 2, false) }
+        s.wait(8_000)
+        assert s.heard(1, ["2 came", "2 lost", "2 came"]) && s.heard(2, ["1 came", "1 lost", "1 came"]) && s.peer(1, 2) == a && s.peer(2, 1) == b
+        for way in 0..3 { s.cuts(way, 1, 2, true) }
+        s.wait(65_000)
+        assert s.heard(1, ["2 lost", "2 left: Silent"]) && s.heard(2, ["1 lost", "1 left: Silent"])
+        for way in 0..3 { s.cuts(way, 1, 2, false) }
+        s.wait(8_000)
+        assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"]) && s.peer(1, 2) > a && s.peer(2, 1) > b && s.ways(1, 2) == [STEAM, WEB, UDP]
+        (move s).end()
+    }
+}
+
+test "a room that is opened after `shut` is somebody new" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        let (first, start, place) = (s.peer(1, 2), s.does(2, .Start), s.link(2, STEAM))
+        assert s.heard(2, ["1 came"])
+        let known = s.homes[1].met[0].who.start
+        // Something waits to be told: that this player is there already.
+        let _ = s.does(2, .Dial(place))
+        let _ = s.does(2, .Shut(.Goodbye))
+        let next = s.does(2, .Start)
+        assert next != start && next == s.does(2, .Start)
+        // Until it opens again nothing comes up, though the others go on for a moment.
+        s.homes[2].sign = "none"
+        s.homes[2].out = s.now()
+        s.wait(5_000)
+        assert s.heard(2, []) && s.heard(1, ["2 came", "2 left: Goodbye"])
+        s.homes[2].out = 0
+        s.parties[s.homes[1].party].seated = [1]
+        s.is_alone(2, .Nobody)
+        s.wait(100)
+        s.joins([2], 1, WEB)
+        s.wait(1_000)
+        assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"]) && s.peer(1, 2) > first && "${s.homes[1].met[0].who.start}" == next[0]
+        // The room can tell that it is the same PC.
+        assert s.homes[1].met[0].who.start >> 32 == known >> 32
+        (move s).end()
+    }
+}
+
+test "a goodbye on one line is a goodbye on all, a closed line is not" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"])
+        // Of the line of each way only one half carries anything now. The way lays another one beside it, and the old one is closed by whoever hears nothing on it: that is no goodbye.
+        for way in 0..3 { s.roads[way].with_mutex { mut r => r.mutes(1, 2) } }
+        s.wait(5_000)
+        for way in 0..3 { assert s.roads[way].with_mutex { mut r => r.lines(1, 2) } == 2 }
+        assert s.heard(1, []) && s.heard(2, ["1 lost", "1 came"])
+        s.wait(12_000)
+        for way in 0..3 { assert s.roads[way].with_mutex { mut r => r.lines(1, 2) } == 1 }
+        assert s.heard(1, []) && s.heard(2, []) && s.ways(1, 2) == [STEAM, WEB, UDP]
+        // The goodbye gets through on one way only.
+        s.cuts(STEAM, 1, 2, true)
+        s.cuts(UDP, 1, 2, true)
+        s.wait(1_000)
+        s.leaves(2, false)
+        s.wait(200)
+        assert s.heard(1, ["2 left: Goodbye"]) && s.knows(1).is_empty()
+        s.wait(5_000)
+        assert s.heard(1, []) && s.heard(2, [])
+        (move s).end()
+    }
+}
+
+test "a program that stood still does not take its own pause for silence" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"])
+        // For 8 s the ways keep their lines. For 90 s they do not, and the others have given up.
+        s.homes[2].awake = false
+        s.wait(8_000)
+        s.homes[2].awake = true
+        s.wait(3_000)
+        assert s.heard(2, []) && s.heard(1, ["2 lost", "2 came"])
+        s.homes[2].awake = false
+        s.wait(90_000)
+        s.homes[2].awake = true
+        s.wait(8_000)
+        assert s.heard(2, ["1 lost", "1 came"]) && s.heard(1, ["2 lost", "2 left: Silent", "2 came"])
+        (move s).end()
+    }
+}
+
+test "a way that floods does not starve the others" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        assert s.heard(1, ["2 came"])
+        // Whenever Steam is asked, it has another packet. Somebody comes in over the lowest way.
+        s.roads[STEAM].with_mutex { mut r => r.flood = [1]; r.down = [3] }
+        s.roads[WEB].with_mutex { mut r => r.down = [3] }
+        s.joins([3], 1, UDP)
+        s.wait(3_000)
+        assert s.heard(1, ["3 came"]) && s.ways(1, 3) == [UDP] && s.missing(1, 3) == 0
+        s.roads[STEAM].with_mutex { mut r => r.flood = [] }
+        (move s).end()
+    }
+}
+
+test "a crowd at the door takes nothing from those who play" {
+    provide { Bare } {
+        // So many have no seat here and stay at the line, and all but the last one send without end.
+        for crowd in [4u64, 20] {
+            let s = Stage.new(2 + crowd)
+            s.only(UDP)
+            s.hosts(1)
+            s.wait(100)
+            s.joins([2], 1, UDP)
+            s.parties[s.homes[1].party].full = true
+            let place = s.link(1, UDP)
+            for me in 3..3 + crowd { s.starts(me); s.dials(me, place) }
+            s.wait(1_000)
+            assert s.knows(1).len() == 1 + crowd
+            for me in 3..2 + crowd { s.homes[me].chatter = 24 }
+            s.wait(1_000)
+            let before = [s.got(1, x) for x in 3..3 + crowd]
+            let (late, all): (u64, u64) = (0, 0)
+            for _ in 0..300 { s.wait(17); for m in s.homes[1].met { if m.program == 2 { late = std.num.max(late, s.turns - m.last) } } }
+            // Whoever plays is heard as if nobody else was there. Of a few at the door each gets through to knock, and all together never say much.
+            assert late <= 3 && s.missing(1, 2) == 0 && s.missing(2, 1) == 0
+            for i in 0..crowd { let n = s.got(1, 3 + i) - before[i]; all += n; assert n <= 60 && (n >= 45 || crowd > 12) }
+            assert all <= 720
+            for me in 3..2 + crowd { s.homes[me].chatter = 0 }
+            (move s).end()
+        }
+    }
+}
+
+test "whoever this player has set out for is heard without a seat" {
+    provide { Bare } {
+        // The room of 1 takes 4 s for its answer, and says as much meanwhile as it takes to give somebody a world.
+        for way in [STEAM, WEB, UDP] {
+            let s = Stage.new(2)
+            s.only(way)
+            s.hosts(1)
+            s.starts(2)
+            s.wait(1_000)
+            s.homes[1].chatter = 3
+            s.answers = 4_000
+            let place = s.link(1, way)
+            s.dials(2, place)
+            s.wait(3_500)
+            assert s.homes[2].out != 0 && s.got(2, 1) > 600 && s.missing(2, 1) == 0
+            s.wait(5_000)
+            assert s.homes[2].party == s.homes[1].party && s.missing(2, 1) == 0
+            (move s).end()
+        }
+    }
+}
+
+test "a player who sends without end fills only their own share" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        s.only(STEAM)
+        s.joins([3], 1, STEAM)
+        s.wait(11_000)
+        assert s.ways(1, 2) == [STEAM] && s.heard(1, ["2 came", "3 came"])
+        // 6,000 a second. 1,000 of them are taken, and 2,000 at once.
+        s.homes[2].chatter = 99
+        let before = s.got(1, 2)
+        s.wait(5_000)
+        let got = s.got(1, 2) - before
+        assert got > 6_500 && got < 7_300
+        assert s.missing(1, 3) == 0 && s.missing(3, 1) == 0 && s.heard(1, []) && s.heard(3, ["1 came", "2 came"])
+        (move s).end()
+    }
+}
+
+/// Two matches: 1 holds one in which 2 is, 3 holds one in which 4 is.
+fn Stage.of_four() -> Stage needs { Bare } {
+    let s = Stage.of_two()
+    s.hosts(3)
+    s.wait(1_000)
+    s.joins([4], 3, STEAM)
+    s.wait(6_000)
+    assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"]) && s.heard(3, ["4 came"]) && s.heard(4, ["3 came"])
+    s
+}
+/// Whether these two are at the same places of Steam and of the meeting server, and at one of each.
+fn Stage.together(s: Stage, a: u64, b: u64) -> bool {
+    let (x, y) = (s.places(a, STEAM), s.places(b, STEAM))
+    x.append_move(s.places(a, WEB))
+    y.append_move(s.places(b, WEB))
+    s.sure(x == y && x.len() == 2 && x[0].starts_with("steam:") && x[1].starts_with("web:"), "$a is at $x and $b is at $y")
+}
+
+test "a refusal is told only for the place that this player asked for" {
+    provide { Bare } {
+        let s = Stage.new(3)
+        // The match has a lobby, and a room that lets nobody in. That is nobody's business as long as the lobby does.
+        s.hosts(1)
+        s.wait(1_000)
+        let (lobby, room) = (s.link(1, STEAM), s.link(1, WEB))
+        s.roads[WEB].with_mutex { mut r => r.shut = [room.clone()] }
+        s.answers = 2_000
+        s.starts(2)
+        s.dials(2, lobby)
+        s.wait(8_000)
+        assert s.heard(2, ["1 came"]) && s.homes[2].party == s.homes[1].party && s.places(2, STEAM) == [lobby.clone()] && s.places(2, WEB).is_empty()
+        // After half a minute it is tried once more, because the host is still there.
+        s.roads[WEB].with_mutex { mut r => r.shut = [] }
+        s.wait(35_000)
+        assert s.heard(2, []) && s.together(1, 2)
+        // Whoever asked for the room itself hears of it.
+        s.roads[WEB].with_mutex { mut r => r.shut = [room.clone()] }
+        s.starts(3)
+        s.dials(3, room)
+        s.wait(2_000)
+        assert s.heard(3, ["refused: Full"]) && s.places(3, STEAM).is_empty() && s.places(3, WEB).is_empty()
+        (move s).end()
+    }
+}
+
+test "a lobby that a way gives up later is asked for again" {
+    provide { Bare } {
+        for case: u64 in 0..3 {
+            let s = Stage.new(3)
+            s.hosts(1)
+            s.wait(1_000)
+            // In the lobby nobody can reach 2, and Steam gives up after 35 s.
+            for x in [1u64, 3] { s.cuts(STEAM, x, 2, true) }
+            s.joins([3, 2], 1, WEB)
+            s.wait(5_000)
+            assert s.together(1, 2) && s.ways(1, 2) == [WEB, UDP]
+            // Meanwhile 2 holds the room for a moment, or sets out for a machine that is not there.
+            let party = s.homes[2].party
+            if case == 1 { s.parties[party].host = 2 }
+            if case == 2 { s.dials(2, "10.0.0.9") }
+            s.wait(2_000)
+            s.parties[party].host = 1
+            s.wait(30_000)
+            assert s.places(2, STEAM).is_empty() && s.places(2, WEB) == s.places(1, WEB) && s.homes[2].out == 0
+            for x in [1u64, 3] { s.cuts(STEAM, x, 2, false) }
+            s.wait(32_000)
+            assert s.together(1, 2) && s.together(3, 2) && s.ways(1, 2) == [STEAM, WEB, UDP] && s.homes[2].party == party
+            (move s).end()
+        }
+        // A lobby that is gone is no place of the match any more, also for a machine that was sent there and holds the room now.
+        let s = Stage.of_two()
+        let (party, lobby) = (s.homes[2].party, s.link(1, STEAM))
+        s.parties[party].host = 2
+        s.parties[party].guests = .Nobody
+        s.wait(1_000)
+        assert s.shelf(2).contains(lobby)
+        s.roads[STEAM].with_mutex { mut r => r.forgets(lobby) }
+        s.wait(1_000)
+        assert !s.shelf(2).contains("steam:") && s.shelf(2).contains(s.link(1, WEB))
+        (move s).end()
+    }
+}
+
+test "only the host leads others to another place" {
+    provide { Bare } {
+        let s = Stage.of_four()
+        // 3 stands at the door of the other match and names its own places. 2 is no host of theirs, so 4 does not lead anybody either.
+        s.parties[s.homes[1].party].full = true
+        let place = s.link(1, UDP)
+        s.dials(3, place)
+        s.wait(15_000)
+        assert s.heard(1, ["3 came"]) && s.knows(1) == [2, 3] && s.together(1, 2) && s.together(3, 4) && s.places(1, WEB) != s.places(3, WEB)
+        // The room of the meeting server is gone and the host makes another one: there the others go too.
+        let old = s.link(1, WEB)
+        s.roads[WEB].with_mutex { mut r => r.forgets(old) }
+        s.wait(2_500)
+        assert s.places(1, WEB) != [old.clone()] && s.places(2, WEB).is_empty()
+        s.wait(2_500)
+        assert s.together(1, 2)
+        (move s).end()
+    }
+}
+
+test "a `dial` closes nothing until the new sign stands" {
+    provide { Bare } {
+        let s = Stage.of_four()
+        s.answers = 4_000
+        for way in [STEAM, WEB, UDP] {
+            let place = s.link(3, way)
+            s.dials(2, place)
+            s.wait(4_100)
+            assert s.homes[2].out != 0 && s.heard(1, []) && s.missing(1, 2) == 0 && s.missing(2, 1) == 0 && !s.ways(1, 2).is_empty()
+            // The new sign stands, and the goodbye to the others comes 200 ms later.
+            for _ in 0..100 { if s.homes[2].out != 0 { s.wait(17) } }
+            assert s.homes[2].party == s.homes[3].party && s.knows(1) == [2] && s.knows(2) == [1, 3, 4]
+            s.wait(400)
+            assert s.heard(1, ["2 left: Goodbye"])
+            s.wait(6_000)
+            assert s.together(2, 3) && s.knows(3) == [2, 4]
+            // And back again.
+            s.joins([2], 1, way)
+            s.wait(6_000)
+            assert s.together(2, 1) && s.heard(1, ["2 came"]) && s.heard(3, ["2 came", "2 left: Goodbye"])
+            for m in mut s.homes[1].met { m.holes = [] } // of whoever still waited for a seat not everything was taken
+        }
+        (move s).end()
+    }
+}
+
+test "a `dial` to where this player is already says so at once" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"])
+        for me: u64 in 1..3 {
+            for way in [STEAM, WEB] {
+                let place = s.link(me, way)
+                s.dials(me, if me == 1 { place } else { place.upper() }) // as people type it
+                s.wait(17)
+                assert s.heard(me, ["refused: NoAnswer"])
+                s.wait(1_000)
+            }
+        }
+        assert s.together(1, 2) && s.ways(1, 2) == [STEAM, WEB, UDP] && s.heard(1, []) && s.heard(2, [])
+        // Whoever has just come over an address is not yet in the host's room. Its code leads to where they are all the same.
+        let (address, room) = (s.link(1, UDP), s.link(1, WEB))
+        s.roads[STEAM].with_mutex { mut r => r.down = [3] }
+        s.starts(3)
+        s.answers = 0
+        s.dials(3, address)
+        for _ in 0..100 { if s.homes[3].out != 0 { s.wait(17) } }
+        s.answers = 100
+        assert s.homes[3].party == s.homes[1].party && s.places(3, WEB).is_empty() && s.heard(3, ["1 came"])
+        for place in [address, room.clone()] {
+            s.dials(3, place)
+            s.wait(17)
+            assert s.heard(3, ["refused: NoAnswer"])
+        }
+        s.wait(5_000)
+        assert s.places(3, WEB) == [room.clone()]
+        s.leaves(3, false)
+        s.roads[STEAM].with_mutex { mut r => r.down = [] }
+        s.wait(1_000)
+        assert s.heard(2, ["3 came", "3 left: Goodbye"])
+        // Nor whoever reads the code of a new room off the host's screen before this machine has followed there.
+        s.roads[WEB].with_mutex { mut r => r.forgets(room) }
+        for _ in 0..200 { if s.places(1, WEB).is_empty() { s.wait(17) } }
+        s.wait(300)
+        let fresh = s.link(1, WEB)
+        assert s.places(2, WEB).is_empty() && !fresh.is_empty()
+        s.dials(2, fresh)
+        s.wait(17)
+        assert s.heard(2, ["refused: NoAnswer"])
+        s.wait(5_000)
+        assert s.together(1, 2)
+        // What is no place at all ends the way to another one.
+        let (place, there, nobody): (str, Vec<str>, Vec<str>) = (s.link(1, STEAM), s.places(1, WEB), [])
+        s.leaves(2, false)
+        s.wait(1_000)
+        s.dials(2, place)
+        s.wait(100)
+        s.dials(2, "nonsense")
+        s.wait(3_000)
+        assert s.heard(2, ["no place"]) && s.places(2, STEAM) == nobody && s.places(1, WEB) == there
+        // Before the room has read that it is somewhere already, the player asks for something else. It is no answer to that.
+        s.parties[s.homes[3].party].guests = .Invited
+        s.wait(1_000)
+        for way in [STEAM, WEB, UDP] {
+            let (own, other) = (s.link(2, STEAM), s.link(3, way))
+            s.dials(2, own)
+            s.dials(2, other)
+            s.wait(5_000)
+            assert s.homes[2].party == s.homes[3].party
+            own = s.link(2, STEAM)
+            s.dials(2, own)
+            s.leaves(2, false)
+            s.wait(1_000)
+        }
+        (move s).end()
+    }
+}
+
+test "a server that stands again is found at its address, and whoever has left it calls there no more" {
+    provide { Bare } {
+        let s = Stage.new(5)
+        s.only(UDP)
+        s.hosts(1)
+        s.wait(100)
+        let (address, p) = (s.link(1, UDP), s.homes[1].party)
+        s.parties[p].seats = 5
+        s.joins([2, 3, 4, 5], 1, UDP)
+        // It has no seat of its own. When it falls over the match goes on without it, and at its address is nobody.
+        s.dies(1)
+        s.parties[p].seated = [2, 3, 4, 5]
+        s.wait(12_000)
+        // 3 asks for it once more and gives up again. Meanwhile the room has gone from 4 to 2: that is still the same match.
+        s.parties[p].host = 4
+        s.wait(100)
+        s.dials(3, address)
+        s.wait(500)
+        s.parties[p].host = 2
+        s.homes[3].out = 0
+        s.homes[3].sign = ""
+        s.wait(100)
+        s.leaves(4, true)
+        s.leaves(5, false)
+        s.wait(100)
+        for me: u64 in 2..6 { s.homes[me].news = [] }
+        s.dials(2, address)
+        s.wait(8_000)
+        assert s.heard(2, ["refused: NoAnswer"]) && s.homes[2].party == p && s.ways(2, 3) == [UDP]
+        // Then another match is there.
+        s.hosts(1)
+        s.wait(8_000)
+        assert s.heard(3, ["1 came"]) && s.heard(4, []) && s.heard(5, [])
+        // It stands at the door already, and takes its time.
+        s.answers = 7_000
+        for me in [3u64, 2] { s.dials(me, address) }
+        s.wait(9_000)
+        s.answers = 100
+        for me in [3u64, 2] { assert !s.homes[me].news.contains("refused: NoAnswer") && s.homes[me].party == s.homes[1].party }
+        assert s.knows(1) == [2, 3] && s.knows(2) == [1, 3]
+        // And that is where they are now.
+        for me: u64 in 2..4 { s.homes[me].news = []; s.dials(me, address); s.wait(17); assert s.heard(me, ["refused: NoAnswer"]) }
+        (move s).end()
+    }
+}
+
+test "whoever asks for the address of their match once more does not lose it" {
+    provide { Bare } {
+        // 1 is a server without a player. The router of 2 lets no call in, so 2 has to call as often as their line breaks.
+        let s = Stage.new(3)
+        s.only(UDP)
+        s.homes[1].house = true
+        s.roads[UDP].with_mutex { mut r => r.behind.push(2) }
+        s.hosts(1)
+        s.wait(100)
+        let address = s.link(1, UDP)
+        s.joins([2, 3], 1, UDP)
+        s.wait(1_000)
+        assert s.knows(2) == [1, 3]
+        // The network of 2 is away. Its player asks for the same address again and again, then for another one, and nobody answers.
+        for x in [1u64, 3] { s.cuts(UDP, 2, x, true) }
+        s.wait(13_000)
+        for place in [address.clone(), "10.0.0.9"] {
+            s.homes[2].news = []
+            s.dials(2, address)
+            s.wait(500)
+            s.dials(2, place)
+            s.wait(7_000)
+            assert s.heard(2, ["refused: NoAnswer"]) && s.homes[2].party == s.homes[1].party
+        }
+        for x in [1u64, 3] { s.cuts(UDP, 2, x, false) }
+        s.wait(6_000)
+        assert s.ways(1, 2) == [UDP] && s.ways(2, 3) == [UDP]
+        (move s).end()
+    }
+}
+
+test "the address of a guest leads into the match, and is known again when the host has gone" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        s.starts(3)
+        let address = s.link(2, UDP)
+        s.dials(3, address)
+        s.wait(8_000)
+        assert s.homes[3].party == s.homes[1].party && s.together(1, 3) && s.together(2, 3)
+        s.leaves(1, false)
+        s.wait(5_000)
+        s.homes[3].news = []
+        s.dials(3, address)
+        s.wait(17)
+        assert s.heard(3, ["refused: NoAnswer"]) && s.together(2, 3)
+        (move s).end()
+    }
+}
+
+test "a room that a way makes during a `dial` does not stay beside another one" {
+    provide { Bare } {
+        let s = Stage.new(3)
+        for me: u64 in 1..4 { s.hosts(me) }
+        s.wait(1_000)
+        s.answers = 3_000
+        for full in [true, false] {
+            // The meeting server has lost the room of 1. Its way knows nothing of the `dial`, which another one took, and makes a new room.
+            let (old, place) = (s.link(1, WEB), s.link(3, UDP))
+            s.parties[s.homes[3].party].full = full
+            s.dials(1, place)
+            s.roads[WEB].with_mutex { mut r => r.shut = [r.places_of(3)[0].clone()]; r.forgets(old) }
+            s.wait(1_000)
+            assert s.homes[1].out != 0 && s.places(1, WEB).len() == 1 && s.places(1, WEB) != [old.clone()]
+            s.roads[WEB].with_mutex { mut r => r.shut = [] }
+            s.wait(3_000)
+            assert s.homes[1].out == 0 && s.places(1, WEB).len() == 1 && s.places(1, STEAM).len() == 1
+        }
+        s.wait(35_000)
+        assert s.homes[1].party == s.homes[3].party && s.together(1, 3)
+        (move s).end()
+    }
+}
+
+test "whoever was refused is back where their match is" {
+    provide { Bare } {
+        let s = Stage.of_four()
+        // The way itself says no.
+        let room = s.link(3, WEB)
+        s.roads[WEB].with_mutex { mut r => r.shut = [room.clone()] }
+        s.dials(2, room)
+        s.wait(3_000)
+        assert s.heard(2, ["refused: Full"]) && s.together(1, 2)
+        s.roads[WEB].with_mutex { mut r => r.shut = [] }
+        // The room of the others says no, after its place on Steam was tried as well.
+        s.parties[s.homes[3].party].full = true
+        s.answers = 3_000
+        s.dials(2, room)
+        s.wait(3_000)
+        assert s.places(2, STEAM) == s.places(3, STEAM)
+        s.wait(4_000)
+        assert s.homes[2].out == 0 && s.together(1, 2) && s.together(3, 4)
+        s.wait(3_000)
+        assert s.ways(1, 2) == [STEAM, WEB, UDP] && s.missing(1, 2) == 0 && s.missing(2, 1) == 0 && s.heard(1, [])
+        (move s).end()
+    }
+}
+
+test "whoever leaves a match leaves its lobby and its room" {
+    provide { Bare } {
+        let s = Stage.of_four()
+        let (lobby, room) = (s.link(1, STEAM), s.link(1, WEB))
+        for goodbye_first in [true, false] {
+            s.leaves(2, goodbye_first)
+            s.wait(1_000)
+            assert s.places(2, STEAM).is_empty() && s.places(2, WEB).is_empty() && s.heard(1, ["2 left: Goodbye"])
+            // Not whoever stays behind as the last one.
+            assert s.places(1, STEAM) == [lobby.clone()] && s.places(1, WEB) == [room.clone()]
+            s.joins([2], 1, STEAM)
+            s.wait(6_000)
+            assert s.together(1, 2) && s.heard(1, ["2 came"])
+        }
+        // Whoever leaves after the lines have been down for more than a minute can say goodbye to nobody.
+        for way in [STEAM, WEB, UDP] { s.cuts(way, 1, 2, true) }
+        s.wait(65_000)
+        assert s.heard(1, ["2 lost", "2 left: Silent"]) && s.places(2, STEAM) == [lobby.clone()]
+        s.leaves(2, false)
+        for way in [STEAM, WEB, UDP] { s.cuts(way, 1, 2, false) }
+        s.wait(5_000)
+        assert s.places(2, STEAM).is_empty() && s.places(2, WEB).is_empty() && s.places(1, STEAM) == [lobby.clone()] && s.heard(1, [])
+        s.joins([2], 1, STEAM)
+        s.wait(6_000)
+        assert s.together(1, 2) && s.heard(1, ["2 came"])
+        // Behind a shut door too the last one stays where they are: the seat of 2 is free before the goodbye comes, or after it, or 2 is sent out.
+        for how: u64 in 0..3 {
+            let p = s.homes[1].party
+            s.parties[p].guests = .Nobody
+            s.wait(500)
+            s.homes[1].awake = how != 1
+            if how == 2 { s.throws_out(1, 2, false) } else { s.leaves(2, false) }
+            s.wait(200)
+            s.homes[1].awake = true
+            s.wait(1_000)
+            assert s.knows(1).is_empty() && s.places(1, STEAM) == [lobby.clone()] && s.places(1, WEB) == [room.clone()]
+            s.homes[1].news = []
+            s.parties[p].guests = .Invited
+            s.wait(500)
+            s.joins([2], 1, STEAM)
+            s.wait(6_000)
+            assert s.together(1, 2) && s.heard(1, ["2 came"])
+        }
+        // The one who holds the room leaves, and the last one stays behind.
+        s.leaves(1, false)
+        s.wait(5_000)
+        assert s.places(1, STEAM).is_empty() && s.places(1, WEB).is_empty() && s.places(2, STEAM) == [lobby.clone()] && s.places(2, WEB) == [room.clone()]
+        // To another match.
+        s.joins([2], 3, STEAM)
+        s.wait(6_000)
+        assert s.together(2, 3) && s.places(2, STEAM) != [lobby] && s.places(2, WEB) != [room]
+        (move s).end()
+    }
+}
+
+test "whoever leaves and can tell nobody leaves the lobby and the room as well" {
+    provide { Bare } {
+        let s = Stage.new(3)
+        s.hosts(1)
+        s.wait(1_000)
+        let (lobby, room, p) = (s.link(1, STEAM), s.link(1, WEB), s.homes[1].party)
+        // A guest, who lets others in at once: 1 goes, 3 holds the room now, and there is no line between 2 and 3.
+        for way in 0..3 { s.cuts(way, 2, 3, true) }
+        s.joins([3, 2], 1, STEAM)
+        s.wait(6_000)
+        s.leaves(1, false)
+        s.wait(1_000)
+        assert s.parties[p].host == 3 && s.knows(2).is_empty() && s.places(2, STEAM) == [lobby.clone()] && s.places(2, WEB) == [room.clone()]
+        s.is_alone(2, .Invited)
+        s.wait(1_000)
+        assert s.places(2, STEAM) != [lobby.clone()] && s.places(2, WEB) != [room.clone()] && s.places(3, STEAM) == [lobby.clone()] && s.places(3, WEB) == [room.clone()]
+        // The one who holds the room: 2 is back and sleeps for more than a minute.
+        for way in 0..3 { s.cuts(way, 2, 3, false) }
+        s.joins([2], 3, STEAM)
+        s.wait(6_000)
+        assert s.together(2, 3) && s.places(2, STEAM) == [lobby.clone()]
+        s.homes[2].awake = false
+        s.wait(65_000)
+        // As long as the door is open, only the time of a kept seat can be over.
+        s.parties[p].seated = [3]
+        s.wait(500)
+        s.parties[p].seated = [3, 2]
+        s.wait(500)
+        assert s.places(3, STEAM) == [lobby.clone()] && s.places(3, WEB) == [room.clone()]
+        s.leaves(3, false)
+        s.wait(1_000)
+        s.wakes(2)
+        s.wait(5_000)
+        assert s.places(3, STEAM).is_empty() && s.places(3, WEB).is_empty() && s.places(2, STEAM) == [lobby] && s.places(2, WEB) == [room]
+        (move s).end()
+        // A guest of a server, which has no seat.
+        s = Stage.new(2)
+        s.homes[1].house = true
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([2], 1, STEAM)
+        s.wait(6_000)
+        assert s.together(1, 2) && s.places(2, STEAM) == s.places(1, STEAM)
+        for way in 0..3 { s.cuts(way, 1, 2, true) }
+        s.wait(65_000)
+        s.leaves(2, false)
+        s.wait(1_000)
+        assert s.places(2, STEAM).is_empty() && s.places(2, WEB).is_empty() && s.places(1, STEAM).len() == 1
+        (move s).end()
+    }
+}
+
+test "whoever goes to somebody who had a seat here leaves the lobby and the room as well" {
+    provide { Bare } {
+        let s = Stage.new(4)
+        for way in [STEAM, WEB] { s.roads[way].with_mutex { mut r => r.down = [4] } }
+        s.hosts(2)
+        s.wait(1_000)
+        s.joins([3], 2, STEAM)
+        s.joins([4], 2, UDP)
+        s.wait(5_000)
+        assert s.together(2, 3) && s.knows(2) == [3, 4]
+        // 4 was killed, has started again and has a room of its own. 2 goes there. Nothing in the new sign says that this is another match: 4 still has a seat in the old one.
+        s.dies(4)
+        s.wait(4_000)
+        s.hosts(4)
+        s.wait(8_000)
+        assert s.knows(2) == [3, 4]
+        s.joins([2], 4, UDP)
+        s.wait(1_000)
+        assert s.homes[2].party == s.homes[4].party && s.places(2, STEAM).is_empty() && s.places(2, WEB).is_empty() && s.heard_of(3, 2, ["2 came", "2 left: Goodbye"])
+        (move s).end()
+    }
+}
+
+test "whoever was sent out while they slept is in no place of that match any more" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        s.homes[2].awake = false
+        s.wait(1_000)
+        s.parties[s.homes[1].party].seated = [1]
+        let _ = s.does(1, .Part(s.homes[1].met[0].peer, .Removed))
+        s.wait(1_000)
+        // It wakes, and in one step its room hears all of it and opens a new match.
+        s.is_alone(2, .Nobody)
+        s.homes[2].awake = true
+        s.wait(100)
+        assert s.heard(2, ["1 came", "1 left: Removed"]) && s.places(2, STEAM).is_empty() && s.places(2, WEB).is_empty()
+        assert s.places(1, STEAM).len() == 1 && s.places(1, WEB).len() == 1
+        (move s).end()
+    }
+}
+
+test "a host who goes to another match leads nobody after them" {
+    provide { Bare } {
+        let s = Stage.of_four()
+        let (lobby, room) = (s.link(1, STEAM), s.link(1, WEB))
+        s.homes[1].lingers = 500
+        for way in [STEAM, WEB] {
+            let place = s.link(3, way)
+            s.dials(1, place)
+            for _ in 0..300 { s.wait(17); assert s.places(2, STEAM) == [lobby.clone()] && s.places(2, WEB) == [room.clone()] }
+            assert s.heard(2, ["1 left: Goodbye"]) && s.parties[s.homes[2].party].host == 2 && s.knows(1) == [3, 4]
+            s.joins([1], 2, way)
+            s.wait(6_000)
+            assert s.together(1, 2) && s.heard(2, ["1 came"])
+            // 1 holds the room again.
+            s.parties[s.homes[1].party].host = 1
+            s.wait(1_000)
+        }
+        // They have named the place where they went, and then nothing gets through any more, not even a goodbye.
+        s.homes[1].lingers = 20_000
+        let place = s.link(3, WEB)
+        s.dials(1, place)
+        for _ in 0..100 { if s.homes[1].out != 0 { s.wait(17) } }
+        s.wait(300)
+        for way in [STEAM, WEB, UDP] { s.cuts(way, 1, 2, true) }
+        s.wait(9_000)
+        assert s.heard(2, ["1 lost"]) && s.places(2, STEAM) == [lobby] && s.places(2, WEB) == [room]
+        (move s).end()
+    }
+}
+
+test "a `dial` to somebody who is at the door already leads into their match" {
+    provide { Bare } {
+        let s = Stage.of_four()
+        s.parties[s.homes[1].party].full = true
+        for way in [STEAM, WEB, UDP] {
+            let place = s.link(1, UDP)
+            s.dials(3, place)
+            s.wait(6_000)
+            assert s.heard(1, ["3 came"]) && s.homes[3].out == 0 && s.together(3, 4)
+            for x: u64 in 2..4 { s.homes[x].news = [] }
+            place = s.link(3, way)
+            let (lobby, room) = (s.link(1, STEAM), s.link(1, WEB))
+            s.dials(1, place)
+            for _ in 0..100 { if s.homes[1].out != 0 { s.wait(17) } }
+            assert s.homes[1].party == s.homes[3].party && !s.places(1, STEAM).contains(lobby) && !s.places(1, WEB).contains(room)
+            s.wait(8_000)
+            // No greeting names an address, so that way begins anew.
+            let news: Vec<str> = if way == UDP { ["1 left: NotInvited", "1 came"] } else { [] }
+            assert s.homes[1].party == s.homes[3].party && s.together(1, 3) && s.heard_of(3, 1, news) && s.heard_of(2, 1, ["1 left: Goodbye"])
+            s.parties[s.homes[2].party].full = false
+            s.joins([1], 2, STEAM)
+            s.wait(6_000)
+            s.parties[s.homes[1].party].host = 1
+            s.parties[s.homes[1].party].full = true
+            assert s.together(1, 2) && s.heard_of(2, 1, ["1 came"]) && s.heard_of(3, 1, ["1 left: Goodbye"])
+            s.wait(1_000)
+            s.homes[1].news = []
+        }
+        (move s).end()
+    }
+}
+
+test "whoever was banned here can still take this player into their own match" {
+    provide { Bare } {
+        let s = Stage.of_four()
+        s.parties[s.homes[1].party].banned = ["steam:3", "key:3"]
+        s.wait(1_000)
+        for way in [STEAM, WEB, UDP] {
+            let place = s.link(3, way)
+            s.dials(1, place)
+            s.wait(8_000)
+            assert s.homes[1].party == s.homes[3].party && s.together(1, 3) && s.knows(1) == [3, 4]
+            s.joins([1], 2, STEAM)
+            s.wait(6_000)
+            assert s.together(1, 2) && s.knows(1) == [2]
+        }
+        (move s).end()
+    }
+}
+
+test "two who are on the way to the same match do not lead each other astray" {
+    provide { Bare } {
+        let s = Stage.new(3)
+        for me in 1..4 { s.hosts(me) }
+        s.wait(1_000)
+        // Both dial at the same moment, and see each other before the host looks up.
+        let (place, second, third) = (s.link(1, STEAM), s.places(2, WEB), s.places(3, WEB))
+        s.homes[1].awake = false
+        s.dials(2, place)
+        s.dials(3, place)
+        s.wait(1_500)
+        assert s.heard(2, ["3 came"]) && s.heard(3, ["2 came"]) && s.places(2, WEB) == second && s.places(3, WEB) == third
+        s.homes[1].awake = true
+        s.wait(8_000)
+        assert s.together(1, 2) && s.together(1, 3)
+        for x: u64 in 1..3 { assert s.ways(x, 3) == [STEAM, WEB, UDP] && s.ways(1, 2) == [STEAM, WEB, UDP] }
+        assert s.heard(2, ["1 came"]) && s.heard(3, ["1 came"])
+        (move s).end()
+    }
+}
+
+test "whoever goes to another match takes along a player who was on the way to them" {
+    provide { Bare } {
+        for lobby in [true, false] {
+            let s = Stage.of_four()
+            if !lobby {
+                s.roads[STEAM].with_mutex { mut r => for p in r.places_of(3) { r.forgets(p) }; r.down = [3, 4] }
+                s.leaves(4, false)
+                s.joins([4], 3, WEB) // else 4 would still name the old one
+            }
+            s.leaves(1, false)
+            s.leaves(2, false)
+            s.parties[s.homes[2].party].guests = .Invited
+            s.wait(1_000)
+            // 1 has the address of 2, and the lobby where 2 is now is tried as well. Before 2 answers it has gone to the match of 3, which may have no lobby.
+            s.answers = 700
+            let (place, there) = (s.link(2, UDP), s.link(3, WEB))
+            s.dials(1, place)
+            s.wait(500)
+            assert s.heard_of(1, 2, ["2 came"]) && s.places(1, STEAM) == s.places(2, STEAM) && s.places(1, STEAM).len() == 1
+            s.answers = 100
+            s.dials(2, there)
+            s.wait(3_000)
+            assert s.homes[2].party == s.homes[3].party && s.homes[1].party == s.homes[3].party
+            s.wait(5_000)
+            for way in [STEAM, WEB] { assert s.places(1, way) == s.places(3, way) }
+            assert s.knows(1) == [2, 3, 4] && s.places(1, STEAM).len() == if lobby { 1 } else { 0 }
+            (move s).end()
+        }
+    }
+}
+
+test "of the places that were tried on the way only those of the match stay" {
+    provide { Bare } {
+        let s = Stage.new(4)
+        s.roads[STEAM].with_mutex { mut r => r.down = [3] }
+        s.hosts(4)
+        s.hosts(3)
+        s.wait(1_000)
+        s.joins([1, 2], 4, STEAM)
+        s.wait(5_000)
+        // 2 was killed. 4 cannot reach it any more, but 1 can and calls it. An address does not say who is at it: 1 may be the one whom 2 wants, and so its lobby is tried.
+        s.dies(2)
+        for way in [STEAM, WEB, UDP] { s.cuts(way, 2, 4, true) }
+        s.wait(4_000)
+        s.hosts(2)
+        s.wait(100)
+        s.answers = 6_000
+        let place = s.link(3, UDP)
+        s.dials(2, place)
+        s.wait(5_500)
+        assert s.knows(2) == [1, 3] && s.places(2, STEAM) == s.places(4, STEAM)
+        for _ in 0..200 { if s.homes[2].out != 0 { s.wait(17) } }
+        s.wait(1_000)
+        assert s.homes[2].party == s.homes[3].party && s.places(2, STEAM).is_empty() && s.places(2, WEB) == s.places(3, WEB)
+        (move s).end()
+    }
+}
+
+test "a second `dial` to a place that is already tried makes that the one that counts" {
+    provide { Bare } {
+        let s = Stage.new(5)
+        for me: u64 in [2u64, 3, 5] { s.hosts(me) }
+        s.wait(1_000)
+        s.joins([4], 3, STEAM)
+        s.wait(5_000)
+        // 2 has the address of 4, who only is a guest of 3. Then its player types the code of the room of 3. While 3 does not answer, 4 goes to another match.
+        s.homes[3].awake = false
+        let (place, room, other) = (s.link(4, UDP), s.places(4, WEB)[0].clone(), s.link(5, WEB))
+        s.dials(2, place)
+        s.wait(500)
+        assert s.places(2, WEB).contains(room) && s.places(2, STEAM) == s.places(4, STEAM)
+        s.dials(2, room)
+        s.dials(4, other)
+        s.wait(3_000)
+        assert s.homes[4].party == s.homes[5].party && s.homes[2].out != 0 && s.places(2, WEB).contains(room) && !s.places(2, WEB).contains(other)
+        s.homes[3].awake = true
+        s.wait(8_000)
+        assert s.homes[2].party == s.homes[3].party && s.knows(2).contains(3)
+        for way in [STEAM, WEB] { assert s.places(2, way) == s.places(3, way) }
+        (move s).end()
+    }
+}
+
+test "an invitation into a lobby leads to a host who is a page" {
+    provide { Bare } {
+        let s = Stage.new(4)
+        for way in [STEAM, UDP] { s.roads[way].with_mutex { mut r => r.down = [3] } }
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([3], 1, WEB)
+        s.joins([2], 1, STEAM)
+        s.wait(5_000)
+        s.leaves(1, false)
+        s.wait(1_000)
+        assert s.parties[s.homes[2].party].host == 3
+        // The page holds the room now, and only the other guest is in the lobby.
+        s.roads[UDP].with_mutex { mut r => r.down = [2, 3, 4] }
+        s.starts(4)
+        let place = s.link(2, STEAM)
+        s.dials(4, place)
+        s.wait(8_000)
+        assert s.homes[4].party == s.homes[3].party && s.knows(4) == [2, 3] && s.ways(2, 4) == [STEAM, WEB] && s.ways(3, 4) == [WEB] && s.together(2, 4)
+        assert s.places(2, STEAM) == [place.clone()] && s.places(4, STEAM) == [place]
+        (move s).end()
+    }
+}
+
+test "whoever came by a lobby on the way to somebody else does not stay there" {
+    provide { Bare } {
+        let s = Stage.new(3)
+        for way in [STEAM, WEB] { s.roads[way].with_mutex { mut r => r.down = [3] } }
+        for me: u64 in 2..4 { s.hosts(me) }
+        s.starts(1)
+        s.wait(1_000)
+        // First the address of 3, who has neither a lobby nor a room, then the lobby of 2, where nobody answers. 3 does, and 1 is not in that lobby any more, whether 2 is there or not.
+        let (address, lobby) = (s.link(3, UDP), s.link(2, STEAM))
+        s.homes[2].awake = false
+        s.dials(1, address)
+        s.wait(100)
+        s.dials(1, lobby)
+        s.wait(2_000)
+        assert s.homes[1].party == s.homes[3].party && s.places(1, STEAM).is_empty()
+        s.homes[2].awake = true
+        s.wait(5_000)
+        assert s.places(1, STEAM).is_empty() && s.homes[1].party == s.homes[3].party && s.knows(1).contains(3)
+        (move s).end()
+        // Whoever answers has been at the door before, is in no place, and falls asleep then: 1 holds their match, and is not in the room of 3 with it.
+        for answers in [200u64, 500] {
+            s = Stage.new(3)
+            for way in [STEAM, WEB] { s.roads[way].with_mutex { mut r => r.down = [2] } }
+            s.answers = answers
+            for me: u64 in 1..4 { s.hosts(me) }
+            s.parties[s.homes[1].party].full = true
+            s.wait(1_000)
+            s.dials(2, s.link(1, UDP))
+            s.wait(2_000)
+            assert s.heard(2, ["1 came", "no: Full"])
+            let room = s.link(3, WEB)
+            s.dials(1, room)
+            s.wait(answers + 100)
+            let p = s.homes[2].party
+            assert s.homes[1].party == p
+            s.homes[2].awake = false
+            s.wait(500)
+            s.hands_on(p, 2)
+            s.wait(5_000)
+            assert s.parties[p].host == 1 && s.places(1, WEB).len() == 1 && s.places(1, WEB) != [room.clone()] && s.places(3, WEB) == [room]
+            (move s).end()
+        }
+    }
+}
+
+test "a `dial` ends, whatever happens to the machine at that place" {
+    provide { Bare } {
+        let s = Stage.new(2)
+        s.only(UDP)
+        s.hosts(1)
+        s.starts(2)
+        s.wait(1_000)
+        // Their greeting comes, ours gets lost, and then their program ends. The way has done its part: a line was there.
+        s.roads[UDP].with_mutex { mut r => r.dumb = [2] }
+        let place = s.link(1, UDP)
+        s.dials(2, place)
+        s.wait(1_000)
+        s.dies(1)
+        s.wait(34_000)
+        assert s.heard(2, [])
+        s.wait(2_000)
+        assert s.heard(2, ["refused: NoAnswer"])
+        (move s).end()
+    }
+}
+
+test "whoever refused this player does not answer for the next match" {
+    provide { Bare } {
+        let s = Stage.of_four()
+        s.parties[s.homes[3].party].full = true
+        s.leaves(2, false)
+        s.wait(500)
+        for way in [STEAM, WEB, UDP] {
+            for next in [WEB, UDP, STEAM] {
+                let place = s.link(3, way)
+                s.dials(2, place)
+                s.wait(3_000)
+                assert s.homes[2].out == 0 && s.homes[2].party != s.homes[3].party && s.knows(2).contains(3)
+                place = s.link(1, next)
+                s.dials(2, place)
+                s.wait(1_000)
+                assert s.homes[2].party == s.homes[1].party
+                s.leaves(2, false)
+                s.wait(1_000)
+            }
+        }
+        (move s).end()
+    }
+}
+
+test "whoever keeps a seat for this player does not answer for the match they asked for" {
+    provide { Bare } {
+        let s = Stage.of_four()
+        for way in [STEAM, WEB] {
+            // Killed and started again, and the player follows another invitation. The old match calls at their address before the new one answers.
+            s.dies(2)
+            s.wait(500)
+            s.hosts(2)
+            s.wait(100)
+            let place = s.link(3, way)
+            s.dials(2, place)
+            s.homes[3].awake = false
+            s.wait(4_000)
+            s.homes[3].awake = true
+            s.wait(3_000)
+            assert s.homes[2].party == s.homes[3].party && s.together(2, 3)
+            s.joins([2], 1, way)
+            s.wait(5_000)
+            assert s.homes[2].party == s.homes[1].party && s.together(1, 2)
+        }
+        (move s).end()
+    }
+}
+
+test "a guest stays where the match is while its host looks into another one" {
+    provide { Bare } {
+        // 3 has lost its seat and is still in the lobby. Whoever is on the way names no places, so for up to 35 s nobody but 3 names that of the match.
+        let s = Stage.new(5)
+        s.roads[STEAM].with_mutex { mut r => r.down = [5] }
+        s.roads[WEB].with_mutex { mut r => r.down = [3] }
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([2, 3], 1, STEAM)
+        s.hosts(4)
+        s.wait(6_000)
+        let (p, lobby, room, there) = (s.homes[1].party, s.link(1, STEAM), s.link(1, WEB), s.link(4, WEB))
+        s.parties[p].guests = .Nobody
+        s.parties[p].seated.retain({ x => x != 3 })
+        s.wait(1_000)
+        s.homes[4].awake = false
+        s.dials(1, there)
+        for _ in 0..20 { s.wait(1_000); assert s.sure(s.places(2, STEAM) == [lobby.clone()] && s.places(2, WEB) == [room.clone()], "2 has left") }
+        s.homes[4].awake = true
+        s.wait(5_000)
+        assert s.homes[1].party == p
+        // Later 1 has gone, and 5 holds the match, who has no Steam and after 35 s names only the room. 2 is still the one who leads friends out of the lobby to it.
+        s.parties[p].guests = .Invited
+        s.joins([5], 1, WEB)
+        s.wait(4_000)
+        s.homes[2].awake = false
+        s.hands_on(p, 1)
+        s.homes[2].awake = true
+        s.leaves(1, true)
+        for _ in 0..60 { s.wait(1_000); assert s.sure(s.parties[p].host == 5 && s.places(2, STEAM) == [lobby.clone()], "2 has left") }
+        s.dials(4, lobby)
+        s.wait(3_000)
+        assert s.homes[4].party == p
+        s.wait(5_000)
+        assert s.together(2, 4) && s.knows(5).contains(4)
+        (move s).end()
+    }
+}
+test "whoever is let in by another match does not stay at the place they had asked for" {
+    provide { Bare } {
+        let s = Stage.new(3)
+        s.roads[STEAM].with_mutex { mut r => r.down = [1] }
+        s.hosts(1)
+        s.hosts(3)
+        s.wait(1_000)
+        s.joins([2], 1, WEB)
+        s.wait(5_000)
+        // Killed and started again, it asks for the lobby of 3, who does not answer. After 5 s the old match may, and that one has no lobby.
+        s.dies(2)
+        s.homes[3].awake = false
+        s.hosts(2)
+        s.wait(100)
+        let there = s.places(3, STEAM)
+        s.dials(2, there[0])
+        s.wait(4_500)
+        assert s.places(2, STEAM) == there && s.homes[2].out != 0
+        s.wait(3_000)
+        assert s.homes[2].party == s.homes[1].party && s.places(2, STEAM).is_empty() && s.places(2, WEB) == s.places(1, WEB)
+        (move s).end()
+        // Nor does it go on to a place where it has not got in by then, if the one who let it in is nowhere.
+        s = Stage.new(3)
+        s.roads[WEB].with_mutex { mut r => r.down = [1] }
+        s.roads[STEAM].with_mutex { mut r => r.down = [1, 2, 3] }
+        for x in [1u64, 3] { s.hosts(x) }
+        s.wait(1_000)
+        let (address, room) = (s.link(1, UDP), s.link(3, WEB))
+        s.starts(2)
+        s.wait(100)
+        s.roads[WEB].with_mutex { mut r => r.down = [1, 2] }
+        s.dials(2, address)
+        s.wait(100)
+        s.dials(2, room)
+        s.wait(2_000)
+        s.roads[WEB].with_mutex { mut r => r.down = [1] }
+        s.wait(1_000)
+        assert s.homes[2].party == s.homes[1].party && s.places(3, WEB) == [room] && s.places(2, WEB).is_empty() && s.knows(2) == [1]
+        (move s).end()
+    }
+}
+
+test "whoever was refused and stays at the line is let go after 30 s" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        s.parties[s.homes[1].party].full = true
+        s.starts(3)
+        s.wait(100)
+        let place = s.link(1, UDP)
+        s.dials(3, place)
+        s.wait(25_000)
+        assert s.heard(3, ["1 came", "no: Full"]) && s.heard(1, ["2 came", "3 came"])
+        s.wait(8_000)
+        assert s.heard(3, ["1 left: NotInvited"]) && s.heard(1, ["3 left: NotInvited"]) && s.heard(2, ["1 came"])
+        (move s).end()
+    }
+}
+
+test "a program that ended without a goodbye goes back by itself" {
+    provide { Bare } {
+        let s = Stage.of_four()
+        let (p, first, second) = (s.homes[1].party, s.link(1, STEAM), s.link(1, WEB))
+        // After five minutes in it the shelf knows it as well as at the beginning.
+        s.wait(301_000)
+        assert s.shelf(2).ends_with(" $first $second")
+        s.homes[2].news = []
+        // Killed and started again: it is back after 3 s.
+        s.dies(2)
+        s.wait(4_000)
+        s.starts(2)
+        s.wait(2_800)
+        assert s.homes[2].party != p && s.heard(2, [])
+        s.wait(5_000)
+        assert s.homes[2].party == p && s.together(1, 2) && s.heard(2, ["1 came"])
+        // Killed once more on the way back.
+        s.answers = 3_000
+        s.dies(2)
+        s.starts(2)
+        s.wait(5_000)
+        assert s.homes[2].out != 0
+        s.dies(2)
+        s.starts(2)
+        s.wait(9_000)
+        s.answers = 100
+        assert s.homes[2].party == p && s.together(1, 2) && s.heard(2, ["1 came"])
+        // The first place is no more, so it is the second.
+        let lobby = s.link(1, STEAM)
+        s.dies(2)
+        s.homes[1].awake = false
+        s.roads[STEAM].with_mutex { mut r => r.forgets(lobby); r.shut = [lobby.clone()] }
+        s.homes[1].awake = true
+        s.starts(2)
+        s.wait(12_000)
+        assert s.homes[2].party == p && s.heard(2, ["1 came"])
+        s.wait(5_000)
+        assert s.together(1, 2)
+        // An invitation comes first.
+        s.dies(2)
+        s.starts(2)
+        let there = s.link(3, STEAM)
+        s.roads[STEAM].with_mutex { mut r => r.wishes.push((2, there.clone())) }
+        s.wait(10_000)
+        assert s.homes[2].party == s.homes[3].party && s.together(2, 3)
+        s.joins([2], 1, STEAM)
+        s.wait(5_000)
+        assert s.homes[2].party == p
+        // Also when it leads nowhere, and so does what the player does first.
+        s.parties[s.homes[3].party].full = true
+        for first: u64 in 0..3 {
+            s.dies(2)
+            s.starts(2)
+            if first == 0 { s.roads[STEAM].with_mutex { mut r => r.wishes.push((2, there.clone())) } }
+            if first == 1 { s.wait(100); s.dials(2, "web:9") }
+            if first == 2 { s.wait(100); s.parties[s.homes[2].party].guests = .Invited; s.wait(500); s.parties[s.homes[2].party].guests = .Nobody }
+            s.wait(12_000)
+            assert s.homes[2].party != p && s.homes[2].out == 0
+            s.joins([2], 1, STEAM)
+            s.wait(5_000)
+            assert s.homes[2].party == p
+        }
+        // A server stays where it is: its player has no seat.
+        s.dies(2)
+        s.starts(2)
+        s.parties[s.homes[2].party].seated = []
+        s.wait(10_000)
+        assert s.homes[2].party != p
+        // What is older than 5 minutes is over.
+        s.dies(2)
+        s.wait(301_000)
+        s.starts(2)
+        s.wait(10_000)
+        assert s.homes[2].party != p
+        // And so is a match that somebody left, or a game that somebody closed.
+        for shut in [true, false] {
+            s.joins([2], 1, STEAM)
+            s.wait(5_000)
+            assert s.homes[2].party == p
+            if shut { let _ = s.does(2, .Shut(.Goodbye)) } else { s.leaves(2, true); s.wait(1_000) }
+            s.dies(2)
+            s.starts(2)
+            s.wait(10_000)
+            assert s.homes[2].party != p
+        }
+        (move s).end()
+    }
+}
+
+test "whoever plays without Steam is back after a crash as soon as anybody" {
+    provide { Bare } {
+        // The match has a lobby and a room. Both came by the address of 1. Now 2 is in the room as well, and 3 is in neither.
+        let s = Stage.new(3)
+        s.roads[STEAM].with_mutex { mut r => r.down = [2, 3] }
+        s.roads[WEB].with_mutex { mut r => r.down = [3] }
+        s.hosts(1)
+        s.wait(1_000)
+        let p = s.homes[1].party
+        s.joins([2, 3], 1, UDP)
+        s.wait(6_000)
+        // When 2 comes back, the address leads nowhere any more, the room has forgotten it, and 3 cannot reach it either.
+        for me: u64 in 2..4 { s.dies(me) }
+        for other in [1u64, 3] { s.cuts(UDP, other, 2, true) }
+        s.wait(6_000)
+        for me: u64 in 2..4 { s.starts(me) }
+        s.wait(2_800)
+        assert s.homes[2].party != p && s.homes[3].party != p
+        s.wait(3_000)
+        assert s.homes[2].party == p && s.homes[3].party == p
+        // Where it never got in is tried last: now 3 finds the meeting server, and nothing else leads there.
+        s.dies(3)
+        s.roads[WEB].with_mutex { mut r => r.down = [] }
+        s.cuts(UDP, 1, 3, true)
+        s.starts(3)
+        s.wait(3_000 + 5_000 + 35_000 + 2_000)
+        assert s.homes[3].party == p && s.places(3, WEB) == s.places(1, WEB)
+        s.wait(5_000)
+        assert s.knows(1) == [2, 3] && s.knows(2) == [1, 3] && s.knows(3) == [1, 2]
+        (move s).end()
+    }
+}
+
+test "a way back that leads nowhere is not told" {
+    provide { Bare } {
+        // Everybody else has left meanwhile.
+        let s = Stage.of_two()
+        s.dies(2)
+        let _ = s.does(1, .Shut(.Goodbye))
+        s.starts(2)
+        s.wait(20_000)
+        assert s.heard(2, []) && s.homes[2].out == 0 && s.shelf(2) == ""
+        for way in [STEAM, WEB] { assert s.places(2, way).is_empty() }
+        // Two are back after the same crash, and the third one sleeps. They meet in the lobby, but neither knows the way in.
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([2, 3], 1, STEAM)
+        s.wait(6_000)
+        let p = s.homes[1].party
+        for second in [false, true] {
+            s.homes[1].awake = false
+            for me: u64 in 2..4 { s.dies(me) }
+            s.wait(3_000)
+            for me: u64 in 2..4 { s.starts(me) }
+            // The sign changes on the way: the try is not over by that.
+            for _ in 0..8 { s.wait(1_000); for me: u64 in 2..4 { let _ = s.does(me, .Open(net.Sign { words: "${s.turns}", ..s.homes[me].last.clone() })) } }
+            assert s.homes[2].met.any({ m => m.program == 3 && m.stands })
+            for me: u64 in 2..4 { assert s.homes[me].out == 0 && s.homes[me].party != p && s.homes[me].wrong.is_empty() }
+            if second { s.wait(110_000) } else { s.wakes(1); s.wait(10_000) }
+            for me: u64 in 2..4 { assert (s.homes[me].party != p) == second && !s.homes[me].news.any({ x => x.starts_with("refused") || x.starts_with("no") }) }
+        }
+        s.wakes(1)
+        (move s).end()
+    }
+}
+
+test "sixteen silent lines at the door, and the next one still gets in" {
+    provide { Bare } {
+        let s = Stage.new(22)
+        s.only(STEAM)
+        s.hosts(1)
+        s.wait(1_000)
+        let place = s.link(1, STEAM)
+        s.roads[STEAM].with_mutex { mut r => for x in 3..23 { r.dumb.push(x) } }
+        for x in 3..23 { s.starts(x); s.dials(x, place) }
+        s.wait(500)
+        // Of twenty, four have made room for others already.
+        let lines: u64 = 0
+        for x in 3..23 { lines += s.roads[STEAM].with_mutex { mut r => r.lines(1, x) } }
+        assert s.heard(1, []) && lines == 16
+        s.starts(2)
+        s.dials(2, place)
+        s.wait(1_500)
+        assert s.heard(1, ["2 came"]) && s.homes[2].party == s.homes[1].party
+        (move s).end()
+    }
+}
+
+test "silent lines push nobody out who has a seat and comes back" {
+    provide { Bare } {
+        let s = Stage.new(22)
+        s.only(UDP)
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([2], 1, UDP)
+        let place = s.link(1, UDP)
+        s.roads[UDP].with_mutex { mut r => for x in 3..23 { r.dumb.push(x) } }
+        for x in 3..23 { s.starts(x) }
+        s.dies(2)
+        s.wait(70_000)
+        assert s.heard(1, ["2 came", "2 lost", "2 left: Silent"])
+        // The line of 2 is the first one, and a word takes a second. Twenty more lines come up meanwhile that say nothing.
+        s.roads[UDP].with_mutex { mut r => r.delay = 1_000 }
+        s.starts(2)
+        s.dials(2, place)
+        for _ in 0..400 { if s.roads[UDP].with_mutex({ mut r => r.lines(1, 2) }) == 0 { s.wait(17) } }
+        s.wait(250)
+        for x in 3..23 { s.dials(x, place) }
+        s.wait(2_200)
+        assert s.heard(1, ["2 came"])
+        (move s).end()
+        // The same at the door of a guest: whoever comes back holds the room and has no player, so no seat.
+        s = Stage.new(22)
+        s.only(UDP)
+        s.homes[1].house = true
+        s.hosts(1)
+        s.wait(1_000)
+        s.joins([2], 1, UDP)
+        place = s.link(2, UDP)
+        for x in 3..23 { s.starts(x) }
+        s.cuts(UDP, 1, 2, true)
+        s.wait(20_000)
+        assert s.heard(2, ["1 came", "1 lost"])
+        s.roads[UDP].with_mutex { mut r => r.delay = 1_000; for x in 3..23 { r.dumb.push(x) } }
+        s.cuts(UDP, 1, 2, false)
+        for _ in 0..400 { if s.roads[UDP].with_mutex({ mut r => r.lines(1, 2) }) == 0 { s.wait(17) } }
+        s.wait(250)
+        for x in 3..23 { s.dials(x, place) }
+        s.wait(2_200)
+        assert s.heard(2, ["1 came"])
+        (move s).end()
+    }
+}
+
+test "of 128 lines one without a seat goes for a new one" {
+    provide { Bare } {
+        let s = Stage.new(130)
+        s.only(UDP)
+        s.hosts(1)
+        s.wait(100)
+        s.joins([2], 1, UDP)
+        s.parties[s.homes[1].party].full = true
+        let place = s.link(1, UDP)
+        for some in [(3u64, 13u64), (13, 26), (26, 39), (39, 52), (52, 65), (65, 78), (78, 91), (91, 104), (104, 117), (117, 130), (130, 131)] {
+            for me in some.0..some.1 { s.starts(me); s.dials(me, place) }
+            s.wait(400)
+        }
+        // 2 was the first one here, but one of the ten after it has made room for the last one.
+        let knows = s.knows(1)
+        assert knows.len() == 128 && knows.contains(2) && knows.contains(130) && knows.count({ x => x > 2 && x < 13 }) == 9
+        (move s).end()
+    }
+}
+
+test "a crowd that comes and goes does not fill the table" {
+    provide { Bare } {
+        let s = Stage.new(6)
+        s.only(UDP)
+        s.hosts(1)
+        s.wait(100)
+        s.parties[s.homes[1].party].full = true
+        let (place, most): (str, u64) = (s.link(1, UDP), 0)
+        for _ in 0..40 {
+            for me: u64 in 2..7 { s.starts(me) }
+            s.wait(50)
+            for me: u64 in 2..7 { s.dials(me, place) }
+            s.wait(450)
+            for me: u64 in 2..7 { s.dies(me) }
+            most = std.num.max(most, s.homes[1].met.len())
+        }
+        assert s.homes[1].given.len() == 200 && most <= 130 && most > 100
+        s.wait(65_000)
+        assert s.homes[1].met.is_empty()
+        (move s).end()
+    }
+}
+
+test "lines: whoever shares a place finds everybody there, whatever happened before" (seed: u64) {
+    provide { Bare } {
+        let dice = std.rand.seeded(seed)
+        let (n, common, lacks): (u64, u64, Vec<(u64, u64)>) = (3 + dice.below(4), dice.below(3), [])
+        for way in 0..3 { for me in 1..n + 1 { if way != common && dice.below(3) == 0 { lacks.push((way, me)) } } }
+        let (s, st) = (Stage.new(n), Storm { dice, lacks })
+        for (way, me) in st.lacks { s.tells("$me never has way $way"); s.roads[way].with_mutex { mut r => r.down.push(me) } }
+        if seed % 4 == 3 { s.homes[1].house = true; s.tells("1 is a house") }
+        s.answers = 100 * st.dice.below(8)
+        for me in 1..n + 1 {
+            s.homes[me].lingers = 100 * st.dice.below(6)
+            if st.dice.below(3) == 0 { s.tells("$me is behind a router"); s.roads[UDP].with_mutex { mut r => r.behind.push(me) } }
+        }
+        for me in 1..n + 1 { if st.dice.below(3) == 0 { s.starts(me) } else { s.hosts(me) } }
+        let until = (60_000 + st.dice.below(120_000)) * 1_000_000
+        while s.now() < until {
+            s.strikes(mut st)
+            s.wait(17 + st.dice.below(if st.dice.below(3) == 0 { 6_000 } else { 600 }))
+            s.passes(mut st)
+        }
+        s.calms_down(mut st)
+        s.wait(100_000)
+        let fault = s.fault()
+        assert s.sure(fault == "", fault)
+        (move s).end()
+    }
+}
+
+// ---- The town and its ways themselves ----
+
+/// A game on a thread of its own. It sets out for `place` after a second, unless that is "", and has a word for everybody it knows in each of its turns. The answer is all it was
+/// told, and a number that comes of every packet and its place among the others.
+fn plays(town: pretend.Town, roads: Vec<Shared<Mutex<pretend.Roads>>>, me: u64, place: str) -> str needs { net.Net } {
+    let alone = net.Sign { guests: if place.is_empty() { .Invited } else { .Nobody }, seats: 4, seated: ["steam:$me", "key:$me"] }
+    for r in roads { r.with_mutex { mut x => x.starts(me) } }
+    net.Net.open(alone)
+    let (heard, known, into, n, sum): (str, Vec<net.Peer>, Vec<u8>, u64, u64) = ("$me:", [], [], 0, 0)
+    while town.turn(me) {
+        n += 1
+        if n == 60 && !place.is_empty() { for r in roads { r.with_mutex { mut x => x.sets_out(me, true) } }; let _ = net.Net.dial(place) }
+        while net.Net.next(mut into) is .Some(news) {
+            match news {
+                .Came(p) => {
+                    heard.push(" ${net.Net.who(.Some(p)).name} came")
+                    if known.is_empty() && !place.is_empty() {
+                        for r in roads { r.with_mutex { mut x => x.sets_out(me, false) } }
+                        net.Net.open(net.Sign { host: .Some(p), taken: 2, ..alone.clone() })
+                    }
+                    known.push(p)
+                }
+                .Packet(p) => sum = (sum ^ (1_000 * p.id + into[0].to_u64())).wrapping_mul(1_099_511_628_211) + 1
+                _ => { heard.push(" $news"); if news is .Lost(p) | .Left(p, _) { known.retain({ x => x != p }) } }
+            }
+        }
+        for p in known { let _ = net.Net.send(p, [(n & 255).to_u8()]) }
+    }
+    net.Net.shut(.Goodbye)
+    "$heard, $sum. "
+}
+
+test "the same seed is the same run, to the last packet" {
+    provide { std.tasks.PoolTasks } {
+        let runs: Vec<str> = []
+        for seed in [7u64, 7, 8] {
+            let town = pretend.Town.new(3)
+            let (people, keys): (Vec<net.Proof>, Vec<net.Proof>) = ([net.Proof { id: "steam:$i", name: "Player $i" } for i in 0..4], [net.Proof { id: "key:$i" } for i in 0..4])
+            let roads: Vec<Shared<Mutex<pretend.Roads>>> = [pretend.Roads.new(1, "steam:", move people, seed), pretend.Roads.new(2, "web:", keys.clone(), seed), pretend.Roads.new(3, "10.0.0.", keys, seed)]
+            for r in roads { r.with_mutex { mut x => x.loss = 10; x.jitter = 60 } }
+            let run = ""
+            scope {
+                let one = fork { provide { pretend.Clock(town.clock()), pretend.Dice(seed + 1), net.Shelf.Forget, net.Ways.None, pretend.Road(roads[UDP].share(), 1), pretend.Road(roads[WEB].share(), 1), pretend.Road(roads[STEAM].share(), 1), net.Lines(net.game("floe", 3)) } { plays(town, roads, 1, "") } }
+                town.enter(1)
+                let two = fork { provide { pretend.Clock(town.clock()), pretend.Dice(seed + 2), net.Shelf.Forget, net.Ways.None, pretend.Road(roads[UDP].share(), 2), pretend.Road(roads[WEB].share(), 2), pretend.Road(roads[STEAM].share(), 2), net.Lines(net.game("floe", 3)) } { plays(town, roads, 2, "steam:1001") } }
+                town.enter(2)
+                let three = fork { provide { pretend.Clock(town.clock()), pretend.Dice(seed + 3), net.Shelf.Forget, net.Ways.None, pretend.Road(roads[UDP].share(), 3), pretend.Road(roads[WEB].share(), 3), pretend.Road(roads[STEAM].share(), 3), net.Lines(net.game("floe", 3)) } { plays(town, roads, 3, "web:2001") } }
+                town.enter(3)
+                town.wait(9_000)
+                town.sleep(2, 4_000)
+                town.wait(4_000)
+                town.close(1); run.push((move one).join_ok())
+                town.wait(3_000)
+                town.close(2); run.push((move two).join_ok())
+                town.close(3); run.push((move three).join_ok())
+            }
+            for r in move roads {
+                let (sent, broken) = r.with_mutex { mut x => (" ${x.sent} ${x.sum}", x.broken.clone()) }
+                assert broken.is_empty()
+                run.push(sent)
+                Shared.release_mutex(move r)
+            }
+            (move town).end()
+            runs.push(run)
+        }
+        for run in runs { assert run.contains("Player 1 came") && run.contains("Player 2 came") && run.contains("Player 3 came") && run.contains("Lost") && run.contains("Goodbye") }
+        assert runs[0] == runs[1] && runs[0] != runs[2]
+    }
+}
+
+test "two threads of one program ask its lines at once" {
+    provide { std.tasks.PoolTasks, Bare } {
+        let s = Stage.of_two()
+        let (peer, table, clock, sign) = (s.homes[1].met[0].peer, s.homes[1].table.share(), s.town.clock(), s.homes[1].last.clone())
+        let (steam, web, udp) = (s.roads[STEAM].share(), s.roads[WEB].share(), s.roads[UDP].share())
+        let (over, busy) = (std.sync.Atomic.new(false), std.sync.Atomic.new(0u64))
+        scope {
+            // While 1 has its turns here, a second thread of it sends, asks and puts up the sign without a pause.
+            let other = fork {
+                provide { pretend.Clock(clock.share()), pretend.Dice(77), net.Shelf.Forget, net.Ways.None, pretend.Road(udp.share(), 1), pretend.Road(web.share(), 1), pretend.Road(steam.share(), 1), net.Lines(table.share()) } {
+                    let last: u64 = 0
+                    while !over.load(.Acquire) {
+                        if net.Net.now() != last { last = net.Net.now(); let _ = net.Net.send(peer, [1, 2, 3]) }
+                        assert net.Net.who(.Some(peer)).ids == ["steam:2", "key:2"] && net.Net.doors().len() == 3
+                        net.Net.open(sign)
+                        let _ = busy.fetch_add(1, .AcqRel)
+                    }
+                }
+            }
+            for _ in 0..20 { s.wait(1_000) }
+            while busy.load(.Acquire) < 1_200 { s.wait(100) }
+            over.store(true, .Release)
+            (move other).join_ok()
+        }
+        assert s.heard(1, ["2 came"]) && s.heard(2, ["1 came"]) && s.missing(1, 2) == 0 && s.missing(2, 1) == 0
+        Shared.release_mutex(move table); Shared.release_mutex(move clock); Shared.release_mutex(move steam); Shared.release_mutex(move web); Shared.release_mutex(move udp)
+        (move s).end()
+    }
+}
+
+test "the made-up ways write down whatever no way allows" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        let (clock, steam, web) = (s.town.clock(), s.roads[STEAM].share(), s.roads[WEB].share())
+        let (first, second, into): (net.Line, net.Line, Vec<u8>) = (net.Line { way: 1, id: 2 }, net.Line { way: 2, id: 2 }, [])
+        provide { pretend.Clock(clock.share()), net.Ways.None, pretend.Road(web.share(), 1), pretend.Road(steam.share(), 1) } {
+            for what in [1u8, 1, 16] { let _ = net.Ways.send(first, [what]) }
+            net.Ways.renew(first)
+            net.Ways.close(first, .Silent)
+            let _ = net.Ways.send(first, [0, 0])
+            assert !net.Ways.send(first, [0, 0])
+            // It is in a room and goes to another one, and does not leave the first. A sign has to come at once, and then there may be only one.
+            assert net.Ways.dial("web:9") == 2
+            let _ = net.Ways.next(mut into)
+            net.Ways.open("floe 3", net.Sign {})
+            s.on_the_way(1, true)
+            net.Ways.open("floe 3", net.Sign {})
+            web.with_mutex { mut r => r.look_at(1) }
+            // Whoever is not heard is asked for again, but not twice.
+            s.homes[1].awake = false
+            s.homes[2].awake = false
+            s.wait(3_100)
+            net.Ways.renew(second)
+            net.Ways.renew(second)
+        }
+        let all: Vec<str> = []
+        for way in [STEAM, WEB] { all.append_move(s.roads[way].with_mutex { mut x => std.mem.take(mut x.broken) }) }
+        Shared.release_mutex(move steam); Shared.release_mutex(move web)
+        let want = ["greeted twice within 100 ms on line 2", "sent 1 bytes that begin with 16", "renewed line 2, which was not silent", "sent on line 2 after its end", "sent on line 2 after its end"
+            "went somewhere by itself and put up no sign", "has its sign up in web:2001 and beside it in 1 more", "has its sign up in web:2001 and beside it in 1 more", "put up a sign in the middle of a dial", "renewed line 2 twice within 5 s of silence"]
+        assert all.len() == want.len()
+        for i in 0..want.len() { assert all[i].ends_with(want[i]) }
+        Shared.release_mutex(move clock)
+        s.homes[1].awake = true
+        s.homes[2].awake = true
+        s.on_the_way(1, false)
+        s.dies(1)
+        s.wait(11_000)
+        (move s).end()
+    }
+}

@@ -3,6 +3,7 @@ namespace house
 /// What the command line of a server says:
 ///
 ///     floe-server [--rooms 4] [--port 4433] [--address 203.0.113.7] [--meeting https://play.example.org] [--steam] [--folder FOLDER]
+@derive(Eq, Show)
 pub struct Plan {
     /// 1 to 64.
     pub rooms: u32 = 1
@@ -16,48 +17,196 @@ pub struct Plan {
     pub room: u32 = 0
 }
 /// `Err`: a sentence about what is wrong with the command line.
-pub fn plan(_args: Vec<str>) -> std.Result<Plan, str> { .Ok(Plan {}) } // STUB
+pub fn plan(args: Vec<str>) -> std.Result<Plan, str> {
+    let p = Plan {}
+    let i = 0
+    while i < args.len() {
+        let name = args[i].clone()
+        i += 1
+        if name == "--steam" { p.steam = true; continue }
+        let value = if i < args.len() { args[i].clone() } else { "" }
+        i += 1
+        match name {
+            "--rooms" => p.rooms = match number(value, 64) { .Some(n) => n, .None => return .Err("--rooms takes a number from 1 to 64.") }
+            "--port" => p.port = match number(value, 65_535) { .Some(n) => n.to_u16(), .None => return .Err("--port takes a number from 1 to 65535.") }
+            "--address" => { if !is_address(value) { return .Err("--address takes an address such as 203.0.113.7.") }; p.address = value }
+            "--meeting" => p.meeting = match meeting_in(value) { .Some(m) => m, .None => return .Err("--meeting takes an address such as https://play.example.org.") }
+            "--folder" => { if value == "" || value.starts_with("--") { return .Err("--folder takes the name of a folder.") }; p.folder = value }
+            "--room" => p.room = match number(value, 64) { .Some(n) => n, .None => return .Err("--room takes the number of one of the rooms.") }
+            _ => return .Err("There is no \"$name\" here.")
+        }
+    }
+    if p.room > p.rooms { return .Err("--room takes the number of one of the rooms.") }
+    let highest = 65_536 - 2 * p.rooms
+    if p.port.to_u32() > highest { return .Err("--port takes a number from 1 to $highest, because each room needs two ports.") }
+    .Ok(p)
+}
+/// From 1 to `most`.
+fn number(text: str, most: u64) -> Option<u32> {
+    let n = std.num.parse_u64(text) ?? 0
+    if n >= 1 && n <= most { .Some(n.to_u32()) } else { .None }
+}
+/// Others have to reach this machine there. So it is a number, because nobody looks up names, and not "all addresses".
+fn is_address(text: str) -> bool {
+    let ip: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(text)
+    match ip { .Some(.V4(a)) => a != std.sys.Ipv4Addr.UNSPECIFIED, .Some(.V6(a)) => a != std.sys.Ipv6Addr.UNSPECIFIED, .None => false }
+}
+/// Without the "/" at its end, because links are made by writing more behind it.
+fn meeting_in(text: str) -> Option<str> {
+    let read: Option<std.url.View> = try std.url.parse_view(text)
+    let at = read?
+    if (at.scheme != "https" && at.scheme != "http") || at.host == "" || at.userinfo != "" || at.query is .Some(_) || at.fragment is .Some(_) { return .None }
+    .Some(std.text.strip_suffix(text, "/") ?? text.clone())
+}
+/// The command line for the process of one room.
+fn Plan.args_for(p: Plan, room: u32) -> Vec<str> {
+    let out = ["--rooms", "${p.rooms}", "--folder", p.folder.clone()]
+    if p.port != 0 { out.push("--port"); out.push("${p.port}") }
+    if p.address != "" { out.push("--address"); out.push(p.address.clone()) }
+    if p.meeting != "" { out.push("--meeting"); out.push(p.meeting.clone()) }
+    if p.steam { out.push("--steam") }
+    out.push("--room"); out.push("$room")
+    out
+}
 /// The folder in which one room keeps its key: "FOLDER/room-2".
 pub fn Plan.own_folder(p: Plan) -> str { "${p.folder}/room-${p.room}" }
 /// Where people reach this room by address: with `--port 4433` room 1 has 4433, room 2 has 4435.
-pub fn Plan.own_port(p: Plan) -> u16 { if p.port == 0 { 0 } else { p.port + (p.room.to_u16() - 1) * 2 } }
+pub fn Plan.own_port(p: Plan) -> u16 { if p.port == 0 || p.room == 0 { 0 } else { p.port + (p.room.to_u16() - 1) * 2 } }
 /// Where pages reach this room directly: the port after that. 0, any, as long as nobody was told an address.
-pub fn Plan.page_port(p: Plan) -> u16 { if p.port == 0 || p.address == "" { 0 } else { p.own_port() + 1 } }
+pub fn Plan.page_port(p: Plan) -> u16 { if p.own_port() == 0 || p.address == "" { 0 } else { p.own_port() + 1 } }
 
-/// The parent. Starts this same program once for each room with `--room N` behind its own arguments, all of them in one job (`own_group`), and
+/// The parent. `app` is the number of the game on Steam: a server with `--steam` needs it around its rooms before Valve's library starts.
+/// Starts this same program once for each room with `--room N` behind its own arguments, each in a job (`own_group`) that ends with it, and
 /// starts one again that has ended: after 1 second, then 2, 4 and so on up to 60, and after 1 second again once a room has stood for 10 minutes. On Ctrl+C, which
-/// the rooms get as well, it waits 5 seconds for their goodbyes and returns. If it ends in any other way, the system ends the rooms with it.
-pub fn keep(_p: Plan) -> u8 needs { std.sys.Clock, std.sys.Process, std.sys.Signals, std.sys.Stdio } { 0 } // STUB
+/// the rooms get as well, it waits 5 seconds for their goodbyes and returns. If it ends in any other way, Windows ends the rooms with it. Elsewhere nobody does.
+pub fn keep(p: Plan, app: u32) -> u8 needs { Console, std.sys.Clock, std.sys.Env, std.sys.Process } {
+    provide { Rooms.Real(p, app) } { watch(p.rooms) }
+    0
+}
+/// What a room finds around itself. `.None`: the same as its parent.
+fn Plan.around(p: Plan, app: u32) -> Option<Vec<str>> needs { std.sys.Env } { if p.steam && app != 0 { try with_number(app) } else { .None } }
+/// All that is around this process, and the number of the game under both names by which Valve's library looks for it.
+fn with_number(app: u32) -> Vec<str> needs { std.sys.Env } fails { std.Malformed } {
+    let all = std.sys.Env.snapshot().set("SteamAppId", "$app")?.set("SteamGameId", "$app")?
+    ["${e.key.clone().into_str_lossy()}=${e.value.clone().into_str_lossy()}" for e in all.entries_bytes()]
+}
+
+/// The processes of the rooms. Tests put made-up ones in their place.
+service Rooms {
+    fn start(room: u32)
+    /// What has become of a room that was started: "ended with 101", "could not be started". `None`: it runs.
+    fn gone(room: u32) -> Option<str>
+}
+layer Rooms.Real(p: Plan, app: u32): Rooms needs { std.sys.Env, std.sys.Process } {
+    let all: Mutex<Vec<Child>> = Mutex.new([])
+    defer end_all(move all)
+    fn start(room: u32) { if move launch(command_for(p, app, room)) is .Some(own) { all.with { mut a => a.push(Child { room, own: move own }) } } }
+    fn gone(room: u32) -> Option<str> { all.with { mut a => end_of(mut a, room) } }
+}
+linear struct Child { room: u32, own: std.sys.IoChild }
+
+/// This same program again, for one room.
+fn command_for(p: Plan, app: u32, room: u32) -> std.sys.Command needs { std.sys.Env, std.sys.Process } {
+    let run = std.sys.command((try std.sys.Process.self_path()).ok() ?? "")
+    run.env = p.around(app)
+    for a in p.args_for(room) { std.sys.arg(mut run, a) }
+    run
+}
+/// The room writes where its parent writes. So the two share a console as well, and Ctrl+C reaches both.
+fn launch(run: std.sys.Command) -> Option<std.sys.IoChild> needs { std.sys.Process } {
+    // On Windows a group is a job: however the parent ends, the system ends the room as well. Elsewhere a group of its own would keep Ctrl+C from the room.
+    let group = std.os.target() is .Windows
+    try std.sys.spawn_io(run, std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: group, reset_sigpipe: true })
+}
+fn end_of(mut all: Vec<Child>, room: u32) -> Option<str> needs { std.sys.Process } {
+    let .Some(i) = all.find_index({ c => c.room == room }) else { return .Some("could not be started") }
+    let told: Option<Option<std.sys.Exit>> = try all[i].own.try_wait()
+    let exit = (told ?? .None)?
+    let left: Option<Child> = try all.swap_remove(i)
+    if move left is .Some(c) { (move c).end() }
+    .Some(match exit { .Code { code } => "ended with $code", .Signal { number } => "ended with signal $number", .Unknown => "ended" })
+}
+fn end_all(move all: Mutex<Vec<Child>>) needs { std.sys.Process } { for c in move (move all).into_inner() { (move c).end() } }
+fn Child.end(move c: Child) needs { std.sys.Process } { let Child { own, .. } = move c; (move own).abort() }
+
+const SECOND: u64 = 1_000_000_000
+/// How often the parent looks after its rooms.
+const LOOK: u64 = SECOND / 20
+/// A room that stood that long was well.
+const WELL: u64 = 600 * SECOND
+const GOODBYES: u64 = 5 * SECOND
+
+/// One room, as its parent sees it. `since`: when it was started, or when it ended. `pause`: the last one, in seconds.
+struct Room { number: u32, stands: bool = false, since: u64 = 0, pause: u64 = 0 }
+
+/// Until Ctrl+C. Then no room is started any more, and whoever has not ended after `GOODBYES` is not waited for.
+fn watch(rooms: u32) needs { Console, Rooms, std.sys.Clock } {
+    let all = [Room { number } for number in 1..rooms + 1]
+    while !Console.is_over() {
+        for r in mut all { r.look_after() }
+        std.sys.Clock.sleep(std.time.nanos(LOOK))
+    }
+    let late = std.sys.Clock.now() + GOODBYES
+    while std.sys.Clock.now() < late {
+        for r in mut all { if r.stands && Rooms.gone(r.number) is .Some(_) { r.stands = false } }
+        if !all.any({ r => r.stands }) { break }
+        std.sys.Clock.sleep(std.time.nanos(LOOK))
+    }
+}
+/// Starts it when it is due, and tells when it has ended.
+fn Room.look_after(mut r: Room) needs { Console, Rooms, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if !r.stands {
+        // To start all of 64 rooms takes a second. Whoever presses Ctrl+C in it does not wait for the rest.
+        if now < r.since + r.pause * SECOND || Console.is_over() { return () }
+        Rooms.start(r.number)
+        r.stands = true
+        r.since = now
+    }
+    let .Some(how) = Rooms.gone(r.number) else { return () }
+    r.pause = next_pause(r.pause, now - r.since)
+    r.stands = false
+    r.since = now
+    Console.say("room ${r.number} $how, again in ${r.pause} s")
+}
+/// In seconds. `last`: the pause before, 0 if there was none. `stood`: how long the room stood after it.
+fn next_pause(last: u64, stood: u64) -> u64 { if last == 0 || stood >= WELL { 1 } else { std.num.min(last * 2, 60) } }
 
 /// What a child does: it holds one room as long as it lives.
 ///
-///     house.hold(plan) { mut life =>
-///         net.play(World.new(), seats: 4, player: false) { mut room =>
+///     house.hold(plan) { mut life => play(mut life) }
+///
+///     fn play(mut life: house.Life) needs { house.Console, net.Net, std.sys.Clock, std.tasks.Tasks } {
+///         net.play(World.new(), seats: SEATS, player: false) { mut room =>
 ///             room.admit(.Everybody)
 ///             while life.goes_on(room.players().len()) { life.tell(room.doors()); room.step(Pad.default()) }
 ///         }
 ///     }
-pub fn hold<R>(p: Plan, work: (mut Life) -> R from { work }) -> R needs { std.sys.Signals } {
-    let stop: Option<std.sys.SignalWatcher> = try std.sys.Signals.open([.Int, .Term])
-    let life = Life { room: p.room, stop: move stop }
-    let out = work(mut life)
-    let Life { stop, .. } = move life
-    if move stop is .Some(s) { let _ = try (move s).close() }
-    out
+/// `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold`.
+pub fn hold<R>(p: Plan, work: (mut Life) -> R from { work }) -> R {
+    let life = Life { room: p.room }
+    work(mut life)
 }
-pub linear struct Life { room: u32, stop: Option<std.sys.SignalWatcher>, told: Vec<str> = [], due: u64 = 0 }
-/// Waits until the next tick is due. `false`: Ctrl+C was pressed; or nobody is here and this process holds more than 512 MB, which it never should: then a fresh
-/// one takes over. `players`: how many have a seat.
-pub fn Life.goes_on(mut l: Life, players: u64) -> bool needs { std.sys.Clock, std.sys.Signals } { // STUB
-    if l.stop is .Some(s) { let told: Option<Option<std.sys.Signal>> = try std.sys.Signals.try_recv(s); if told is .Some(.Some(_)) { return false } }
-    l.due = std.num.max(l.due + 8_333_333, std.sys.Clock.now())
-    std.sys.Clock.sleep(std.time.millis(8))
-    players > 0 || (std.perf.rss_bytes() ?? 0) < MEMORY
-}
+/// `most`: how much memory an empty room may hold, in bytes.
+pub struct Life { room: u32, told: Vec<str> = [], due: u64 = 0, over: bool = false, most: u64 = MEMORY }
 const MEMORY: u64 = 512 * 1024 * 1024
+/// Half a tick. The room is asked twice in each of the 60 ticks of a second, so nothing that is due waits for longer than that.
+const TURN: u64 = 8_333_333
+/// Waits until the next tick is due. `false`, and from then on always: Ctrl+C was pressed; or nobody is here and this process holds more than 512 MB, which it never
+/// should: then a fresh one takes over. `players`: how many have a seat.
+pub fn Life.goes_on(mut l: Life, players: u64) -> bool needs { Console, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    l.due = std.num.max(l.due + TURN, now)
+    std.sys.Clock.sleep(std.time.nanos(l.due - now))
+    if players == 0 && !l.over && (std.perf.rss_bytes() ?? 0) > l.most {
+        Console.say("room ${l.room} holds more than ${l.most >> 20} MB with nobody in it, so a fresh one takes its place")
+        l.over = true
+    }
+    !l.over && !Console.is_over()
+}
 /// Writes down how others get in, whenever that has changed: "room 2  Steam: steam:90071992547409921/ABCDEFGHJK".
-pub fn Life.tell(mut l: Life, doors: Vec<net.Door>) needs { std.sys.Stdio } {
-    let now = ["${d.way}: ${if d.link != "" { d.link } else { d.state }}" for d in doors]
-    if now != l.told { for line in now { let _ = try std.sys.Stdio.write_out("room ${l.room}  $line\n") } }
+pub fn Life.tell(mut l: Life, doors: Vec<net.Door>) needs { Console } {
+    let now = ["${d.way}: ${if d.open && d.link != "" { d.link } else { d.state }}" for d in doors]
+    for line in now { if !l.told.contains(line) { Console.say("room ${l.room}  $line") } }
     l.told = now
 }

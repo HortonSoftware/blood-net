@@ -21,18 +21,26 @@ pub extern service Page {
 
 pub layer Live: screen.Screen needs { Page } {
     fn next() -> bool { true }
-    fn view() -> screen.View { fit_glass().0 }
+    fn view() -> screen.View {
+        let (wide, high, touch) = glass()
+        screen.View { touch, ..screen.fit(wide, high).0 }
+    }
     fn hands() -> screen.Hands {
         let numbers: Vec<i32> = Vec.filled(80, 0)
         let count = Page.hands(mut numbers).to_u64()
         let bytes: Vec<u8> = Vec.filled(1_000, 0)
         let long = std.num.min(Page.text(mut bytes).to_u64(), 1_000)
-        let h = read_hands(numbers[0..std.num.min(count, 80)], fit_glass().1)
+        let h = read_hands(numbers[0..std.num.min(count, 80)])
         h.text = std.text.from_utf8_lossy(bytes[0..long])
         h
     }
     fn seen() -> bool { let (wide, high): (u32, u32) = (0, 0); Page.glass(mut wide, mut high) & 2 == 0 }
-    fn show(picture: screen.Picture) { Page.show(picture.wide.to_u32(), picture.high.to_u32(), fit_glass().1.to_u32(), picture.dots) }
+    /// As large as it goes, also if it has another size than `view` says. So it is in a window.
+    fn show(picture: screen.Picture) {
+        let (wide, high, _) = glass()
+        let times = std.num.max(std.num.min(wide / std.num.max(picture.wide, 1), high / std.num.max(picture.high, 1)), 1)
+        Page.show(picture.wide.to_u32(), picture.high.to_u32(), times.to_u32(), picture.dots)
+    }
     fn hungry() -> u64 { Page.hungry().to_u64() }
     fn sound(pairs: [i16]) { Page.sound(pairs) }
     fn copy(text: str) -> screen.Sent { match Page.copy(std.bytes.of_str(text)) { 1 => .Copied, 2 => .Asked, _ => .Failed } }
@@ -46,31 +54,30 @@ pub fn address() -> str needs { Page } {
     std.text.from_utf8_lossy(bytes[0..long])
 }
 
-fn fit_glass() -> (screen.View, u64) needs { Page } {
+/// The room for the picture, in pixels of the glass, and whether this player has fingers and no keys.
+fn glass() -> (u64, u64, bool) needs { Page } {
     let (wide, high): (u32, u32) = (0, 0)
     let touch = Page.glass(mut wide, mut high) & 1 == 1
-    let (view, times) = screen.fit(wide.to_u64(), high.to_u64())
-    (screen.View { touch, ..view }, times)
+    (wide.to_u64(), high.to_u64(), touch)
 }
 
 /// The numbers of page.js: 0 keys that are down, 1 what went down since the last call, 2 and 3 the gamepad's stick, 4 what
-/// was used last, 5 whether there is a mouse, 6 and 7 where, 8 how many fingers, 9 how many taps, then three numbers for
-/// each finger and two for each tap. Places come in pixels of the glass, from the corner of the picture.
-fn read_hands(n: [i32], times: u64) -> screen.Hands {
+/// was used last, 5 whether the mouse has moved, 6 and 7 where to, 8 how many fingers, 9 how many taps, then three numbers
+/// for each finger and two for each tap. Places come in dots of the picture that was shown last.
+fn read_hands(n: [i32]) -> screen.Hands {
     if n.len() < 10 { return screen.Hands {} }
-    let t = times.to_i32()
     let by: screen.By = match n[4] { 1 => .Gamepad, 2 => .Fingers, _ => .Keys }
     let h = screen.Hands.of(n[0].to_u32(), n[1].to_u32(), screen.cut_dead_zone(n[2], n[3]), by)
-    if n[5] == 1 { h.mouse = .Some((n[6] / t, n[7] / t)) }
+    if n[5] == 1 { h.mouse = .Some((n[6], n[7])) }
     let at: u64 = 10
     for _ in 0..n[8] {
         if at + 3 > n.len() { return h }
-        h.fingers.push(screen.Finger { id: n[at].to_u32(), x: n[at + 1] / t, y: n[at + 2] / t })
+        h.fingers.push(screen.Finger { id: n[at].to_u32(), x: n[at + 1], y: n[at + 2] })
         at += 3
     }
     for _ in 0..n[9] {
         if at + 2 > n.len() { return h }
-        h.taps.push((n[at] / t, n[at + 1] / t))
+        h.taps.push((n[at], n[at + 1]))
         at += 2
     }
     h
