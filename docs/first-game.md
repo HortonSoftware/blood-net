@@ -187,15 +187,23 @@ fn table(one: Pad, two: Pad) -> Vec<net.Seat<Pad>> {
     for _ in 0..600 { w.tick(table(Pad { x: 100, y: 100 }, Pad { x: 0, y: -100 }), mut []) }
     assert w.runners[0].y > 160 && w.runners[1].y < 20
 }
-// A sum that does not fit into its type would end the game of everybody who gets such a world.
+// A world can come from somebody else's machine, with any number in it, and a sum that does not fit into its type would end this program. So this
+// writes wild numbers over the bytes of a match that runs, again and again. It knows no field: it fits every game as it is.
 test "rules: no world and no press ends a tick" (seed: u64, mut t: std.Tape) {
-    for _ in 0..50 {
-        let w = World { runners: [Runner { x: any(mut t), y: any(mut t), points: any(mut t).to_u32() } for _ in 0..t.pick(9)], star: any(mut t).to_u32(), rng: std.rand.seeded(seed) }
-        for _ in 0..20 { w.tick(table(Pad { x: any(mut t).to_i8(), y: any(mut t).to_i8() }, Pad.default()), mut []) }
+    let w = World.new()
+    for _ in 0..200 {
+        let (bytes, at): (Vec<u8>, u64) = ([], 0)
+        net.World.write(w, mut bytes)
+        let (inner, last): (u8, u8) = match t.pick(4) { 0 => (0, 128), 1 => (255, 127), 2 => (0, 0), _ => (255, 255) } // the smallest and the largest number of a type, 0 and -1
+        let (from, many): (u64, u64) = (t.pick(bytes.len()), 1 << t.pick(4))
+        for i in from..std.num.min(from + many, bytes.len()) { bytes[i] = if i + 1 == from + many { last } else { inner } }
+        w = net.World.read<World>(bytes, mut at) ?? net.World.fresh(w) // what is no world never comes this far
+        let seats = table(press(mut t), press(mut t))
+        for _ in 0..10 { w.tick(seats, mut []) }
     }
 }
-/// Any whole number, the largest and the smallest often.
-fn any(mut t: std.Tape) -> i32 { match t.pick(4) { 0 => std.i32.MAX, 1 => std.i32.MIN, _ => t.pick(1 << 32).to_u32().to_i32() } }
+/// Anything that a pad can hold.
+fn press(mut t: std.Tape) -> Pad { let at: u64 = 0; net.Pad.read(Pad.default(), [t.pick(256).to_u8() for _ in 0..20], mut at) ?? Pad.default() }
 ```
 
 ## 3. The program
@@ -264,9 +272,9 @@ The last line counts: `passed=3 failed=0`. What it calls `refused` did not even 
 
 - **two players meet, and both see the same** plays what you did in part 4, with two players in one program, real packets and no window. Nobody sees or hears it.
 - **rules: a tick takes nothing but its world and the presses** plays ten seconds. Type `.\b test games/mine --engine vm --tag rules` as well: then Blood refuses rules that take the time, chance or anything else from outside, also where the first check cannot see it.
-- **rules: no world and no press ends a tick** throws worlds with wild numbers at the rules. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program.
+- **rules: no world and no press ends a tick** writes wild numbers into matches that run. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program. If it fails, type `.\b test games/mine --engine native`: that names the line. With `--seeds 0:300` behind it, it tries 300 matches instead of eight.
 
-When your own game has another world, keep all three and change what they build. In the first one `blue(..) > 50` is "the disc of the second player is there", and `x: 127` is what that player then does: take something that your game knows. It compares the two pictures above the foot, so paint nothing there that only one of the two sees.
+Keep all three in your own game. The last one fits every game as it is. In the first one `blue(..) > 50` is "the disc of the second player is there", and `x: 127` is what that player then does: take something that your game knows. It compares the two pictures above the foot, so paint nothing there that only one of the two sees. In the second one, change what is pressed and what must have come of it.
 
 ## 6. When Blood says no
 
@@ -290,7 +298,7 @@ It stops at the first thing it does not like, says where, and mostly how to put 
 | expected `()`, found another type | the rules have a `Cue` now, and `frame` or `play` does not know it | the same three types everywhere: `net.Rules<Pad, Cue>`, `Vec<Cue>`, `net.Room<World, Pad, Cue>` |
 | cannot mutate or move `room` while view `w` borrows it | `let w = room.world()`, and `room.step(..)` or `room.leave()` below it | take the world after them |
 
-Some mistakes show only when they happen, and then they end the program of everybody, because everybody runs the same tick: a `u32` or `u64` that goes below zero, a sum that does not fit into its type (both are `blood trap: integer_overflow`), a place in a list that is not there (`bounds_check`), a division by zero. Blood names the file and the line. So let every tick begin as this one does: first the right length for every list, then every number into its bounds.
+Some mistakes show only when they happen, and then they end the program of everybody, because everybody runs the same tick: a `u32` or `u64` that goes below zero, a sum that does not fit into its type (both are `blood trap: integer_overflow`), a place in a list that is not there (`bounds_check`), a division by zero. Blood names the file and the line; in a test it does so with `--engine native`. So let every tick begin as this one does: first the right length for every list, then every number into its bounds.
 
 ## 7. Make it yours
 
@@ -376,11 +384,11 @@ A name such as "save" is made of lower-case letters and `-`; what begins with `n
 | | |
 |---|---|
 | **The hands**, `screen/screen.blood` | How things stand: `x`, `y` from -127 to 127, to the right and down; `button`; `fingers`. What came since the last picture: `up`, `down`, `left`, `right`, `yes` (Enter, or the button), `back` and `menu` (Escape); `taps`, the places `(x, y)` of clicks; `mouse`, `.Some((x, y))` if it moved; `text` that was pasted |
-| **The picture**, `screen/picture.blood`, `screen/letters.blood` | 0, 0 is the top left corner, and every number is an `i32`. `dot(x, y, ink)`, `bar(x, y, wide, high, ink)`, `frame` for the edge of a bar, `line(x, y, to_x, to_y, ink)`, `disc(x, y, radius, ink)`, `ring(x, y, radius, thick, ink)`, `tint(x, y, wide, high, ink, part)` for shadows: 256 covers. `write(text, x, y, ink, times)` and `write_middle`, with `times: 2` in letters twice as large; `width(text)`; `cut(text, wide)`, as much of it as fits. `stamp` for small drawings made of digits |
+| **The picture**, `screen/picture.blood`, `screen/letters.blood` | 0, 0 is the top left corner, and every number is an `i32`. `dot(x, y, ink)`, `bar(x, y, wide, high, ink)`, `frame` for the edge of a bar, `line(x, y, to_x, to_y, ink)`, `disc(x, y, radius, ink)`, `ring(x, y, radius, thick, ink)`, `tint(x, y, wide, high, ink, part)` for shadows: 256 covers. `write(text, x, y, ink)` and `write_middle`; with a 2 behind the ink the letters are twice as large; `width(text)`; `cut(text, wide)`, as much of it as fits. `stamp(screen.Art.read(".1.\n111"), x, y, inks)`: a small drawing, each digit one of the `inks` |
 | **Its size** | This game paints 320 by 180 dots for every screen. To fill each one, give `begin` what `Screen.view()` says, and paint by `g.picture.wide` and `high`: at least 320 by 180, on a phone held upright 180 by 320 |
 | **A stick for phones**, `screen/touch.blood` | `read` makes `x`, `y` and a button out of `fingers`, `paint` shows both |
 | **The sound**, `screen/mixer.blood` | `Mixer.new([one, two])`, `play(0, loud, side, pace)`: 256 is as it was made, `side` goes from -256 to 256. `send()` once in every picture |
-| **The room**, `net/room.blood` | `world()`, `cues()`, and `sure()` for what must not be a guess. `me()`, the own seat; `players()`, each with `seat`, `here`, `host` for the one who opened the match, and `name`, which only Steam knows. `status()`, `trouble()`. `invite()`, `join(link)`, `leave()`, `play_on()`. `admit(.Friends)`, `admit(.Everybody)` and `admit(.Nobody)` say who may come without an invitation; `seek()` goes to any open match; `kick(seat)`, `ban(seat)`. `doors()`, each with `way`, `open`, `state` and `link`; `friends()` and `matches()`, each with a `place` for `join` |
+| **The room**, `net/room.blood` | `world()`, `cues()`, and `sure()` for what must not be a guess. `me()`, the own seat; `players()`, each with `seat`, `here`, `host` for the one who opened the match, and `name`, which only Steam knows. `status()`: `.Alone`, `.Open`, `.Seeking`, `.Joining`, `.Joined`, `.Retrying` or `.Out(why)`, and in a text a sentence for the player. `trouble()`. `invite()`, `join(link)`, `leave()`, `play_on()`. `admit(.Friends)`, `admit(.Everybody)` and `admit(.Nobody)` say who may come without an invitation; `seek()` goes to any open match; `kick(seat)`, `ban(seat)`. `doors()`, each with `way`, `open`, `state` and `link`; `friends()` and `matches()`, each with a `place` for `join` |
 | **A larger example**, [`floe`](../floe) | bots, menus, music, a shaking picture |
 
 ## Blood in short
@@ -404,7 +412,7 @@ test "a name" { assert far(1, 3) == 2 }
 ```
 
 - `pub` is for other packages. Without it a name is for this package. There is no `import`: write `screen.ink(..)`, the package's name in front.
-- A number that is written alone takes the type that is wanted where it stands; if nothing there says which, write `0u32`. Everything else is turned by hand: `.to_i32()`. What does not fit is cut off without a word, `300i32.to_i8()` is 44, so clamp it first.
+- A number that is written alone takes the type that is wanted where it stands; if nothing there says which, write `0u32`. A fraction is an `f32` and always has a dot: `2.0`. Everything else is turned by hand: `.to_i32()`, `.to_f32()`. What does not fit is cut off without a word, `300i32.to_i8()` is 44, so clamp it first.
 - All of Blood: `.tools\blood-0.0.26\share\blood\skill\SKILL.md`, the folder `references` beside it, and `std.sig`, which has every function of the library.
 
 ## A repository of your own
