@@ -52,12 +52,14 @@ fn addresses(stun: Vec<str>) -> Vec<str> needs { std.sys.Dns, std.sys.Stdio } {
 /// A file of the page. `mark` changes with its bytes, so a browser that asks each time gets a new build at once and an old one only once.
 struct File { path: str, kind: str, mark: str, bytes: Vec<u8> }
 /// The files as they are when the program starts. No path from outside ever reaches the disk. `.None`: there is no page.
-fn files(folder: str) -> Option<Vec<File>> needs { std.sys.Fs } {
+fn files(folder: str) -> Option<Vec<File>> needs { std.sys.Fs, std.sys.Stdio } {
     let (all, there): (Vec<File>, Option<Vec<std.sys.DirEntry>>) = ([], try std.sys.Fs.list(folder))
     for e in there ?? [] {
         let kind = kind_of(e.name)
-        let bytes: Option<Vec<u8>> = if kind == "" { .None } else { try std.sys.Fs.read("$folder/${e.name}") }
+        if kind == "" { continue }
+        let bytes: Option<Vec<u8>> = try std.sys.Fs.read("$folder/${e.name}")
         if bytes is .Some(b) { all.push(File { path: "/${e.name}", kind, mark: "\"${std.enc.hex_32(std.crypto.sha256(b))[..16]}\"", bytes: b.clone() }) }
+        else { std.sys.Stdio.eprintln("\"${e.name}\" cannot be read. It is left out.") }
     }
     let page = [File { path: "/", kind: f.kind.clone(), mark: f.mark.clone(), bytes: f.bytes.clone() } for f in all if f.path == "/index.html"]
     if page.is_empty() { return .None }
@@ -124,7 +126,7 @@ fn secret() -> Vec<u8> needs { net.Shelf, std.sys.Random, std.sys.Stdio } {
     made
 }
 
-/// The whole program, until it is told to stop. `ready` runs once, when players can come in. What it returns is its exit code.
+/// The whole program, until it is told to stop. When players can come in it says so, once, and `ready` runs. What it returns is its exit code.
 fn serve(p: Plan, ready: http.ServerHandle -> ()) -> u8
     needs { std.sys.Clock, std.sys.Dns, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } {
     let .Some(page) = files(p.folder) else { std.sys.Stdio.eprintln("There is no page in \"${p.folder}\"."); return 1 }
@@ -140,7 +142,12 @@ fn serve(p: Plan, ready: http.ServerHandle -> ()) -> u8
     defer (move out).release()
     scope {
         let games = fork { attend(joined, meeting.Hall.new(secret, stun)) }
-        let ended: Option<()> = provide { Joined.On(out), Door(page), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } { until_told(move server, { => ready(handle) }) }
+        let ended: Option<()> = provide { Joined.On(out), Door(page), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+            until_told(move server, { =>
+                let _ = try std.sys.Stdio.write_out("The page is at http://127.0.0.1:${handle.port()}/\n")
+                ready(handle)
+            })
+        }
         joined.close()
         (move games).join_ok()
         if ended is .Some(_) { 0 } else { 1 }
@@ -160,7 +167,7 @@ fn until_told(move server: http.BoundServer, ready: () -> ()) -> Option<()>
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         match plan(std.os.args()) {
-            .Ok(p) => serve(p, { handle => let _ = try std.sys.Stdio.write_out("The page is at http://127.0.0.1:${handle.port()}/\n") })
+            .Ok(p) => serve(p, { _ => })
             .Err(sentence) => { std.sys.Stdio.eprintln(sentence); 2 }
         }
     }

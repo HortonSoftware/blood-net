@@ -149,6 +149,31 @@ test "the meeting server hands out the page as it is, and nothing else from this
         assert told == .Some("")
     }
 }
+test "a file of the page that cannot be read is told by its name" {
+    provide { Here } {
+        make_page()
+        let _ = try std.sys.Fs.make_dir_all("page/page.js")
+        let (code, said) = beside(Plan { folder: "page", port: 0, keep: "keep" }, { h => let (head, _) = get(h.port(), "/", ""); head.lines()[0].clone() })
+        assert code == 0 && said == "HTTP/1.1 200 OK"
+        let told: Option<str> = try std.sys.Stdio.Capture.stderr_text()
+        assert told == .Some("\"page.js\" cannot be read. It is left out.\n")
+    }
+}
+/// For the test below, in which nobody finishes a handshake.
+priv layer Nobody: Joined needs { std.sys.Net } { fn take(move conn: http.DetachedConn) { conn.close() } }
+test "a download that has ended leaves nothing behind" {
+    let bytes: Vec<u8> = [(i % 251).to_u8() for i in 0..40_000]
+    let page: Vec<File> = [File { path: "/", kind: "text/html", mark: "", bytes }]
+    provide { std.sys.Host, Nobody, Door(page) } {
+        let (meta, flight) = (http.RequestMeta { request_id: 7 }, http.FlightId.new(0))
+        // If anything of the first one were kept, the second would go on where that one broke off.
+        for _ in 0..2 {
+            let out = std.bytes.Bytes.new()
+            assert http.Exchange.pull(meta, flight, mut out) == .More && out.view_of() == page[0].bytes[..PIECE]
+            http.Exchange.on_close(meta, .PeerClosed)
+        }
+    }
+}
 /// What a browser gets that has the test's page from before and asks for it again.
 priv fn again(h: http.ServerHandle) -> str needs { std.sys.Clock, std.sys.Net } {
     let (head, body) = get(h.port(), "/", "If-None-Match: ${mark(std.bytes.of_str(PAGE))}\r\n")
@@ -283,6 +308,39 @@ test "the secret of the meeting server lies in net-secret, 32 bytes, and tickets
         assert beside(Plan { folder: "page", port: 0, keep: "fresh" }, { _ => "" }) == (0, "")
         let made: Option<Vec<u8>> = try std.sys.Fs.read("fresh/net-secret")
         assert (made ?? []).len() == 32
+    }
+}
+/// Two friends, and 100 times a word there and one back. How long the quickest of them took, in microseconds.
+priv fn there_and_back(h: http.ServerHandle, ann: net.Badge, bob: net.Badge) -> str needs { std.sys.Clock, std.sys.Net } {
+    let a = dial(h.port(), enter(ann, "", []))
+    let b = dial(h.port(), enter(bob, code_of(a.hears()), []))
+    for _ in 0..2 { let _ = b.hears() }
+    let _ = a.hears()
+    let (least, all) = (std.u64.MAX, true)
+    for i in 0..100u8 {
+        let then = std.sys.Clock.now()
+        a.says(.Pass { to: 2, bytes: [i] })
+        all = all && b.hears() == .Some(.Said(.From { who: 1, bytes: [i] }))
+        b.says(.Pass { to: 1, bytes: [i] })
+        all = all && a.hears() == .Some(.Said(.From { who: 2, bytes: [i] }))
+        least = std.num.min(least, (std.sys.Clock.now() - then) / 1_000)
+    }
+    a.close()
+    b.close()
+    if all { "$least" } else { "a word is missing" }
+}
+test "the meeting server goes round every 2 ms, and says one line in all its life" {
+    provide { Here } {
+        make_page()
+        let (ann, bob) = (somebody(), somebody())
+        let (code, said) = beside(Plan { folder: "page", port: 0, keep: "keep" }, { h => "${h.port()} ${there_and_back(h, ann, bob)}" })
+        let words = std.text.split(said, " ")
+        assert code == 0 && words.len() == 2
+        // Each word waits for a round, so with rounds of 10 ms not even the quickest pair would make it.
+        let least: Option<u64> = try std.num.parse_u64(words[1])
+        assert (least ?? std.u64.MAX) < 10_000
+        let (out, error): (Option<str>, Option<str>) = (try std.sys.Stdio.Capture.stdout_text(), try std.sys.Stdio.Capture.stderr_text())
+        assert out == .Some("The page is at http://127.0.0.1:${words[0]}/\n") && error == .Some("")
     }
 }
 priv fn throw_bytes(h: http.ServerHandle, ann: net.Badge, bob: net.Badge, seed: u64) -> str needs { std.sys.Clock, std.sys.Net } {
