@@ -1201,9 +1201,9 @@ A guest that loses every line to the holder, but not to the others, stands still
 - `Hidden(true)`: `fit` is 1, and the holder names somebody better at once, if there is one.
 - A better home than itself has been heard without a gap for 300 steps: a program instead of a page, a program without a player instead of anything.
 
-For the sake of a better home it moves only when it has been here for 40 steps (new). It may have come because the holder's player sits down at another machine (5.3), and that one has to have knocked here before it goes back.
-
 In both cases every member in its number counts, and the home comes before the knowledge. The holder says yes to the new number, its room ends, and it stays in the match as a guest.
+
+In both cases it moves only when it has been here for 40 steps (new). It may have come because the player of the holder before sits down at another machine (5.3), and that one has to have knocked here before it goes back.
 
 ## 6.6 Goodbye: a word that is given away (new)
 
