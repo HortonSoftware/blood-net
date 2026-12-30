@@ -41,16 +41,30 @@ test "over: a match is over only when enough can never come together again" {
 test "life: a number that is still counted is not given again" {
     let l = List.new(4)
     l.chairs[2].life = 126
-    assert l.next_life(2, []) == 127
-    assert l.next_life(2, [one(2, 127), one(2, 1) | one(3, 2), one(2, 3)]) == 2
+    assert l.next_life(2, 1, []) == 127
+    assert l.next_life(2, 1, [one(2, 127), one(2, 1) | one(3, 10), one(2, 19)]) == 10
+}
+// Nine rooms with the same list that do not hear each other. One after the other ten people sit down on the same chair in each of them.
+test "life: no two rooms give the same one" {
+    let all: Vec<u64> = []
+    for by in 0..PLACES {
+        let l = List.new(4)
+        l.chairs[2].life = 106
+        for _ in 0..10 {
+            let life = l.next_life(2, by, [])
+            assert life > 0 && life < 128 && !all.contains(life)
+            all.push(life)
+            l.chairs[2].life = life.to_u8()
+        }
+    }
 }
 @timeout(ms: 2000) test "life: where all of them are still counted there is no next one" {
     let l = List.new(4)
     l.chairs[2].life = 126
     let all: Vec<u64> = [one(2, life) for life: u64 in 1..128]
-    assert l.next_life(2, all) == 0
+    for by in 0..PLACES { assert l.next_life(2, by, all) == 0 }
     let _ = try all.remove(124)
-    assert l.next_life(2, all) == 125 && l.next_life(1, all) == 1
+    for by in 0..PLACES { assert l.next_life(2, by, all) == (if by == 8 { 125 } else { 0 }) && l.next_life(1, by, all) == (if by == 0 { 9 } else { by }) }
 }
 
 /// Somebody at `place` who lost the room, hears everybody and has every tick before `first`.
@@ -153,6 +167,21 @@ test "pick: a word that is only lent counts for whoever knows as much as its own
     assert pick(rule_of(5), [both, voice(3, 8)], true, 5, 0) == .Some(2) && pick(rule_of(5), [Voice { less: 3, ..both }, voice(3, 8)], true, 5, 0) is .None
 }
 
+// Three. The first said goodbye and gave its word to somebody at place 3 who has no say, because they have just come, and the second has crashed.
+test "pick: a word counts also with whoever has no say, and they are named when nobody else can be" {
+    let (guest, slow) = (Voice { speaks: one(0, 1), life: 7, ..voice(3, 9) }, Voice { life: 7, ..voice(4, 12) })
+    for lost in [true, false] {
+        assert pick(rule_of(3), [voice(1, 9), slow], lost, 5, 0) is .None && pick(rule_of(3), [guest, slow], lost, 5, 0) is .None
+        for turn in 0..4u64 {
+            assert pick(rule_of(3), [voice(1, 9), guest, slow], lost, 5, turn) == .Some(1)
+            assert pick(rule_of(3), [Voice { fit: 1, listed: false, ..voice(1, 9) }, guest, slow], lost, 5, turn) == .Some(1)
+        }
+        // Somebody who does not fit still has a say. Then of the others whoever knows most.
+        assert pick(rule_of(3), [Voice { fit: 0, ..voice(1, 9) }, guest, slow], lost, 5, 0) == .Some(4)
+        assert pick(rule_of(3), [Voice { fit: 0, ..voice(1, 9) }, guest], lost, 5, 0) == .Some(3)
+    }
+}
+
 test "rule: at a place that there is not is nobody" {
     for place in 9..200u64 { assert one(place, 127) == 0 && life_of(0xffff_ffff_ffff_ffff, place) == 0 }
     for place in 0..9u64 { assert life_of(0x7fff_ffff_ffff_ffff, place) == 127 && life_of(one(place, 5), place) == 5 }
@@ -184,11 +213,12 @@ test "rule: two groups that both have enough share a machine" (seed: u64, mut t:
 test "life: whoever sits down gets one that nobody counts any more" (seed: u64, mut t: std.Tape) {
     let l = a_list(mut t)
     let i = t.pick(l.chairs.len())
-    let (old, place) = (l.chairs[i].life.to_u64(), if i == l.chairs.len() - 1 { 8 } else { i })
-    // Some of the next ones are still counted, in groups that also have others in them.
-    let taken: Vec<u64> = [(old + k) % 127 + 1 for k: u64 in 0..up_to(5, mut t)]
-    let groups: Vec<u64> = [one(place, life) | (any_of(63, mut t) & ~(127u64 << (place * 7))) for life in taken]
-    assert l.next_life(i, groups) == (old + taken.len()) % 127 + 1
+    let (old, place, by) = (l.chairs[i].life.to_u64(), if i == l.chairs.len() - 1 { 8 } else { i }, up_to(HOUSE, mut t))
+    // Some of the next ones that this room has are still counted, in groups that also have others in them.
+    let own: Vec<u64> = [(old + k) % 127 + 1 for k: u64 in 0..127 if ((old + k) % 127 + 1) % PLACES == by]
+    let n = up_to(5, mut t)
+    let groups: Vec<u64> = [one(place, life) | (any_of(63, mut t) & ~(127u64 << (place * 7))) for life in own[0..n]]
+    assert l.next_life(i, by, groups) == own[n]
 }
 
 test "number: the next one is above every other, and after the last there is none" (seed: u64, mut t: std.Tape) {
@@ -218,15 +248,15 @@ test "term: one that nobody can have is none" (seed: u64, mut t: std.Tape) {
     for y in wrong { assert !y.possible() }
 }
 
-fn counts(r: Rule, v: Voice, lost: bool, num: u64) -> bool { v.life > 0 && life_of(r.members, v.place) == v.life && (if lost { v.adrift } else { v.state == num }) }
-/// Where a voice can hold the match: it has the say, enough hear it and are heard by it, and it fits.
+fn counts(v: Voice, lost: bool, num: u64) -> bool { v.life > 0 && (if lost { v.adrift } else { v.state == num }) }
+/// Whether a voice can hold the match: enough hear it and are heard by it, by their own say or by a word that they hold, and it fits.
 fn can_hold(r: Rule, voices: [Voice], c: Voice, lost: bool, num: u64) -> bool {
-    if !counts(r, c, lost, num) || c.fit == 0 { return false }
+    if !counts(c, lost, num) || c.fit == 0 { return false }
     let with: u64 = 0
     for p in 0..PLACES {
         let life = life_of(r.members, p)
         // This place speaks for itself or through somebody else whom the candidate reaches, or is the candidate.
-        let there = voices.any({ v => counts(r, v, lost, num) && (v.place == c.place || ((v.hears >> c.place) & 1 == 1 && (c.hears >> v.place) & 1 == 1)) && (v.place == p || (life_of(v.speaks, p) == life && (v.less >> p & 1 == 0 || rank(c.state, c.first) >= v.need))) })
+        let there = voices.any({ v => counts(v, lost, num) && (v.place == c.place || ((v.hears >> c.place) & 1 == 1 && (c.hears >> v.place) & 1 == 1)) && ((v.place == p && v.life == life) || (life_of(v.speaks, p) == life && (v.less >> p & 1 == 0 || rank(c.state, c.first) >= v.need))) })
         if life > 0 && there { with |= one(p, life) }
     }
     r.enough(with)
@@ -242,7 +272,9 @@ test "pick: whoever is named can hold the match, and somebody is named whenever 
             let (less, need) = some_lent(speaks, num, mut t)
             voices.push(Voice { place: p, life, less, need: if t.bool() { need } else if less > 0 { rank(num, t.pick(4)) } else { 0 }, state: if t.pick(4) == 0 { a_number(mut t) } else { num }, first: t.pick(3), hears: if t.bool() { 511 } else { any_of(9, mut t) }, speaks, adrift: t.pick(4) > 0, fit: t.pick(4) })
         }
-        let able = [v.place for v in voices if can_hold(r, voices, v, lost, num)]
+        // Whoever has no say only if nobody who has one can.
+        let able = [v.place for v in voices if can_hold(r, voices, v, lost, num) && life_of(r.members, v.place) == v.life]
+        if able.len() == 0 { able = [v.place for v in voices if can_hold(r, voices, v, lost, num)] }
         let back: Vec<Voice> = [voices[voices.len() - 1 - i] for i: u64 in 0..voices.len()]
         for turn in 0..4u64 {
             let named = pick(r, voices, lost, num, turn)

@@ -132,7 +132,7 @@ All machines run your rules, and nothing but the presses goes over the line. So 
 | What happens | What the others see | What your game does |
 |---|---|---|
 | Somebody leaves, or closes the game | they are gone from `players()`, and their seat is `.Empty` for at least one tick, also if somebody new takes it at once | clears away what was theirs |
-| Somebody's line is down | `here` is `false`, their seat is `.Away` after a second. They come back to the same seat | what your rules say: leave them standing, or let a bot play |
+| Somebody's line is down, or their game does not call `step` for a while, because a level loads | `here` is `false`, their seat is `.Away` after a second. They come back to the same seat | what your rules say: leave them standing, or let a bot play |
 | The one who held the room leaves | nothing | nothing |
 | The game that held the room crashes, and more than half of the players are left | hardly anything: up to a fifth of a second there and back the picture stands still for a few hundredths of a second, at a third for about a third. With somebody farther away it can be seconds | nothing |
 | The same, and only half of them or fewer are left: one of two, or two of four when two vanished within a second | the match stands still, and after a second `room.status()` is `.Retrying`: from here nobody can tell whether the others play on without them. If the line comes back, so does the match | offer "Play on without them", and call `room.play_on()`. The small game does it with Enter |

@@ -5,9 +5,11 @@ namespace net.lab
 /// What those who are left saw of one change of the room: the longest row of steps without a new tick for each of them, and without a new word of the room.
 struct Gap { on: bool, stood: Vec<u64>, unheard: Vec<u64> }
 
-/// `n` players, each `way` steps from the others and now and then one more, with 1% loss. The one who holds the room crashes, or says goodbye.
-fn gap(n: u64, way: u64, leaves: bool, seed: u64) -> Gap {
+/// `n` players, each `way` steps from the others and now and then one more, with 1% loss. The last one is `far` steps from everybody.
+/// The one who holds the room crashes, or says goodbye.
+fn gap(n: u64, way: u64, far: u64, leaves: bool, seed: u64) -> Gap {
     let l: Lab<Toy, Press, Heard> = Lab.new(Toy.new(8), n, net.Setup { seats: 8 }, Line { way, more: 1, lost: 1 }, seed)
+    for k in 0..n - 1 { l.lines[k * n + n - 1].way = far; l.lines[(n - 1) * n + k].way = far }
     l.machines[0].core.admit(.Everybody)
     for i in 1..n { l.join(i, 0); l.presses(100) }
     l.presses(200 + l.rng.below(100))
@@ -45,9 +47,9 @@ fn Lab.presses(mut l: Lab<Toy, Press, Heard>, steps: u64) {
 /// Of many changes: how many there were, how many of those matches went on, and of all who were left the middle and the longest.
 struct Gaps { all: u64, on: u64, stood: (u64, u64), unheard: (u64, u64) }
 /// `count` matches for each number of players, on all processors.
-fn gaps(players: [u64], way: u64, leaves: bool, count: u64) -> Gaps needs { std.tasks.Tasks } {
+fn gaps(players: [u64], way: u64, far: u64, leaves: bool, count: u64) -> Gaps needs { std.tasks.Tasks } {
     let (all, who) = (players.len() * count, players.to_vec())
-    let ends = std.tasks.for_n_bounded(all, 64, { k => gap(who[k % who.len()], way, leaves, k) })
+    let ends = std.tasks.for_n_bounded(all, 64, { k => gap(who[k % who.len()], way, far, leaves, k) })
     let (on, stood, unheard): (u64, Vec<u64>, Vec<u64>) = (0, [], [])
     for x in ends { if x.on { on += 1 }; stood.append_copy(x.stood); unheard.append_copy(x.unheard) }
     Gaps { all, on, stood: middle(stood), unheard: middle(unheard) }
@@ -62,22 +64,54 @@ fn Gaps.told(g: Gaps, what: str) -> str {
     "${g.on} of ${g.all} matches went on after a $what: a picture stood still for ${g.stood.0} steps in the middle and ${g.stood.1} at most, the room's word was missing for ${g.unheard.0} and ${g.unheard.1}"
 }
 
-/// With 3 and 4 players at 120 ms there and back nobody's picture may stand still for more than a quarter of a second, and after a goodbye not at all.
+/// How long a packet and its answer are under way in the middle, in milliseconds: every packet takes `way` steps or one more.
+fn both_ways(way: u64) -> u64 { ((way * 2 + 1) * 1_000 + 30) / 60 }
+
+/// The crashes and the goodbyes of the same players. `bye_most`: for so many steps the picture in the middle may stand still after a goodbye.
+struct Row { crash: Gaps, bye: Gaps, bye_most: u64 = 0 }
+fn row(players: [u64], way: u64, count: u64, bye_most: u64) -> Row needs { std.tasks.Tasks } {
+    Row { crash: gaps(players, way, way, false, count), bye: gaps(players, way, way, true, count), bye_most }
+}
+/// 15 steps are a quarter of a second. Whoever slows down a little leaves out one tick now and then.
+fn Row.good(r: Row) -> bool {
+    let all = r.crash.all > 0 && r.crash.on == r.crash.all && r.bye.all > 0 && r.bye.on == r.bye.all
+    all && r.crash.stood.0 <= 15 && r.crash.stood.1 <= 60 && r.bye.stood.0 <= r.bye_most && r.bye.stood.1 <= 2
+}
+fn Row.told(r: Row, who: str) -> str { "$who: ${r.crash.told("crash")}\n$who: ${r.bye.told("goodbye")}${if r.good() { "" } else { "\n$who: THAT IS NOT GOOD ENOUGH" }}\n" }
+fn went_on(rows: [Row], who: str) -> str {
+    let (crashes, byes, on): (u64, u64, u64) = (0, 0, 0)
+    for r in rows { crashes += r.crash.all; byes += r.bye.all; on += r.crash.on + r.bye.on }
+    "$crashes crashes and $byes goodbyes with $who, and ${if on == crashes + byes { "every time the match went on" } else { "${crashes + byes - on} times the match did NOT go on" }}"
+}
+
+/// The last line, and whether everything held: with 5 to 8 players, with 3 and 4 who are a fifth of a second apart, and with 3 and 4 at 120 ms.
+fn proof(many: [Row], fifth: Row, few: Row) -> (str, bool) {
+    let good = many.len() == 4 && many.all({ r => r.good() }) && fifth.good() && few.good()
+    let beside = "${went_on(many, "5 to 8 players")}; ${went_on([fifth.clone()], "3 and 4 players at ${both_ways(6)} ms")}"
+    let (crash, bye) = (few.crash.clone(), few.bye.clone())
+    ("${if good { "" } else { "NOT GOOD ENOUGH: " }}$beside; ${went_on([few.clone()], "3 and 4 players")}. A picture stood still for ${crash.stood.0} steps in the middle and ${crash.stood.1} at most after a crash, for ${bye.stood.0} and ${bye.stood.1} after a goodbye. The room's word was missing for ${crash.unheard.0} and ${crash.unheard.1}, and for ${bye.unheard.0} and ${bye.unheard.1}", good)
+}
+
+/// At 120 ms there and back nobody's picture may stand still for more than a quarter of a second, and after a goodbye not at all. A fifth of a second is no worse.
+/// How it is with somebody farther away it only says.
 fn pictures(count: u64) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
-    let some = (count + 9) / 10
+    let (some, many): (u64, Vec<Row>) = ((count + 9) / 10, [])
     for n in 5..9 {
-        for leaves in [false, true] { let g = gaps([n], 3, leaves, some); std.sys.Stdio.write_out("$n players, 120 ms: ${g.told(if leaves { "goodbye" } else { "crash" })}\n")? }
+        // Of so many somebody leaves out a tick at nearly every goodbye.
+        let r = row([n], 3, some, 1)
+        std.sys.Stdio.write_out(r.told("$n players, 120 ms"))?
+        many.push(r)
     }
-    for way in [12u64, 15, 18] {
-        let g = gaps([3, 4], way, false, some)
-        std.sys.Stdio.write_out("3 and 4 players, ${way * 2 * 1_000 / 60} ms: ${g.told("crash")}\n")?
+    let fifth = row([3, 4], 6, some, 0)
+    std.sys.Stdio.write_out(fifth.told("3 and 4 players, ${both_ways(6)} ms"))?
+    std.sys.Stdio.write_out("3 and 4 players, 120 ms, but ${both_ways(10)} ms to one who is left: ${gaps([3, 4], 3, 10, false, some).told("crash")}\n")?
+    for way in [10u64, 12, 15, 18] {
+        let g = gaps([3, 4], way, way, false, some)
+        std.sys.Stdio.write_out("3 and 4 players, ${both_ways(way)} ms: ${g.told("crash")}\n")?
     }
-    let (crash, bye) = (gaps([3, 4], 3, false, count), gaps([3, 4], 3, true, count))
-    let stopped = crash.all - crash.on + bye.all - bye.on
-    let all = if stopped == 0 { "every time the match went on" } else { "$stopped times the match did NOT go on" }
-    std.sys.Stdio.write_out("${crash.all} crashes and ${bye.all} goodbyes with 3 and 4 players, and $all. A picture stood still for ${crash.stood.0} steps in the middle and ${crash.stood.1} at most after a crash, for ${bye.stood.0} and ${bye.stood.1} after a goodbye. The room's word was missing for ${crash.unheard.0} and ${crash.unheard.1}, and for ${bye.unheard.0} and ${bye.unheard.1}\n")?
-    // 15 steps are a quarter of a second. Whoever slows down a little leaves out one tick now and then.
-    if count > 0 && stopped == 0 && crash.stood.0 <= 15 && crash.stood.1 <= 60 && bye.stood.0 == 0 && bye.stood.1 <= 2 { 0 } else { 1 }
+    let (text, good) = proof(many, fifth, row([3, 4], 3, count, 0))
+    std.sys.Stdio.write_out("$text\n")?
+    if good { 0 } else { 1 }
 }
 
 // How long a step takes.

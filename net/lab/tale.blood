@@ -16,10 +16,16 @@ fn Plan.told(p: Plan, told: bool, shown: (u64, u64)) -> Told {
 /// `begun`: the step in which the trouble began.
 struct Told { wrong: Option<Wrong>, begun: u64, story: Vec<str>, fates: Vec<Fate>, stood: Vec<str> }
 
-/// Plays all of these on all processors, and returns the first one that goes wrong with this sentence.
-fn first_wrong(plans: Vec<Plan>, what: str) -> Option<Plan> needs { std.tasks.Tasks } {
-    let right = std.tasks.for_n_bounded(plans.len(), 16, { k => if plans[k].goes().wrong is .Some(w) { cause(w.what) == what } else { false } })
-    if right.find_index({ x => x }) is .Some(k) { .Some(plans[k].clone()) } else { .None }
+/// Plays these on all processors, some at a time and beginning with the one at `from`, and returns the first one that goes wrong with this sentence.
+fn first_wrong(plans: Vec<Plan>, from: u64, what: str) -> Option<u64> needs { std.tasks.Tasks } {
+    let (at, all): (u64, u64) = (0, plans.len())
+    while at < all {
+        let some = std.num.min(all - at, 64)
+        let right = std.tasks.for_n_bounded(some, 64, { k => if plans[(from + at + k) % all].goes().wrong is .Some(w) { cause(w.what) == what } else { false } })
+        if right.find_index({ x => x }) is .Some(k) { return .Some((from + at + k) % all) }
+        at += some
+    }
+    .None
 }
 /// All that can be left out of a plan, the largest pieces first.
 fn Plan.smaller(p: Plan) -> Vec<Plan> {
@@ -82,16 +88,30 @@ fn Plan.smaller(p: Plan) -> Vec<Plan> {
     }
     out
 }
-/// The smallest match that goes wrong in the same way.
-fn Plan.shrunk(move plan: Plan, what: str) -> Plan needs { std.tasks.Tasks } {
-    let p = plan
+/// The step of the way in which the noise becomes a list: from there on each packet that was lost or late can be left out alone.
+const LISTED: u64 = 1_000_000
+/// The smallest match that goes wrong in the same way, and the way to it: which of the smaller ones it was each time.
+fn Plan.shrunk(move plan: Plan, what: str) -> (Plan, Vec<u64>) needs { std.tasks.Tasks } {
+    // What could not be left out a moment ago is tried again only after all the rest.
+    let (p, from, way): (Plan, u64, Vec<u64>) = (plan, 0, [])
     for _ in 0..2_000 {
-        if first_wrong(p.smaller(), what) is .Some(q) { p = q; continue }
-        if p.fates is .Some(_) { return p }
-        // Now without the noise that matters to nobody: from here on each packet that was lost or late is one of a list.
-        let q = p.clone()
-        q.fates = .Some(p.goes().fates)
-        if q.goes().wrong is .Some(w) && cause(w.what) == what { p = q } else { return p }
+        let some = p.smaller()
+        if first_wrong(some, from, what) is .Some(k) { p = some[k].clone(); from = k; way.push(k); continue }
+        if p.fates is .Some(_) { break }
+        // Now without the noise that matters to nobody.
+        let q = p.listed()
+        if q.goes().wrong is .Some(w) && cause(w.what) == what { p = q; way.push(LISTED) } else { break }
+    }
+    (p, way)
+}
+fn Plan.listed(p: Plan) -> Plan { let q = p.clone(); q.fates = .Some(p.goes().fates); q }
+/// The same small match once more, by its way and at once.
+fn Plan.along(move plan: Plan, way: [u64]) -> Plan {
+    let p = plan
+    for k in way {
+        if k == LISTED { p = p.listed(); continue }
+        let some = p.smaller()
+        if k < some.len() { p = some[k].clone() }
     }
     p
 }

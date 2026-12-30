@@ -63,7 +63,10 @@ fn Core.hear_unknown<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>,
     if kind != ROOM && kind != PIECE { return false }
     let on = at
     let x = if kind == PIECE { Piece.read(bytes, mut on)? } else { Piece { what: 1, num: take(bytes, mut on, 32)?, mark: 0, index: 0, total: 0 } }
-    if x.what != 1 || x.num < c.term.num || c.list.speaks_for(x.num, start) { return false }
+    // A holder that it knows counts in any case, but not under a number between two that this machine has said yes to (rule 4). Then its list is the only thing
+    // that can tell whoever is stuck that somebody else has their chair, or they themselves with another life.
+    let beside = kind == PIECE && !c.takes(x.num)
+    if x.what != 1 || x.num < c.term.num || (c.list.speaks_for(x.num, start) && !beside) { return false }
     // Ticks of a room that this machine knows. Somebody else here has them and hands them on.
     if kind == ROOM && c.list.seats(start) && (x.num == c.term.num || c.sits(owner(x.num), owner_life(x.num))) { return false }
     if is_number(x.num) && c.peers.find_index({ y => y.peer == from }) is .Some(k) { c.peers[k].begun = std.num.max(c.peers[k].begun, x.num) }
@@ -78,8 +81,11 @@ fn Core.hear_unknown<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>,
     let .Some(l) = c.read_list(x, bytes[on / 8..bytes.len()]) else { return true }
     // The room itself, or somebody who hands on the list of a room that is gone: the one that was named, or that of a number of which this machine
     // has heard no word.
-    let holds = l.speaks_for(x.num, start)
-    if !holds && !(l.seats(start) && (named || x.num > std.num.max(c.term.num, c.newest.0))) { return true }
+    let (holds, known) = (l.speaks_for(x.num, start), std.num.max(c.term.num, c.newest.0))
+    // Under one number only its room changes the list, one change after the other. So there the one with more changes is newer, whoever has it.
+    let more = ((x.mark >> 16) + 256 - (c.spoken >> 16)) % 256
+    let newer = x.num == known && more > 0 && more < 128
+    if !holds && !(l.seats(start) && (named || newer || x.num > known)) { return true }
     if (holds && c.sits_anew(l)) || !l.has(c.place(), c.life, c.mine.start) { return true }
     c.spoken = x.mark
     c.list = l
@@ -88,10 +94,12 @@ fn Core.hear_unknown<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>,
     if x.num > c.term.num { c.strange = true }
     true
 }
-/// Whether somebody misses the list, while nobody holds the room who could send it: they say so, or stand in an older number and may not know it.
+/// Whether somebody misses the list, while nobody holds the room who could send it: they say so, or stand in an older number and may not know it. Or they do
+/// not hear this machine, although it hears them: by the list that they have it may be somebody else. Whoever is to hold the room next needs it before they begin.
 fn Core.misses_list<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
     let o = c.others[p]
-    c.adrift && !c.outdated() && o.heard + LATELY >= c.clock && o.told + PIECE_AGAIN <= c.clock && (!o.said.listed || (o.said.state > 0 && o.said.state < c.term.num))
+    let next = c.agreed > c.term.num && c.agreed & WHO == (o.life << 4 | p)
+    (c.adrift || next) && !c.outdated() && o.heard + LATELY >= c.clock && o.told + PIECE_AGAIN <= c.clock && (!o.said.listed || (o.said.state > 0 && o.said.state < c.term.num) || c.stuck() && o.said.hears >> c.place() & 1 == 0)
 }
 /// Whether a list of this match has this player in another chair, or in theirs with another life: the answer to a knock that this machine had given up.
 /// Then it comes anew. Whatever it said until then would count for somebody who has promised nothing.
@@ -162,12 +170,23 @@ fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
         if life_of(over, p) == 0 { there |= it }
         if i == c.me { known.push(it) } else if c.stuck_too(p) { known.push(it); known.push(countable(c.others[p].said.speaks, c.others[p].said.less, c.others[p].said.need, c.knows())) }
     }
-    if !c.term.over(c.settled, there) { return () }
+    if !c.term.over(if c.may_count() { c.term.start + 1 } else { c.settled }, there) { return () }
     // Whoever was playing here in the last tick has a say by now, if they had none yet.
     let (last, needed): (Vec<Seat<P>>, Vec<u64>) = (c.row(c.confirmed + KEPT - 1), [c.term.rule.members, c.term.before.members])
     for i in 0..last.len() { if c.list.chairs[i].taken && last[i] is .Here(_) { needed.push(one(i, c.list.chairs[i].life.to_u64())) } }
     for n in needed { for p in 0..PLACES { let life = life_of(n, p); if life > 0 && !known.any({ g => life_of(g, p) == life }) { return () } } }
     if stands is .Some(game) && !waited_for { if now >= c.trail.again { c.go_back(game, true) } } else { c.open_anew() }
+}
+/// Whether somebody may go on without the rule before this one (part 6.3, rule 5), because enough had a tick of this number. Only of this machine, and of
+/// whoever is here and stuck as well, is it certain that they have none. Whoever is gone may have had one, and somebody may have heard them say so.
+fn Core.may_count<W, P, C>(c: Core<W, P, C>) -> bool {
+    let (t, might): (Term, Vec<u64>) = (c.term, [])
+    for p in 0..PLACES {
+        let o = c.others[p]
+        let (life, none) = if p == c.place() { (c.life, c.confirmed <= t.start) } else { (o.life, c.stuck_too(p) && (o.said.state != t.num || o.said.first <= t.start)) }
+        for r in [t.rule.members, t.before.members] { if life_of(r, p) > 0 && !(none && life_of(r, p) == life) { might.push(one(p, life_of(r, p))) } }
+    }
+    t.rule.have(might) && t.before.have(might)
 }
 /// Whether there was a room under a newer number than this one: by what anybody here said, or by what somebody says who has no chair here and still has a
 /// line. What a stranger said counts no more once they are gone, or one packet would keep everybody waiting for good.

@@ -1072,7 +1072,7 @@ Build it, start its tests, and write games\stranger\NOTES.md: first the SHA-256 
 of every line, then every place where you had to guess, look elsewhere, or do something in another way than the text says.
 ```
 
-- **What counts**: `b run accept.stranger.main` (`tools/accept/stranger.blood`). The checksums in `NOTES.md` are those of the two texts as they are now, in small letters or capitals; `stranger.pc.main` builds; its test passes once. If one of the two texts has changed since, somebody new has to go by it.
+- **What counts**: `b run accept.stranger.main` (`tools/accept/stranger.blood`). The checksums in `NOTES.md` are those of the two texts as they are now, in small letters or capitals; `stranger.pc.main` builds; its test passes once, and at least 30 of its lines are its own ([checks.md, part 4](checks.md#4-what-proves-which-piece)). If one of the two texts has changed since, somebody new has to go by it.
 - Every note is read. A place where they had to guess is mended, also if they got through.
 - They start no window: another person may sit at this PC. The test shows that two players meet.
 
