@@ -32,9 +32,13 @@ fn State.tidy(move s: State, players: u8) -> State {
         if p.heir == 0 { continue }
         // Whoever has left hears nothing more. Only their last packet counts.
         p.from = 0
-        // Somebody has their word, and nobody else ever gets it from them. Whoever has it may forget it and take it again, and has promised
-        // and knows enough for that.
-        if s.held(i) && s.terms[p.agreed.to_u64()].phase != 1 { p.agreed = 0; p.tick = 0 }
+        // Somebody has their word, and nobody else ever gets it from them. Whoever has it may forget it and take it again, or take a word that came with
+        // it and counted nowhere until then. It has promised enough for that. Of what they knew it matters only what it does not know itself.
+        if s.holder(i) is .Some(q) && s.terms[p.agreed.to_u64()].phase != 1 {
+            p.agreed = 0
+            if q.says().knows() >= p.says().knows() { p.tick = 0 }
+            if q.says().knows() >= p.need { p.less = 0; p.need = 0 }
+        }
         s.who[i.to_u64()] = p
     }
     for r: u8 in 0..6 {
@@ -43,19 +47,20 @@ fn State.tidy(move s: State, players: u8) -> State {
     }
     s
 }
-/// Whether somebody who is here has the word of `i`.
-priv fn State.held(s: State, i: u8) -> bool {
-    for p in s.who { if p.heir == 0 && p.held & bit(i) != 0 { return true } }
-    false
+/// Who of those who are here has the word of `i`.
+priv fn State.holder(s: State, i: u8) -> Option<Player> {
+    for p in s.who { if p.heir == 0 && p.held & bit(i) != 0 { return .Some(p) } }
+    .None
 }
-/// Number `r`, with which somebody was named. They only ask whether those who said yes knew more, and never know less than now themselves.
+/// Number `r`, with which somebody was named. They only ask whether those who said yes, or lent a word, knew more, and never know less than now
+/// themselves.
 priv fn State.asked(s: State, t: Term, r: u8) -> Term {
     let (me, out) = (s.who[t.owner.to_u64()], t)
     // They have said yes to something newer, or have left: it will never begin.
     if me.agreed > r || me.heir != 0 { out.yes = 0 }
     for i: u8 in 0..4 {
         let told = t.told[i.to_u64()]
-        out.told[i.to_u64()] = if out.yes & bit(i) == 0 || i == t.owner { NOTHING } else if told.above(me.says()) { told } else { Said { held: told.held, ..NOTHING } }
+        out.told[i.to_u64()] = if out.yes & bit(i) == 0 || i == t.owner { NOTHING } else if told.above(me.says()) { told } else if told.need > me.says().knows() { Said { term: 0, tick: 0, ..told } } else { Said { held: told.held, ..NOTHING } }
     }
     out
 }
@@ -86,7 +91,7 @@ priv fn State.renamed(s: State, to: [u8; 4]) -> State {
     let n = s
     for i: u64 in 0..4 {
         let p = s.who[i]
-        n.who[to[i].to_u64()] = Player { heir: if p.heir == 0 { 0 } else { to[(p.heir - 1).to_u64()] + 1 }, held: moved(p.held, to), ..p }
+        n.who[to[i].to_u64()] = Player { heir: if p.heir == 0 { 0 } else { to[(p.heir - 1).to_u64()] + 1 }, held: moved(p.held, to), less: moved(p.less, to), ..p }
     }
     for r: u64 in 0..6 {
         let t = s.terms[r]
@@ -95,7 +100,7 @@ priv fn State.renamed(s: State, to: [u8; 4]) -> State {
             rule: moved(t.rule, to), before: moved(t.before, to), yes: moved(t.yes, to), ..t }
         for i: u64 in 0..4 {
             u.has[to[i].to_u64()] = t.has[i]
-            u.told[to[i].to_u64()] = Said { held: moved(t.told[i].held, to), ..t.told[i] }
+            u.told[to[i].to_u64()] = Said { held: moved(t.told[i].held, to), less: moved(t.told[i].less, to), ..t.told[i] }
         }
         n.terms[r] = u
     }

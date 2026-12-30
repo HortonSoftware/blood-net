@@ -89,7 +89,8 @@ fn Core.hear_said<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
 /// What follows from the newest words of somebody. `from`: their line, when they said it themselves.
 fn Core.heed<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, from: Option<Peer>, x: Said<P>) {
     c.inherit()
-    if from is .Some(to) && x.heir is .Some(_) && c.given.contains(one(p, x.life)) {
+    // As long as the word is only lent the last ticks may still be of use here, and they come only until this is said.
+    if from is .Some(to) && x.heir is .Some(_) && c.given.contains(one(p, x.life)) && !c.only_lent(one(p, x.life)) {
         let w = Bits.new()
         Head { kind: NO, why: Why.Goodbye.number().to_u64(), game: c.game }.write(mut w)
         c.send(to, w)
@@ -151,23 +152,41 @@ fn Core.follows<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> bool {
     let boss = c.term.num
     c.adrift || boss & WHO == (x.life << 4 | p) || life_of(x.speaks, owner(boss)) == owner_life(boss)
 }
+fn Core.knows<W, P, C>(c: Core<W, P, C>) -> u64 { rank(c.term.num, c.confirmed) }
 /// Whether whoever says this knows more than this machine.
-fn Core.behind<W, P, C>(c: Core<W, P, C>, x: Said<P>) -> bool { rank(c.term.num, c.confirmed) < rank(x.state, x.first) }
+fn Core.behind<W, P, C>(c: Core<W, P, C>, x: Said<P>) -> bool { c.knows() < rank(x.state, x.first) }
 /// Whether somebody has said their last words. Two packets in a row have to say the same: one may be spoiled, and somebody would lose their
 /// word who is still there.
 fn Core.has_left<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { c.others[p].life > 0 && c.others[p].parted >= 2 && c.others[p].said.heir is .Some(_) }
-/// Takes the words of those who have left (part 6.6). A word counts only when this machine has said yes to as much, and has as much. Without the
-/// list of this history it does not know whose word it is (part 5.8).
+/// Takes the words of those who have left (part 6.6), once this machine has said yes to as much as they had. If they knew more than it does it has their
+/// word only lent, and says how much they knew: it may never get those ticks any more, but somebody else here may have them. The words that they had
+/// themselves come along, and what they had only lent stays so. Without the list of this history it does not know whose word it is (part 5.8).
 fn Core.inherit<W, P: Copy, C>(mut c: Core<W, P, C>) {
     if c.strange { return () }
     for (p, _, x) in c.leavers() {
-        if c.given.contains(one(p, x.life)) || !c.meant(p, x) || c.behind(x) { continue }
-        // The ticks are here for which its yes had to wait.
-        if x.num > c.agreed && c.follows(p, x) { c.promise(x.num) }
+        if c.given.contains(one(p, x.life)) || !c.meant(p, x) { continue }
+        // The ticks are here for which its yes had to wait, or it can never get them.
+        if x.num > c.agreed && c.follows(p, x) && !(c.behind(x) && c.takes(x.state)) { c.promise(x.num) }
         if x.num > c.agreed { continue }
-        c.given.push(one(p, x.life))
-        for k in 0..PLACES { if life_of(x.speaks, k) > 0 && !c.given.contains(one(k, life_of(x.speaks, k))) { c.given.push(one(k, life_of(x.speaks, k))) } }
+        c.receives(one(p, x.life), rank(x.state, x.first))
+        for k in 0..PLACES { if life_of(x.speaks, k) > 0 { c.receives(one(k, life_of(x.speaks, k)), if x.less >> k & 1 == 1 { x.need } else { rank(x.state, x.first) }) } }
     }
+}
+/// The word of somebody who knew so much. What it has already it had from somebody else who knew as much.
+fn Core.receives<W, P, C>(mut c: Core<W, P, C>, word: u64, known: u64) {
+    if c.given.contains(word) { return () }
+    c.given.push(word)
+    if known > c.knows() { c.lent.push((word, known)) }
+}
+/// Whether it has this word only lent. Once it knows as much as whoever gave it the word is like any other, and stays so: nobody ever knows less than before.
+fn Core.only_lent<W, P, C>(c: Core<W, P, C>, word: u64) -> bool { c.lent.any({ x => x.0 == word && x.1 > c.knows() }) }
+/// For what this machine says: which of the words in `speaks` it has only lent, a bit for each place, and how much the one who knew most of them did.
+fn Core.lends<W, P, C>(c: Core<W, P, C>, speaks: u64) -> (u64, u64) {
+    let (less, need): (u64, u64) = (0, 0)
+    for (word, known) in c.lent {
+        for p in 0..PLACES { if life_of(word, p) > 0 && life_of(word, p) == life_of(speaks, p) && known > c.knows() { less |= 1 << p; need = std.num.max(need, known) } }
+    }
+    (less, need)
 }
 /// Everybody who has said their last words, with their place and their start: also those whose chair has somebody else by now.
 fn Core.leavers<W, P: Copy, C>(c: Core<W, P, C>) -> Vec<(u64, u64, Said<P>)> {
@@ -231,9 +250,10 @@ fn Core.having<W, P, C>(c: Core<W, P, C>, t: u64) -> Vec<u64> {
 /// Without the list of this history it does not know whose yes it is (part 5.8).
 fn Core.begin<W, P: Copy, C>(mut c: Core<W, P, C>) {
     if c.agreed <= c.term.num || !c.named(c.agreed) || c.strange { return () }
-    let (old, mine, me) = (c.term, rank(c.term.num, c.confirmed), c.self_only())
+    let (old, mine, me) = (c.term, c.knows(), c.self_only())
     let yes: Vec<u64> = [me]
-    yes.append_copy(c.given)
+    // Whoever gave it a word that is only lent knew something that this machine would begin without.
+    yes.append_move([g for g in c.given if !c.only_lent(g)])
     // Who has a tick of the old term. A yes alone does not say that.
     let had: Vec<u64> = if c.confirmed > old.start { [me] } else { [] }
     let stay = me
@@ -246,7 +266,7 @@ fn Core.begin<W, P: Copy, C>(mut c: Core<W, P, C>) {
         // them, as if their yes had been lost.
         if rank(o.said.state, o.said.first) > mine { if o.heard + LATELY >= c.clock { return () }; continue }
         yes.push(one(p, o.life))
-        yes.push(o.said.speaks)
+        yes.push(countable(o.said.speaks, o.said.less, o.said.need, mine))
         if o.said.heir is .None && c.sits(p, o.life) { stay |= one(p, o.life) }
     }
     if had.len() > 0 { had.push(one(owner(old.num), owner_life(old.num))) }
@@ -298,7 +318,7 @@ fn Core.wanted<W, P: Copy, C>(c: Core<W, P, C>, lately: u64) -> u64 {
 /// Who knows most of those who said yes to this machine, if it may not take from them what it lacks. Then it can never begin.
 fn Core.above<W, P, C>(c: Core<W, P, C>) -> Option<u64> {
     if c.agreed <= c.term.num || !c.named(c.agreed) { return .None }
-    let (most, who): (u64, Option<u64>) = (rank(c.term.num, c.confirmed), .None)
+    let (most, who): (u64, Option<u64>) = (c.knows(), .None)
     for p in 0..PLACES {
         let o = c.others[p]
         let know = rank(o.said.state, o.said.first)
@@ -324,10 +344,11 @@ fn Core.decide<W, P: Copy, C>(mut c: Core<W, P, C>) {
 fn Core.voices<W, P, C>(c: Core<W, P, C>) -> Vec<Voice> {
     let speaks: u64 = 0
     for g in c.given { speaks |= c.term.rule.of(g) }
-    let out: Vec<Voice> = [Voice { place: c.place(), life: c.life, state: c.term.num, first: c.confirmed, hears: c.hears(), speaks, adrift: c.adrift, fit: c.fit(), listed: !c.outdated() }]
+    let (less, need) = c.lends(speaks)
+    let out: Vec<Voice> = [Voice { place: c.place(), life: c.life, state: c.term.num, first: c.confirmed, hears: c.hears(), speaks, less, need, adrift: c.adrift, fit: c.fit(), listed: !c.outdated() }]
     for p in 0..PLACES {
         let o = c.others[p]
-        if o.life > 0 && o.said.heir is .None && o.heard + LATELY >= c.clock { out.push(Voice { place: p, life: o.life, state: o.said.state, first: o.said.first, hears: o.said.hears, speaks: o.said.speaks, adrift: o.adrift, fit: o.said.fit, listed: o.said.listed }) }
+        if o.life > 0 && o.said.heir is .None && o.heard + LATELY >= c.clock { out.push(Voice { place: p, life: o.life, state: o.said.state, first: o.said.first, hears: o.said.hears, speaks: o.said.speaks, less: o.said.less, need: o.said.need, adrift: o.adrift, fit: o.said.fit, listed: o.said.listed }) }
     }
     out
 }
