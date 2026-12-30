@@ -1259,9 +1259,11 @@ For a server with a public address, and for people in one house. The caller type
 | the port cannot be had: another program has it, or Windows keeps it for itself *(measured: review-udp)*. It is tried again every 3 s, except while this program has a line or calls somebody | no | The port 4433 is not free. Try another one. |
 | `guests` is `Nobody` | no | Nobody can join just now. |
 | `taken` is not below `seats` | no | The match is full. |
+| the machine tells of no address, and `shown` is none | no | This PC has no address that others could type. |
+| it tells only of `127.0.0.1` | yes | This address leads only to this PC. It has no other to show. |
 | otherwise | yes | Whoever has the address can join. |
 
-`link` is `ADDRESS:PORT/WORD` with `shown`, or with the first address of this machine in its own network. Between two homes somebody has to open the port in the router; the game cannot.
+`link` is `ADDRESS:PORT/WORD` with `shown`, or with the first address of this machine in its own network. That is an IPv4 one: `std.sys.Net.local_addrs` tells of no others *(read)*, so a machine with IPv6 alone needs `shown` before it has a link that leads anywhere. Between two homes somebody has to open the port in the router; the game cannot.
 
 ### The handshake
 
