@@ -67,7 +67,7 @@ impl net.Rules<Pad, ()> for World {
 pub struct Game { pub picture: screen.Picture = screen.Picture.new(), pub touch: screen.Touch = screen.Touch.new(), pub inviting: bool = false }
 /// One picture, sixty times a second: the hands go into the room, and its world comes out and is painted.
 pub fn Game.frame(mut g: Game, mut room: net.Room<World, Pad, ()>) needs { net.Net, screen.Screen } {
-    let (hands, view) = (screen.Screen.hands(), screen.Screen.view())
+    let (hands, view) = (screen.Screen.hands(), screen.View { wide: 320, high: 180, ..screen.Screen.view() }) // every screen shows these dots as large as it can
     let thumb = g.touch.read(hands.fingers, view) // on a phone the left thumb is the stick
     room.step(Pad { x: std.num.clamp(hands.x + thumb.0, -127, 127).to_i8(), y: std.num.clamp(hands.y + thumb.1, -127, 127).to_i8() })
     // Enter. The space bar and a gamepad's A say yes as well, but they are the button.
@@ -298,11 +298,15 @@ w.runners[i].x += pad.x.to_i32() / 50 * fast
 w.runners[i].y += pad.y.to_i32() / 50 * fast
 ```
 
+That is a button that is held down. For what happens once with each press, such as a jump, let the runner remember how the button was before: with `held: bool` in `Runner` it jumps `if pad.run && !w.runners[i].held`, and `w.runners[i].held = pad.run` stands behind that.
+
 **An end.** Whoever has ten begins a new round for all, at the end of the loop in `tick`:
 
 ```
 if w.runners[i].points >= 10 { for r in mut w.runners { r.points = 0 } }
 ```
+
+To show first who has won, keep a number of ticks in the world that counts down, and let `tick` do nothing else until it is 0.
 
 **Eight players.** Write 8 for 4 at `SEATS`. Everything else goes by it.
 
@@ -365,7 +369,7 @@ A name such as "save" is made of lower-case letters and `-`; what begins with `n
 |---|---|---|
 | **The hands** | `x`, `y` from -127 to 127, to the right and down; `button`; pressed since the last picture: `up`, `down`, `left`, `right`, `yes` (Enter, or the button), `back` and `menu` (Escape); `taps`, `mouse`, `fingers`; `text` that was pasted | `screen/screen.blood` |
 | **A stick for phones** | `Touch.read` makes `x`, `y` and a button out of `fingers`, `Touch.paint` shows both | `screen/touch.blood` |
-| **The picture** | 0, 0 is the top left corner. At least 320 by 180 dots, a little more if the window has another shape: `g.picture.wide`, `high`. `begin`, `dot`, `bar`, `frame`, `disc`, `ring`, `line`, `tint` for shadows, `write`, `write_middle`, `width` of a text, `cut` for as much of it as fits, `stamp` for small drawings made of digits | `screen/picture.blood`, `screen/letters.blood` |
+| **The picture** | 0, 0 is the top left corner. This game paints 320 by 180 dots for every screen. To fill each one, give `begin` what `Screen.view()` says, and paint by `g.picture.wide` and `high`: at least 320 by 180, on a phone held upright 180 by 320. `begin`, `dot`, `bar`, `frame`, `disc`, `ring`, `line`, `tint` for shadows, `write`, `write_middle`, `width` of a text, `cut` for as much of it as fits, `stamp` for small drawings made of digits | `screen/picture.blood`, `screen/letters.blood` |
 | **The sound** | `Mixer.play(sound, loud, side, pace)`: 256 is as it was made, `side` from -256 to 256. `Mixer.send` once in every picture | `screen/mixer.blood` |
 | **The room** | `world`, `cues`, `sure` for what must not be a guess; `me` for the own seat; `players`, whose `name` is empty for everybody who does not come over Steam; `status`, `trouble`; `invite`, `admit`, `seek`, `join`, `leave`, `play_on`, `kick`, `ban`; `doors`, `friends`, `matches` | `net/room.blood` |
 | **A larger example** | bots, menus, music, a shaking picture, corrections that nobody sees | [`floe`](../floe) |
@@ -386,12 +390,12 @@ if seats[i] is .Here(pad) { }        // only if it is that, and pad is what is i
 let .Here(pad) = seats[i] else { continue }
 "$points points, ${points + 1} next" // a text with values in it
 std.num.min(a, b)                    // also max, clamp(n, least, most)
-dbg(points)                          // prints it while you look for a mistake
+let _ = dbg(points)                  // prints it, in a test that fails and in a program built with --dev
 test "a name" { assert far(1, 3) == 2 }
 ```
 
 - `pub` is for other packages. Without it a name is for this package. There is no `import`: write `screen.ink(..)`, the package's name in front.
-- A number that is written alone takes the type that is wanted where it stands; if nothing there says which, write `0u32`. Everything else is turned by hand: `.to_i32()`.
+- A number that is written alone takes the type that is wanted where it stands; if nothing there says which, write `0u32`. Everything else is turned by hand: `.to_i32()`. What does not fit is cut off without a word, `300i32.to_i8()` is 44, so clamp it first.
 - All of Blood: `.tools\blood-0.0.26\share\blood\skill\SKILL.md`, the folder `references` beside it, and `std.sig`, which has every function of the library.
 
 ## A repository of your own

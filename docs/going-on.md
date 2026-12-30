@@ -80,7 +80,7 @@ It says where the page is. The server reads the files when it starts, so start i
 
 - **Whoever opens the link is in the match.** Enter invites here as well. A browser lets a page copy only while a key goes down, and the link comes a moment later: the foot says when to press a key once more.
 - **A phone has no keys.** The left thumb is the stick. The game has that from `screen.Touch`, in three places: `touch` in `Game`, `read` before `step`, `paint` before `show`. The right thumb is a button, `thumb.2`. From a phone nobody can invite in the small game.
-- **Held upright**, a phone's picture is at least 180 wide and 320 high. The small game needs 320 across: turn the phone, or paint for both shapes, by `g.picture.wide` and `high`.
+- **Held upright**, a phone shows the same picture smaller, and the thumbs may lie below it.
 - **Sound** begins with the first press or tap. Browsers want it so.
 - **A page that nobody sees** goes on playing and gives the room to somebody else.
 - **The browser** has to be Chrome or Edge from 108 on, Firefox from 101 on, or Safari from 16 on. Nobody has tried it in Firefox and Safari yet.
