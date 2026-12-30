@@ -3,8 +3,8 @@ namespace web.wires
 
 linear enum Road {
     Asking { question: Asked }
-    /// `left`: the other addresses of this name, tried one after the other. `localhost` has two, and a server listens on one of them. `until`: when the next one is tried.
-    Connecting { fd: std.os.Fd, left: Vec<std.sys.SocketAddr>, roots: tls.TrustStore, until: u64 }
+    /// `until`: when the next address is tried.
+    Connecting { fd: std.os.Fd, until: u64 }
     Shaking { hs: tls.io.Handshake }
     /// From here on the WebSocket speaks: first its own handshake, then messages.
     Safe { stream: tls.io.Stream }
@@ -23,38 +23,48 @@ fn goal_of(address: str) -> Option<http.Url> {
     if url.scheme is .Https || url.host == "127.0.0.1" { .Some(url) } else { .None }
 }
 
-/// One step, as far as it goes without waiting. What the server says goes into `events`. `.None`: this road has ended, and nothing of it is left open. `wall`: for the
-/// dates in certificates.
-fn Road.step(move r: Road, goal: http.Url, mut ws: http.WsClient, mut events: Vec<http.WsEvent>, now: u64, wall: std.time.Timestamp) -> Option<Road> needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+/// One step, as far as it goes without waiting. What the server says goes into `events`. `.None`: this road has ended, and nothing of it is left open. `rest`: the addresses of
+/// this name that nobody has tried yet. Until a socket stands, one after the other has its turn: `localhost` has two, and a server listens on one of them. `wall`: for the dates in
+/// certificates.
+fn Road.step(move r: Road, goal: http.Url, mut rest: Looked, mut ws: http.WsClient, mut events: Vec<http.WsEvent>, now: u64, wall: std.time.Timestamp) -> Option<Road> needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     match move r {
         .Asking { question } => match move (move question).answer() {
             .Err(question) => .Some(.Asking { question })
-            .Ok(looked) => { let Looked { places, roots } = move looked; next_place(places, roots, now) }
+            .Ok(looked) => { rest = move looked; rest.next(now) }
         }
-        .Connecting { fd, left, roots, until } => {
+        .Connecting { fd, until } => {
             let stands = answered(fd)
-            if stands is .None && now < until { return .Some(.Connecting { fd, left, roots, until }) }
-            if !(stands is .Some(true)) { std.sys.Net.close_quiet(move fd); return next_place(left, roots, now) }
-            if !(goal.scheme is .Https) { return (Road.Bare { fd }).step(goal, mut ws, mut events, now, wall) }
+            if stands is .None && now < until { return .Some(.Connecting { fd, until }) }
+            if !(stands is .Some(true)) { std.sys.Net.close_quiet(move fd); return rest.next(now) }
+            if !(goal.scheme is .Https) { return (Road.Bare { fd }).step(goal, mut rest, mut ws, mut events, now, wall) }
             let name: Option<tls.ServerName> = try tls.ServerName.parse(goal.host)
             let .Some(server_name) = name else { std.sys.Net.close_quiet(move fd); return .None }
-            let hs = tls.io.Handshake.client_manual(tls.ClientConfig { server_name, roots, alpn: ["http/1.1"] }, move fd, entropy(), wall)
-            (Road.Shaking { hs }).step(goal, mut ws, mut events, now, wall)
+            let hs = tls.io.Handshake.client_manual(tls.ClientConfig { server_name, roots: rest.roots.clone(), alpn: ["http/1.1"] }, move fd, entropy(), wall)
+            (Road.Shaking { hs }).step(goal, mut rest, mut ws, mut events, now, wall)
         }
         .Shaking { hs } => match move (try (move hs).advance()) {
             .Ok(.Waiting { hs }) => .Some(.Shaking { hs })
-            .Ok(.Open { stream }) => (Road.Safe { stream }).step(goal, mut ws, mut events, now, wall)
-            .Err(_) => .None
+            .Ok(.Open { stream }) => (Road.Safe { stream }).step(goal, mut rest, mut ws, mut events, now, wall)
+            .Err(_) => rest.next(now)
         }
-        open => (move open).talk(mut ws, mut events)
+        open => {
+            let next = (move open).talk(mut ws, mut events)
+            // A socket stands: nobody needs the rest any more.
+            if events.any({ e => e is .Opened { .. } }) { rest = Looked {} }
+            if move next is .Some(road) { return .Some(move road) }
+            // Somebody took the call, and no socket came of it. The next one hears our first words anew.
+            let hello: Option<http.WsClient> = try greeting(goal)
+            ws = (move hello)?
+            rest.next(now)
+        }
     }
 }
-/// The first of these addresses that can be tried at all.
-fn next_place(places: Vec<std.sys.SocketAddr>, roots: tls.TrustStore, now: u64) -> Option<Road> needs { std.sys.Net } {
-    for i in 0..places.len() {
-        let started: Option<std.os.TcpConnectStart> = try std.sys.Net.connect_start(places[i])
+/// The next of these addresses that can be tried at all.
+priv fn Looked.next(mut l: Looked, now: u64) -> Option<Road> needs { std.sys.Net } {
+    while l.places.try_remove(0) is .Some(place) {
+        let started: Option<std.os.TcpConnectStart> = try std.sys.Net.connect_start(place)
         match move started {
-            .Some(.Connected { fd }) | .Some(.InProgress { fd }) => return .Some(.Connecting { fd, left: places.view_of()[i + 1..].to_vec(), roots: roots.clone(), until: now + ONE_ADDRESS })
+            .Some(.Connected { fd }) | .Some(.InProgress { fd }) => return .Some(.Connecting { fd, until: now + ONE_ADDRESS })
             .None => {}
         }
     }
