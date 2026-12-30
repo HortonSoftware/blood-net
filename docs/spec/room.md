@@ -44,7 +44,7 @@ The seam to `ways.md`. The block at the end of this part stands in `net/ways.blo
 - **A `Peer` is one start of one program over all ways together.** Everything goes out on every open line, so the ways must know which lines end at the same program. The room counts promises by it.
 - **`Who.start`** tells a program that was started again from the one before. After `shut` the next `who(.None).start` is another number: a room that is closed and opened again in the same program has forgotten its promises too.
 - **`Who.ids`** holds all that is proven, so whoever came by Steam yesterday and by link today finds their seat. `owner` is for bans of borrowed copies.
-- **Every machine of a match puts up the same sign.** So a link stays good as long as one machine of the match is there, and leads to any of them.
+- **Every machine of a match puts up the same sign**, but for `host`, which whoever holds the room leaves empty, and for `name` in the match of a program without a player: there each gives its own. So a link stays good as long as one machine of the match is there, and leads to any of them.
 - **A wish has a function of its own**, because behind a flood of packets it would wait.
 
 What no signature shows. The room relies on all of it:
@@ -475,8 +475,9 @@ pub enum Guests {
 }
 
 /// Who may come in from now on: `Nobody`, `Invited`, `Friends` or `Everybody`. A match begins with `Nobody`. Whoever has a seat
-/// always finds back to it. Only the `host` of the match can do this. Called again with what already holds it changes nothing,
-/// only a search ends by it.
+/// always finds back to it. Only the `host` of the match can do this. Called again with what already holds it leaves the
+/// door as it is. But it always ends a search, takes a refusal off the screen, and whoever still waits to leave is out at once.
+/// So call it when this player decides something, not in every picture.
 pub fn Room.admit‹B›(mut r: Room<W, P, C>, guests: Guests) needs { Net }
 /// Invites one of the `friends` by their id. Without one it opens the window in which this player picks, if there is such a
 /// window. While the door lets somebody in, guests may invite as well. A door that lets nobody in is opened only by an
@@ -1863,6 +1864,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | status: each line of 2.1 at its moment | One match that passes through all seven. With the door open to friends and no way in open it stays "You are playing alone." |
 | trouble: a world that is too large, and pads that are too large | The two sentences of 10.1 |
 | numbers: a match that has used them all goes on | It begins with the count 2,096,990: nothing ends, and a newcomer is refused |
+| door: a place that is no place says so | 1.6. `join("")` while one way has no link |
 | room: any number of calls a second sends 60 packets a second | `Room.step` 20, 60, 144 and 240 times a second, with a `Net` that counts |
 | memory: a thousand matches need no more than two hundred | A room without a player; `std.perf.heap_bytes()` after 200 and after 1,000 matches: at most 64 KB apart |
 | still: while the world stands still the picture does too | 8.1. A guest whose room is silent, 200 pictures after its 60 ticks are used up: all alike |

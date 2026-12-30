@@ -919,9 +919,9 @@ layer OnWire(move wire: Shared<Mutex<Wire>>, side: u64): net.Net {
     fn dial(place: str) -> bool {
         Shared.with_mutex(wire) { mut w =>
             w.said.push("$side goes to $place")
-            if !w.up { w.up = true; w.line += 1; for k in 0..2 { w.mail[k].push((.Came(net.Peer { id: w.line }), [])) } }
+            if !w.up && place != "" { w.up = true; w.line += 1; for k in 0..2 { w.mail[k].push((.Came(net.Peer { id: w.line }), [])) } }
         }
-        true
+        place != ""
     }
     fn wish() -> Option<str> { Shared.with_mutex(wire) { mut w => if side == 1 && w.found.len() > 0 { .Some(w.found.remove(0) ?? "") } else { .None } } }
     fn shut(_why: net.Why) {}
@@ -941,7 +941,7 @@ layer OnWire(move wire: Shared<Mutex<Wire>>, side: u64): net.Net {
     }
     fn part(peer: net.Peer, why: net.Why) { Shared.with_mutex(wire) { mut w => if w.up && peer.id == w.line { w.up = false; w.mail[1 - side].push((.Left(peer, why), [])) } } }
     fn who(peer: Option<net.Peer>) -> net.Who { let k = if peer is .None { side } else { 1 - side }; net.Who { there: k != side, ..who(k, 1_000 + k * 1_000) } }
-    fn doors() -> Vec<net.Door> { [net.Door { way: "Wire", open: true, state: "", link: "wire:$side" }] }
+    fn doors() -> Vec<net.Door> { [net.Door { way: "Wire", open: true, state: "", link: "wire:$side" }, net.Door { way: "Other", open: false, state: "It is not running.", link: "" }] }
     fn invite(_friend: str) {}
     fn friends() -> Vec<net.Friend> { [] }
     fn rooms() -> Vec<net.Found> { [] }
@@ -1000,6 +1000,18 @@ test "search: a found match is tried at once, and a refusal lets the search go o
     put_away(move wire, a, b)
 }
 
+// One of the two ways has no link.
+test "door: a place that is no place says so" {
+    let wire = Shared.new_mutex(Wire {})
+    let (a, b) = (on_wire(wire, 0, net.Setup {}), on_wire(wire, 1, net.Setup {}))
+    provide { OnWire(wire.share(), 0) } { a.join("") }
+    both(wire, mut a, mut b, 5)
+    let nowhere = a.status() is .Out(.NoSuchRoom)
+    provide { OnWire(wire.share(), 0) } { a.leave(); a.join("wire:0") }
+    both(wire, mut a, mut b, 5)
+    assert nowhere && a.status() is .Alone && told(wire).count({ x => x == "0 goes to wire:0" }) == 0
+    put_away(move wire, a, b)
+}
 test "room: any number of calls a second sends 60 packets a second" {
     for calls in [20u64, 60, 144, 240] {
         let wire = Shared.new_mutex(Wire {})
