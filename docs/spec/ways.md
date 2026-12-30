@@ -502,7 +502,7 @@ Nothing pops up and nothing is asked. The game plays, the other ways work, and t
 | `NoFile` | This copy of the game came without Steam. | no |
 | `WrongFile` | The file steam_api64.dll beside the game is of another version. | no |
 | `NotRunning` | Steam is not running. Start it and it will be found. | every 5 s |
-| `Refused` | Steam does not open this game for this account. | no |
+| `Refused` | Steam does not open this game for this account. | no. After `NotRunning` or `Closed` it does not count: a Steam that has only just been started runs already and says no until somebody is signed in to it *(assumed)*. The row before stays, and 5 s later it is asked again |
 | `TooOld` | Steam is too old for this game. Let it update, then start the game again. | no |
 | `OtherGame` | Steam takes this for another game. | no |
 | `Closed` | Steam was closed. The match goes on without it. | every 5 s |
@@ -516,9 +516,10 @@ The first line that fits is the door. `open` is true only in the last three.
 | State | Sentence |
 |---|---|
 | no session | the one above |
-| the session is being opened, or the relay is not ready for the first 30 s | Steam is getting ready. |
-| the relay is still not ready | Steam's network cannot be reached. The game keeps trying. |
+| the session is being opened, or for the first 30 s a server has no number yet | Steam is getting ready. |
 | Steam is not signed in | Steam is offline. Nobody new can join over it until it is back. |
+| the relay is not ready for the first 30 s | Steam is getting ready. |
+| the relay is still not ready | Steam's network cannot be reached. The game keeps trying. |
 | no sign yet, or `guests` is `Nobody` | Nobody can join just now. |
 | Steam refused to make the lobby with result 25 or 84 | Steam wants a short break. The game tries again. |
 | it refused with 15 | Steam does not let this account open a match yet. |
@@ -535,6 +536,8 @@ If Steam's window cannot open, the last three go on with: " Steam's window is of
 ### Waiting for the relay
 
 All lines go over Valve's network. News `SteamRelayNetworkStatus_t` (1281) tells its state: 100 is ready, 1 to 3 on the way, below 0 trouble. It takes a few seconds *(read)*; 1 s in a game and 4 to 6 s in a probe *(theirs: steam-map)*. The lobby is made meanwhile. Calls wait until the relay is ready.
+
+**Nobody looks again for a relay that has failed, unless the program does something that needs it:** asks how it stands, calls or is called *(read: steamnetworkingtypes.h)*. We call nobody without it, so once a second, as long as it is not ready, we ask with `NetworkingUtils.GetRelayNetworkStatus`. After how long Steam gives one up is open.
 
 Whose address may be seen by whom is the players' own setting in Steam. We leave it as it is *(read: `P2P_Transport_ICE_Enable` -1)*.
 
@@ -846,6 +849,7 @@ Each manner of Steam, where it is from, and the test that needs it. The tests ar
 | The two answers to `create_lobby` come in either order (`entered_first`) | read: the header promises both, no order | "the door says ready only when the relay is", run with both orders |
 | An answer comes after we no longer want it | theirs: steam-others | "every lobby Steam ever let us into is left, also a late one" |
 | The relay takes its time, or never comes (`relay`) | read | "the door says ready only when the relay is" |
+| A relay that has failed is looked for again only when somebody asks how it stands, calls or is called (`gives_up`) | read: steamnetworkingtypes.h; after how long it fails is open | "a relay that has failed is asked for again" |
 | The window cannot open at first, or never (`window`) | read | "an invitation through Steam's window brings a friend in", "without Steam's window the friends list invites" |
 | `start` holds up its caller (`start`) | open | "the other ways go on while Steam starts" |
 | The member list is up to 2.5 s late (`members`), and not equally late for everybody (`slow`) | theirs: steam-own | "somebody in the lobby is let in although Steam tells of them late" |
@@ -1671,7 +1675,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | one click is one wish | Steam tells of it in two ways |
 | a lobby that does not let us in says why | all answers from 2 to 15, each with its sentence |
 | a lobby that is left by its last member is no match | also when two accept each other at the same moment |
-| the door says ready only when the relay is | both orders of the two answers. **Bug: the lobby is enough** |
+| the door says ready only when the relay is | both orders of the two answers. **Bug: the lobby is enough**. A Steam that is offline from the start says so. Bug: the relay is looked at first |
 | every lobby Steam ever let us into is left, also a late one | **Bug: an answer that nobody waits for is dropped** |
 | friends see Join Game while the room is open and nothing after | after `Nobody`, `leave`, `shut`, `dial` and the end. **Bug: only the host clears it** |
 | the lobby's places follow the room after every coming and going | the example in part 2. **Bug: they are set once** |
@@ -1688,6 +1692,8 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a lobby whose owner does not play is left for a new one | the owner is banned, or has had no seat for 30 s. Everybody is in the new lobby, and a friend comes in through it. **Bug: nobody looks at the owner** |
 | Steam closes in mid-match and opens again | the match goes on over the relayed line, then back over Steam. **Bug: an old number is used after the end** |
 | Steam offline for a minute ends nothing | |
+| a relay that has failed is asked for again | a start before the network is there, two in one home whose router starts again, the guest of a server. Bug: nobody asks |
+| a Steam that is only just starting is asked again | it runs and says no for 15 s, to a player and to a server. Bug: the no is the last word |
 | a PC that slept for a minute finds its lines again | |
 | the other ways go on while Steam starts | real time, two threads, a start that takes half a second |
 | a game without Steam plays on and says why | every `NoSteam` with its sentence, and no second look where none helps |

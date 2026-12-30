@@ -31,7 +31,7 @@ struct Counter {
     trouble: Option<NoSteam> = .None, starting: bool = false, look_at: u64 = 0
     now: u64 = 0, begun: u64 = 0, run_at: u64 = 0, own_first: bool = false
     /// The number that Steam has given this server, 0 before that, and the word that opens it. Together they are the link.
-    me: u64 = 0, word: str = "", online: bool = false, relay: i32 = 0
+    me: u64 = 0, word: str = "", online: bool = false, relay: i32 = 0, relay_at: u64 = 0
     up: bool = false, sign: net.Sign = net.Sign {}, seated: Vec<u64> = [], banned: Vec<u64> = []
     given: u64 = 0, guests: Vec<Guest> = [], papers: Vec<Paper> = [], unproven: Vec<(u64, u64)> = [], tidings: Vec<net.Tiding> = []
 }
@@ -89,15 +89,17 @@ fn Counter.is_there(d: Counter) -> bool { d.trouble is .None && !d.starting }
 /// `Client.is_running` looks for the Steam of a player, and a server needs none. So it tries the start itself.
 fn Counter.shall_start(mut d: Counter, now: u64) -> bool {
     d.now = std.num.max(d.now, now)
-    if d.starting || !(d.trouble is (.Some(.NotRunning) | .Some(.Closed))) || d.now < d.look_at { return false }
+    if d.starting || !d.may_come_back() || d.now < d.look_at { return false }
     d.starting = true
     true
 }
+fn Counter.may_come_back(d: Counter) -> bool { d.trouble is (.Some(.NotRunning) | .Some(.Closed)) }
 fn Counter.started(mut d: Counter, no: Option<NoSteam>, now: u64) {
     d.now = std.num.max(d.now, now)
     d.starting = false
-    d.trouble = no
     d.look_at = d.now + 5 * SECOND
+    if no is .Some(.Refused) && d.may_come_back() { return () } // see `Desk.started`
+    d.trouble = no
     d.begun = d.now
 }
 fn Counter.is_closed(mut d: Counter) needs { Client } {
@@ -151,13 +153,14 @@ fn Counter.door(d: Counter) -> net.Door {
     let (state, open) = d.sentence()
     net.Door { way: "Steam", open, state, link: d.places().get(0) ?? "" }
 }
-/// The first that fits, as for a player.
+/// The first that fits, as for a player. But a server is signed in only after its start, and has no number before that.
 fn Counter.sentence(d: Counter) -> (str, bool) {
     if !d.starting && d.trouble is .Some(.ByHand) { return ("This server was started without --steam.", false) }
     if !d.starting && d.trouble is .Some(no) { return (no.told(), false) }
-    if d.starting || (d.relay != READY || d.me == 0) && d.now < d.begun + 30 * SECOND { return ("Steam is getting ready.", false) }
-    if d.relay != READY { return ("Steam's network cannot be reached. The game keeps trying.", false) }
+    if d.starting || d.me == 0 && d.now < d.begun + 30 * SECOND { return ("Steam is getting ready.", false) }
     if !d.online { return ("Steam is offline. Nobody new can join over it until it is back.", false) }
+    if d.relay != READY && d.now < d.begun + 30 * SECOND { return ("Steam is getting ready.", false) }
+    if d.relay != READY { return ("Steam's network cannot be reached. The game keeps trying.", false) }
     if !d.up || d.sign.guests is .Nobody { return ("Nobody can join just now.", false) }
     if d.sign.taken >= d.sign.seats { return ("The match is full.", false) }
     (match d.sign.guests { .Everybody => "Everybody can join.", .Friends => "Friends can join.", _ => "Whoever has the link can join." }, true)
@@ -201,6 +204,7 @@ fn Counter.knows(d: Counter, who: u64) -> bool { d.sign.guests is .Everybody || 
 fn Counter.paper(d: Counter, who: u64) -> Paper { d.papers.find({ p => p.who == who }) ?? Paper { who } }
 /// Lets in whoever has shown the word and a ticket. Steam's last word on a ticket mostly comes in a moment; if there is none after 5 s, the ticket is good enough that Steam looks at it.
 fn Counter.run(mut d: Counter) needs { Client } {
+    if d.relay != READY && d.now >= d.relay_at { d.relay_at = d.now + SECOND; d.relay = Client.relay().0 } // as in `Desk.run`
     for g in [g for g in d.guests if !g.told] {
         let Some(i) = d.guests.find_index({ o => o.id == g.id }) else { continue }
         let (p, late, may) = (d.paper(g.who), d.now >= g.since + SHOW, g.has_word || d.knows(g.who))

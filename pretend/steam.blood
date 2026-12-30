@@ -21,6 +21,9 @@ pub struct Habits {
     /// Until the relay is ready, and until Steam's own window can open.
     pub relay: u64 = 1_000
     pub window: u64 = 1_500
+    /// After so long without a network the relay has failed. By Valve's header it is looked for again only when somebody asks how it stands, calls or is called. When it fails
+    /// nobody has said. Half of all stories over Steam have it.
+    pub gives_up: u64 = NEVER
     /// How long `start` holds up whoever calls it, in 60ths of a second. Only for a test on a real clock: in a town no `sleep` takes any time.
     pub start: u64 = 0
     pub wish: u64 = 50
@@ -129,7 +132,9 @@ struct Own {
     session: u64 = 0, since: u64 = 0
     /// Steam was closed under this session, and the program has read it.
     gone: bool = false, told: bool = false
-    online: bool = false, relay: bool = false, server: u64 = 0
+    online: bool = false, server: u64 = 0
+    /// How it stands with the relay, by Valve's numbers, and since when it is looked for, or has failed.
+    relay: i32 = 0, relay_at: u64 = 0
     /// A server that signs in, or a player, and when their Steam last said that it reaches nobody.
     signs: bool = false, tried: u64 = 0
     /// When the program last called anything, last asked for news, and since when nobody reaches its computer.
@@ -166,7 +171,9 @@ struct Look { by: u64, session: u64, who: u64, paper: u64, again: bool, open: bo
 /// reaches them.
 struct Due { at: u64, who: u64, session: u64, servers: bool, what: What }
 enum What {
-    Tell(steam.Word), SignedIn, Relay
+    Tell(steam.Word), SignedIn
+    /// What comes of looking for the relay, if it is still looked for since then.
+    Relay { since: u64, state: i32 }
     Made { call: u64, kind: i32, places: u32 }, Joined { call: u64, lobby: u64, asked: u64 }, Listed { call: u64, tag: str, reach: i32, most: u32 }
     Seen { seat: u64, whom: u64, inside: bool, owner: u64 }, Read { seat: u64, key: str, value: str }, ReadAll(u64)
     Rings(u64), Stands { wire: u64, side: u64, state: i32 }, Shut { wire: u64, side: u64, reason: i32 }, Broken { wire: u64, side: u64, reason: i32 }
@@ -245,7 +252,7 @@ fn Valve.happens(mut v: Valve, move d: Due) {
     match move d.what {
         .Tell(word) => v.tells(who, move word)
         .SignedIn => { v.steams[who].server = SERVER + who + 1000 * v.number(); v.steams[who].online = true; v.tells(who, .Online) }
-        .Relay => { v.steams[who].relay = true; v.tells(who, .Relay { state: steam.valve.k_ESteamNetworkingAvailability_Current }) }
+        .Relay { since, state } => if v.steams[who].relay_at == since { v.relays(who, state) }
         .Made { call, kind, places } => v.made(who, call, kind, places)
         .Joined { call, lobby, asked } => {
             let answer = v.answer(who, lobby, asked)
@@ -315,6 +322,10 @@ fn Valve.looks_after(mut v: Valve, who: u64) {
     }
     let since = v.steams[who].away ?? v.now
     v.steams[who].away = .Some(since)
+    if v.steams[who].session != 0 && !v.steams[who].gone && !v.has_failed(who) && v.now - std.num.max(since, v.steams[who].relay_at) >= v.habits.gives_up * MS {
+        v.steams[who].relay_at = v.now
+        v.relays(who, if v.has_relay(who) { steam.valve.k_ESteamNetworkingAvailability_Previously } else { steam.valve.k_ESteamNetworkingAvailability_CannotTry })
+    }
     if v.offline.contains(who) && v.now - since >= v.habits.kicked * MS {
         for r in 0..v.rooms.len() { if v.rooms[r].seats.any({ s => s.who == who }) { v.steps_out(who, r); v.rooms[r].put_out.push(who); v.tells(who, .Kicked { lobby: LOBBY + r }) } }
     }
@@ -349,6 +360,20 @@ fn Valve.looks_at(mut v: Valve, who: u64) {
     if !v.steams[who].online && reached && (v.steams[who].role is .Player || v.steams[who].server != 0) { v.steams[who].online = true; v.tells(who, .Online) }
 }
 
+/// So it stands with the relay of `who` from now on, and they hear of it.
+fn Valve.relays(mut v: Valve, who: u64, state: i32) { v.steams[who].relay = state; v.tells(who, .Relay { state }) }
+fn Valve.has_relay(v: Valve, who: u64) -> bool { v.steams[who].relay == steam.valve.k_ESteamNetworkingAvailability_Current }
+fn Valve.has_failed(v: Valve, who: u64) -> bool { v.steams[who].relay <= steam.valve.k_ESteamNetworkingAvailability_Previously }
+fn Valve.looks_for_relay(mut v: Valve, who: u64) {
+    let since = v.now
+    v.steams[who].relay_at = since
+    v.relays(who, if v.has_failed(who) { steam.valve.k_ESteamNetworkingAvailability_Retrying } else { steam.valve.k_ESteamNetworkingAvailability_Attempting })
+    if v.habits.relay == NEVER { v.later(5_000, who, false, .Relay { since, state: steam.valve.k_ESteamNetworkingAvailability_Retrying }) }
+    else { v.later(v.habits.relay, who, true, .Relay { since, state: steam.valve.k_ESteamNetworkingAvailability_Current }) }
+}
+/// Somebody does something for which the relay of `who` is needed. Nothing else makes one that has failed try again.
+fn Valve.needs_relay(mut v: Valve, who: u64) { if v.has_failed(who) { v.looks_for_relay(who) } }
+
 // ---- the session ----
 
 fn Valve.starts(mut v: Valve, me: u64, role: steam.Role, app: u32, now: Moment) -> Option<steam.NoSteam> {
@@ -364,8 +389,7 @@ fn Valve.starts(mut v: Valve, me: u64, role: steam.Role, app: u32, now: Moment) 
     own.shown = v.steams[me].shown.clone(); own.away = v.steams[me].away
     v.steams[me] = own
     for number in v.others.clone() { v.tells(me, .Other { number }) }
-    v.tells(me, .Relay { state: steam.valve.k_ESteamNetworkingAvailability_Attempting })
-    if v.habits.relay == NEVER { v.later(5_000, me, false, .Tell(.Relay { state: steam.valve.k_ESteamNetworkingAvailability_Retrying })) } else { v.later(v.habits.relay, me, true, .Relay) }
+    v.looks_for_relay(me)
     .None
 }
 fn Valve.stops(mut v: Valve, me: u64, now: Moment) {
@@ -677,6 +701,7 @@ fn Valve.connect(mut v: Valve, me: u64, to: u64) -> u32 {
     let i = v.wires.len()
     v.wires.push(Wire { to, ends: [End { who: me, session: v.steams[me].session, open: true, known: .Some(v.now), heard: v.now, at: v.now }, End {}] })
     v.says(i, 0, CONNECTING, 0)
+    v.needs_relay(me)
     if v.offline.contains(me) { v.later(100, me, false, .Broken { wire: i, side: 0, reason: OFFLINE_MODE }) } else { v.later(2 * v.habits.travel, me, false, .Rings(i)) }
     line(i, 0)
 }
@@ -693,7 +718,9 @@ const NO_ANSWER: i32 = steam.valve.k_ESteamNetConnectionEnd_Misc_Timeout
 /// A call reaches the other side only once both relays are ready, both are signed in, and their program asks Steam for news.
 fn Valve.rings(mut v: Valve, caller: u64, i: u64) {
     if !v.wires[i].ends[0].open || v.wires[i].ends[0].state != CONNECTING { return }
-    if v.whose(v.wires[i].to) is .Some(called) && v.steams[called].relay && v.steams[called].online && v.steams[caller].relay && v.steams[caller].online
+    // Valve's servers tell the other side of the call, and that one looks for its relay then.
+    if v.whose(v.wires[i].to) is .Some(called) && v.steams[called].online && v.carries(caller, called) && v.carries(called, caller) { v.needs_relay(called) }
+    if v.whose(v.wires[i].to) is .Some(called) && v.has_relay(called) && v.steams[called].online && v.has_relay(caller) && v.steams[caller].online
         && v.carries(caller, called) && v.carries(called, caller) {
         v.wires[i].ends[1] = End { who: called, session: v.steams[called].session, open: true, heard: v.now, at: v.now }
         v.says(i, 1, CONNECTING, 0)
@@ -928,6 +955,7 @@ pub layer Steam(move valve: Shared<Mutex<Valve>>, me: u64): steam.Client needs {
     fn sign_in(_title: str) { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "sign_in") { v.signs_in(me) } } }
 
     fn me() -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "me") { v.number_of(me) } else { 0 } } }
+    fn relay() -> (i32, str) { let now = moment(me); valve.with_mutex { mut v => if v.calls(me, now, "relay") { v.needs_relay(me); (v.steams[me].relay, "the relay of the stand-in") } else { (0, "") } } }
     fn is_online() -> bool { let now = moment(me); valve.with_mutex { mut v => v.calls(me, now, "is_online") && v.steams[me].online } }
     fn owner() -> u64 { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "owner") { person(of(v.borrowed, me) ?? me) } else { 0 } } }
     fn name(who: u64) -> str { let now = moment(me); valve.with_mutex { mut v => if v.plays(me, now, "name") { v.name(me, who) } else { "" } } }

@@ -5,7 +5,7 @@ namespace pretend
 /// One thing that a program does with its Steam. Its answer comes back as text.
 enum Ask {
     /// `Plays`: a start with the number of another game.
-    Start(steam.Role), Plays(u32), Stop, Running, Text, SignIn, Me, Online, Owner, Name(u64), Friends, State(u64), LobbyOf(u64), TextOf(u64)
+    Start(steam.Role), Plays(u32), Stop, Running, Text, SignIn, Relay, Me, Online, Owner, Name(u64), Friends, State(u64), LobbyOf(u64), TextOf(u64)
     Show(str, str), Hide, Window, Pick(u64, str), Invite(u64, u64, str)
     Create(i32, u32), Join(u64), Leave(u64), Members(u64), OwnerOf(u64), Kind(u64, i32), Places(u64, u32), Doors(u64, bool), Write(u64, str, str), Read(u64, str)
     Search(str, u32), Within(i32, u32), Found(u32)
@@ -22,6 +22,7 @@ fn asked(a: Ask, mut ticket: Vec<u8>) -> str needs { steam.Client, std.sys.Clock
         .Running => "${steam.Client.is_running()}"
         .Text => steam.Client.launch_text()
         .SignIn => { steam.Client.sign_in("floe"); "" }
+        .Relay => "${steam.Client.relay()}"
         .Me => "${steam.Client.me()}"
         .Online => "${steam.Client.is_online()}"
         .Owner => "${steam.Client.owner()}"
@@ -852,6 +853,44 @@ impl Scene for NoRelay {
         s.is(s.heard(1), "#0 to P2: 5 (5003)")
         s.is(s.heard(2), "relay 3; relay -10")
         s.tell(1, .Close(LINE, 1_000, false))
+    }
+}
+
+test "standin: a relay that has failed is looked for again only when somebody asks, calls or is called" {
+    let v = two()
+    v.habits.gives_up = 5_000
+    provide { Bare, Steam(nobody(), 0) } { assert play<RelayFails>(move v) == "" }
+}
+struct RelayFails {}
+impl Scene for RelayFails {
+    fn plays(s: Stage) {
+        s.ready()
+        // Their network is away for a moment, and then for longer.
+        for ms in [4_900u64, 5_100] {
+            s.is((s.heard(1), s.heard(2)), ("", ""))
+            s.valve.with_mutex { mut v => v.cut = [1, 2] }; s.town.wait(ms); s.valve.with_mutex { mut v => v.cut = [] }
+            s.town.wait(30_000)
+        }
+        s.is((s.heard(1), s.heard(2)), ("relay -100", "relay -100"))
+        // Ann asks. Ben does nothing, until she calls him.
+        s.is(s.ask(1, .Relay), "-10")
+        s.town.wait(1_100)
+        s.is((s.ask(1, .Relay), s.heard(1), s.heard(2)), ("100", "relay -10; relay 100", ""))
+        s.tell(1, .Call(person(2))); s.town.wait(1_300)
+        s.is((s.heard(1), s.heard(2)), ("#0 to P2: 1", "relay -10; relay 100; #1 from P1: 1"))
+        s.tell(1, .Close(LINE, 1_000, false)); s.tell(2, .Close(LINE + 1, 1_000, false)); s.turn()
+        // Whoever starts without a network has not had one yet. It is asked for in vain, and then a call brings it back.
+        s.tell(1, .Stop); s.turn(); s.forget()
+        s.valve.with_mutex { mut v => v.cut = [1] }
+        s.tell(1, .Start(.Player)); s.town.wait(5_100)
+        s.is(s.heard(1), "relay 3; relay -102")
+        s.is(s.ask(1, .Relay), "-10")
+        s.town.wait(5_100)
+        s.is(s.heard(1), "relay -10; relay -102")
+        s.valve.with_mutex { mut v => v.cut = [] }
+        s.tell(1, .Call(person(2))); s.town.wait(1_300)
+        s.is(s.heard(1), "#2 to P2: 1; relay -10; relay 100")
+        s.tell(1, .Close(LINE + 2, 1_000, false)); s.tell(2, .Close(LINE + 3, 1_000, false))
     }
 }
 

@@ -147,6 +147,9 @@ static void shown(const SteamNetworkingIdentity &i, char *into) { sprintf(into, 
 S_API void SteamAPI_SteamNetworkingIdentity_SetSteamID64(SteamNetworkingIdentity *me, uint64 id) { me->m_eType = k_ESteamNetworkingIdentityType_SteamID; me->m_cbSize = sizeof(id); me->m_steamID64 = id; }
 S_API bool SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32(ISteamNetworkingUtils *me, ESteamNetworkingConfigValue what, int32 value) { SAY("%s: SetGlobalConfigValueInt32 %d %d", who(me), what, value); return true; }
 S_API void SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(ISteamNetworkingUtils *me) { SAY("%s: InitRelayNetworkAccess", who(me)); }
+S_API ESteamNetworkingAvailability SteamAPI_ISteamNetworkingUtils_GetRelayNetworkStatus(ISteamNetworkingUtils *me, SteamRelayNetworkStatus_t *more) {
+	SAY("%s: GetRelayNetworkStatus", who(me)); memset(more, 0x55, sizeof *more); more->m_eAvail = k_ESteamNetworkingAvailability_Failed; strcpy(more->m_debugMsg, "no way to a relay"); return k_ESteamNetworkingAvailability_CannotTry;
+}
 S_API HSteamListenSocket SteamAPI_ISteamNetworkingSockets_CreateListenSocketP2P(ISteamNetworkingSockets *me, int port, int n, const SteamNetworkingConfigValue_t *o) { SAY("%s: CreateListenSocketP2P %d, %d options at %s", who(me), port, n, o ? "SOMETHING" : "nothing"); return is("no ear") ? 0 : 21; }
 S_API bool SteamAPI_ISteamNetworkingSockets_CloseListenSocket(ISteamNetworkingSockets *me, HSteamListenSocket s) { SAY("%s: CloseListenSocket %u", who(me), s); return true; }
 S_API HSteamNetPollGroup SteamAPI_ISteamNetworkingSockets_CreatePollGroup(ISteamNetworkingSockets *me) { SAY("%s: CreatePollGroup", who(me)); return is("no group") ? 0 : 31; }
