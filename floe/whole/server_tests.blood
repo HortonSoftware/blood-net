@@ -49,6 +49,63 @@ test "a server on Steam whose network was away for half a minute has its guests 
     }
 }
 
+/// The server is stopped, or its PC loses its power, or a guest's cable is out for two minutes, or the server's.
+@derive(Copy, Eq) enum Trouble { Stopped, Fell, GuestAway, ServerAway }
+/// Kim and Robin are on a server over Steam, and it has one of these. Two minutes later Sam presses "Join Game" on `whom`. How many the server, Kim, Robin and Sam see in the end, and whether Kim is
+/// on a server then.
+fn two_minutes_after(what: Trouble, whom: u64) -> str needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let (town, valve): (pretend.Town, Shared<Mutex<pretend.Valve>>) = (pretend.Town.new(4), Shared.new_mutex(pretend.Valve.new(["", "", "Kim", "Robin", "Sam"])))
+    let at = [Place.new() for _ in 0..4]
+    defer { (move town).end(); Shared.release_mutex(move valve); for p in move at { (move p).end() } }
+    let end = ""
+    scope {
+        let one = fork { without_a_player(town, valve, 1, at[0]) }
+        town.enter(1)
+        let two = fork { with_steam(town, valve, 2, at[1]) }
+        town.enter(2)
+        let three = fork { with_steam(town, valve, 3, at[2]) }
+        town.enter(3)
+        let four = fork { with_steam(town, valve, 4, at[3]) }
+        town.enter(4)
+        assert until(town, 10_000) { => at[0].steam_link() != "" }
+        for i: u64 in 1..=2 { at[i].does(screen.Hands { text: at[0].steam_link() }); assert until(town, 10_000) { => at[i].now().on_a_server() && at[0].people() == i } }
+        town.wait(1_000)
+        match what {
+            .Stopped => town.close(1),
+            .Fell => { valve.with_mutex { mut v => v.cut.push(1) }; town.close(1) }
+            _ => { let who = if what is .GuestAway { 2u64 } else { 1 }; valve.with_mutex { mut v => v.cut.push(who); v.offline.push(who) } }
+        }
+        town.wait(120_000)
+        valve.with_mutex { mut v => if v.offline.len() > 0 { v.cut = []; v.offline = [] } }
+        town.wait(15_000)
+        assert at[1].people() == 2 && at[2].people() == 2
+        valve.with_mutex { mut v => v.accept(4, whom) }
+        assert until(town, 10_000) { => at[1].people() == 3 && at[2].people() == 3 && at[3].people() == 3 }
+        end = "${seen_by(at)}${if at[1].now().on_a_server() { ", on a server" } else { "" }}"
+        for who: u64 in 1..=4 { town.close(who) }
+        (move one).join_ok()
+        (move two).join_ok()
+        (move three).join_ok()
+        (move four).join_ok()
+    }
+    end
+}
+@timeout(ms: 300_000)
+test "a friend finds the match whose server has gone, over Steam" {
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(Shared.new_mutex(pretend.Valve.new(["", "Nobody"])), 0) } {
+        assert two_minutes_after(.Stopped, 2) == "2 3 3 3"
+        assert two_minutes_after(.Fell, 3) == "2 3 3 3"
+        // The server is back at its old place, but too late. It keeps the seats of the old match until somebody new asks.
+        assert two_minutes_after(.ServerAway, 2) == "2 3 3 3"
+    }
+}
+@timeout(ms: 300_000)
+test "a guest whose own network was away for two minutes gets back on their server, over Steam" {
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(Shared.new_mutex(pretend.Valve.new(["", "Nobody"])), 0) } {
+        assert two_minutes_after(.GuestAway, 2) == "3 3 3 3, on a server"
+    }
+}
+
 /// Floe as a server for browsers runs it.
 fn serves_pages(town: pretend.Town, internet: view Shared<Mutex<pretend.Web>>, who: u64, at: Place) needs { web.Pipes, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random } {
     provide { pretend.Clock(town.clock()), pretend.Dice(who), net.Shelf.Forget, net.Ways.None, pretend.Browser(internet.share(), who), web.Live(web.at("https://play.example.org")), net.Lines(net.game("floe", floe.RULES)) } { serve(town, who, who, at.seen) }

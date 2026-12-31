@@ -91,6 +91,8 @@ struct Desk {
     marked: Vec<str> = [], marks: Vec<Mark> = []
     /// Once a second.
     look_again: u64 = 0
+    /// Since when this machine has a line to others of its match and none to the server whose guest it is, and whether that server has said goodbye.
+    served: u64 = 0, bye: bool = false
 }
 
 /// A lobby or a server, from the moment on when this machine sets out for it.
@@ -265,6 +267,7 @@ fn Desk.run(mut d: Desk) needs { net.Ways, Client } {
     if !d.is_there() { return () }
     if again && d.relay != READY { d.relay = Client.relay().0 } // one that has failed comes back only for whoever asks
     if again && d.lobby != 0 { d.look_inside(); d.mind_keeper() }
+    if again { d.mind_server() }
     if again && d.no_window { d.no_window = !Client.overlay() }
     d.make_lobby()
     d.write_lobby()
@@ -470,6 +473,13 @@ fn Desk.mind_keeper(mut d: Desk) needs { Client } {
     let banned = d.banned.contains(d.keeper)
     if d.lobby == 0 || d.away || d.keeper == 0 || d.keeper == d.me || d.seated.contains(d.keeper) && !banned { d.fine_at = d.now; return () }
     if d.sign.host is .None && !(d.sign.guests is .Nobody) && d.online && (banned || d.now >= d.fine_at + 30 * SECOND) { d.go_out(); d.aim = .None }
+}
+/// The match goes on without its server, which has said goodbye or was not heard for a minute. So whoever holds the room lets go of the place where it was, and makes a lobby. But not as long
+/// as this machine hears nobody of the match: then it is its own network that is away, and whoever is alone on a server finds their match only there.
+fn Desk.mind_server(mut d: Desk) {
+    let .Some(Aim { place: .Server { id, .. }, fresh, .. }) = d.aim else { return () }
+    if fresh || d.wires.any({ w => w.told && w.who == id }) || !d.wires.any({ w => w.told && d.seated.contains(w.who) }) { d.served = d.now; d.bye = false; return () }
+    if d.up && !d.away && d.sign.host is .None && (d.bye || d.now >= d.served + 60 * SECOND) { d.aim = .None }
 }
 
 // ---- A lobby of our own ----
@@ -752,6 +762,7 @@ fn Desk.is_over(mut d: Desk, i: u64, why: net.Why, by_them: bool) needs { Client
     Client.close(w.handle, 0, false)
     let _ = d.wires.try_remove(i)
     if w.told { tells_end(mut d.tidings, w.line(), why) }
+    if why is .Goodbye && !is_person(w.who) && d.others_there().contains(w.who) { d.bye = true }
     d.try_again(w.who, by_them && is_a_no(w.who, why))
     // The first no is what the player hears. That everybody there is busy is said only if nobody has more to say.
     if by_them && (is_a_no(w.who, why) || why is .Busy) && d.aim is .Some(a) && a.fresh && a.no is (.None | .Some(.Busy)) && d.others_there().contains(w.who) { d.aim = .Some(Aim { no: .Some(why), ..a }) }

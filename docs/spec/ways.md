@@ -733,7 +733,7 @@ Steam's lobby lives as long as one member is in it *(read)*, and Steam picks ano
 
 **An owner who does not play.** Steam may pick somebody who only sits in the lobby, also somebody banned. They could shut its door, or leave old data standing. So if the owner has had no seat for 30 s (their `steam:` id is not in `Sign.seated`), or stands in `Sign.banned`, the machine that holds the match leaves this lobby and makes a new one. The others follow its greeting ([Where a match can be found](#where-a-match-can-be-found)).
 
-If the last Steam player leaves, the lobby is gone. If the room's holder is on Steam, in no lobby, and the sign lets guests in, they make a new one.
+If the last Steam player leaves, the lobby is gone. If the room's holder is on Steam, in no lobby, and the sign lets guests in, they make a new one. The same after a server has gone ([A server with tickets](#a-server-with-tickets)).
 
 ### Steam closes, goes offline, comes back
 
@@ -810,13 +810,20 @@ The server's list in Steam's own window is not used: nothing in the plan needs i
 
 **Another number.** A server has no account, and Valve calls its number anonymous *(read: Valve's header)*. Nobody has seen yet whether it keeps the number over a break of its network *(open: [With the real Steam](#with-the-real-steam-by-a-person))*. If not, a guest whose line is gone calls somebody who is not there any more. So then the server calls, and is known by [what it has said](#under-another-number) and not by its number:
 
-- At every 101 it asks for its number. Is that another one, it calls everybody in `seated`, each again and again until they have had a line under the new one. Two tries lie 1, 2, 4 and then always 5 s apart. At no other time does a server call anybody.
+- At every 101 it asks for its number. Is that another one, it calls everybody in `seated`, each again and again until they have had a line under the new one. Two tries lie 1, 2, 4 and then always 5 s apart. At no other time does a server call anybody. After a long break it can do so only because its room has kept the seats meanwhile, for up to five minutes (6.8 in `docs/spec/room.md`).
 - Whoever belongs to a server and has the 16 bytes (19) from it takes the call of any other server and gives it 11 s to say them. Are they right, this player belongs to the new number from then on, also for "Join Game", and shows the word and a ticket for it as on every line. Are they wrong: `NotInvited`. Of each strange server one line is taken and 16 in all; for one more the oldest goes, with `Busy`. So strangers do not keep the right one out.
 - The room does not notice: the new line belongs to the machine that it knows ([Which lines belong together](#many-lines-one-peer)).
 
 The door has another link from then on, and the server's terminal says so. The old one leads nowhere: `NoSuchRoom`.
 
 **Guests of one server** have no lobby. They find each other through `Sign.seated` and call each other directly. Of two, the one with the smaller number calls at once, the other after 3 s.
+
+**A server that has gone** (new). Its guests play on, and then their match needs a door of its own. So whoever holds the room lets go of the server: at once after its goodbye, else when for a minute no line to it has stood while one to another player of the match has. They make a lobby as anywhere else, and the others follow their greeting. That the room still keeps the server's chair says nothing, because after a crash nobody gives it up. Whoever has a line to nobody of the match goes on calling the server for as long as the match lasts: either their own network is away, or they were alone with it, and they find their match only there.
+
+A server can come back after its guests have let go of it. Then there are two matches, theirs and that of the server, and nobody is led to the wrong one: the doors of the players and what their friends see name the lobby.
+
+- It was stopped and started again: it has another word, and mostly another number. The old link says `NotInvited` or `NoSuchRoom`.
+- Only its network was away, so number and word are the same. It keeps the seats of the old match until five minutes are over, counts nobody in, and gets nobody back. Whoever opens its old link asks for 6 s; then it begins again with them (6.8 in `docs/spec/room.md`). It calls its old guests only if its number is another one, and they do not take that call, because they belong to no server any more.
 
 A server needs Steam's own library on its PC. Where Steam is not installed, Valve gives it out as "Steamworks SDK Redist" *(assumed)*.
 
@@ -1861,7 +1868,8 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a server lets in whoever has its word and a ticket | not without the word, not with a bad or a used ticket. **Bug: the line opens before the ticket** |
 | silent callers do not keep anybody out of a server | 40 of them, without an end. Bug: the newest is turned away |
 | two guests of a server have a line of their own | |
-| a server with another number after a break finds its guests | 8 s without a network, then 20 s, then two new numbers before it reaches anybody. Each guest knows it as one and the same machine, their door has the new link, the old one leads nowhere. **Bug: it calls nobody, and the match stands still for ever** |
+| a match whose server has gone gets a lobby (new) | after a goodbye within 12 s, else after a minute and not after 37 s. A friend comes in through it, and whoever falls over then finds the match again. Bugs: the match stays with the server for good; its goodbye is not heard |
+| a server with another number after a break finds its guests | 8 s without a network, then 20 s, then two new numbers before it reaches anybody. Each guest knows it as one and the same machine, their door has the new link, the old one leads nowhere. The room here is made up and keeps every seat; `floe/whole/server_tests` plays half a minute with the real one. **Bug: it calls nobody, and the match stands still for ever** |
 | strange servers get no guest, and do not keep the right one out | 17 of them call at once, on eight lines each. Half say wrong bytes, half say nothing. Bug: whoever calls first is the server |
 | an achievement is marked once, also when Steam says no at first | |
 
