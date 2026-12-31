@@ -147,10 +147,11 @@ struct Core<W, P, C> {
     given: Vec<u64>
     lent: Vec<(u64, u64)>
     /// How many ticks early this player's newest press came, as the room said last. What this machine has gained on the clock with each tick since that press, or given back, in
-    /// sixteenths of a tick. When the pace was last changed. The newest press of which the room has told, and how early it was when it told of it first.
+    /// sixteenths of a tick. When the pace was last changed, and how early the presses came then. The newest press of which the room has told, and how early it was when it told of it first.
     margin: Option<i64>
     gains: Vec<(u64, i64)>
     paced: u64
+    looked: i64 = 0
     came: Option<(i64, i64)> = .None
     newest: (u64, u64)
     /// It cannot go on from what it has and needs the room's world. Or its own turned out wrong: before which tick, and a copy of it. And
@@ -459,13 +460,20 @@ fn Core.last_press<W, P: Copy, C>(c: Core<W, P, C>, t: u64) -> Option<(u64, P)> 
 /// How a guest stays so far ahead that its presses are in time (part 4.4). A machine that took the room over is ahead of it, and lets
 /// the room catch up.
 fn Core.pace<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>) {
-    if c.room { c.lean = if c.tick > c.confirmed { 1 } else { 0 }; c.gains = []; return () }
+    // What the room before said of its presses is about that one.
+    if c.room { c.lean = if c.tick > c.confirmed { 1 } else { 0 }; c.gains = []; c.margin = .None; c.came = .None; return () }
     if c.clock < c.paced + PACE { return () }
+    let gave = c.lean
     c.lean = 0
     let .Some(early) = c.early() else { return () }
     if early >= EARLY_LEAST && early <= EARLY_MOST { return () }
     c.paced = c.clock
-    if early > EARLY_MOST { c.lean = 1; return () }
+    if early > EARLY_MOST {
+        // Where the lease stops the room once in 17 ticks one tick in 17 steps is only what the room loses as well.
+        c.lean = if gave > 0 && early >= c.looked { 2 } else { 1 }
+        c.looked = early
+        return ()
+    }
     if early >= 0 { c.lean = early - EARLY_LEAST; return () }
     for _ in 0..std.num.min(EARLY_LEAST - early, 6) { let t = c.tick; c.play(); if c.tick > t { c.gains.push((t, 16)) } }
 }
@@ -624,6 +632,7 @@ fn Core.take_word<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default
     let end = x.first + x.rows.len()
     if (x.num, end) >= c.newest {
         c.newest = (x.num, end)
+        if c.trail.named.0 == c.term.num { c.trail.last = c.trail.named.1 }
         // Not when a list of this number that has changed more often is here already: then this word comes late.
         if x.num != c.source || !is_newer(c.listed, x.list) { c.spoken = x.list; c.trail.named = (x.num, x.list) }
         // When it says nothing of this player's presses any more, all that it said since the last one came was that one getting older (part 4.4).
@@ -661,14 +670,15 @@ fn Core.take_word<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default
 /// there is a number in which it knows as much.
 fn Core.needs<W, P, C>(c: Core<W, P, C>, known: u64) -> bool { (c.strange || c.spoken != c.listed) && c.lent.any({ x => x.1 > known }) }
 /// It stands in another number now, or in the same one again; until now it stood in the history `line`. In another one without the list of that it knows nobody
-/// (part 5.8), unless that grew right out of the one that its list is from. The words that it was given may be somebody else's there. It forgets them only now, because until
-/// now it said that it has them, and `inherit` takes them again if that list still knows whoever left.
+/// (part 5.8), unless that grew right out of the one that its list is from, or goes on with the very list that the room before had last: then it misses no more than it did there, until that room changes it. The words
+/// that it was given may be somebody else's there. It forgets them only now, because until now it said that it has them, and `inherit` takes them again if that list still knows whoever left.
 fn Core.goes_over<W, P, C>(mut c: Core<W, P, C>, line: u64) {
     let (same, strange) = (c.term.line == line, c.strange)
     c.notes_words()
     // Or it is the list that somebody handed on who stood in this number, or in one before it of the same room: they knew who is who there.
     let known = c.source & WHO == c.term.num & WHO && c.source >= c.term.line && c.source <= c.term.num
-    if c.spoken == c.listed { c.strange = false; c.root = c.term.line } else if known { c.strange = false } else if !same { c.strange = c.term.from != c.root }
+    let far = c.root != ELSEWHERE && c.root != c.term.line
+    if c.spoken == c.listed { c.strange = false; c.root = c.term.line } else if known { c.strange = false } else if !same || far { c.strange = c.term.from != c.root && (strange || c.spoken != c.trail.last) }
     if !same && (strange || c.strange) { c.given = []; c.lent = []; c.trail.ended = []; c.trail.terms = [] }
     // By which start somebody was known who has no chair any more nobody can tell there. Except when it grew right out of this one: whoever has a say from before its first tick is the same person.
     let (near, before) = (c.term.from == line, c.term.before)

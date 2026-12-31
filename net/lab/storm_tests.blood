@@ -345,6 +345,40 @@ test "referee: the last words of the stay before go out beside what is said now"
         assert "$how $what" == "$how $wrong"
     }
 }
+// The same with the last ticks of the number in which it stood then: twice the first time, and once in every step after that (how 0), with no tick more than its last words name (how 3). How 4: it stood in
+// another number. How 5: that was another program. How 6: another match. Under the number where it stands now it may tell more than it had then (how 7).
+test "referee: the last ticks of the stay before go out beside what is said now" {
+    for (how, wrong) in [(0u64, ""), (1, "too much was sent"), (2, "too much was sent"), (3, "went on after a goodbye"), (4, "too much was sent"), (5, "too much was sent"), (6, "too much was sent"), (7, "")] {
+        let (s, what) = (calm(2), "")
+        let (to, life, game, num, upto) = (net.Peer { id: s.l.machines[1].known[0].1 }, s.l.machines[1].core.life, s.l.machines[1].core.game, s.l.machines[1].core.term.num, s.l.machines[1].core.confirmed)
+        let old = if how == 7 { num } else { num - 2_048 }
+        let at: u64 = 0
+        let _ = net.Head.read(s.l.machines[1].said[0], mut at)?
+        let now: net.Said<Press> = net.Said.read(s.l.machines[1].said[0], mut at)?
+        let w = net.Bits.new()
+        net.Head { kind: net.PLAYER, why: 0, game }.write(mut w)
+        let was: u64 = if life > 100 { life - 9 } else { life + 9 }
+        net.Said { life: was, heir: .Some(16), state: old, first: if how == 3 || how == 7 { upto - 1 } else { upto }, ..now }.write(mut w)
+        let words = w.finish()
+        s.l.machines[1].core.term.num = old
+        let ticks: Vec<Vec<u8>> = []
+        if s.l.machines[1].core.word_from(0, upto - 5) is .Some(x) { ticks.push(x.0.finish()) }
+        s.l.machines[1].core.term.num = num
+        assert ticks.len() == 1
+        let (_, first, count) = net.reach(ticks[0])?
+        assert (first, first + count) == (upto - 5, upto)
+        let (_, g) = alone()
+        s.r.gone = [Gone { machine: 1, start: s.l.machines[1].start + (if how == 5 { 1 } else { 0 }), game: if how == 6 { game + 1 } else { game }, word: was << 28, had: (if how == 4 { num - 4_096 } else { old }, upto), until: 0, ..g }]
+        for k in 0..4u64 {
+            s.l.machines[1].core.errands.push(.Send { to, bytes: words.clone() })
+            let times: u64 = if how == 7 { 1 } else if k == 0 { if how == 1 { 3 } else { 2 } } else if how == 2 { 2 } else { 1 }
+            for _ in 0..times { s.l.machines[1].core.errands.push(.Send { to, bytes: ticks[0].clone() }) }
+            what = s.until(1)
+            if what != "" { break }
+        }
+        assert "$how $what" == "$how $wrong"
+    }
+}
 // A program without a player sends out its only guest for good and begins again in the same step. Then a room has done it, although no room of that match can be looked at any more. Whoever
 // is only sent out may come back, and so is asked.
 test "referee: a program without a player that sends out the last one has done it" {
@@ -459,6 +493,71 @@ test "referee: what somebody has pressed is not forgotten when the same mail tak
         if x { if y.sure { before += 1 } else { same += 1 } } else if known { after += 1 }
     }
     assert "${before > 0}, ${same > 0}, ${after > 0}, ${s.l.machines[0].core.was[2].life == life}" == "true, true, true, true"
+}
+// B reads in one step the list by which somebody else has the chair of C, what that one has pressed, and what C had pressed for the same nine ticks. B holds the room soon after and closes them with what the new one has pressed,
+// which goes on in the tick after them. The referee has to know that, whichever of the two packets came last. And what C had pressed as well: the next room may give it the chair back (part 5.8).
+test "referee: of two who have pressed for one seat in the same tick both are known" {
+    for last in 0..2 {
+        let s = calm(3)
+        let (was, at) = (s.l.machines[2].core.life, s.r.seen[1].at)
+        let first = s.r.histories[at].end()
+        let (new, num, mail): (u64, u64, Vec<Letter>) = (was % 127 + 1, s.l.machines[1].core.term.num, [])
+        // Somebody had that chair before both of them, and C has had another one with the same life.
+        for t in first..first + 9 { for (seat, life) in [(2u64, 99u64), (1, was)] { s.r.beside[1].push(InTime { tick: t + 1, start: s.l.machines[2].start, life, press: Press.default(), sure: true, seat: .Some(seat) }) } }
+        for k in 0..2 {
+            let (life, start) = if k == last { (was, s.l.machines[2].start) } else { (new, 77u64) }
+            let w = s.l.machines[2].core.head(net.PLAYER)
+            net.Said { life, pads: Vec.filled(9, Press { x: if k == last { 2 } else { 1 }, push: false }), ..voice(num, num, first) }.write(mut w)
+            mail.push(Letter { flight: Flight { from: 2, to: 1, start: s.l.machines[1].start, due: 0, bytes: w.finish() }, start })
+        }
+        s.r.arrives(s.l, 1, mail)
+        for (life, start) in [(new, 77u64), (was, s.l.machines[2].start)] {
+            s.l.machines[1].core.list.chairs[2].life = life.to_u8()
+            s.l.machines[1].core.list.chairs[2].start = start
+            if life == new { s.r.reads(s.l, 1) }
+            for t in first..first + 10 {
+                let (row, a, b): (Vec<net.Seat<Press>>, InTime, InTime) = (Vec.filled(8, .Empty), s.r.in_time[1][t % 128], s.r.pressed[1][t % 128])
+                if a.tick == t + 1 { row[0] = .Here(a.press) }
+                if b.tick == t + 1 { row[1] = .Here(b.press) }
+                row[2] = .Here(Press { x: if life == new { 1 } else { 2 }, push: false })
+                let what = if (try s.r.presses(s.l, 1, at, t, row)) is .Err(w) { w.what } else { "" }
+                assert "$last $life ${t - first} $what" == "$last $life ${t - first} "
+                s.r.histories[at].rows.append_copy(row)
+                s.r.histories[at].sums.push(0)
+            }
+            s.r.histories[at].rows.truncate((first - s.r.histories[at].cut) * s.r.seats)
+            s.r.histories[at].sums.truncate(first - s.r.histories[at].cut + 1)
+        }
+    }
+}
+// A room wakes up after two seconds and closes ten ticks from then, with what C had said in time. In its mail are presses of C's for the ticks 128 later, and for these it has no room yet. The referee has to know
+// both, also when an older packet of C's comes behind them, with five more that are in time.
+test "referee: what somebody presses 128 ticks later hides nothing that they had pressed in time" {
+    for late in [false, true] {
+        let s = calm(3)
+        let (life, at, first, num) = (s.l.machines[2].core.life, s.r.seen[0].at, s.l.machines[0].core.confirmed, s.l.machines[0].core.term.num)
+        let (upto, mail): (u64, Vec<Letter>) = (first, [])
+        while s.l.machines[0].core.others[2].inbox[upto % 128].0 == upto + 1 { upto += 1 }
+        for (from, many) in [(first + 68, 60u64), (first + 128, 10), (upto, 5)] {
+            if from == upto && !late { continue }
+            let w = s.l.machines[2].core.head(net.PLAYER)
+            net.Said { life, pads: Vec.filled(many, Press { x: 1, push: false }), ..voice(num, num, from) }.write(mut w)
+            mail.push(Letter { flight: Flight { from: 2, to: 0, start: s.l.machines[0].start, due: 0, bytes: w.finish() }, start: s.l.machines[2].start })
+        }
+        if late { upto += 5 }
+        s.r.arrives(s.l, 0, mail)
+        s.l.machines[0].core.confirmed = first + 10
+        s.r.reads(s.l, 0)
+        let known = [s.r.had(0, 2, t, life).tick == t + 1 for t: u64 in first - 59..first + 138]
+        assert "$late, ${upto > first}: ${[k for k: u64 in 0..known.len() if known[k] != (k + first < upto + 59 || k >= 127)]}" == "$late, true: []"
+        // And what was in time has to be in the row.
+        let row: Vec<net.Seat<Press>> = Vec.filled(8, .Empty)
+        for p in 0..2 { let x = if p == 0 { s.r.pressed[0][first % 128] } else { s.r.in_time[0][p * 128 + first % 128] }; if x.tick == first + 1 { row[p] = .Here(x.press) } }
+        for lost in [false, true] {
+            row[2] = .Here(if lost { Press { x: 99, push: false } } else { s.r.had(0, 2, first, life).press })
+            assert "$late $lost: ${if (try s.r.presses(s.l, 0, at, first, row)) is .Err(w) { sentence(w.what) } else { "" }}" == "$late $lost: ${if lost { "a press was lost" } else { "" }}"
+        }
+    }
 }
 test "referee: a press that goes on for too long, and one that ends too early" {
     // The game of a guest is busy, and then the holder's own.
@@ -649,6 +748,39 @@ test "referee: what a busy game has run before a world came is heard when it ask
         s.l.machines[1].busy = 0
         assert "$long $lost: ${s.until(150)} ${s.r.ears[1].mute}" == "$long $lost: $says false"
     }
+}
+// B has slept. In one step it reads what the room has closed meanwhile, with its own push in one tick (case 0) or in none (case 1), runs that, and then a whole world comes. The ticks before that
+// world are seen by nobody any more, but the sound of one of them may be heard. It need not: B may have got nothing but the world.
+test "referee: what was run in the step in which a world came may be heard as well" {
+    // In case 2 its game is busy then, and asks a little later. And whatever was told once is not told again.
+    for (case, heard, later, says) in [(0u64, 0u64, 0u64, ""), (0, 1, 0, ""), (0, 2, 0, "a cue was heard"), (0, 1, 1, "a cue was heard"), (1, 0, 0, ""), (1, 1, 0, "a cue was heard"), (2, 1, 0, "")] {
+        let s = calm(3)
+        s.plan.presses = false
+        assert s.until(120) == ""
+        let (t, at, what) = (s.l.machines[1].core.settled - 10, s.r.seen[1].at, "")
+        let k = s.r.closed_by(at, t)
+        assert s.r.histories[k].end() > t + 5 && s.r.histories[k].cut <= t
+        if case != 1 { s.r.histories[k].rows[(t - s.r.histories[k].cut) * 3 + 1] = .Here(Press { x: 0, push: true }); s.l.machines[1].core.rows[t % 512 * 3 + 1] = .Here(Press { x: 0, push: true }) }
+        s.r.ears[1] = Hearing { could: [], heard: 0, done: t - 5, mute: false, floor: s.l.machines[1].core.floor }
+        s.l.machines[1].core.floor = t + 5
+        s.l.machines[1].core.tick = t + 30
+        for (settled, cues, busy) in [(t + 5, 0u64, case == 2), (t + 5, heard, false), (t + 60, later, false)] {
+            if cues == 0 && settled == t + 5 && !busy { continue }
+            s.l.machines[1].core.settled = settled
+            if (try s.r.listens(s.l.machines[1].core, 1, [Heard.Push(1) for _ in 0..cues], busy)) is .Err(w) && what == "" { what = sentence(w.what) }
+        }
+        assert "$case $heard $later: $what" == "$case $heard $later: $says"
+    }
+}
+// Else those two would agree about it, and nobody could tell that anything is wrong.
+test "referee: no two worlds are spoiled in the same way" {
+    let s = calm(3)
+    let t = s.l.machines[1].core.confirmed
+    assert s.l.machines[2].core.confirmed == t
+    s.spoil(1, 0)
+    s.spoil(2, 0)
+    assert s.l.machines[0].core.sum_before(t) != s.l.machines[1].core.sum_before(t) && s.l.machines[0].core.sum_before(t) != s.l.machines[2].core.sum_before(t)
+    assert s.l.machines[1].core.sum_before(t) != s.l.machines[2].core.sum_before(t)
 }
 // B has compared a tick already when its world is spoiled. It is the next room, and what it says of that tick has to fit the world that it has now: else C would take its own for right.
 test "referee: a world that was spoiled has another sum at once, also in a tick that was compared before" {
