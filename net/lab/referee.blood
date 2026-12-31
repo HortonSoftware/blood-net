@@ -73,6 +73,8 @@ struct Referee {
     matches: Vec<Match>
     seen: Vec<Seen>
     in_time: Vec<Vec<InTime>>
+    /// The same of somebody else who had that seat before or has it now, and has pressed for the same tick, with their place in `in_time`.
+    beside: Vec<Vec<(u64, InTime)>>
     mail: Vec<(u64, InTime)>
     /// What each machine's own player pressed. And of each machine up to where it had run, in which step that was, and whether its game has called since then.
     pressed: Vec<Vec<InTime>>
@@ -137,7 +139,7 @@ fn Referee.new(n: u64, seats: u64) -> Referee {
     let nothing = InTime { tick: 0, start: 0, life: 0, press: Press { x: 0, push: false }, sure: false }
     Referee {
         step: 0, seats, histories: [], matches: [], seen: Vec.filled(n, Seen { start: 0, game: 0, word: 0, at: 0, line: 0, num: 0, floor: 0, confirmed: 0, settled: 0, odd: 0, rule: net.Rule { members: 0, chief: 0 } }),
-        in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], mail: [], pressed: [Vec.filled(128, nothing) for _ in 0..n], ran: Vec.filled(n, (0, 0, false)), ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), from: Vec.filled(n, (0, 0, 0)), mutely: Vec.filled(n, (0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
+        in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], beside: [[] for _ in 0..n], mail: [], pressed: [Vec.filled(128, nothing) for _ in 0..n], ran: Vec.filled(n, (0, 0, false)), ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), from: Vec.filled(n, (0, 0, 0)), mutely: Vec.filled(n, (0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
         height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], came: Vec.filled(n, (0, 0)), open: Vec.filled(n, (0, 0, 0)), ways: Vec.filled(n * n, 0), lags: Vec.filled(n, Lag { game: 0, room: 0, ticks: 0, step: 0, owed: 0 }), quiet: false, asked: [], guests: [], spoiled: 0, worlds: 0, bytes: [], counts: [],
     }
 }
@@ -357,6 +359,7 @@ fn Referee.moved(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     let into = l.machines[i].core.game
     if r.quiet && !r.guests.contains((i, into)) { r.guests.push((i, into)); r.asked.retain { x => l.machines[x.0].core.game != into } }
     for x in mut r.in_time[i] { x.tick = 0 }
+    r.beside[i].clear()
     // A match that goes on with the ticks of the one before knows what was pressed in them. Any other one, and another program, does not.
     let (first, same) = (l.machines[i].core.floor, old.start == l.machines[i].start)
     // The one that waits for a tick goes along (part 7.2).
@@ -607,9 +610,18 @@ fn Referee.reads(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
         x.1.sure = x.1.sure && now is .Some(_)
         let .Some(seat) = (if now is .Some(_) { now } else { x.1.seat }) else { continue }
         if x.0 != i || seat >= r.seats || seat == l.machines[i].core.me || x.1.tick > l.machines[i].core.confirmed + 128 || x.1.game != l.machines[i].core.game { continue }
-        let old = r.in_time[i][seat * 128 + (x.1.tick - 1) % 128]
-        if old.life != x.1.life || old.tick < x.1.tick || (old.tick == x.1.tick && x.1.sure) { r.in_time[i][seat * 128 + (x.1.tick - 1) % 128] = x.1 }
+        let at = seat * 128 + (x.1.tick - 1) % 128
+        let old = r.in_time[i][at]
+        // Two may have pressed for this seat in one tick, and whoever has the chair in the end is judged by their own.
+        if old.tick == x.1.tick && old.life != x.1.life { r.beside[i].retain { y => !(y.0 == at && y.1.life == old.life) }; r.beside[i].push((at, old)) }
+        if old.life != x.1.life || old.tick < x.1.tick || (old.tick == x.1.tick && x.1.sure) { r.in_time[i][at] = x.1 }
     }
+}
+/// What machine `i` has of the press for tick `t` of whoever had seat `s` with this life.
+fn Referee.had(r: Referee, i: u64, s: u64, t: u64, life: u64) -> InTime {
+    let at = s * 128 + t % 128
+    if r.in_time[i][at].life != life && r.beside[i].find_index({ y => y.0 == at && y.1.life == life }) is .Some(k) { return r.beside[i][k].1 }
+    r.in_time[i][at]
 }
 /// The ticks that machine `i` has just run with a press of its player. While its game is busy that is only the first one since the game has called. When
 /// its whole program stood still, a room plays what it missed without a press, and which ticks those are is not judged here.
@@ -643,14 +655,14 @@ fn Referee.presses(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, at: u64, t
         r.histories[at].lives[s] = life
         if another { r.histories[at].since[s] = tick }
         let mine = s == l.machines[i].core.me
-        let x = if mine { r.pressed[i][tick % 128] } else { r.in_time[i][s * 128 + tick % 128] }
+        let x = if mine { r.pressed[i][tick % 128] } else { r.had(i, s, tick, life) }
         let now = x.tick == tick + 1 && (mine || x.life == life)
         if !another && !now && tick > 0 && !(row[s] is .Empty) {
             // Whoever has come back since then is away until they press something.
             let lately = !mine && tick <= r.histories[at].cut + 60 && r.histories[at].since[s] <= r.histories[at].cut
             let perhaps = lately
             for t in tick.saturating_sub(60)..tick {
-                let y = if mine { r.pressed[i][t % 128] } else { r.in_time[i][s * 128 + t % 128] }
+                let y = if mine { r.pressed[i][t % 128] } else { r.had(i, s, t, life) }
                 let there = y.tick == t + 1 && (mine || y.life == life)
                 perhaps = perhaps || there
                 lately = lately || (there && y.sure)

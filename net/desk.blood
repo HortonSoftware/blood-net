@@ -136,8 +136,11 @@ const OVER: u64 = 64
 /// That place does not let this player in, or is not there. Nothing is shown in a search, which goes on. Nor when this machine went there by itself:
 /// it tries that again after a while.
 fn Core.refused<W, P, C>(mut c: Core<W, P, C>, why: Why) {
+    let goal = c.visit.goal
     c.visit.on = false
-    if c.visit.goal != 0 { c.trail.again = c.clock + REFUSE } else if !c.seek { c.turn_away(why) }
+    // It has given its words to that match and is out of it (part 3.3). So it knocks on as long as anybody speaks of it, and what they answer its player has to read.
+    if goal != 0 && goal == c.left.0 && why is .NoAnswer && c.peers.any({ x => x.game == goal }) { c.go_back(goal, false); return () }
+    if goal != 0 && goal != c.left.0 { c.trail.again = c.clock + REFUSE } else if !c.seek { c.turn_away(why) }
 }
 /// The ways found nobody at that place, or were turned away there. It may come while they are still being told where to go. Nothing is shown to
 /// somebody who is not on the way any more.
@@ -283,12 +286,7 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
         let why: Option<Why> = if c.list.bars(who) { .Some(.Banned) } else if c.list.sent_out.contains(start) { .Some(.Removed) } else { c.plays_elsewhere(who) }
         // Their chair went to another machine of theirs, and that one has left again. A room would give it back, but nobody holds it.
         if why is .None && c.adrift && c.list.chair_of(who, false) is .Some(i) && c.list.chairs[i].start != start { why = .Some(.Elsewhere) }
-        if why is .Some(_) && shows {
-            // Once in a step: after a sleep all their packets are here at once.
-            if c.clock % PIECE_AGAIN == 0 { for bytes in c.list_pieces() { if !c.errands.any({ e => e is .Send { to, bytes: b } && to == from && b == bytes }) { c.errands.push(.Send { to: from, bytes: bytes.clone() }) } } }
-            return false
-        }
-        if why is .Some(_) { c.answer(from, why) }
+        if why is .Some(_) { if shows { c.shows_list(from) } else { c.answer(from, why) } }
         return false
     }
     // Whoever is in the match that this machine has left hears that it has left, also when an old packet of theirs speaks of another one: they may stand still without its word, and somebody
@@ -304,6 +302,10 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
     // A program without a player begins again as soon as it has sent out the last one. They read a no only about the match that they are in.
     if why is .Some(_) || !c.stuck() { c.tells(from, why, if why is .Some(_) && about == head.game { about } else { c.game }) }
     true
+}
+/// Somebody who is out by the list here gets it, so that they see that for themselves. Once in a step: after a sleep all their packets are here at once.
+fn Core.shows_list<W, P, C>(mut c: Core<W, P, C>, from: Peer) {
+    if c.clock % PIECE_AGAIN == 0 { for bytes in c.list_pieces() { if !c.errands.any({ e => e is .Send { to, bytes: b } && to == from && b == bytes }) { c.errands.push(.Send { to: from, bytes: bytes.clone() }) } } }
 }
 fn Core.who_of<W, P, C>(c: Core<W, P, C>, peer: Peer) -> Who { if c.peers.find_index({ x => x.peer == peer }) is .Some(n) { c.peers[n].who.clone() } else { Who {} } }
 /// Why somebody without a chair is out by this list: banned, sent out, or another machine of theirs had that chair after them.
@@ -1008,7 +1010,7 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
 /// Somebody who may have come after this machine was out has shown it the newest list (part 3.3). Its last words are for them, under the place and the life that they have there. They may not know
 /// it, so its own word stands among those that it has: that says which place it had. But not when its list is from another history, because there that place may be somebody else's (part 5.8). As a
 /// rule they came with a world from after its last tick, so it sends them none.
-fn Core.gives_way<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, to: Peer, heir: u64, why: Why) {
+fn Core.gives_way<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, to: Peer, heir: u64, why: Option<Why>) {
     let (game, given, w) = (c.game, std.mem.take(mut c.given), c.head(PLAYER))
     c.given = if c.strange { [] } else { [c.self_only()] }
     c.given.append_copy(given)
@@ -1019,7 +1021,7 @@ fn Core.gives_way<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.guessed = 1
     c.parted = 0
     c.left = (game, .Some(to))
-    c.turn_away(why)
+    if why is .Some(why) { c.turn_away(why) } else { c.go_back(game, false) }
 }
 /// The ticks that the heir may lack, in packets of which each goes on where the one before ends. By now it may have more than this machine has heard
 /// of, so they begin there. Whoever has just come can read nothing from before the world that they were sent, and has not said yet that it is here.
@@ -1095,7 +1097,7 @@ fn Core.close_lines<W, P, C>(mut c: Core<W, P, C>) {
     let done: Vec<Peer> = []
     for k in 0..old.len() {
         let to = old[k].0
-        let stays = c.start_of(to) is .Some(start) && (c.list.seats(start) || (c.visit.on && c.visit.list.seats(start)))
+        let stays = (c.visit.on && c.visit.goal == left) || (c.start_of(to) is .Some(start) && (c.list.seats(start) || (c.visit.on && c.visit.list.seats(start))))
         let there = k < c.guessed || c.peers.any({ x => x.peer == to && x.game == left })
         if there && !stays && !done.contains(to) { done.push(to); c.part_from(to, .Goodbye) }
     }
