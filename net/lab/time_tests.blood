@@ -471,6 +471,55 @@ test "away: whoever has their chair again by the list of the next room keeps the
         assert "$meanwhile: ${s.first() > end}, ${match s.core().row(end)[4] { .Here(_) => "here", .Away => "away", .Empty => "empty" }}" == "$meanwhile: true, $did"
     }
 }
+// B has A's list by which E is back, and no tick since. Then C holds the room. It has begun two ticks before that, and E has pressed in both of them. So B has just as many ticks as before when it
+// holds the room itself, and now the last press is E's own: it goes on, and a press for the next tick counts at once. If C has closed nothing yet, the last press is still the old program's.
+test "away: what a machine noted of a chair ends with the ticks that are taken back" {
+    for (closed, heard, did) in [(2u64, false, "0"), (2, true, "4"), (0, false, "away")] {
+        let s = scene(5, 1)
+        let (m, t, l) = (s.num(), s.first(), net.World.fresh(s.core().list))
+        l.sit(4, net.Who { start: l.chairs[4].start, ids: l.chairs[4].ids.clone(), name: "" }, s.life(4) % 127 + 1, 1)
+        l.changes += 1
+        s.rules(0, net.Word { list: l.mark(), ..s.word(m, t, 0) })
+        s.steps(1)
+        s.lists(s.peer(0), m, l.mark(), l)
+        s.steps(1)
+        assert s.life(4) == l.chairs[4].life.to_u64() && s.first() == t && s.core().others[4].sat == .Some((t, false))
+        let (n, end, rows): (u64, u64, Vec<Vec<net.Seat<Press>>>) = (s.names(m, 2), t - 2 + closed, [s.row(t) for _ in 0..closed])
+        s.rules(2, net.Word { term: .Some(net.Term { num: n, line: n, from: s.core().term.line, cut: t - 2, start: t - 2, rule: s.rule([1, 2, 3], 2), before: s.core().term.rule }), sum: s.sum_after(t - 2, rows), rows: rows.clone(), ..s.word(n, t - 2, 0) })
+        s.steps(1)
+        assert s.num() == n && s.first() == end
+        while s.core().agreed == n { for p in [0u64, 3] { s.says(p, lost(n, n, end)) }; s.steps(1) }
+        let mine = s.core().agreed
+        for _ in 0..net.WELCOME + 4 {
+            for p in [0u64, 3] { s.says(p, lost(mine, n, end)) }
+            if heard { s.says(4, net.Said { pads: [Press { x: 4, push: false } for _ in 0..20], ..lost(mine, n, end) }) }
+            s.steps(1)
+        }
+        assert "$closed, $heard: ${s.first() > end}, ${s.lab.pressed_in(1, end, 4)}" == "$closed, $heard: true, $did"
+    }
+}
+// A hears nobody and stands still at the end of its lease. Meanwhile E's chair goes to a new program: E is back at once, or after they were away for a while, or it is somebody else, also
+// on a chair that had become free. Their presses are here before A closes the next tick. In that one tick nobody is there all the same.
+test "away: nobody is there in the first tick of their chair, however early they press" {
+    for (case, did) in [("back", "0, away, 4"), ("back later", "away, away, 4"), ("somebody else", "0, empty, 4"), ("on a free chair", "empty, empty, 4")] {
+        let s = scene(5, 0)
+        let (m, press) = (s.num(), Press { x: 4, push: false })
+        if case == "back later" { for _ in 0..75 { for p in 1..4 { s.says(p, voice(m, m, s.first())) }; s.steps(1) } }
+        if case == "on a free chair" { for p in 1..4 { s.says(p, voice(m, m, s.first())) }; s.lab.machines[0].core.kick(4, false); s.steps(1) }
+        s.steps(80)
+        let (t, old) = (s.first(), s.core().list.chairs[4].clone())
+        let (back, peer) = (case == "back" || case == "back later", net.Peer { id: 1_005 })
+        let new = if back { net.Who { start: 78, ids: old.ids.clone(), name: "" } } else { who(9, 78) }
+        s.lab.machines[0].news.push(.Came { peer, who: new.clone() })
+        s.steps(1)
+        if back { s.lab.machines[0].core.comes_back(4, new, 1, peer) } else { s.lab.machines[0].core.sit(4, new, 1, peer) }
+        s.lab.machines[0].news.push(.Packet { from: peer, bytes: s.spoken(4, net.Said { pads: [press for _ in 0..20], ..voice(m, m, t) }) })
+        s.steps(2)
+        assert s.first() == t && s.life(4) != old.life.to_u64() && s.core().others[4].upto == t + 20
+        for _ in 0..12 { for p in 1..4 { s.says(p, voice(m, m, s.first())) }; s.steps(1) }
+        assert "$case: ${s.lab.pressed_in(0, t - 1, 4)}, ${s.lab.pressed_in(0, t, 4)}, ${s.lab.pressed_in(0, t + 1, 4)}" == "$case: $did"
+    }
+}
 // What a machine cannot know: a tick from before the world that it was given, or one that is too old to be here. And a program without a player has no seat.
 test "away: whether a seat was there all the time is known only as far as the ticks here go" {
     let s = scene(3, 1)
