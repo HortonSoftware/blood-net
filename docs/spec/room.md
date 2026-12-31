@@ -890,7 +890,7 @@ The room is right by definition: only the machine that `num` names is believed, 
 |---|---|---|---|
 | what | 2 | 0 a world, 1 the list | 2, 3: dropped |
 | num | 32 | The number under which it is sent. For a list: one in which the sender knows who is who, so whoever has only one from another history gives the number under which that came (5.8) | No possible number: dropped |
-| mark | 32 | Which one: the tick of the world, or the 24 bits of the list | - |
+| mark | 32 | Which one: the tick of the world, or the 24 bits of the list | Of a list more than 24 bits: dropped |
 | index, total | 11, 11 | Which piece of how many | `index` not below `total`; `total` above 485 for a world, above 6 for a list: dropped |
 | bytes | the rest | Every piece but the last has exactly 1,083 bytes, the last 1 to 1,083 | Another length: dropped |
 
