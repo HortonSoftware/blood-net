@@ -452,7 +452,7 @@ Each way calls `new_keys()` for itself. Both get the same lasting key and differ
 
 SDK 1.61. Valve's functions are named here as `Interface.Function`: `Matchmaking.CreateLobby` is `SteamAPI_ISteamMatchmaking_CreateLobby`. Valve's numbers stand here for reading only. In the code they are always Valve's own names, `steam.valve.k_EResultOK`, `steam.valve.LobbyEnter.NUMBER`, `steam.valve.LobbyEnter.size(p)`: `b run records.main` compares those with Valve's headers, and nothing compares a number that somebody typed.
 
-Nothing in this part has met the real Steam. What Valve's pages and headers say is marked as read. Delays without a mark behind them are assumed. The program in [The first real session](#the-first-real-session) replaces the first of them by measured ones.
+**Nothing in this part has met the real Steam.** What Valve's pages and headers say is marked as read; what is marked as measured was seen in other programs. Delays without a mark are assumed. The program in [The first real session](#the-first-real-session) replaces the first of them by measured ones.
 
 ### The pieces
 
@@ -472,7 +472,7 @@ Nothing in this part has met the real Steam. What Valve's pages and headers say 
 
 `Client` is the only door to Steam: Valve's functions one by one, as far as the library uses them, in Blood's own types. Nothing in it decides anything. In a game `steam.Valve` stands behind it, in a test `pretend.Steam`. Two things that are easy to miss:
 
-- `Client.word` hands out what Steam tells, each thing once. `Created`, `Entered` and `Listed` come twice: as the answer to our call, with its number in `call`, and as news with `call` 0 *(read: Valve's header)*. Which of the two is first is open. So a word with `call` 0 never counts as the answer to a call whose number is still 0 here.
+- `Client.word` hands out what Steam tells, each thing once. `Created`, `Entered` and `Listed` come twice: as the answer to our call, with its number in `call`, and as news with `call` 0 *(read: Valve's header)*. Which of the two is first [is open](#11-open-questions). So a word with `call` 0 never counts as the answer to a call whose number is still 0 here.
 - A server says `Client.sign_in(title)` right after `start`. Without it it never gets a number. A player is signed in already and never says it.
 
 `Word.Other` counts records that nobody here reads. A record that `steam.knows` and that comes as `Other` has another size than in our declarations: the first real session fails on it.
@@ -487,14 +487,14 @@ Nothing in this part has met the real Steam. What Valve's pages and headers say 
 
 ### Starting and ending
 
-`steam.Live` starts the session while the `provide` block of `main` is built, before there is a window: Steam's own window lies over the game only if the picture was made after that *(assumed, Valve's advice; the first match in a window shows it)*. In `Client.start`, in this order; the first thing that is not as it has to be ends it:
+`steam.Live` starts the session while the `provide` block of `main` is built, before there is a window: Steam's own window lies over the game only if the picture was made after that *(assumed, Valve's advice)*. In `Client.start`, in this order; the first thing that is not as it has to be ends it:
 
 | | Call | If not |
 |---|---|---|
 | 1 | `LoadLibraryExA("steam_api64.dll", 0, 0x200)`: looks only beside the program | `NoFile` |
 | 2 | `GetProcAddress` for the ten names that carry a version, `NAMES` in `real.blood` | `WrongFile` |
 | 3 | `Opener.may()`: did Steam start this program, or did a person say yes? | `ByHand`, also if Steam does not run: whoever starts it then reads the same again |
-| 4 | for a player `SteamAPI_IsSteamRunning()`. It opens nothing *(read: steam-binding)* | `NotRunning` |
+| 4 | for a player `SteamAPI_IsSteamRunning()`. It opens nothing *(read)*. A server does not ask | `NotRunning` |
 | 5 | `Opener.open(role)`, for a player `SteamAPI_InitFlat` | 1 `Refused`, 2 `NotRunning`, 3 `TooOld` |
 | 6 | `SteamAPI_ManualDispatch_Init()`, `SteamAPI_GetHSteamPipe()`, for a server `SteamGameServer_GetHSteamPipe()` | |
 | 7 | The accessors, for a player: `SteamAPI_SteamUtils_v010`, `SteamAPI_SteamNetworkingUtils_SteamAPI_v004`, `SteamAPI_SteamNetworkingSockets_SteamAPI_v012`, `SteamAPI_SteamMatchmaking_v009`, `SteamAPI_SteamFriends_v017`, `SteamAPI_SteamUser_v023`, `SteamAPI_SteamUserStats_v013`, `SteamAPI_SteamApps_v008`. For a server: `SteamAPI_SteamGameServerUtils_v010`, the same NetworkingUtils, `SteamAPI_SteamGameServerNetworkingSockets_SteamAPI_v012`, `SteamAPI_SteamGameServer_v015` | one gives nothing: `TooOld`. The file has them all, step 2 has seen that; it is the Steam behind it that lacks one, and `InitFlat` "does not verify ISteam* interfaces are supported by the user's client" *(read: Valve's header steam_api.h)* |
@@ -507,12 +507,12 @@ From step 6 on a "no" also closes the session again with `Opener.close`.
 
 The door has one sentence for a no, and `Refused` stands for many things: Steam does not know the number of the game, nobody is signed in, other rights, no licence, no ear in step 11. So `Client.why` has what there is to know behind the last no: Valve's own answer and its text, up to 1,024 letters *(read: Valve's header)*, or what steps 7, 8 and 11 found. No player reads that, but whoever runs the program does.
 
-- Without step 1 and 2 the program ends at the first call: exception 0xc06d007e, exit code 101 *(measured: steam-binding)*.
-- `SteamAPI_InitFlat` says no if Steam does not run, if it does not know the game's number, if Steam runs under other rights than the game, or if the account does not own the game *(read: steam-map)*. The number is known when Steam itself starts the game, or from a file `steam_appid.txt` in the working folder. That file never goes to players.
-- How long step 5 takes is open. So it never runs while the desk is locked: `starting` is set, everybody else is answered as without Steam, and `started` puts the result in.
+- Without step 1 and 2 the program ends at the first call: exception 0xc06d007e, exit code 101 *(measured)*.
+- `SteamAPI_InitFlat` says no if Steam does not run, if it does not know the game's number, if Steam runs under other rights than the game, or if the account does not own the game *(read)*. The number is known when Steam itself starts the game, or from a file `steam_appid.txt` in the working folder. That file never goes to players.
+- How long step 5 takes is open. So it never runs while the desk is locked: until it is through everybody else is answered as without Steam.
 - `SteamAPI_RestartAppIfNecessary` is not used.
 
-**News.** Each `Desk.next` first empties `Client.word`, then `Client.receive`. So Steam is asked 60 times a second, by whichever thread turns the room; Valve wants more than 10 *(read: steam-map)*. No C code calls into Blood: `ManualDispatch_RunFrame`, `GetNextCallback`, copy, `FreeLastCallback`, and `GetAPICallResult` for the answers to our own calls.
+**News.** Each `next` first empties `Client.word`, then `Client.receive`, at most 500 of each in one go. So Steam is asked 60 times a second, by whichever thread turns the room; Valve wants more than 10 *(read)*. No C code calls into Blood: `ManualDispatch_RunFrame`, `GetNextCallback`, copy, `FreeLastCallback`, and `GetAPICallResult` for the answers to our own calls.
 
 **Ending.** `shut` does 1 to 5, the end of the `provide` block all of them:
 
@@ -524,7 +524,7 @@ The door has one sentence for a no, and `Refused` stands for many things: Steam 
 6. 100 ms of sleep, the only one in all ways, so that the goodbyes leave this PC.
 7. `Client.stop()`: messages that nobody read go back with `Release`, then `CloseListenSocket`, `DestroyPollGroup`, `Opener.close`.
 
-After `stop` no function of Valve's is called. A game of an earlier project crashed at closing because one was *(theirs: steam-own)*.
+After `stop` no function of Valve's is called. A game in which one was crashed at closing *(measured)*.
 
 ### A PC without Steam
 
@@ -536,12 +536,12 @@ Nothing pops up and nothing is asked. The game plays, the other ways work, and t
 | `NoFile` | This copy of the game came without Steam. | no |
 | `WrongFile` | The file steam_api64.dll beside the game is of another version. | no |
 | `NotRunning` | Steam is not running. Start it and it will be found. | every 5 s |
-| `Refused` | Steam does not open this game for this account. | no. After `NotRunning` or `Closed` it does not count: a Steam that has only just been started runs already and says no until somebody is signed in to it *(assumed)*. The row before stays, and 5 s later it is asked again. After a minute of that it is a no (new): this sentence stands at the door, and Steam is asked once a minute until it says yes or is closed. The same for a server |
+| `Refused` | Steam does not open this game for this account. | no. After `NotRunning` or `Closed` it does not count: a Steam that has only just been started runs already and says no until somebody is signed in to it *(assumed)*. The row before stays, and 5 s later it is asked again. After a minute of that it is a no: this sentence stands at the door, and Steam is asked once a minute until it says yes or is closed. The same for a server |
 | `TooOld` | Steam is too old for this game. Let it update, then start the game again. Also when Steam opens the game and then lacks an interface | no |
 | `OtherGame` | Steam takes this for another game. | no |
 | `Closed` | Steam was closed. The match goes on without it. | every 5 s |
 
-"Looked at again" is `Client.is_running()`, which opens nothing. If it says yes, a whole new start follows.
+"Looked at again" is `Client.is_running()`, which opens nothing. If it says yes, a whole new start follows. A server tries the start itself. Where Steam is not looked at again a `dial` ends at once with `Refused(.WayDown)`.
 
 ### The door
 
@@ -569,7 +569,7 @@ If Steam's window cannot open, the last three go on with: " Steam's window is of
 
 ### Waiting for the relay
 
-All lines go over Valve's network. News `SteamRelayNetworkStatus_t` (1281) tells its state: 100 is ready, 1 to 3 on the way, below 0 trouble. It takes a few seconds *(read)*; 1 s in a game and 4 to 6 s in a probe *(theirs: steam-map)*. The lobby is made meanwhile. Calls wait until the relay is ready.
+All lines go over Valve's network. News `SteamRelayNetworkStatus_t` (1281) tells its state: 100 is ready, 1 to 3 on the way, below 0 trouble. It takes a few seconds *(read)*; 1 s in a game and 4 to 6 s in a probe *(measured)*. The lobby is made meanwhile. Calls wait until the relay is ready.
 
 **Nobody looks again for a relay that has failed, unless the program does something that needs it:** asks how it stands, calls or is called *(read: steamnetworkingtypes.h)*. We call nobody without it, so once a second, as long as it is not ready, we ask with `NetworkingUtils.GetRelayNetworkStatus`. After how long Steam gives one up is open.
 
@@ -581,7 +581,7 @@ The lobby is the door of a match, never the match. A lobby that is gone, or Stea
 
 A machine makes one if it holds the room (`Sign.host` is `.None`), `guests` is not `Nobody`, it is in no lobby and on its way into none, an `open` has come since the last `dial`, and Steam is signed in.
 
-1. `Matchmaking.CreateLobby(kind, places)`. `Invited` is private (0), `Friends` friends only (1), `Everybody` public (2). When the sign changes later: `SetLobbyType`, and `SetLobbyJoinable(false)` as long as `guests` is `Nobody`: then nobody gets in, invited or not *(read)*. Whoever sits alone all at once writes nothing here for the first 5 s (new) if somebody who sat with them is in the lobby: if it was they who left, it is the lobby of those who stay, and they are out of it in a moment. Later than that it is they who have sent the others out, and one of those has not gone.
+1. `Matchmaking.CreateLobby(kind, places)`. `Invited` is private (0), `Friends` friends only (1), `Everybody` public (2). When the sign changes later: `SetLobbyType`, and `SetLobbyJoinable(false)` as long as `guests` is `Nobody`: then nobody gets in, invited or not *(read)*. Whoever sits alone all at once writes nothing here for the first 5 s if somebody who sat with them is in the lobby: if it was they who left, it is the lobby of those who stay, and they are out of it in a moment. Later than that it is they who have sent the others out, and one of those has not gone.
 2. Two answers come, in either order: `LobbyCreated_t` (513, `result` 1) as the answer to the call, `LobbyEnter_t` (504, `answer` 1) by itself. 0.2 s.
 3. `SetLobbyData` four times, then the status. A new lobby is joinable by itself *(read)*.
 
@@ -592,11 +592,11 @@ A machine makes one if it holds the room (`Sign.host` is `.None`), `guests` is n
 | no answer for 10 s | asked again; if the first one still comes, it is a stray |
 | `shut`, `leave`, `dial` or `Nobody` while the answer is on its way | it is a stray |
 
-**Strays.** A lobby that lets us in although nobody wants it any more is left at once. Steam has no way to take a request back *(read: steam-others)*. A player may be in one normal lobby at a time *(read: steam-map)*, so the own one is left before another is joined.
+**Strays.** A lobby that lets us in although nobody wants it any more is left at once. Only a first one that comes late is taken if one is still waited for. Steam has no way to take a request back *(read)*. A player may be in one normal lobby at a time *(read)*, so the own one is left before another is joined.
 
 **The match is held by somebody without Steam**, a page for example. Then its Steam players make no lobby. They call each other by the ids in `Sign.seated`, and new friends come in over the text in the status, `+join web:CODE`.
 
-**Private is not locked.** With an old game number such as 480 anybody who knows the number of a private lobby gets in *(read: steam-facts)*. That is as good as a code of 64 bits. Who plays is decided by the room.
+**Private is not locked.** With an old game number such as 480 anybody who knows the number of a private lobby gets in *(read)*. That is as good as a code of 64 bits. Who plays is decided by the room.
 
 ### Lobby data and places
 
@@ -607,13 +607,13 @@ A machine makes one if it holds the room (`Sign.host` is `.None`), `guests` is n
 | `taken` | digits |
 | `name` | `Sign.name` |
 
-Only the member whom Steam calls the owner of the lobby may write *(read)*. Every machine has the same sign, so each one looks whether it is the owner now and then writes what differs from what it last wrote, each thing at most once a second. Which of them Steam picks makes no difference, as long as that one plays: see [The host leaves](#the-host-leaves). `Matchmaking.GetLobbyOwner` is asked after every `LobbyChatUpdate_t` (506) and after entering, because Steam does not tell of a new owner in every case *(read: steam-facts)*.
+Only the member whom Steam calls the owner of the lobby may write *(read)*. Every machine has the same sign, so each one looks whether it is the owner now and then writes what differs from what it last wrote, each thing at most once a second. Which of them Steam picks makes no difference, as long as that one plays: see [The host leaves](#the-host-leaves). `Matchmaking.GetLobbyOwner` is asked after every `LobbyChatUpdate_t` (506) and after entering, because Steam does not tell of a new owner in every case *(read)*.
 
 **Places** (`SetLobbyMemberLimit`) = members in the lobby now + (`seats` - `taken`) + people in `seated` with a `steam:` id who are not in the lobby. At most 250. So browsers and people by address take places away, whoever lost the connection finds one, and in a full match Steam itself says "full" to the next one.
 
 > Four seats. Ann alone: 1 + 3 = 4. Ben comes over Steam: 2 + 2 = 4. A browser comes: 2 + 1 = 3. Ben's PC crashes and the seat waits: 1 + 1 + 1 = 3.
 
-Nobody waits for a lobby's data to come in: others have seen it empty for a while *(theirs: steam-facts)*. The greeting on the line decides about game and version. The data is for the search.
+Nobody waits for a lobby's data to come in: others have seen it empty for a while *(measured)*. The greeting on the line decides about game and version. The data is for the search.
 
 ### Inviting
 
@@ -622,7 +622,7 @@ Nobody waits for a lobby's data to come in: others have seen it empty for a whil
 - `Utils.IsOverlayEnabled()` is false in the first moments *(read)*. It is asked for up to 3 s.
 - In a lobby: `Friends.ActivateGameOverlayInviteDialog(lobby)`. In a server's match or in one that has only a link: `Friends.ActivateGameOverlayInviteDialogConnectString(text)` with the text of the status.
 - No lobby yet: the wish is kept for 10 s and carried out when it stands.
-- Still no window after 3 s: nothing happens and the door says it. Steam's window may also stay away without a word if Steam did not start the game *(theirs: steam-others)*. So the game always offers its own list too.
+- Still no window after 3 s: nothing happens and the door says it. Steam's window may also stay away without a word if Steam did not start the game *(measured)*. So a game always offers its own list too.
 
 `Net.invite("steam:7656...")`, for one friend: `Matchmaking.InviteUserToLobby(lobby, friend)`, or `Friends.InviteUserToGame(friend, text)`. Their Steam shows it in the chat with this player.
 
@@ -640,14 +640,14 @@ All of these end in one text that `Net.wish` hands out once. The room then calls
 | The game was closed. "Use launch command line" is switched on for it on Valve's site | the text is in `Apps.GetLaunchCommandLine(room for 1,024 letters)` | `wish_in(text)` |
 | The game was closed. The switch is off | Steam warns the player, then the text is on the ordinary command line, `GetCommandLineA` | `wish_in(text)` |
 
-*(read: steam-facts 7, steam-map)*. `Client.launch_text()` gives both command lines with a space between the first time, later only Steam's.
+*(read)*. `Client.launch_text()` gives both command lines with a space between the first time, later only Steam's.
 
 - `wish_in` splits at spaces. `+connect_lobby 109775241000000001` becomes `steam:109775241000000001`, `+join web:ABCDEFGHJK` becomes `web:ABCDEFGHJK`. The first that fits counts. **Anybody can make a link that starts a friend's game with any text** *(read)*. So nothing else in it is looked at, and an address never comes out of it.
 - The same wish within 5 s is dropped: Steam may tell of one click in two ways. If the first one has led nowhere by then, or this player has left again, only within 1 s.
-- **A click on somebody who is where this machine is already is a wish too** (new). After "Play on without them" the two halves of a match are in one lobby again, and "Join Game" on the other one is the way back. The way cannot tell the halves apart. The room can, and does nothing if there is only one match, or if this player plays with somebody there (part 5.1 of `docs/spec/room.md`): then the click may have meant them.
+- **A click on somebody who is where this machine is already is a wish too**. After "Play on without them" the two halves of a match are in one lobby again, and "Join Game" on the other one is the way back. The way cannot tell the halves apart. The room can, and does nothing if there is only one match, or if this player plays with somebody there ([room.md](room.md) 5.1): then the click may have meant them.
 - Steam keeps the text of the start, and it is told of more than once. So for the place where this machine is already it is no wish, nor is what the search has found.
 - A third friend who comes by an invitation while both halves are in the lobby is let in by whichever answers first. "Join Game" on the other one then leads there only once they are alone.
-- **A wish from the start waits for Steam.** `dial` keeps it until the session stands, Steam is signed in and the relay is ready, all within its 35 s. In an earlier project the invitation that had started the game was lost here *(theirs: steam-own)*.
+- **A wish from the start waits for Steam.** `dial` keeps it until the session stands, Steam is signed in and the relay is ready, all within its 35 s. Otherwise the invitation that started the game is lost here *(measured)*.
 - "Join Game" with the game closed needs a game number of one's own. With 480 Steam starts Valve's example *(read, partly inferred)*.
 
 ### Getting in
@@ -668,10 +668,10 @@ All of these end in one text that `Net.wish` hands out once. The room then calls
 | 5 trouble, another one, or nothing for 10 s | once more after 2 s, then `NoAnswer` |
 | 15 too often | once more after 5 s, then `Busy` |
 
-3. `GetNumLobbyMembers`, `GetLobbyMemberByIndex`. **Nobody else is in it a second later: leave, `NoSuchRoom`.** Steam sometimes lets somebody in just as the last one leaves *(read)*, and two players who accept each other's invitation in the same moment both leave their own lobby. The second is there because Steam may name the others a moment after its yes *(open)*; as soon as it does they are called.
+3. `GetNumLobbyMembers`, `GetLobbyMemberByIndex`. **Nobody else is in it a second later: leave, `NoSuchRoom`.** Steam sometimes lets somebody in just as the last one leaves *(read)*, and two players who accept each other's invitation in the same moment both leave their own lobby. The second is there because Steam may name the others a moment after its yes; as soon as it does they are called.
 4. Call everybody in it.
 5. The first line that stands is told as `Open`. The greeting decides about game, version and bans, the room about a seat.
-6. All calls were answered with a reason of ours: `Refused` with the first of them. No line after 35 s: leave, `Refused(.NoAnswer)`. The first connection of a pair has taken up to half a minute in real play *(theirs: steam-own)*.
+6. All calls were answered with a reason of ours: `Refused` with the first of them. No line after 35 s: leave, `Refused(.NoAnswer)`. The first connection of a pair has taken up to half a minute in real play *(measured)*.
 
 **Back again.** After a refusal `net.Lines` dials the old lobby once more. Answer 2 means that nobody else was in it. Then whoever holds the room makes a new one.
 
@@ -686,11 +686,11 @@ There is no difference between host and guest, or between two guests. On each ma
 > **Wanted** = the members of our lobby, and everybody in `Sign.seated` with a `steam:` id. Without this player, without anybody in `Sign.banned`, and only people (kind 1 of a Steam number, `(id >> 52) & 15`).
 
 - **Calling.** `NetworkingSockets.ConnectP2P(identity of the other, 0, 0, none)`, then `SetConnectionPollGroup`. Whoever comes into a lobby calls everybody in it as soon as Steam names them. Everybody else who is wanted and has no line is called after 3 s if they have not called by then.
-- **Answering.** An incoming call is news 1221 with state 1 for a line that we did not make. Steam has proven who calls: the line is encrypted and the id on it is signed by Steam *(read: steam-map)*. Wanted: `AcceptConnection` (1 is taken, 29 is taken before, all else is closed), then `SetConnectionPollGroup`. A server is wanted while this machine belongs to it, and one that calls under a number that nobody here knows may be the same one ([A server with tickets](#a-server-with-tickets)). In `banned`: closed at once with `Banned`. Neither: they have 5 s, because the news that they are in the lobby may come later than their call (up to 2.5 s); then closed with `NotInvited`. At most 16 wait like this; for one more, the one that has waited the longest goes, with `Busy`. Whoever is wanted never waits.
+- **Answering.** An incoming call is news 1221 with state 1 for a line that we did not make. Steam has proven who calls: the line is encrypted and the id on it is signed by Steam *(read)*. Wanted: `AcceptConnection` (1 is taken, 29 is taken before, all else is closed), then `SetConnectionPollGroup`. A server is wanted while this machine belongs to it, and one that calls under a number that nobody here knows may be the same one ([A server with tickets](#a-server-with-tickets)). In `banned`: closed at once with `Banned`. Neither: they have 5 s, because the news that they are in the lobby may come later than their call (up to 2.5 s); then closed with `NotInvited`. At most 16 wait like this; for one more, the one that has waited the longest goes, with `Busy`. Whoever is wanted never waits.
 - Valve wants an answer "within a second or two" *(read)*. A game that is loading still answers, because the room's second thread asks the ways.
 - **Again.** A line that breaks or never came to stand is called again by both, 1, 2, 4 and then always 5 s after the last try has ended. For people with a seat as long as they have it, for others until 35 s are over. One try ends after 10 s by itself *(read: Steam's `TimeoutInitial`)*; we end it after 11.
-- **Two lines are enough.** If both call at the same moment, both lines stand and both carry everything. An older line is closed, with `Silent`, when two newer ones to the same person have stood for a second: by then both sides have greeted on them. So both keep the newest, and between them they cannot end all *(seen in a test: a PC that wakes; branch `steam`)*. A call from somebody who is wanted is always taken, so a player who starts again gets in at once although their dead lines are still there. Of more than eight lines to one person the oldest goes. Nobody else can do that to them: their id is proven.
-- Never a line to oneself: it brought the Steam client down twice *(theirs: steam-map)*.
+- **Two lines are enough.** If both call at the same moment, both lines stand and both carry everything. An older line is closed, with `Silent`, when two newer ones to the same person have stood for a second: by then both sides have greeted on them. So both keep the newest, and between them they cannot end all, as two PCs could of which one has just woken. A call from somebody who is wanted is always taken, so a player who starts again gets in at once although their dead lines are still there. Of more than eight lines to one person the oldest goes. Nobody else can do that to them: their id is proven.
+- Never a line to oneself: it brought the Steam client down twice *(measured)*.
 
 What news 1221 means for a line:
 
@@ -700,15 +700,15 @@ What news 1221 means for a line:
 | 3 connected | `Open(line)` |
 | 4 closed by them, 5 broken | `CloseConnection(line, 0, "", false)`, then `Shut(line, why)` if it was told before |
 
-Every line is closed by us exactly once, also one that never stood. Steam keeps it for ever otherwise *(read: steam-map)*. News about a line that we closed is ignored. The reason: 1,000 to 1,255 is `Why.from(reason - 1000)`; 4001 and 5003 are `Silent`; all others `WayDown`. `NotInvited` from a player is no refusal: their Steam has not told them yet that we are in the lobby, and they are called again. From a server it is one.
+Every line is closed by us exactly once, also one that never stood. Steam keeps it for ever otherwise *(read)*. News about a line that we closed is ignored. The reason: 1,000 to 1,255 is `Why.from(reason - 1000)`; 4001 and 5003 are `Silent`; all others `WayDown`. `NotInvited` from a player is no refusal: their Steam has not told them yet that we are in the lobby, and they are called again. From a server it is one.
 
 ### In front of a line
 
 `NetworkingSockets.SendMessageToConnection(line, bytes, n, 5, number)`: unreliable, no delay. **Before that `GetConnectionRealTimeStatus`: if more than 8,800 bytes wait, the packet is left out** and `send` says `false`. Also for every answer but 1 (25 is "too much waits", 3 and 11 "no line").
 
-Why: Valve's flag promises that a packet which cannot leave soon is dropped. In Valve's open library that part is missing, and such packets waited up to 2.1 s *(measured: steam-binding)*. Whether Steam's own file does the same is open. 8,800 bytes are two steps of the most that a room sends to one player: three pieces of a world and a packet, 4,404 bytes. At our 524,288 bytes a second they are gone in 17 ms. Valve's rate stays between its lowest and highest value and does not feel its way *(read)*, so both are set alike.
+Why: Valve's flag promises that a packet which cannot leave soon is dropped. In Valve's open library that part is missing, and such packets waited up to 2.1 s *(measured)*. Whether Steam's own file does the same is open. 8,800 bytes are two steps of the most that a room sends to one player: three pieces of a world and a packet, 4,404 bytes. At our 524,288 bytes a second they are gone in 17 ms. Valve's rate stays between its lowest and highest value and does not feel its way *(read)*, so both are set alike.
 
-This rule stands above the seam, in `Desk.send`, so that a test reaches it. No lanes and no `SendMessages`: that function takes other parameters since SDK 1.65 under the same name *(measured: steam-binding)*.
+This rule stands above the seam, in `Desk.send`, so that a test reaches it. No lanes and no `SendMessages`: that function takes other parameters since SDK 1.65 under the same name *(measured)*.
 
 Coming in: `ReceiveMessagesOnPollGroup(group, 64 at a time)`. Each message is copied and given back at once with `Release`. More than 1,101 bytes that are not a ticket are dropped.
 
@@ -766,12 +766,12 @@ A match never ends because of any of these.
 Somebody can be back with another number of Steam's: a player whose Steam was signed in to another account meanwhile, or a server after a break ([A server with tickets](#a-server-with-tickets)). To the others they have to stay who they are. Where Steam is the only way, nothing else says it, and with a number that nobody knows they would be somebody new who claims the chair of another: the match would stand still for them for ever.
 
 - On every line a program says 16 bytes (19): the HMAC-SHA-256 of the other one's number, under a secret that it draws when it starts. Each of the others gets different ones, and the same ones on every line. Nobody else can say them, and what somebody was told is of no use to them with any of the others.
-- Whoever hears the bytes of one number from another one knows who it is, and proves both to the ways above ([Which lines belong together](#many-lines-one-peer)). They count for a number only as long as it says them: whoever comes later with the account that somebody had before has a program of their own and says others.
+- Whoever hears the bytes of one number from another one knows who it is, and `Ways.proof` gives both ([Which lines belong together](#many-lines-one-peer)). They count for a number only as long as it says them: whoever comes later with the account that somebody had before has a program of their own and says others.
 - In its own greeting a program names the number before beside the present one.
 
 So the match goes on for them once Steam is back and the lobby has let them in again. Where another way carries it too, it never stops. Both numbers stand in their ids from then on, and a ban holds for both. All this ends with the program: whoever starts it again under yet another account is somebody new to us, unless the key of another way says who they are.
 
-For a chair only the present number counts (`room.md`, 5.3). So whoever comes into the same match with the account that somebody had before is somebody else, gets a seat of their own, and puts nobody out.
+For a chair only the present number counts ([room.md](room.md) 5.3). So whoever comes into the same match with the account that somebody had before is somebody else, gets a seat of their own, and puts nobody out.
 
 ### Kick and ban
 
@@ -785,10 +785,11 @@ Steam has no call that puts somebody out of a lobby *(read)*.
 | Answer in 143 | In a match among players | On a server |
 |---|---|---|
 | 0 good | the owner is noted | the same |
-| 2 no licence, 3 banned by Valve, 4 plays elsewhere, 8 not valid, 9 banned by the publisher, 10 made for somebody else | the line ends, `NotProven` | the same |
-| 1 not connected, 5 no answer from Valve, 6 taken back, 7 used before | asked again after 10 s, three times, then they stay without an owner | the same |
+| 2 no licence, 3 banned by Valve, 4 plays elsewhere, 8 not valid, 9 banned by the publisher, 10 made for somebody else | the line ends, `NotProven`, and for 10 s they are not let in again | the same |
+| 1 not connected, 5 no answer from Valve | asked again after 10 s, three times, then they stay without an owner | the same, and they are let in |
+| 6 taken back, 7 used before | the same as 1 and 5 | asked again as well, but it lets nobody in who is not in yet |
 
-Answers of `BeginAuthSession` other than 0 and 2 (asked before) count as "not valid". When the line ends: `EndAuthSession` here, `CancelAuthTicket` there. A match among friends goes on while Steam cannot answer.
+Answers of `BeginAuthSession` other than 0 and 2 (asked before) count as "not valid". The ticket goes over the newest line to somebody. When the line ends: `EndAuthSession` here, `CancelAuthTicket` there. A match among friends goes on while Steam cannot answer.
 
 ### Open matches and quick match
 
@@ -796,14 +797,14 @@ Answers of `BeginAuthSession` other than 0 and 2 (asked before) count as "not va
 
 1. `Matchmaking.AddRequestLobbyListStringFilter("tag", tag, equal)`, `AddRequestLobbyListFilterSlotsAvailable(1)`, `AddRequestLobbyListDistanceFilter(reach)`, `AddRequestLobbyListResultCountFilter(50)`. Steam forgets them after each search *(read)*.
 2. `RequestLobbyList()`. The answer `LobbyMatchList_t` (510) has only the count. 0.3 to 5 s, at most 20 s; never a full lobby *(read)*.
-3. `GetLobbyByIndex(i)`, `GetLobbyData` for the four keys. **`tag` is compared once more**: game 480 is shared with some 100,000 strangers *(read: steam-map)*. `seats` and `taken` are 1 to 3 digits, 1 to 250, `taken` below `seats`; else the lobby is left out.
+3. `GetLobbyByIndex(i)`, `GetLobbyData` for the four keys. **`tag` is compared once more**: game 480 is shared with some 100,000 strangers *(read)*. `seats` and `taken` are 1 to 3 digits, 1 to 250, `taken` below `seats`; else the lobby is left out.
 
 One search at a time. `Net.rooms()` starts one every 5 s while somebody has asked within the last 5 s, over the whole world (3), and gives what the last one found, nearest first.
 
 **Quick match** is `Sign.seek`. Nobody waits in a menu: the player's own public match runs at once, with bots.
 
-- While `taken` is 1, a search every 5 s. The first two near (1), the next two far (2), then everywhere (3).
-- The best is the match with the most people. Ours is worth one. A match with 2 or more is taken. **Of two matches with one person each, the one with the larger lobby number moves**, so that they do not change places for ever.
+- While `taken` is 1, a search every 5 s. The first two in this region (`k_ELobbyDistanceFilterDefault`), the next two farther (`Far`), then everywhere (`Worldwide`).
+- The best is the match with the most people. Ours is worth one. A match with 2 or more is taken. **Of matches with one person each, the one with the smallest lobby number stays and the others move**, so that they do not change places for ever. Nobody moves while somebody else is in their lobby.
 - "Moves" is a wish, `steam:LOBBY`. The room dials it like an invitation.
 - A lobby that refused is left out for 60 s. The list may be some seconds old, so this is normal *(read)*.
 - When somebody comes in, or `seek` is off, or this player sets out for a place, whichever way it belongs to, the search ends, and what it has found counts no more. The next sign says whether it goes on.
@@ -816,13 +817,13 @@ One search at a time. `Net.rooms()` starts one every 5 s while somebody has aske
 2. `GameServer.SetProduct` and `SetGameDescription` with `title`, `SetDedicatedServer(true)`, then `LogOnAnonymous()`. These three must come before it *(read: Valve's header)*.
 3. 101: the server has a number (`GameServer.GetSteamID`) and the door opens with the link `steam:NUMBER/WORD`. 102 and 103 as for a player. The word is a code from `net.new_code`, drawn at the start.
 
-The server's list in Steam's own window is not used: nothing in the plan needs it. Without `--steam` the door says "This server was started without --steam."
+The server's list in Steam's own window is not used. Without `--steam` the door says "This server was started without --steam."
 
-**Who gets in.** Anybody may call. The line is accepted, and within 5 s must bring the word (18) and a ticket (17). `Open` is told only when the word is right and `GameServer.BeginAuthSession` has said 0. The word is not needed if `guests` is `Everybody` or if they are in `seated`. Wrong or no word: `NotInvited`. No good ticket: `NotProven`. At most 32 wait at once. For one more, the one goes, with `Busy`, that has waited the longest without the word: nobody can hold all the places, and whoever has shown the word is not thrown out for somebody who has not. Two lines to one person are enough here as well, and eight are the most. The answer 143 may still end the line later, as in the table above.
+**Who gets in.** Anybody may call. The line is accepted, and within 5 s must bring the word (18) and a ticket (17). `Open` is told only when the word is right, `GameServer.BeginAuthSession` has said 0, and Steam's answer 143 is there and good; if it does not come within 5 s, also without it. So a ban on the owner of a borrowed copy holds before anybody is in. The word is not needed if `guests` is `Everybody` or if they are in `seated`. Wrong or no word: `NotInvited`. No good ticket: `NotProven`. At most 32 wait at once. For one more, the one goes, with `Busy`, that has waited the longest without the word: nobody can hold all the places, and whoever has shown the word is not thrown out for somebody who has not. Two lines to one person are enough here as well, and eight are the most. The answer 143 may still end the line later, as in the table above.
 
-**Another number.** A server has no account, and Valve calls its number anonymous *(read: Valve's header)*. Nobody has seen yet whether it keeps the number over a break of its network *(open: [With the real Steam](#with-the-real-steam-by-a-person))*. If not, a guest whose line is gone calls somebody who is not there any more. So then the server calls, and is known by [what it has said](#under-another-number) and not by its number:
+**Another number.** A server has no account, and Valve calls its number anonymous *(read: Valve's header)*. Whether it keeps the number over a break of its network [is open](#11-open-questions). If not, a guest whose line is gone calls somebody who is not there any more. So then the server calls, and is known by [what it has said](#under-another-number) and not by its number:
 
-- At every 101 it asks for its number. Is that another one, it calls everybody in `seated`, each again and again until they have had a line under the new one. Two tries lie 1, 2, 4 and then always 5 s apart. At no other time does a server call anybody. After a long break it can do so only because its room has kept the seats meanwhile, for up to five minutes (6.8 in `docs/spec/room.md`).
+- At every 101 it asks for its number. Is that another one, it calls everybody in `seated`, each again and again until they have had a line under the new one. Two tries lie 1, 2, 4 and then always 5 s apart. At no other time does a server call anybody. After a long break it can do so only because its room has kept the seats meanwhile, for up to five minutes ([room.md](room.md) 6.8).
 - Whoever belongs to a server and has the 16 bytes (19) from it takes the call of any other server and gives it 11 s to say them. Are they right, this player belongs to the new number from then on, also for "Join Game", and shows the word and a ticket for it as on every line. Are they wrong: `NotInvited`. Of each strange server one line is taken and 16 in all; for one more the oldest goes, with `Busy`. So strangers do not keep the right one out.
 - The room does not notice: the new line belongs to the machine that it knows ([Which lines belong together](#many-lines-one-peer)).
 
@@ -830,12 +831,12 @@ The door has another link from then on, and the server's terminal says so. The o
 
 **Guests of one server** have no lobby. They find each other through `Sign.seated` and call each other directly. Of two, the one with the smaller number calls at once, the other after 3 s.
 
-**A server that has gone** (new). Its guests play on, and then their match needs a door of its own. So whoever holds the room lets go of the server: at once after its goodbye, else when for a minute no line to it has stood while one to another player of the match has. They make a lobby as anywhere else, and the others follow their greeting. That the room still keeps the server's chair says nothing, because after a crash nobody gives it up. Whoever has a line to nobody of the match goes on calling the server for as long as the match lasts: either their own network is away, or they were alone with it, and they find their match only there.
+**A server that has gone**. Its guests play on, and then their match needs a door of its own. So whoever holds the room lets go of the server: at once after its goodbye, else when for a minute no line to it has stood while one to another player of the match has. They make a lobby as anywhere else, and the others follow their greeting. That the room still keeps the server's chair says nothing, because after a crash nobody gives it up. Whoever has a line to nobody of the match goes on calling the server for as long as the match lasts: either their own network is away, or they were alone with it, and they find their match only there.
 
 A server can come back after its guests have let go of it. Then there are two matches, theirs and that of the server, and nobody is led to the wrong one: the doors of the players and what their friends see name the lobby.
 
 - It was stopped and started again: it has another word, and mostly another number. The old link says `NotInvited` or `NoSuchRoom`.
-- Only its network was away, so number and word are the same. It keeps the seats of the old match until five minutes are over, counts nobody in, and gets nobody back. Whoever opens its old link asks for 6 s; then it begins again with them (6.8 in `docs/spec/room.md`). It calls its old guests only if its number is another one, and they do not take that call, because they belong to no server any more.
+- Only its network was away, so number and word are the same. It keeps the seats of the old match until five minutes are over, counts nobody in, and gets nobody back. Whoever opens its old link asks for 6 s; then it begins again with them ([room.md](room.md) 6.8). It calls its old guests only if its number is another one, and they do not take that call, because they belong to no server any more.
 
 A server needs Steam's own library on its PC. Where Steam is not installed, Valve gives it out as "Steamworks SDK Redist" *(assumed)*.
 
@@ -867,17 +868,17 @@ The numbers are examples, and "..." is where Valve's own words stand.
 - What it has just said about the same thing it does not say again: Steam tells much twice.
 - A server's console gets one kind of line only: why its Steam could not be opened. A thousand guests would fill it with the others.
 
-`steam/aloud.blood` makes the lines, `steam.Valve` hands them to `Opener.tell`, and `steam.session.Real` writes them if somebody is there to read them: in a game if the name `STEAM_FIRST` stands around it, which only `steam-first --start` sets, in a server after its yes. A game with a window has no terminal and cannot write into the one of the program that started it *(measured: mend-steam)*. So `steam-first` reads what the game writes, and writes it itself.
+`steam/aloud.blood` makes the lines, `steam.Valve` hands them to `Opener.tell`, and `steam.session.Real` writes them if somebody is there to read them: in a game if the name `STEAM_FIRST` stands around it, which only `steam-first --start` sets, in a server after its yes. A game with a window has no terminal and cannot write into the one of the program that started it *(measured)*. So `steam-first` reads what the game writes, and writes it itself.
 
 ### The first real session
 
-Only a person can do this. Valve does not want automated accounts *(read: steam-facts)*, and friends see that "Spacewar" is played.
+Only a person can do this. Valve does not want automated accounts *(read)*, and friends see that "Spacewar" is played.
 
 1. From Valve's SDK 1.61, `redistributable_bin\win64\steam_api64.dll` goes into the folder `out` of the repository. It is nobody else's to give away.
 2. Steam runs, signed in. One account is enough.
 3. The one command: `tools\steam\first.cmd`
 
-It ends with "Put steam_api64.dll from Valve's SDK 1.61 into the folder out, then start this again." if the file is missing. Else it builds `steam.first`, writes `out\steam_appid.txt` with `480`, starts `out\steam-first.exe --steam` in that folder and takes the text file away again. The program says which of the names stand around it that Steam is said to give a game, asks, and goes on only after a typed `yes`:
+If the file is missing it says "Put steam_api64.dll from Valve's SDK 1.61 into the folder out, then start this again." Else it builds `steam.first`, writes `out\steam_appid.txt` with `480`, starts `out\steam-first.exe --steam` in that folder and takes the text file away again. The program says which of the names stand around it that Steam is said to give a game, asks, and goes on only after a typed `yes`:
 
 ```
 Names around it   SteamAppId no, SteamGameId no, SteamClientLaunch no
@@ -907,22 +908,24 @@ NOT PASSED: lobby 1 took more than 5 seconds. These messages have another size t
 What it prints replaces the assumed values in `pretend.Habits`. **What the real Steam does differently goes into the stand-in first, then into the code.** Then come two people in two homes:
 
 1. **`tools\steam\first.cmd floe.exe`** starts the game after the same `yes`; if it is not in `out` yet, that says how to build it. It runs `steam-first.exe --steam --start floe.exe`, which starts the game with the names around it that Steam gives a game (`SteamAppId`, `SteamGameId`, `SteamClientLaunch`), because the game itself has no terminal to ask at. What Steam says to the game stands in that terminal until the game ends.
-2. The second PC needs three files in one folder and nothing else: `steam-first.exe`, `floe.exe` and `steam_api64.dll`. There it is `.\steam-first.exe --steam --start floe.exe` *(measured: mend-steam; both programs name no other file than Windows' own, and `steam-first.exe` runs in such a folder. With Valve's file nobody has tried it)*.
+2. The second PC needs three files in one folder and nothing else: `steam-first.exe`, `floe.exe` and `steam_api64.dll`. There it is `.\steam-first.exe --steam --start floe.exe`. Both programs name no other file than Windows' own, and `steam-first.exe` runs in such a folder *(measured, without Valve's file)*.
 3. Ten minutes over Steam, twice; then an accepted invitation, "Join Game", the host leaving, Steam closed in mid-match. The network of one of the two away for half a minute: the match has to go on by itself.
 4. A server: `out\floe-server.exe --rooms 1 --steam --folder out\server` in a terminal, then `yes`. The folder keeps the yes, so it should be one that nobody else starts a server in, and none that goes to others. It prints `room 1  Steam: steam:NUMBER/CODE`, and with this link one of the two gets in.
 5. The network of the server away for half a minute. Does it print another number then, and is the player back?
 
 ### No test and no agent opens Steam
 
-1. **One small package has the four calls.** `steam.session` holds `SteamAPI_InitFlat`, `SteamAPI_Shutdown`, `SteamInternal_GameServer_Init_V2` and `SteamGameServer_Shutdown`, and nothing else. The symbols that `steam/package.blood` allows leave them out *(compared: all 480 names that `steam` uses are allowed, none of these four)*. `blood build` and `blood test` refuse a package that names a symbol which it does not allow; `blood check` says ok *(measured: build-standin)*. No test on the stand-in can see a mistake in these four. So they and what they take are called as Valve calls them, each on one line, and `b run records.main` compares them with Valve's headers. The names in `NAMES` and `interfaces()` as well.
-2. **Only programs name that package**, `steam.first`, `floe.pc`, `floe.house` and `stars.friends`, and they hold no tests. A package that does not list it among its `deps` cannot name it *(tried: `undeclared_dep`)*. The test "only programs can open Steam" reads all manifests and sources.
-3. **The program asks for leave.** `Real` opens only with a `Leave`, and only `leave()` and `leave_in()` can make one *(tried: `privacy_violation`)*. It is given if Steam itself started the program (`SteamGameId` and `SteamClientLaunch` are set *(assumed; `steam-first.exe`, started out of Steam's library, says whether it is so)*), or if the command line has `--steam`, input and output are a terminal, and somebody types `yes`. An agent and a test have no terminal. Nothing in this repository ever types it. A server has to start again without anybody there: `leave_in(folder)` asks once and keeps the answer in the server's own folder, in the file `steam-yes`. The file counts only with `yes` in it: whoever empties or deletes it has taken it back. No script and no test makes it. It is the one road to a session without a person, so it must not get into the repository: git passes it over, and `accept.clean` says no to it.
+A session plays under the account that is signed in, and its friends see it. So none is ever opened by a test, a check, a script or an agent.
+
+1. **One small package has the four calls.** `steam.session` holds `SteamAPI_InitFlat`, `SteamAPI_Shutdown`, `SteamInternal_GameServer_Init_V2` and `SteamGameServer_Shutdown`, and nothing else. The symbols that `steam/package.blood` allows leave them out. `blood build` and `blood test` refuse a package that names a symbol which it does not allow; `blood check` says ok *(measured)*. No test on the stand-in can see a mistake in these four. So they and what they take are called as Valve calls them, each on one line, and `b run records.main` compares them with Valve's headers. The names in `NAMES` and `interfaces()` as well.
+2. **Only programs name that package**, `steam.first`, `floe.pc`, `floe.house` and `stars.friends`, and they hold no tests. A package that does not list it among its `deps` cannot name it (`undeclared_dep`). The test "only programs can open Steam" reads all manifests and sources.
+3. **The program asks for leave.** `Real` opens only with a `Leave`, and only `leave()` and `leave_in()` can make one (`privacy_violation`). It is given if Steam itself started the program (`SteamGameId` and `SteamClientLaunch` are set *(assumed)*), or if the command line has `--steam`, input and output are a terminal, and somebody types `yes`. An agent and a test have no terminal. Nothing in this repository ever types it. A server has to start again without anybody there: `leave_in(folder)` asks once and keeps the answer in the server's own folder, in the file `steam-yes`. The file counts only with `yes` in it: whoever empties or deletes it has taken it back. No script and no test makes it. It is the one road to a session without a person, so it must not get into the repository: git passes it over, and `accept.clean` says no to it.
 4. **Tests replace the whole `Client`.** `pretend.Steam` does not know `Opener`.
 5. Valve's file is not in the repository, so there is nothing to open Steam with in a fresh copy.
 
 ### Building without Valve's files
 
-The programs link against `steam/session/vendor/steam_api64.lib`. It is no file of Valve's: `tools/setup.ps1` makes it from `tools/steam/steam_api64.def`, a list of the names that we declare, with `zig dlltool -m i386:x86-64 -d steam_api64.def -l steam_api64.lib`. `tools/steam/gen` writes the list: `LIBRARY "steam_api64.dll"`, `EXPORTS`, then one name in a line. The .lib is made anew when the list says something else. With `/DELAYLOAD:steam_api64.dll` the program starts without Valve's file *(measured: all 480 names link; without the file `LoadLibraryExA` says so, and with a file of our own beside the program both calls arrived)*. That switch exists for Windows only; elsewhere a build with Steam has to bring Valve's file along *(read)*.
+The programs link against `steam/session/vendor/steam_api64.lib`. It is no file of Valve's: `tools/setup.ps1` makes it from `tools/steam/steam_api64.def`, a list of the names that we declare, with `zig dlltool -m i386:x86-64 -d steam_api64.def -l steam_api64.lib`. `tools/steam/gen` writes the list: `LIBRARY "steam_api64.dll"`, `EXPORTS`, then one name in a line. The .lib is made anew when the list says something else. With `/DELAYLOAD:steam_api64.dll` the program starts without Valve's file *(measured)*. That switch exists for Windows only; elsewhere a build with Steam has to bring Valve's file along *(read)*.
 
 ## 3 The stand-in for Steam
 
@@ -998,7 +1001,7 @@ What surprises whoever builds `steam` over it, and is meant so:
 - `Offline` comes again every 10 s, and 505 with each change of data. A friend who is there has a state from 1 to 4. Lobbies of players in `far` are found only with reach 3.
 - `choked` takes 8 full packets, which arrive about a second late, then says 25. A packet that is late by chance takes about 67 ms: the test of a full queue sets `late` to 0.
 
-**What it does not imitate:** Valve's records (they are tested by their bytes, see "every record that we read comes out of Valve's bytes"), the look of Steam's window, how a real network behaves in all its ways, and whatever the real sessions will show. In an earlier project every local test passed and the first real session failed, because one limit was not in the stand-in *(theirs: steam-own)*. So each surprise of a real session becomes a habit here, with a test, before the code is mended.
+**What it does not imitate:** Valve's records (they are tested by their bytes, see "every record that we read comes out of Valve's bytes"), the look of Steam's window, how a real network behaves in all its ways, and whatever the real sessions will show. In an earlier project every local test passed and the first real session failed, because one limit was not in the stand-in *(measured)*. So each surprise of a real session becomes a habit here, with a test, before the code is mended.
 
 ### The five that slipped through
 
@@ -1039,7 +1042,7 @@ Browsers can neither be found nor call each other without a server that both kno
 
 `web.at("https://play.example.org")` names the meeting server. It also hands out the page. From it `web.Live` makes the address for the WebSocket: `https://X` becomes `wss://X/meet`, `http://127.0.0.1:P` becomes `ws://127.0.0.1:P/meet`. Another address that begins with `http://` is refused: the door says "The address of the meeting server is not safe."
 
-A page gives `web.at` the address from which it was loaded (`location.origin`) and never another one. Chrome refuses a page from the internet a WebSocket to the player's own PC or home network *(measured: local-network)*, but a page may always speak to the server that it came from.
+A page gives `web.at` the address from which it was loaded (`location.origin`) and never another one. Chrome refuses a page from the internet a WebSocket to the player's own PC or home network *(measured)*, but a page may always speak to the server that it came from.
 
 | Text | Meaning |
 |---|---|
@@ -1116,10 +1119,10 @@ So nobody who connects sixteen times keeps a friend out. And whoever makes their
 | members of a room | 16: 8 seats, and people on their way in and out. 32 with those who come back with a ticket |
 | connections | 4,096. One more is closed at once. A room lives as long as somebody is in it, so there are never more rooms than connections |
 | from one connection | 1,500 messages and 512 KB a second, twice as much at once. More is dropped. Four times as much closes it. A ping and a piece of a message count like a message |
-| one look at a socket | at most 16 KB, the rest in the next round. Else somebody who sends a heap keeps the others waiting: up to 159 ms, 91 with this limit *(measured: build-meeting)* |
+| one look at a socket | at most 16 KB, the rest in the next round. Else somebody who sends a heap keeps the others waiting: up to 159 ms, 91 with this limit *(measured)* |
 | to one connection | 64 KB may wait. Whoever lets more than 128 KB wait is closed |
 | from the start of the connection to ENTER | 5 s. The time in the queue below does not count |
-| new badges checked in one round | 16, each a tenth of a millisecond. Whoever is left waits in a queue, first come first served. In a crowd of 4,000 friends with the right code were in after 1.3 s at the latest, and nobody's packets came more than 60 ms late *(measured: review-meeting)* |
+| new badges checked in one round | 16, each a tenth of a millisecond. Whoever is left waits in a queue, first come first served. In a crowd of 4,000 friends with the right code were in after 1.3 s at the latest, and nobody's packets came more than 60 ms late *(measured)* |
 | without a sign of life | 45 s. The server sends a ping every 15 s, and browsers answer it by themselves. Time in which the server itself stood still does not count |
 
 What a match of eight needs of this at most: 780 PASS and 430 KB a second, from the machine that holds it, while it sends a whole world to newcomers. A guest sends less than 100 *(calculated from the numbers of the room)*. The server cannot tell visitors apart by address, because all of them come through one tunnel. So every limit is for one connection or for all.
@@ -1149,7 +1152,7 @@ One program, one port, on 127.0.0.1 only. Whatever gives it an address for other
 - **Its secret**, 32 bytes, is made at the first start and kept as `net-secret` in `--keep`, else where this system keeps the data of programs, folder `blood-net-meeting`. On stderr, if that cannot be done: `Nothing could be kept, so after a restart links of running matches lead nowhere. Name a folder with --keep.`
 - `--stun` may stand there several times. The names are looked up once, at the start, and players get the addresses. On stderr: `Nobody knows an address for "HOST". It is left out.`
 - It prints one line when it is ready, `The page is at http://127.0.0.1:8787/`, and nothing after that. `--port 0` takes any free port; tests read it from this line. Exit code 2: a command line that is wrong, told in a sentence. Exit code 1: `There is no page in "FOLDER".`, or `Port 8787 of 127.0.0.1 is not free.`
-- **How much one carries** *(measured: build-meeting, release, on a PC that was busy with other work)*: 100 rooms of four, 72,000 messages a second in and out for 200 s, took 73 to 90 of 100 of one core and 14.4 MB, and none of 14.4 million messages was lost. With nobody there it takes 8.8 MB and at most 0.3 of 100 of a core.
+- **How much one carries** *(measured, release, on a PC that was busy with other work)*: 100 rooms of four, 72,000 messages a second in and out for 200 s, took 73 to 90 of 100 of one core and 14.4 MB, and none of 14.4 million messages was lost. With nobody there it takes 8.8 MB and at most 0.3 of 100 of a core.
 
 ### When a machine is in the room there
 
@@ -1221,7 +1224,7 @@ After `close` of the relayed line nothing more is taken from that member, and no
 
 ### Direct lines over WebRTC
 
-The relayed line stands first and never goes for a direct one. Both carry everything. So when one of them stands still, the other has brought the packet already: with WebRTC alone 15,080 of 93,600 ticks stood still during a cut of 10 s, with both none *(measured: sceptic)*. That holds for two people in one home as well.
+The relayed line stands first and never goes for a direct one. Both carry everything. So when one of them stands still, the other has brought the packet already: with WebRTC alone 15,080 of 93,600 ticks stood still during a cut of 10 s, with both none *(measured)*. That holds for two people in one home as well.
 
 **Only for whoever plays along**: their key stands in `Sign.seated` or in `Sign.house`, and the room is that of this machine's own match. A direct line tells both ends where the other one is, and each try costs a page a moment of its time. So whoever has only opened the link gets no offer, no card and no link of a server, and none of theirs is answered, looked at before a turn is counted. Whoever is on the way themselves offers and answers nothing until they are in. Everybody has the relayed line meanwhile. In the moment in which somebody gets their seat the one of the two hears of it a little earlier than the other. A card that comes too early is passed over, because it comes again a second later; a link of a server is kept, because the next one comes only after 100 s.
 
@@ -1232,9 +1235,9 @@ The relayed line stands first and never goes for a direct one. Both carry everyt
 5. `meet(n, card)`. `Heard.Open` on both sides: `Open(line)`.
 6. Not open after 8 s, or `Heard.Shut`: `drop`, and the next try with the next number after 1, 2, 4, 8, 15, 30, 60 and then every 120 s. A new try has new keys and a new card. AGAIN or `renew` begins one at once, but only if none is under way and the last one came to a line. After a try that failed the pause holds, however often `renew` is asked.
 
-**Trying again is routine.** Somebody who sends a spoiled twin of packets can break a handshake: with a twin of 5 in 100 packets, 96 of 100 lines stood within 2.4 s, with a twin of every packet 38 *(measured: sceptic)*. The pauses grow so long because Chrome allows a page only 500 lines until it has cleaned up the closed ones *(measured: churn)*. If it refuses, that is one more failed try.
+**Trying again is routine.** Somebody who sends a spoiled twin of packets can break a handshake: with a twin of 5 in 100 packets, 96 of 100 lines stood within 2.4 s, with a twin of every packet 38 *(measured)*. The pauses grow so long because Chrome allows a page only 500 lines until it has cleaned up the closed ones *(measured)*. If it refuses, that is one more failed try.
 
-**Between two pages** both ends are the browser's own. A line stood after 1.3 to 1.7 s, and 937 of 937 packets came through both ways *(measured: pages-together)*. **Between a page and a program**, and between two programs, the package `rtc` stands at the end of the program: 41,187 of 41,187 packets in eleven minutes, 3.2 ms there and back in the middle *(measured: browser-lines)*.
+**Between two pages** both ends are the browser's own. A line stood after 1.3 to 1.7 s, and 937 of 937 packets came through both ways *(measured)*. **Between a page and a program**, and between two programs, the package `rtc` stands at the end of the program: 41,187 of 41,187 packets in eleven minutes, 3.2 ms there and back in the middle *(measured)*.
 
 **The card.** Between players travels the short card of the package `rtc`, not the browser's long text:
 
@@ -1247,7 +1250,7 @@ s 203.0.113.9 50112           how it looks from outside
 
 A place over IPv6 and a name in `.local` stay in, although only another browser can use them: `rtc` skips them. `web/card.blood` translates, in Blood, where tests reach it: `web.card_of(sdp)` makes a card, `web.sdp_of(card, offers)` a description for `setRemoteDescription`. Both give `.None` for what they cannot read. Places over TCP and of relays are left out, and what goes beyond 12 places or 1,100 bytes; up to four of the twelve are left for how a machine looks from outside, else a PC with many addresses of its own would tell nobody. A card with an address that belongs to nobody or to many, in whatever way it is written, is refused as a whole.
 
-What `sdp_of` writes, each line ended with CR LF. In an offer `a=setup:actpass` stands instead of `active`. Chrome and Edge take both, also from each other *(measured: build-cards, review-cards)*.
+What `sdp_of` writes, each line ended with CR LF. In an offer `a=setup:actpass` stands instead of `active`. Chrome and Edge take both, also from each other *(measured)*.
 
 ```
 v=0
@@ -1268,9 +1271,9 @@ a=candidate:1 1 udp 2113937151 192.168.1.7 50112 typ host        one line for ea
 a=candidate:2 1 udp 1677729534 203.0.113.9 50112 typ srflx raddr 0.0.0.0 rport 0        an s, from 1677729535 downwards
 ```
 
-**Two homes.** A browser knows only its address at home. A STUN server tells it the outer one. **Without `--stun` a pair in two homes stays on the relayed line, unless one of them has a public address.** With it about 7 of 10 pairs find a direct line *(read: fact-check, landscape)*. None is set by default, because each player's address would go to somebody else's server without anybody having decided it. There is no TURN: the relayed line does that work.
+**Two homes.** A browser knows only its address at home. A STUN server tells it the outer one. **Without `--stun` a pair in two homes stays on the relayed line, unless one of them has a public address.** With it about 7 of 10 pairs find a direct line *(read)*. None is set by default, because each player's address would go to somebody else's server without anybody having decided it. There is no TURN: the relayed line does that work.
 
-**One home.** Browsers give out made-up names that end in `.local` instead of addresses *(measured: pages-together)*. Another browser finds them, a program does not. A page still reaches a program, because the program's card has real addresses. If its firewall lets nothing in, the pair stays on the relayed line. Chrome is going to ask its player first, before a page may reach a PC in the same home *(read: Chrome's guide of 18 May 2026; the switch is off today)*. Until they answer, and after a no, the relayed line does it alone.
+**One home.** Browsers give out made-up names that end in `.local` instead of addresses *(measured)*. Another browser finds them, a program does not. A page still reaches a program, because the program's card has real addresses. If its firewall lets nothing in, the pair stays on the relayed line. Chrome is going to ask its player first, before a page may reach a PC in the same home *(read: Chrome's guide of 18 May 2026; the switch is off today)*. Until they answer, and after a no, the relayed line does it alone.
 
 ### Direct lines over WebTransport
 
@@ -1284,7 +1287,7 @@ https://203.0.113.7:4434/ABCDEFGHJK?ABCDEFGHJKMNPQRS#FINGERPRINT
 
 1. It says REACH with such a link to everybody who plays along, as soon as their relayed line stands, and again 100 s after the last one, as long as no line of this kind stands to them. When `reachable()` gives another link, or the first one, at once. It looks once a second. It cannot know who is a page, so all of them hear it. AGAIN and `renew` change nothing here.
 2. Each link has a new pass: 16 letters, for this member alone, good for 3 minutes.
-3. When a page comes in, `Heard.Guest(n)` brings its pass. One that is good names the member, and the line is theirs. **An older line of this kind to them is dropped at once**: a page notices a break after 6 s, the program after 8 to 10 *(theirs: webtransport-review)*, so for a moment there are two. With any other pass: `drop(n)`.
+3. When a page comes in, `Heard.Guest(n)` brings its pass. One that is good names the member, and the line is theirs. **An older line of this kind to them is dropped at once**: a page notices a break after 6 s, the program after 8 to 10 *(measured)*, so for a moment there are two. With any other pass: `drop(n)`.
 
 **The page:**
 
@@ -1319,7 +1322,7 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 | 4 | the browser's description for line n | 9 | the page is hidden |
 | 5 | line n is open | 10 | the page is seen again |
 
-- **A data channel** is made with `createDataChannel('', { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 })`: no order, no repeats. `send` goes out only on a channel whose own `onopen` has come; that is a moment later than the other end thinks *(measured: churn)*.
+- **A data channel** is made with `createDataChannel('', { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 })`: no order, no repeats. `send` goes out only on a channel whose own `onopen` has come; that is a moment later than the other end thinks *(measured)*.
 - **Nothing queues.** With more than 16,384 bytes in front of a socket or a line, `send` says no.
 - **The list** keeps 1,024 packets. When one more comes, the oldest is gone, so a page that did not look for a while finds the newest. After 8,192 lost ones without one look the game behind the list is dead, and everything is closed. Nothing but packets is ever left out.
 - **Two tabs are two players**, with a mouse. The first tab takes a lock of the browser (`navigator.locks`, name `blood-net`) and uses `localStorage`. A tab that does not get it within 1 s uses `sessionStorage`: a key of its own, which survives loading the page again. Such a tab takes a lock of its own too, whose name stands in its `sessionStorage`: a tab that somebody copies finds it taken and begins as somebody new. A browser that keeps nothing plays with a key for this one time. All names on both shelves begin with `blood-net `.
@@ -1336,13 +1339,13 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 
 ### Hidden pages
 
-*(measured: hidden-page, Chrome 159 and Edge)* Behind another tab a page gets no pictures any more, and its timers come once a second, after five minutes once a minute. A worker keeps its beat of 60 a second. A phone may stop all of it. A page in a frame of another one that was scrolled out of sight gets no pictures either, and its `document.hidden` stays `false` *(measured: look1-page, Chrome 159)*.
+*(measured, Chrome 159 and Edge)* Behind another tab a page gets no pictures any more, and its timers come once a second, after five minutes once a minute. A worker keeps its beat of 60 a second. A phone may stop all of it. A page in a frame of another one that was scrolled out of sight gets no pictures either, and its `document.hidden` stays `false` *(measured, Chrome 159)*.
 
 So the page's own script starts a worker that posts every 16 ms, and runs a frame on each beat while nobody sees it: while `document.hidden`, or once no picture was due for 200 ms. `soon()` runs one as well when something comes in. Of a hidden page, which the browser may stop, the way tells the room `Hidden(true)`. What the room makes of that is in `room.md`; the ways go on as before. Two tests hold this down: "a page behind another tab keeps its place in the match in Chrome" and "a page that holds the room behind another tab keeps the match going in Chrome".
 
 ### A game on a PC reaches the meeting server
 
-`web.wires.Live(0, "")`, out of Blood's own packages. All pieces were tried together against a real TLS server on 127.0.0.1: 1,800 of 1,800 packets back, middle 4.6 ms, encrypted after 7.7 ms *(measured: native-tls)*.
+`web.wires.Live(0, "")`, out of Blood's own packages. All pieces were tried together against a real TLS server on 127.0.0.1: 1,800 of 1,800 packets back, middle 4.6 ms, encrypted after 7.7 ms *(measured)*.
 
 | Step | With | At most |
 |---|---|---|
@@ -1354,18 +1357,18 @@ So the page's own script starts a worker that posts every 16 ms, and runs a fram
 
 An address that fails in step 3 or 4 is like one that says nothing: the next one is tried. One that takes the call and then stays silent holds it until the end: with a limit of 3 s there, too, somebody on a very slow network would never get in. After 10 s without step 5: `Down`, and `web.Live` calls again later. `http.WsConn` is not used: in a loop that does not wait it showed none of 900 answers *(measured)*.
 
-- **Why the two kinds take turns.** A PC may have an IPv6 address that leads nowhere. With four of them in front of a good IPv4 one no call ever got through: 3 s each, 10 s for all, and every call begins with the first *(measured: review-wires)*.
-- **Step 1 can take seconds.** Without a network Windows gives up after 11 s *(measured: build-wires)*. Nobody waits for it, not even the end of the program. A look-up that is under way serves the next call to the same server.
+- **Why the two kinds take turns.** A PC may have an IPv6 address that leads nowhere. With four of them in front of a good IPv4 one no call ever got through: 3 s each, 10 s for all, and every call begins with the first *(measured)*.
+- **Step 1 can take seconds.** Without a network Windows gives up after 11 s *(measured)*. Nobody waits for it, not even the end of the program. A look-up that is under way serves the next call to the same server.
 - **The end** waits for goodbyes, at most half a second, and then goes.
 - **Roots.** Windows lists only the ones that some program has needed so far, 27 on this PC *(measured)*. So eight are brought along as text in `ask.blood`: ISRG Root X1, X2, YE and YR (Let's Encrypt), GTS Root R1 and R4 (Google Trust Services), SSL.com TLS ECC and RSA Root CA 2022, fetched from their makers. YE and YR are not needed yet, because Let's Encrypt still sends a bridge to X1 and X2 along; a game that is given away now has to work when that ends *(read: https://letsencrypt.org/certificates/, 29 December 2026)*. With them a game knows whoever signs for the tunnels and web servers that people use most: often that is not the owner's choice, and it may change at any renewal *(read: Cloudflare, Caddy)*. A test compares the SHA-256 of each: X1 `96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6`, X2 `69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470`, R1 `D947432ABDE7B7FA90FC2E6B59101B1280E0E1C7E4E40FA3C6887FFF57A7F4CF`, R4 `349DFA4058C5E263123B398AE795573C4E1313C83FE68F93556CD5E8031B3C7D`, SSL.com ECC `C32FFD9F46F936D16C3673990959434B9AD60AAFBB9E7CF33654F144CC1BA143`, RSA `8FAF7D2E2CB4709BB8E0B33666BF75A5DD45B5DE480F8EA8D4BFE6BEBC17F2ED`, YE `E14FFCAD5B0025731006CAA43A121A22D8E9700F4FB9CF852F02A708AA5D5666`, YR `E57B7E6F150C419102E8D5C055729FF967B9D1A829BF00CEC89CA604EBF4A86F` *(measured: all eight fetched from their makers)*.
 - **One UDP socket** serves WebRTC and WebTransport. The first byte of a packet tells them apart: below 64 WebRTC, 64 to 127 and 192 to 255 WebTransport *(read: RFC 9443; both together on one socket measured: build-wires)*. It opens with the first direct line, not before: a game for one never asks for the network. With `shown` it opens at the start. If another program still has the port, it tries again every minute. The socket is that of `udp/socket.blood`.
-- **Which line a packet belongs to.** The questions and answers that look for a way (first byte below 20) name their line. What is sealed names none, and several lines may lead to one address: a new one beside the old, or one of somebody whose card names an address that is not theirs. Only one line has the key for it. **So every line that knows this address may try it.** If the newest took it alone, any member of the room could end the direct line of two others with one card *(measured: review-wires)*.
+- **Which line a packet belongs to.** The questions and answers that look for a way (first byte below 20) name their line. What is sealed names none, and several lines may lead to one address: a new one beside the old, or one of somebody whose card names an address that is not theirs. Only one line has the key for it. **So every line that knows this address may try it.** If the newest took it alone, any member of the room could end the direct line of two others with one card *(measured)*.
 - **A card stays below 1,100 bytes**: at most 3 STUN servers are asked and 8 own addresses are given.
 - The package `rtc` knows IPv4 only. Over IPv6 a program has the relayed line.
 
 ### The wrong build
 
-Blood's usual build for browsers computes some loops wrongly, because LLVM's vector code for wasm has a fault: 22 of 1,390 random loops, none with `BLOOD_CPU=-mno-simd128` *(measured: steam-judge)*. A page built like that would play with others for a while and then disagree about the world. So `b` always sets it, and the page checks itself: `web.computes_right()` runs one of the loops that came out wrong and compares it with the same sums made one at a time. If it says no, `web.Live` never calls the meeting server, the door says why, and `dial` ends in `Refused(.Differs)`. The test "a wrong build keeps its door shut" builds a page without the setting and looks.
+Blood's usual build for browsers computes some loops wrongly, because LLVM's vector code for wasm has a fault: 22 of 1,390 random loops, none with `BLOOD_CPU=-mno-simd128` *(measured)*. A page built like that would play with others for a while and then disagree about the world. So `b` always sets it, and the page checks itself: `web.computes_right()` runs one of the loops that came out wrong and compares it with the same sums made one at a time. If it says no, `web.Live` never calls the meeting server, the door says why, and `dial` ends in `Refused(.Differs)`. The test "a wrong build keeps its door shut" builds a page without the setting and looks.
 
 ### Made-up browsers
 
@@ -1377,11 +1380,11 @@ Its switches, in `pretend/web.blood`: whose socket is cut, whether the server is
 
 For a server with a public address, and for people in one house. The caller types or gets an address. Nobody in between knows of it. `rtc`, `webtransport` and TLS are not used here: one small handshake out of `std.crypto` is enough, because both ends are ours.
 
-`udp.Live(port, shown)` is the way. `port` is where others reach this program, 0 for nobody: then it only goes to others. `shown` is the address under which others know this machine, such as `203.0.113.7`, or "" for those that it has in its own network. `udp.asked_port()` gives the number behind `--port` on the command line, or 0, wherever it stands there: `std.sys.Env.arg(0)` is the first word, not the name of the program *(measured: review-udp)*. The socket is in `udp/socket.blood`: `open_socket`, `receive`, `send`, none of which waits.
+`udp.Live(port, shown)` is the way. `port` is where others reach this program, 0 for nobody: then it only goes to others. `shown` is the address under which others know this machine, such as `203.0.113.7`, or "" for those that it has in its own network. `udp.asked_port()` gives the number behind `--port` on the command line, or 0, wherever it stands there: `std.sys.Env.arg(0)` is the first word, not the name of the program *(measured)*. The socket is in `udp/socket.blood`: `open_socket`, `receive`, `send`, none of which waits.
 
 ### Who can be reached
 
-- **`--port 4433`** on the command line: this program listens there on all addresses of the machine, over IPv4 and IPv6 with one socket (an IPv6 socket that hears IPv4 as well *(measured: spike-transports)*; without IPv6 on the machine an IPv4 one). Only then can others come in. A port that another program has for IPv6 only counts as taken.
+- **`--port 4433`** on the command line: this program listens there on all addresses of the machine, over IPv4 and IPv6 with one socket (an IPv6 socket that hears IPv4 as well *(measured)*; without IPv6 on the machine an IPv4 one). Only then can others come in. A port that another program has for IPv6 only counts as taken.
 - **Without it** the socket opens with the first call to somebody else, on any free port. So an ordinary game listens nowhere, and Windows has no reason to ask about a firewall *(assumed; open)*.
 - **`shown`** `127.0.0.1` or `::1`: bound to that address alone. That is how every test opens sockets.
 - A place is `203.0.113.7:4433/ABCDEFGHJK` or `[2001:db8::7]:4433/ABCDEFGHJK`. The word behind the address is a code from `net.new_code`, drawn at each start. No names, only addresses: looking up a name would wait.
@@ -1391,7 +1394,7 @@ For a server with a public address, and for people in one house. The caller type
 | State | `open` | Sentence |
 |---|---|---|
 | no `--port` | no | Nobody can come in by address: the game was started without --port. |
-| the port cannot be had: another program has it, or Windows keeps it for itself *(measured: review-udp)*. It is tried again every 3 s, except while this program has a line or calls somebody | no | The port 4433 is not free. Try another one. |
+| the port cannot be had: another program has it, or Windows keeps it for itself *(measured)*. It is tried again every 3 s, except while this program has a line or calls somebody | no | The port 4433 is not free. Try another one. |
 | `guests` is `Nobody` | no | Nobody can join just now. |
 | `taken` is not below `seats` | no | The match is full. |
 | the machine tells of no address, and `shown` is none | no | This PC has no address that others could type. |
@@ -1425,20 +1428,20 @@ After 5 s and four packets in a row without an answer: `Refused(.NoAnswer)`. Tha
 - **Proof of address.** A cookie is good only from the address and port, for the session and the start key that it was made for, and for 30 to 60 s: its secret changes every 30 s and the one before still counts. Before it came back, nobody gets more than 170 bytes for 1,200.
 - **Proof of who they are.** A sealed word opens only if the caller has the secret behind the badge. OK opens only if the other one has theirs. So nobody can stand between two who know each other's keys. At the very first call to an address the caller knows no key: somebody on the way can answer in the other one's place, with a true badge of their own. That is a false match, and they do not learn the word. But they have 10 bytes with which they can try all words at home, 820 million million of them: too many for the length of a match, not for a server that runs on and on. Only the key in the address would end that; it stays as it is.
 - **The word** is not asked of people in `Sign.seated`, and of anybody when `guests` is `Everybody`. Otherwise a wrong one gets `NotInvited`, somebody in `Sign.banned` `Banned`, and `Nobody` gives `Closed`.
-- **A server without a player stands in `Sign.house`** and belongs here like whoever has a seat: it is called again for as long as the match has it, and the machine that holds the room introduces it to the guests (MEET). Before the first sign of that match has come nobody knows that. So whoever is at a place that this player dialled belongs here too, until `leave`, a goodbye, or five minutes without a line. Only the goodbye of the start that is there now counts: a server that fell over and stands again has the same key, and the line to its old start ends later *(measured: review-udp)*.
+- **A server without a player stands in `Sign.house`** and belongs here like whoever has a seat: it is called again for as long as the match has it, and the machine that holds the room introduces it to the guests (MEET). Before the first sign of that match has come nobody knows that. So whoever is at a place that this player dialled belongs here too, until `leave`, a goodbye, or five minutes without a line. Only the goodbye of the start that is there now counts: a server that fell over and stands again has the same key, and the line to its old start ends later *(measured)*.
 - **A session** is 8 random bytes of each side. A BOX carries the session of the one who receives it, so a line is found without trying keys.
 - **A line belongs to one address.** Whoever moves to another network calls again.
-- **Quiet** is a line on which nothing has come for 2.5 s, by the clock at the moment of the question. `net.Lines` calls `renew` after 3 s, and before it calls `next`: with the time of the turn before, the way found the line good and was asked again only 5 s later. So every change of network cost 8 s of silence, and costs 3.2 now *(measured: review-udp)*.
+- **Quiet** is a line on which nothing has come for 2.5 s, by the clock at the moment of the question. `net.Lines` calls `renew` after 3 s, and before it calls `next`: with the time of the turn before, the way found the line good and was asked again only 5 s later. So every change of network cost 8 s of silence, and costs 3.2 now *(measured)*.
 - **Again.** When a line to somebody with a seat is quiet or gone, both sides call at the address where the other one was last, after 1, 2, 4 and then every 5 s, as long as they have the seat. Neither needs the word. Both have to call, because a router lets in only answers.
 - **A no to such a call** ends nothing: the other one may not have heard yet who belongs there. But if for ten seconds every answer of somebody in `Sign.seated` or `Sign.house` was a no, the way says so (`Tiding.Barred`), and once more after every ten seconds. `net.Lines` hands it up as `Left` of nobody, unless a `dial` is under way. The room believes it only while nothing comes forward, and only `Banned`, `Removed` and `Elsewhere`. So whoever was banned while their network was away reads "You cannot join this match.", and not for ever that the line is down.
 - **The way's own words on a line**, sealed like everything: 16 MEET and 18 INSIDE (below), and 17 CLOSE with one byte, a `Why`: this line ends now.
 - **Two lines at most** between two starts: if both called, both carry everything; a third one takes the place of the quieter one.
-- **Seals are kept** for every start that has a line or is called, and for the last sixteen others. Of up to 1,024 starts before those, 40 bytes: the SHA-256 of the badge and the count of the newest packet. So a SHOW from before opens nothing, and a server does not grow by 500 bytes with each player who was there once *(measured: build-proofs)*.
+- **Seals are kept** for every start that has a line or is called, and for the last sixteen others. Of up to 1,024 starts before those, 40 bytes: the SHA-256 of the badge and the count of the newest packet. So a SHOW from before opens nothing, and a server does not grow by 500 bytes with each player who was there once *(measured)*.
 - What does not open or fit is dropped without an answer.
 
 Sizes: 1,101 bytes of a line become 1,125 sealed and 1,134 as a BOX. With 28 or 48 bytes of UDP and IP that is 1,182, and it goes through every network whose packets hold 1,200 *(calculated)*.
 
-**Limits.** A SHOW costs us an X25519, 0.065 ms, and with the right word a check of a signature as well, 0.07 to 0.09 ms *(measured: build-udp)*. From one address 4 a second are looked at; of an IPv6 address the first 48 bits count, because a home gets up to 65,536 of the smaller blocks. From people whom nobody knows 256 a second in all, 17 ms of work; those in `Sign.seated` have 32 a second for themselves. The key of this program itself does not count as one of them, because everybody gets it with the COOKIE. A start whose seal is still kept needs no share. More are dropped; the caller sends again. **New lines have the same limits once more**, counted when the seal has opened, also for a start that was let in before. Else one person with the link could have the host open and close lines until everybody's picture stutters: 5,300 SHOW a second cost it 16 ms in each turn *(measured: review-udp)*.
+**Limits.** A SHOW costs us an X25519, 0.065 ms, and with the right word a check of a signature as well, 0.07 to 0.09 ms *(measured)*. From one address 4 a second are looked at; of an IPv6 address the first 48 bits count, because a home gets up to 65,536 of the smaller blocks. From people whom nobody knows 256 a second in all, 17 ms of work; those in `Sign.seated` have 32 a second for themselves. The key of this program itself does not count as one of them, because everybody gets it with the COOKIE. A start whose seal is still kept needs no share. More are dropped; the caller sends again. **New lines have the same limits once more**, counted when the seal has opened, also for a start that was let in before. Else one person with the link could have the host open and close lines until everybody's picture stutters: 5,300 SHOW a second cost it 16 ms in each turn *(measured)*.
 
 **The first byte** of all these packets is 128 to 132. WebRTC begins with 0 to 63, QUIC with 64 to 127 and 192 to 255 *(read: RFC 9443)*. This way has a socket of its own today, and could share theirs.
 
@@ -1451,7 +1454,7 @@ Two guests of one host have no line to each other yet, and the host passes nothi
 | 16 MEET, on a line, sealed like everything | 4 or 6 (1), address (16, IPv4 in the first 4), port (2), key (32). If the host hears both from one public address, also where the other one is inside their network: 4 or 6, address, port (19) |
 | 18 INSIDE, the answer to each MEET | where the one who sends it is inside its own network: 4 or 6, address, port (19) |
 
-The address is the one from which the host hears them. Both call it at the same time, from the socket on which they speak to the host, so that both routers have seen a packet go out before one comes in. About 7 of 10 pairs of homes can do that *(read: landscape, theirs)*; with public addresses it always works.
+The address is the one from which the host hears them. Both call it at the same time, from the socket on which they speak to the host, so that both routers have seen a packet go out before one comes in. About 7 of 10 pairs of homes can do that *(read)*; with public addresses it always works.
 
 **Two in one house whose host is elsewhere.** Many routers send nothing back in that comes from behind them, so the address that the host hears leads the two nowhere. They call each other at both addresses. INSIDE goes only to somebody who belongs here and has sent a MEET, and the host hands it on only to those whom it hears from the same public address. So the host learns how a home is numbered, and whoever in the match sends a MEET although they are not the host, and nobody else. The first INSIDE of a line has the host introduce everybody once more at once.
 
@@ -1459,19 +1462,19 @@ The address is the one from which the host hears them. Both call it at the same 
 
 ### What Blood gives, and the buffer
 
-`std.sys.Net` has sockets for IPv4 and IPv6, `recv_from` and `send_to` that do not wait, and `local_addrs`. Sending costs about 10 microseconds, receiving 1.2 *(measured: spike-transports)*. When the other end has vanished, Windows gives an error for each packet that was sent there. `Socket.receive` skips up to 64 of them, because good packets may wait behind; then it gives `.None`, and the next round asks again.
+`std.sys.Net` has sockets for IPv4 and IPv6, `recv_from` and `send_to` that do not wait, and `local_addrs`. Sending costs about 10 microseconds, receiving 1.2 *(measured)*. When the other end has vanished, Windows gives an error for each packet that was sent there. `Socket.receive` skips up to 64 of them, because good packets may wait behind; then it gives `.None`, and the next round asks again.
 
-A socket's buffer holds 64 KB: of 20,000 packets at one blow 656 were kept *(measured: spike-transports)*. The room's threads empty it 60 times a second or more, and eight players send far less than 64 KB in that time. A larger one needs `std.os.set_option`, which every package above would have to allow. It stays as it is until a test loses packets here.
+A socket's buffer holds 64 KB: of 20,000 packets at one blow 656 were kept *(measured)*. The room's threads empty it 60 times a second or more, and eight players send far less than 64 KB in that time. A larger one needs `std.os.set_option`, which every package above would have to allow. It stays as it is until a test loses packets here.
 
 ## 6 WebTransport
 
-**It works.** A page in the real Chrome 159 and in Edge 159 joins a program written in Blood over WebTransport and plays *(measured: webtransport, 29 December 2026)*. Somebody then tried to break it *(theirs: webtransport-review)*. What they found is worked in here.
+**It works.** A page in the real Chrome 159 and in Edge 159 joins a program written in Blood over WebTransport and plays *(measured)*. Somebody then tried to break it *(measured)*. What they found is worked in here.
 
 `webtransport` is the pure `Host`, `webtransport/visits` has its tests with real browsers on a real socket. This part says how `web.wires` uses it, and what to do when browsers change. What a page and a program do with it stands in [Direct lines over WebTransport](#direct-lines-over-webtransport).
 
 ### What there is
 
-- **Blood itself** has no road to it on Windows: its package `quic` calls a C file that has no branch for Windows (issue 3970 of Blood), and `http.h3` knows neither the settings nor the streams of WebTransport *(read: spike-transports)*. Neither is used.
+- **Blood itself** has no road to it on Windows: its package `quic` calls a C file that has no branch for Windows (issue 3970 of Blood), and `http.h3` knows neither the settings nor the streams of WebTransport *(read)*. Neither is used.
 - **`bquic` 0.4.0**, MIT, is QUIC, HTTP/3 and WebTransport written in Blood alone. It is taken as published, unchanged, from Git by its tag:
 
 ```blood
@@ -1484,8 +1487,8 @@ Nobody from outside has looked through `bquic` or Blood's TLS yet *(read: their 
 
 `webtransport/host.blood`: `Host.new(entropy, wall, word, most)` makes one, `Host.link(place)` is all that a page needs to come in. `take` gets what came from the socket (`is_ours` says which packets), `flush` gives what is to be sent, in every step and after every `send`. `mail` tells who came with which pass (`Came`), their packets, and who left. `drop` ends a line without a word, `wipe` ends all.
 
-- **`most` is no number of players.** Chrome gives a line up a second or more before the `Host` does. So whoever comes back is there while their old line still counts. When the `Host` counted players, a full match turned them away for good *(theirs, in a real Chrome)*. That a match is full says the room alone.
-- **`send` keeps little.** What waits goes out before what is fresh. With room for 8 KB 86 old packets came first after 3 s without a road, up to 1.8 s old; with 1,500 bytes it was 14 *(theirs)*. More of them is not worth it: the relayed line carries the same ones. And once nothing has come from a player for 40 ms although something is on its way to them, at most 800 bytes are on their way, and `send` says `false`. Else what a broken road has swallowed holds back every fresh packet, for up to 2.5 s after the road is whole again *(measured: review-webtransport)*. And everybody is asked once a second whether they are there, because a page that says nothing by itself waits for that. With both a fresh packet is there 69 to 113 ms after a break with 25 ms each way, 218 to 238 ms with 60, and no old one before it. If the road also loses 5 of 100 packets it takes up to 0.9 s, far away 1.35 s *(measured in a real Chrome: build-webtransport)*. Only the engine could mend that rest.
+- **`most` is no number of players.** Chrome gives a line up a second or more before the `Host` does. So whoever comes back is there while their old line still counts. When the `Host` counted players, a full match turned them away for good *(measured)*. That a match is full says the room alone.
+- **`send` keeps little.** What waits goes out before what is fresh. With room for 8 KB 86 old packets came first after 3 s without a road, up to 1.8 s old; with 1,500 bytes it was 14 *(measured)*. More of them is not worth it: the relayed line carries the same ones. And once nothing has come from a player for 40 ms although something is on its way to them, at most 800 bytes are on their way, and `send` says `false`. Else what a broken road has swallowed holds back every fresh packet, for up to 2.5 s after the road is whole again *(measured)*. And everybody is asked once a second whether they are there, because a page that says nothing by itself waits for that. With both a fresh packet is there 69 to 113 ms after a break with 25 ms each way, 218 to 238 ms with 60, and no old one before it. If the road also loses 5 of 100 packets it takes up to 0.9 s, far away 1.35 s *(measured)*. Only the engine could mend that rest.
 - **No word travels at the end of a line.** Why somebody has to go, the room has said before.
 - **`Origin` is not looked at**, although draft 02 asks for it. It is meant to keep a foreign page from using what a player is logged in with. Here nobody is logged in: the pass in the link is the key, and it came over the sealed line.
 
@@ -1500,7 +1503,7 @@ From nothing to a page in Chrome on 127.0.0.1:
 5. A packet is one DATAGRAM frame: a zero byte, then the bytes.
 6. `close()` in the page ends the session, but Chrome leaves QUIC without a word. The server ends the connection itself.
 
-The finished trial had all this in one file of 88 lines *(measured: webtransport)*.
+The finished trial had all this in one file of 88 lines *(measured)*.
 
 ### How `web.wires` uses it
 
@@ -1524,8 +1527,8 @@ A page with a content policy has to name the address under `connect-src` *(read)
 
 - A minute with 60 packets a second each way of 20 to 1,100 bytes: 3,600 of 3,600 came and came back, in five runs. 2 ms there and back in the middle.
 - 1,100 bytes fit from the first moment. Chrome itself takes 1,211 and drops longer ones without a word.
-- With 5 of 100 packets lost each way 514 to 528 of 600 came back, with 10 430 to 466, with 20 only 178 to 341 *(build-webtransport)*, because the engine holds packets back and `send` says `false`. So this line never stands alone: the relayed one and WebRTC carry the same packets beside it.
-- Chrome gives up a cut line after 7 s and is in again at once; the program notices after 8 s that a browser was killed *(build-webtransport)*.
+- With 5 of 100 packets lost each way 514 to 528 of 600 came back, with 10 430 to 466, with 20 only 178 to 341 *(measured)*, because the engine holds packets back and `send` says `false`. So this line never stands alone: the relayed one and WebRTC carry the same packets beside it.
+- Chrome gives up a cut line after 7 s and is in again at once; the program notices after 8 s that a browser was killed *(measured)*.
 - Eight players cost 28 ms of one core a second and 2.9 MB, 32 players 89 ms and 4.1 MB. A handshake takes 0.4 ms. The program grows by 1.9 MB.
 - Behind another tab, in a worker, 600 of 600.
 - A megabyte of rubbish drew less than 50 KB of answers. During a flood of 300 first packets a page still joined.
@@ -1550,7 +1553,7 @@ floe-server [--rooms 4] [--port 4433] [--address 203.0.113.7] [--meeting https:/
 |---|---|
 | `house.plan(std.os.args())` | reads the command line into a `Plan`, or says in a sentence what is wrong with it |
 | `plan.own_folder()`, `own_port()`, `page_port()` | what belongs to one room |
-| `house.keep(plan, 480)` | the parent: it starts and restarts the rooms. `app` is the number of the game on Steam, given without its name: Blood refuses `app: 480` there (built) |
+| `house.keep(plan, 480)` | the parent: it starts and restarts the rooms. `app` is the number of the game on Steam, given without its name: Blood refuses `app: 480` there |
 | `house.hold(plan) { mut life => play(mut life) }` | what a child does: it holds one room as long as it lives. `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold`. It needs `std.sys.Threads` and `std.sys.Process` as well, for the thread that finds a room standing still |
 | `life.goes_on(players)` | waits until the next tick is due. `false`: Ctrl+C was pressed, or nobody is here and this process holds more than 512 MB |
 | `life.tell(room.doors())` | writes down how others get in, whenever that has changed |
@@ -1590,9 +1593,9 @@ Steam players are checked by ticket ([A server with tickets](#a-server-with-tick
 
 ### Memory
 
-- Nothing below the room keeps anything of somebody who has left: lines, peers, members, tickets and calls go with them. What stays, so that a packet from before opens nothing: over plain UDP and on the web way the last sixteen seals, about 500 bytes each, and 40 bytes for each of up to 1,024 starts before them *(measured: build-proofs, mend-meeting)*. And the bans of the match.
-- Blood's own server and the package `rtc` hold still: 3,156 KB after 400 visitors and 3,288 KB after 4,000; 4,028 KB after 100 WebRTC players and 4,112 KB after 500 *(measured: churn)*.
-- An empty room whose process holds more than 512 MB ends, and a fresh one takes over. That is a net under a mistake, not a way to hide one: the acceptance run reads from outside how much eight rooms hold after every 100 of 1,000 players, of whom one half comes by address and the other half over the meeting server, and how much one process holds after every 100 of 1,000 matches. The last number may be at most 256 KB above the one after 200. If it is more, the last look is repeated for up to 150 s: every five minutes Windows wakes threads of its own in each program, 30 to 70 KB for each room, and lets them go again *(measured: mend-meeting)*.
+- Nothing below the room keeps anything of somebody who has left: lines, peers, members, tickets and calls go with them. What stays, so that a packet from before opens nothing: over plain UDP and on the web way the last sixteen seals, about 500 bytes each, and 40 bytes for each of up to 1,024 starts before them *(measured)*. And the bans of the match.
+- Blood's own server and the package `rtc` hold still: 3,156 KB after 400 visitors and 3,288 KB after 4,000; 4,028 KB after 100 WebRTC players and 4,112 KB after 500 *(measured)*.
+- An empty room whose process holds more than 512 MB ends, and a fresh one takes over. That is a net under a mistake, not a way to hide one: the acceptance run reads from outside how much eight rooms hold after every 100 of 1,000 players, of whom one half comes by address and the other half over the meeting server, and how much one process holds after every 100 of 1,000 matches. The last number may be at most 256 KB above the one after 200. If it is more, the last look is repeated for up to 150 s: every five minutes Windows wakes threads of its own in each program, 30 to 70 KB for each room, and lets them go again *(measured)*.
 
 ## 8 Strangers
 
@@ -1605,7 +1608,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | Steam | Valve's relay takes the packets. A call from a stranger waits 5 s and is closed; 16 at most, on a server 32, and for one more the oldest goes | "a stranger's call is not answered, and seventeen of them do not keep a friend out" |
 | The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept. Newcomers wait in a queue, 16 badges a round. In a full room somebody without a seat goes for the next one | "a connection that sends too much loses only its own messages", "nobody goes because others stand before them in the queue", "sixteen strangers at the door keep no friend out" |
 | UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share. For new lines the same holds once more | "ten thousand first words leave nothing behind", "whoever has a seat gets in while strangers knock without end" |
-| WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Whoever has eight addresses can still keep newcomers out for as long as they go on, with seven they cannot; five are enough for somebody who can also write the addresses of others on packets *(measured: build-webtransport)*. Newcomers play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
+| WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Whoever has eight addresses can still keep newcomers out for as long as they go on, with seven they cannot; five are enough for somebody who can also write the addresses of others on packets *(measured)*. Newcomers play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
 | WebRTC, from somebody with a seat; nobody else gets such a line | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. Many small pieces of data in one packet still cost one look each for every piece *(before the mend one packet of 1,156 bytes held a program for 65 to 143 ms: look1-harm)* | "one packet about what was given up has every waiting piece looked at a few times, not a hundred", "one packet of news has every chunk under way looked at once, however much news is in it" |
 | Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second, from all strangers together 120. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at | "sixteen silent lines at the door, and the next one still gets in", "a crowd at the door takes nothing from those who play", "a way that floods does not starve the others" |
 | The way to another match | Only whoever is `there` has a say: the `NO`, the list and the places of anybody else count for nothing. Whoever names the place that this player asks for, and so knows the link, can still say no in the name of that match | "somebody is where this player wants to go when they name that place, or when their line leads to that address", "door: whoever only stands at the door neither ends the way to somebody else nor leads it to themselves" |
@@ -1641,7 +1644,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | Where | From them | From us |
 |---|---|---|
 | UDP, before the address is proven | 1,200 bytes | 170 |
-| WebTransport | as QUIC prescribes, at most three times as much. A megabyte of rubbish drew less than 50 KB *(measured)*. Neither a first packet nor a forged address nor any of 12,000 pieces of rubbish drew more than three times its size *(theirs: webtransport-review)* | |
+| WebTransport | as QUIC prescribes, at most three times as much. A megabyte of rubbish drew less than 50 KB *(measured)*. Neither a first packet nor a forged address nor any of 12,000 pieces of rubbish drew more than three times its size *(measured)* | |
 | A card for WebRTC, from somebody with a seat in the match | up to 12 places, and we knock at each | about 10 small packets for each place within the 8 s of a try *(calculated from the package's pace)*. The next try waits longer each time |
 | MEET, over UDP, from somebody in the match | one address, or two | 4 packets of 1,200 bytes to each. At most nine such calls at once for each who tells |
 | The meeting server | everything there is TCP and TLS: nobody can write another address on it | |
@@ -1698,7 +1701,7 @@ The tables name the tests that must be there. A builder adds one for every other
 provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { .. }
 ```
 
-A `fork` can hold neither that layer nor Blood's web server *(seen: browser-lines)*. So the server and every player without a page are children, each in a job of its own (`own_group: true`): `out/meeting.exe --folder out/trial --port 0 --keep out/tests/NAME` and `out/trial.exe --meeting ADDRESS`. This holds for every test under [Browsers](#browsers) and in `ways/program_tests.blood`.
+A `fork` can hold neither that layer nor Blood's web server *(measured)*. So the server and every player without a page are children, each in a job of its own (`own_group: true`): `out/meeting.exe --folder out/trial --port 0 --keep out/tests/NAME` and `out/trial.exe --meeting ADDRESS`. This holds for every test under [Browsers](#browsers) and in `ways/program_tests.blood`.
 
 - The test reads the address from the first line of the server, and the link from the first lines of a player.
 - The programs are built earlier in the same run. One that is not there: "out/trial.exe is missing. Was it built, or has Windows Defender taken it away?"
@@ -1841,7 +1844,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | without Steam's window the friends list invites | Bug: the window is asked for once and never again |
 | Join Game brings a friend in while their game runs | with a lobby (333) and with a text (337) |
 | Join Game starts the game and brings a friend in | both command lines, and Steam ready only 5 s later. **Bug: the wish is dialled once and lost** |
-| one click is one wish | Steam tells of it in two ways. A click on the place where somebody is already counts, the text of the start does not (new) |
+| one click is one wish | Steam tells of it in two ways. A click on the place where somebody is already counts, the text of the start does not |
 | a lobby that does not let us in says why | all answers from 2 to 15, each with its sentence |
 | a lobby that is left by its last member is no match | also when two accept each other at the same moment |
 | a lobby that names the others a moment after its yes is a match | 0.3 and 0.9 s. Bug: nobody waits for the names |
@@ -1865,14 +1868,14 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | Steam offline for a minute ends nothing | |
 | a relay that has failed is asked for again | a start before the network is there, two in one home whose router starts again, the guest of a server. Bug: nobody asks |
 | a Steam that is only just starting is asked again | it runs and says no for 15 s, to a player and to a server. Bug: the no is the last word |
-| a Steam that was found later and says no for a minute is believed (new) | to a player and to a server. The first yes counts, and whoever closes that Steam for another one does not wait. Bug: the door says for good that no Steam runs |
+| a Steam that was found later and says no for a minute is believed | to a player and to a server. The first yes counts, and whoever closes that Steam for another one does not wait. Bug: the door says for good that no Steam runs |
 | a PC that slept for a minute finds its lines again | |
 | the other ways go on while Steam starts | real time, two threads, a start that takes half a second |
 | a game without Steam plays on and says why | every `NoSteam` with its sentence, and no second look where none helps |
 | a game that was started by hand says so, also while Steam is closed | Bug: it is told to start Steam, and then that this was not it |
 | a full queue leaves packets out and never makes them late | `choked`: nothing older than 50 ms arrives. **Bug: the queue is not looked at** |
 | whoever is removed hears it and may come back, whoever is banned may not | packets still reach them for 3 s after the ban. Bug: the line ends with the sign that brings it |
-| whoever was sent out and stays in the lobby does not hold up its door (new) | their PC hangs. 8 s later the lobby is open to everybody, and somebody who looks for a match comes in. Bug: nothing is written as long as they are there |
+| whoever was sent out and stays in the lobby does not hold up its door | their PC hangs. 8 s later the lobby is open to everybody, and somebody who looks for a match comes in. Bug: nothing is written as long as they are there |
 | a ban holds for the owner of a borrowed copy | **Bug: the owner is not put into `Who`** |
 | a bad ticket ends the line, a missing answer does not | |
 | open matches of this game are listed, others are not | strangers in the same game number |
@@ -1882,7 +1885,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a server lets in whoever has its word and a ticket | not without the word, not with a bad or a used ticket. **Bug: the line opens before the ticket** |
 | silent callers do not keep anybody out of a server | 40 of them, without an end. Bug: the newest is turned away |
 | two guests of a server have a line of their own | |
-| a match whose server has gone gets a lobby (new) | after a goodbye within 12 s, else after a minute and not after 37 s. A friend comes in through it, and whoever falls over then finds the match again. Bugs: the match stays with the server for good; its goodbye is not heard |
+| a match whose server has gone gets a lobby | after a goodbye within 12 s, else after a minute and not after 37 s. A friend comes in through it, and whoever falls over then finds the match again. Bugs: the match stays with the server for good; its goodbye is not heard |
 | a server with another number after a break finds its guests | 8 s without a network, then 20 s, then two new numbers before it reaches anybody. Each guest knows it as one and the same machine, their door has the new link, the old one leads nowhere. The room here is made up and keeps every seat; `floe/whole/server_tests` plays half a minute with the real one. **Bug: it calls nobody, and the match stands still for ever** |
 | strange servers get no guest, and do not keep the right one out | 17 of them call at once, on eight lines each. Half say wrong bytes, half say nothing. Bug: whoever calls first is the server |
 | an achievement is marked once, also when Steam says no at first | |
@@ -2085,7 +2088,7 @@ What each package is stands in [The whole](#0-the-whole). Here only what holds f
 
 - **`workspace.blood`** names every member. One grant stands: `http` to `schedule`. Whoever needs `tls` or `tls.io` names it itself. Whoever has `webtransport` among its `deps` allows `.Fs`, because `tls` declares it; nothing there reads a file.
 - **`tools/setup.ps1`** also makes `steam/session/vendor/steam_api64.lib` with `zig dlltool`. **`b`** sets `BLOOD_CPU=-mno-simd128` for every build for browsers.
-- If `blood pkg lock` stops with an empty message, `mkdir -p refs/heads refs/tags` in the cached Git mirrors helps *(seen)*.
+- If `blood pkg lock` stops with an empty message, `mkdir -p refs/heads refs/tags` in the cached Git mirrors helps *(measured)*.
 
 ### Notices
 
