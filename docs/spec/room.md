@@ -864,7 +864,7 @@ A **number** has 32 bits: the place of the machine in the lowest 4, its life in 
 | Field | Bits | Meaning | Impossible, late, or missing |
 |---|---|---|---|
 | num | 32 | The number under which the room speaks | No possible number: dropped. Below what I still count (6.3): dropped |
-| term | 1 or 295 | The whole term, for somebody who does not stand in it yet: number, `line`, `from`, `cut`, `start`, 32 bits each; the rule, then the rule before it, each a group and the chief's place, 63 and 4 bits | Its number is not `num`; `line` is no number or above `num`; `from` is neither 0 nor a number below `line`; `cut` is after `start`; a chief above 8, or one without a life in the rule: dropped. If it is missing and I do not know the term, only the number counts: I say yes and wait |
+| term | 1 or 295 | The whole term, for somebody who does not stand in it yet: number, `line`, `from`, `cut`, `start`, 32 bits each; the rule, then the rule before it, each a group and the chief's place, 63 and 4 bits | Its number is not `num`; `line` is no number or above `num`; `from` is neither 0 nor a number below `line`; `cut` is after `start`; a chief above 8, or one without a life in the rule: dropped. If it is missing and I do not know the term, only the number counts (6.3), not the rows |
 | list | 24 | The mark of the list that is right: `changes` 8 bits above the upper 16 bits of its sum | Another one than mine: I say `listed: false` until it has come |
 | first | 32 | The rows begin with this tick | See "A hole" |
 | count | 7 | 0 to 127 rows | - |
