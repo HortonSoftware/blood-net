@@ -4,7 +4,7 @@
 namespace net.lab
 
 /// Everything that can happen. `rooms` counts in how many matches each of them struck.
-const KINDS: [str; 44] = [
+const KINDS: [str; 45] = [
     "packets are lost", "packets come twice", "packets come late", "a knock comes late or twice", "somebody is far away", "numbers near their end", "a program without a player",
     "old packets come again", "a line is cut", "a line is cut in one direction", "all lines of one machine are cut", "one machine hears nobody", "nobody hears one machine",
     "the match is cut in two", "one half does not hear the other", "nobody hears anybody", "every second direction is dead",
@@ -13,6 +13,7 @@ const KINDS: [str; 44] = [
     "somebody starts the game again and comes back", "somebody comes back without a line to one of them", "the same person comes from a second machine",
     "a third one comes while a guest sleeps, and the holder leaves", "somebody leaves and is back at once", "the host sends somebody out", "the host bans somebody",
     "the host, a guest, sends the holder out", "the door is closed and opened again", "a page is hidden", "a game is busy", "a machine is slow", "a world is spoiled", "play on without them",
+    "a program without a player starts again",
 ]
 /// The first one that strikes at a certain step. Those before it are the way a match is from its beginning.
 const STRIKES: u64 = 7
@@ -74,13 +75,19 @@ fn Plan.draw(mut t: std.Tape, cut: bool) -> Plan {
     let (steps, every, events): (u64, u64, Vec<Event>) = (if cut { 0 } else { t.pick(901) }, 10 + t.pick(91), [])
     let at = 1 + t.pick(every)
     while at < steps {
-        events.push(Event { at, kind: STRIKES + t.pick(KINDS.len() - STRIKES - 1), a: t.pick(65_536), b: t.pick(65_536), c: t.pick(65_536) })
+        events.push(Event { at, kind: STRIKES + t.pick(KINDS.len() - STRIKES - 2), a: t.pick(65_536), b: t.pick(65_536), c: t.pick(65_536) })
         at += every / 2 + 1 + t.pick(every)
     }
     let patience = if t.pick(2) == 1 { 60 + t.pick(541) } else { 0 }
     let halves: Option<Halves> = if cut { .Some(Halves { side: t.pick(65_536), long: 60 + t.pick(1_141), direction: t.pick(4), holder: t.pick(4), after: t.pick(400) }) } else { .None }
+    let knocks = t.pick(3) == 2
+    // Whoever keeps a server has it started again now and then, before all is quiet.
+    if house && steps > 0 && t.pick(2) == 1 {
+        let at = 1 + t.pick(steps / 2 + 1)
+        let _ = try events.insert(events.count({ e => e.at < at }), Event { at, kind: KINDS.len() - 1, a: 0, b: t.pick(steps / 2 + 1), c: 0 })
+    }
     if halves is .Some(h) { steps = h.long }
-    Plan { seed, players, seats, house, pages, high, ways, far, lost, twice: 4, late: 18, knocks: t.pick(3) == 2, presses: true, steps, events, patience, halves, fates: .None }
+    Plan { seed, players, seats, house, pages, high, ways, far, lost, twice: 4, late: 18, knocks, presses: true, steps, events, patience, halves, fates: .None }
 }
 
 /// What came out of a match that went well.
@@ -448,6 +455,9 @@ fn Storm.crash(mut s: Storm, i: u64) {
     s.tells("${letter(i)} crashes")
     s.r.crashed(s.l, i)
     s.l.crash(i)
+    // Whoever keeps a server has it started again.
+    let h = net.mixed(s.plan.seed, s.l.step)
+    if i == 0 && s.plan.house && h % 4 > 0 { s.soon(30 + (h >> 8) % 400, "start", 0, 0) }
 }
 /// `deaf`: what is sent to it meanwhile is lost. Else it waits.
 fn Storm.sleep(mut s: Storm, i: u64, long: u64, deaf: bool) {
@@ -505,8 +515,23 @@ fn Storm.begins(mut s: Storm, i: u64, person: u64) {
     s.waiting[i].clear()
     if s.plan.high { s.l.machines[i].core.visits = 250 }
 }
+/// The program without a player was started again where it was. It goes nowhere by itself, and knows nothing of its match. Whoever still has it in their list calls there again and
+/// again, and finds it (`docs/spec/ways.md`).
+fn Storm.stands_again(mut s: Storm) {
+    let (now, n, pc) = (s.l.step, s.l.n, s.l.machines[0].start >> 32)
+    s.tells("the program without a player starts again")
+    s.strikes("a program without a player starts again")
+    s.l.setup.player = false
+    s.begins(0, s.l.machines[0].person)
+    s.l.setup.player = true
+    for k in 0..n { s.l.lines[k].dead = 0; s.l.lines[k * n].dead = 0 }
+    s.safe[0] = now + 120
+    s.admit(0, true)
+    for k in 1..n { if s.l.machines[k].on && s.l.machines[k].core.list.chairs.any({ x => x.start >> 32 == pc }) { s.l.meet(k, 0) } }
+}
 /// Their game was started again, and the way back is there: whole lines to everybody for two seconds, or to all but one.
 fn Storm.comes_back(mut s: Storm, i: u64, how: u64) {
+    if i == 0 && s.plan.house { s.stands_again(); return () }
     let (all, now, n) = (s.members(), s.l.step, s.l.n)
     s.tells("${letter(i)} starts the game again")
     s.begins(i, s.l.machines[i].person)
@@ -584,6 +609,11 @@ fn Storm.happens(mut s: Storm, e: Event) {
             s.tells("$name for $long steps")
             s.strikes(name)
         }
+        "a program without a player starts again" => if s.plan.house && s.l.machines[0].on {
+            let start = s.l.machines[0].start
+            s.crash(0)
+            if !s.later.any({ x => x.what == "start" && x.start == start }) { s.soon(1 + e.b, "start", 0, 0) }
+        }
         "the holder crashes" => if others.len() > 0 && room is .Some(_) { s.crash(h); s.strikes(name) }
         "a guest crashes" => if guests.len() > 0 && others.len() > 0 { s.crash(guests[e.a % guests.len()]); s.strikes(name) }
         "the holder and a guest crash" => if guests.len() > 1 && room is .Some(_) { s.crash(h); s.crash(guests[e.a % guests.len()]); s.strikes(name) }
@@ -610,6 +640,8 @@ fn Storm.happens(mut s: Storm, e: Event) {
                 s.soon(50 + e.c % 60, if e.b % 2 == 0 { "leave" } else { "crash" }, h, 0)
             }
             if name == "somebody comes while the holder crashes" { if others.len() == 0 { return () }; s.soon(1 + e.c % 40, "crash", h, 0) }
+            // Nobody else has the key of a server.
+            if name == "the same person comes from a second machine" && x == 0 && s.plan.house { return () }
             if name == "the same person comes from a second machine" { s.begins(j, s.l.machines[x].person); s.tells("${letter(j)} is another machine of the player at ${letter(x)}") }
             else if !s.l.machines[j].on { s.begins(j, j) }
             s.join(j, all[e.c / 2 % all.len()])

@@ -272,7 +272,8 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
         // Their chair went to another machine of theirs, and that one has left again. A room would give it back, but nobody holds it.
         if why is .None && c.adrift && c.list.chair_of(who, false) is .Some(i) && c.list.chairs[i].start != start { why = .Some(.Elsewhere) }
         if why is .Some(_) && shows {
-            if c.clock % PIECE_AGAIN == 0 { for bytes in c.list_pieces() { c.errands.push(.Send { to: from, bytes: bytes.clone() }) } }
+            // Once in a step: after a sleep all their packets are here at once.
+            if c.clock % PIECE_AGAIN == 0 { for bytes in c.list_pieces() { if !c.errands.any({ e => e is .Send { to, bytes: b } && to == from && b == bytes }) { c.errands.push(.Send { to: from, bytes: bytes.clone() }) } } }
             return false
         }
         if why is .Some(_) { c.answer(from, why) }
@@ -311,6 +312,12 @@ fn Core.tells<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>, game: u
     let (kind, number): (u64, u64) = if why is .Some(x) { (NO, x.number().to_u64()) } else { (STRANGER, 0) }
     Head { kind, why: number, game }.write(mut w)
     c.send(to, w)
+}
+/// Whether the match here may need the word of somebody who has no chair any more and has not given it yet: they may not have heard that they are out. One packet of last words is not enough.
+fn Core.waits_for<W, P: Copy, C>(c: Core<W, P, C>, who: Peer) -> bool {
+    let .Some(start) = c.start_of(who) else { return false }
+    for p in 0..PLACES { let o = c.others[p]; if o.start == start && o.parted < 2 && c.counts(one(p, o.life)) { return true } }
+    c.former.any({ f => f.start == start && f.parted < 2 })
 }
 /// Whoever was told no does not stand at the door for good: their line is closed.
 fn Core.forget<W, P, C>(mut c: Core<W, P, C>, k: u64) {
@@ -366,6 +373,7 @@ fn Core.changed<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
 /// somebody else can have the same life. `far`: this machine does not know that history.
 fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, num: u64, far: bool) {
     let strange = c.strange
+    c.notes_words()
     c.listed = c.list.mark()
     if c.room { c.spoken = c.listed }
     c.strange = far
@@ -383,11 +391,13 @@ fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, num: u64, far: 
             let back = c.others[p].start == start || by_now(c.list.chairs[i].ids).any({ id => by_now(c.others[p].ids).contains(id) })
             // The room before may have given the chair away, and the next one knows nothing of that. Then it is the same stay as before.
             let known = if c.was[p].life == life && c.was[p].start == start { c.was[p].clone() } else { Other.new(life) }
+            // And if nobody has been there since they lost it, the newest row here shows what they pressed themselves.
+            let theirs = known.start == start && c.others[p].sat is .Some((t, _)) && c.stayed(i, t)
             c.was[p] = c.others[p].clone()
             c.others[p] = known
             c.others[p].start = start
-            // The newest row here is older than this list, so what it shows at that seat was pressed by whoever had the chair before.
-            if old > 0 && c.current == c.confirmed { c.others[p].sat = .Some((c.confirmed, !back)) }
+            // From `current` on the rows here may be from after the change. If nobody has got a chair there, that comes after all of them.
+            if old > 0 && !theirs && c.stayed(i, c.current) { c.others[p].sat = .Some((c.confirmed, !back)) }
             c.recalls(i, p)
             if c.list.chairs[i].taken { c.out = .None }
         }
@@ -439,10 +449,12 @@ fn Core.followed<W, P, C>(c: Core<W, P, C>) -> bool { c.term.num != c.term.line 
 /// What is seen to in every step. For the room that is what the host wants, the chairs of those who have left or never came, and who the host is.
 fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     let (rule, before, now) = (c.term.rule, c.term.before, c.clock)
+    c.knows_words()
     c.drops_words()
     c.former.retain { f => (rule.of(one(f.place, f.said.life)) | before.of(one(f.place, f.said.life))) != 0 }
-    // After two seconds everybody has heard why. But not while this machine is on its way itself: it may be the place where it wants to go.
-    if !c.visit.on && c.porter.answers.find_index({ x => now >= x.since + REFUSE }) is .Some(k) { c.forget(k) }
+    // After two seconds everybody has heard why. But not while this machine is on its way itself: it may be the place where it wants to go. And not as long as their word may be needed: the
+    // closed line would be the first that they hear, and their last words would find no way back.
+    if !c.visit.on && c.porter.answers.find_index({ x => now >= x.since + REFUSE && !c.waits_for(x.peer) }) is .Some(k) { c.forget(k) }
     // What this player wanted is over once somebody else has the say, also if it comes back to them.
     if !c.hosts() { c.porter.wants.clear() }
     c.obey()
@@ -831,6 +843,7 @@ fn Core.begin_anew<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, game: u6
     c.wrong = .None
     c.parts = Parts.none(); c.pages = Parts.none()
     c.margin = .None; c.gains = []
+    c.current = 0
     c.newest = (0, 0)
     c.lean = 0
     c.strange = false
@@ -903,11 +916,12 @@ fn Core.go<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P
     c.parted = c.clock
 }
 /// The last words of this machine to its match (part 6.6). They give its word to another one: a guest's to the machine that it said yes
-/// to last, if it hears that one, the holder's to whoever is to be the next one. After that it closes no tick there and says yes to nothing.
-fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
+/// to last, if it hears that one, the holder's to whoever is to be the next one. After that it closes no tick there and says yes to nothing. `lost`: somebody who will never use it, and
+/// is to have it nevertheless, or 0.
+fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, lost: u64 = 0) {
     c.close_lines()
-    let heir = c.agreed & WHO
-    if c.room || c.named(c.agreed) {
+    let heir = if lost > 0 { lost } else { c.agreed & WHO }
+    if lost > 0 { } else if c.room || c.named(c.agreed) {
         let voices = c.voices()
         voices[0].fit = 0
         let next = pick(c.term.rule, voices, false, c.term.num, 0)
@@ -941,10 +955,11 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.left = (c.game, to)
 }
 /// Somebody who may have come after this machine was out has shown it the newest list (part 3.3). Its last words are for them, under the place and the life that they have there. They may not know
-/// it, so its own word stands among those that it has: that says which place it had. As a rule they came with a world from after its last tick, so it sends them none.
+/// it, so its own word stands among those that it has: that says which place it had. But not when its list is from another history, because there that place may be somebody else's (part 5.8). As a
+/// rule they came with a world from after its last tick, so it sends them none.
 fn Core.gives_way<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, to: Peer, heir: u64, why: Why) {
     let (game, given, w) = (c.game, std.mem.take(mut c.given), c.head(PLAYER))
-    c.given = [c.self_only()]
+    c.given = if c.strange { [] } else { [c.self_only()] }
     c.given.append_copy(given)
     Said { heir: .Some(heir), fit: 0, pads: [], ..c.words() }.write(mut w)
     c.quit()
@@ -968,8 +983,8 @@ fn Core.last_ticks<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: C
     for from in starts {
         let (at, whole) = (std.num.max(from, std.num.max(c.floor, c.tick.saturating_sub(KEPT - 2))), false)
         // Whoever stands in an older number takes this one with every tick up to its first at once, or not at all. If that does not fit into one packet
-        // they get a world. Only the machine that this number names is believed with one.
-        let pack: Option<u64> = if state != c.term.num && !c.reaches(at) && c.named(c.term.num) { c.pack_for(p) } else { .None }
+        // they get a world. Only the machine that this number names is believed with one, and nobody can come into it with less than its first tick.
+        let pack: Option<u64> = if state != c.term.num && !c.reaches(at) && c.named(c.term.num) && c.confirmed >= c.term.start { c.pack_for(p) } else { .None }
         if pack is .Some(k) && c.packs[k].bytes.len() <= PARTING / 2 * PART {
             whole = true
             let (tick, bytes) = (c.packs[k].tick, c.packs[k].bytes.clone())
