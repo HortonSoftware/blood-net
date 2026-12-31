@@ -27,7 +27,7 @@ If something is wrong: what you did and what you saw is enough.
 
 ## 2 Open Floe on a phone. No account, no money
 
-Open [Floe on this device](PHONE-PAGE) on a phone; you are signed in to Claude there with the same account, and nobody else can see the page. First it plays ten known minutes of the game, which takes a few seconds at most. **"This device computes the same match" has to stand there.** Press "Copy result" and send me that: it also says how fast the phone is. If it says "a different match", matches between phones and PCs cannot work this way, and that has to be known before anything else is built on it.
+Open [Floe on this device](https://claude.ai/artifact/LVVZ4TdgATz6fCkNRwgpe2) on a phone; you are signed in to Claude there with the same account, and nobody else can see the page. First it plays ten known minutes of the game, which takes a few seconds at most. **"This device computes the same match" has to stand there.** Press "Copy result" and send me that: it also says how fast the phone is. If it says "a different match", matches between phones and PCs cannot work this way, and that has to be known before anything else is built on it.
 
 Then press Play. From in there you can only play alone against bots; friends come with step 5.
 
