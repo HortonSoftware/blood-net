@@ -13,9 +13,9 @@ namespace agree
 struct Agree { players: u8, numbers: u8, ticks: u8, leaves: u8, say: u8 = 1, up_to: u8 = 5, late: bool = false, fold: bool }
 
 /// What a packet says of its sender: the room that it stands in, how many ticks it has, and whose words it speaks for besides its own.
-/// `less`: those of them that it has only lent, because somebody who gave them knew more than it does. `need` is how much that was.
+/// `less`: those of them that it has only lent, because somebody who gave them knew more than it does. `need` is how much that was, for each of them.
 @derive(Copy, Eq, Ord, Hash, Show)
-struct Said { term: u8, tick: u8, held: u8, less: u8 = 0, need: u8 = 0 }
+struct Said { term: u8, tick: u8, held: u8, less: u8 = 0, need: [u8; 5] = [0, 0, 0, 0, 0] }
 
 /// A room: the tick it took the match over at, and who has a say while it lasts.
 @derive(Copy, Eq, Ord, Hash, Show)
@@ -75,6 +75,12 @@ fn enough(members: u8, chief: u8, who: u8) -> bool {
 /// How much somebody knows: the newer room comes first, then the newer tick.
 fn Said.knows(a: Said) -> u8 { a.term * 16 + a.tick }
 fn Said.above(a: Said, b: Said) -> bool { a.knows() > b.knows() }
+/// Of the words that were only lent those that count for whoever knows so much.
+fn Said.usable(a: Said, knows: u8) -> u8 {
+    let out: u8 = 0
+    for k: u8 in 0..5 { if a.less & bit(k) != 0 && knows >= a.need[k.to_u64()] { out |= bit(k) } }
+    out
+}
 fn Player.knows(p: Player) -> u8 { p.term * 16 + p.tick }
 /// Which of its words it has only lent.
 fn Player.less(p: Player) -> u8 {
@@ -85,8 +91,8 @@ fn Player.less(p: Player) -> u8 {
 /// A packet has room for one life of each chair, and for one measure: the highest of the words that are lent.
 fn Player.says(p: Player) -> Said {
     let held = if p.held & chair(1) == chair(1) { p.held & (255 - bit(3)) } else { p.held }
-    let (less, need) = (p.less() & held, 0u8)
-    for i: u8 in 0..5 { if less & bit(i) != 0 { need = std.num.max(need, p.needs[i.to_u64()]) } }
+    let (less, need) = (p.less() & held, [0u8, 0, 0, 0, 0])
+    for i: u8 in 0..5 { if less & bit(i) != 0 { need[i.to_u64()] = p.needs[i.to_u64()] } }
     Said { term: p.term, tick: p.tick, held, less, need }
 }
 
@@ -232,7 +238,7 @@ fn Agree.next(m: Agree, s: State, a: Act) -> Option<State> {
                 if i == t.owner || t.yes & bit(i) == 0 || told.above(me.says()) { continue }
                 yes |= bit(i)
                 all |= bit(i) | (told.held & (255 - told.less))
-                if me.knows() >= told.need { all |= told.less }
+                all |= told.usable(me.knows())
             }
             let counts = rule != 0
             if counts && (!old.in_force() || rule & bit(t.owner) == 0) { return .None }
@@ -284,7 +290,7 @@ fn Agree.next(m: Agree, s: State, a: Act) -> Option<State> {
             let all = bit(of) | says.held
             let next = Player { held: me.held | all, ..me }
             // What it has already it has from somebody who knew as much as that.
-            for i: u8 in 0..5 { if all & (255 - me.held) & bit(i) != 0 { next.needs[i.to_u64()] = if says.less & bit(i) != 0 { says.need } else { says.knows() } } }
+            for i: u8 in 0..5 { if all & (255 - me.held) & bit(i) != 0 { next.needs[i.to_u64()] = if says.less & bit(i) != 0 { says.need[i.to_u64()] } else { says.knows() } } }
             next = next.keeps(s.terms[me.term.to_u64()].both())
             if next.held == me.held { return .None }
             n.who[who.to_u64()] = next
