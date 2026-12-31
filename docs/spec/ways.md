@@ -560,7 +560,7 @@ The first line that fits is the door. `open` is true only in the last three.
 | it refused with 15 | Steam does not let this account open a match yet. |
 | no lobby yet, or its data is not written yet | Steam is opening the match. |
 | `taken` is not below `seats` | The match is full. |
-| `Invited` | Whoever you invite can join. |
+| `Invited` | Whoever you invite can join. On a server: Whoever has the link can join. |
 | `Friends` | Friends can join. |
 | `Everybody` | Everybody can join. |
 
@@ -671,8 +671,8 @@ All of these end in one text that `Net.wish` hands out once. The room then calls
 
 3. `GetNumLobbyMembers`, `GetLobbyMemberByIndex`. **Nobody else is in it a second later: leave, `NoSuchRoom`.** Steam sometimes lets somebody in just as the last one leaves *(read)*, and two players who accept each other's invitation in the same moment both leave their own lobby. The second is there because Steam may name the others a moment after its yes; as soon as it does they are called.
 4. Call everybody in it.
-5. The first line that stands is told as `Open`. The greeting decides about game, version and bans, the room about a seat.
-6. All calls were answered with a reason of ours: `Refused` with the first of them. No line after 35 s: leave, `Refused(.NoAnswer)`. The first connection of a pair has taken up to half a minute in real play *(measured)*.
+5. The first line that stands is told as `Open`, one to a server when the server speaks on it. The greeting decides about game, version and bans, the room about a seat.
+6. Everybody there has said no: `Refused` with the first of the reasons. No reason of this kind are `Silent`, `WayDown`, `Busy` and `Goodbye`, nor `NotInvited` from a player (below): these are called again. No line after 35 s: leave, `Refused` with what somebody there has said, `Busy` too, else `.NoAnswer`. The first connection of a pair has taken up to half a minute in real play *(measured)*.
 
 **Back again.** After a refusal `net.Lines` dials the old lobby once more. Answer 2 means that nobody else was in it. Then whoever holds the room makes a new one.
 
@@ -686,7 +686,7 @@ There is no difference between host and guest, or between two guests. On each ma
 
 > **Wanted** = the members of our lobby, and everybody in `Sign.seated` with a `steam:` id. Without this player, without anybody in `Sign.banned`, and only people (kind 1 of a Steam number, `(id >> 52) & 15`).
 
-- **Calling.** `NetworkingSockets.ConnectP2P(identity of the other, 0, 0, none)`, then `SetConnectionPollGroup`. Whoever comes into a lobby calls everybody in it as soon as Steam names them. Everybody else who is wanted and has no line is called after 3 s if they have not called by then.
+- **Calling.** `NetworkingSockets.ConnectP2P(identity of the other, 0, 0, none)`, then `SetConnectionPollGroup`. Whoever comes into a lobby calls everybody in it as soon as Steam names them. Everybody else who is wanted and has no line is called after 3 s if they have not called by then. In a match without a lobby two have nobody who comes in: there the one with the smaller number calls at once, the other after 3 s. A server is always called at once.
 - **Answering.** An incoming call is news 1221 with state 1 for a line that we did not make. Steam has proven who calls: the line is encrypted and the id on it is signed by Steam *(read)*. Wanted: `AcceptConnection` (1 is taken, 29 is taken before, all else is closed), then `SetConnectionPollGroup`. A server is wanted while this machine belongs to it, and one that calls under a number that nobody here knows may be the same one ([A server with tickets](#a-server-with-tickets)). In `banned`: closed at once with `Banned`. Neither: they have 5 s, because the news that they are in the lobby may come later than their call (up to 2.5 s); then closed with `NotInvited`. At most 16 wait like this; for one more, the one that has waited the longest goes, with `Busy`. Whoever is wanted never waits.
 - Valve wants an answer "within a second or two" *(read)*. A game that is loading still answers, because the room's second thread asks the ways.
 - **Again.** A line that breaks or never came to stand is called again by both, 1, 2, 4 and then always 5 s after the last try has ended. For people with a seat as long as they have it, for others until 35 s are over. One try ends after 10 s by itself *(read: Steam's `TimeoutInitial`)*; we end it after 11.
@@ -698,7 +698,7 @@ What news 1221 means for a line:
 | State | What we do |
 |---|---|
 | 1 connecting, 2 finding a route | wait, or answer as above |
-| 3 connected | `Open(line)` |
+| 3 connected | `Open(line)`. Not on a player's line to a server: that is `Open` when the first thing comes on it that is none of the way's own words, because a server speaks only to somebody whom it has let in ([A server with tickets](#a-server-with-tickets)) |
 | 4 closed by them, 5 broken | `CloseConnection(line, 0, "", false)`, then `Shut(line, why)` if it was told before |
 
 Every line is closed by us exactly once, also one that never stood. Steam keeps it for ever otherwise *(read)*. News about a line that we closed is ignored. The reason: 1,000 to 1,255 is `Why.from(reason - 1000)`; 4001 and 5003 are `Silent`; all others `WayDown`. `NotInvited` from a player is no refusal: their Steam has not told them yet that we are in the lobby, and they are called again. From a server it is one.
@@ -766,7 +766,7 @@ A match never ends because of any of these.
 
 Somebody can be back with another number of Steam's: a player whose Steam was signed in to another account meanwhile, or a server after a break ([A server with tickets](#a-server-with-tickets)). To the others they have to stay who they are. Where Steam is the only way, nothing else says it, and with a number that nobody knows they would be somebody new who claims the chair of another: the match would stand still for them for ever.
 
-- On every line a program says 16 bytes (19): the HMAC-SHA-256 of the other one's number, under a secret that it draws when it starts. Each of the others gets different ones, and the same ones on every line. Nobody else can say them, and what somebody was told is of no use to them with any of the others.
+- On every line a program says 16 bytes (19): the first of an HMAC-SHA-256 of the other one's number, under a secret that it draws when it starts. Nobody else ever computes them, so another program may make them in another way. Each of the others gets different ones, and the same ones on every line. Nobody else can say them, and what somebody was told is of no use to them with any of the others.
 - Whoever hears the bytes of one number from another one knows who it is, and `Ways.proof` gives both ([Which lines belong together](#many-lines-one-peer)). They count for a number only as long as it says them: whoever comes later with the account that somebody had before has a program of their own and says others.
 - In its own greeting a program names the number before beside the present one.
 
@@ -820,7 +820,7 @@ One search at a time. `Net.rooms()` starts one every 5 s while somebody has aske
 
 The server's list in Steam's own window is not used. Without `--steam` the door says "This server was started without --steam."
 
-**Who gets in.** Anybody may call. The line is accepted, and within 5 s must bring the word (18) and a ticket (17). `Open` is told only when the word is right, `GameServer.BeginAuthSession` has said 0, and Steam's answer 143 is there and good; if it does not come within 5 s, also without it. So a ban on the owner of a borrowed copy holds before anybody is in. The word is not needed if `guests` is `Everybody` or if they are in `seated`. Wrong or no word: `NotInvited`. No good ticket: `NotProven`. At most 32 wait at once. For one more, the one goes, with `Busy`, that has waited the longest without the word: nobody can hold all the places, and whoever has shown the word is not thrown out for somebody who has not. Two lines to one person are enough here as well, and eight are the most. The answer 143 may still end the line later, as in the table above.
+**Who gets in.** Anybody may call. The line is accepted, and within 5 s must bring the word (18) and a ticket (17). On its side `Open` is told only when the word is right, `GameServer.BeginAuthSession` has said 0, and Steam's answer 143 is there and good; if it does not come within 5 s, also without it. So a ban on the owner of a borrowed copy holds before anybody is in. Its greeting goes out with that, and it is the yes for the player: until then nothing comes on the line but the way's own words, and the player's program tells no `Open` and greets nobody. Else its 5 s for a greeting would be over before Steam has answered. That first packet may be lost to the player, the greeting is said again. The word is not needed if `guests` is `Everybody` or if they are in `seated`. Wrong or no word: `NotInvited`. No good ticket: `NotProven`. At most 32 wait at once. For one more, the one goes, with `Busy`, that has waited the longest without the word: nobody can hold all the places, and whoever has shown the word is not thrown out for somebody who has not. Two lines to one person are enough here as well, and eight are the most. The answer 143 may still end the line later, as in the table above.
 
 **Another number.** A server has no account, and Valve calls its number anonymous *(read: Valve's header)*. Whether it keeps the number over a break of its network [is open](#11-open-questions). If not, a guest whose line is gone calls somebody who is not there any more. So then the server calls, and is known by [what it has said](#under-another-number) and not by its number:
 
@@ -830,7 +830,7 @@ The server's list in Steam's own window is not used. Without `--steam` the door 
 
 The door has another link from then on, and the server's terminal says so. The old one leads nowhere: `NoSuchRoom`.
 
-**Guests of one server** have no lobby. They find each other through `Sign.seated` and call each other directly. Of two, the one with the smaller number calls at once, the other after 3 s.
+**Guests of one server** have no lobby. They find each other through `Sign.seated` and call each other directly ([Calling](#who-has-a-line-to-whom-and-by-what-proof)).
 
 **A server that has gone**. Its guests play on, and then their match needs a door of its own. So whoever holds the room lets go of the server: at once after its goodbye, else when for a minute no line to it has stood while one to another player of the match has. They make a lobby as anywhere else, and the others follow their greeting. That the room still keeps the server's chair says nothing, because after a crash nobody gives it up. Whoever has a line to nobody of the match goes on calling the server for as long as the match lasts: either their own network is away, or they were alone with it, and they find their match only there.
 
