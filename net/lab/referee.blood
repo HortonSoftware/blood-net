@@ -61,6 +61,8 @@ struct Gone { game: u64, machine: u64, start: u64, word: u64, heir: u64, speaks:
 /// program and their word in this match. `free`: a room has them on its list no more. `out`: that was not because they had left by themselves, or they have read it.
 /// `known`: everybody in the match has the ban on their list.
 struct Sent { game: u64, start: u64, seat: u64 = 0, life: u64 = 0, person: u64 = 0, host: u64 = 0, word: u64 = 0, kind: str = "", good: bool = true, free: bool = false, out: bool = false, known: bool = false }
+/// No room has this number.
+const ELSEWHERE: u64 = 1
 /// How the host wanted the door last.
 @derive(Copy) struct Wish { game: u64, host: u64, word: u64, guests: u64 }
 
@@ -98,8 +100,8 @@ struct Referee {
     lost: Vec<(u64, u64)>
     orders: Vec<Sent>
     wishes: Vec<Wish>
-    /// In which history each machine came into its match: 0 as soon as its chair can not be lost with the room that gave it any more. And in how many quiet steps since then the room that goes on without
-    /// it had a seat for it.
+    /// In which history each machine came into its match: 0 as soon as its chair can not be lost with the room that gave it any more, and `ELSEWHERE` once a room has given it to its own player at another PC. And in
+    /// how many quiet steps since then the room that goes on without it had a seat for it.
     came: Vec<(u64, u64)>
     /// Of each machine that is a room: its match, and when its last step was over, on which seats somebody could sit down, and what its clock said. What it hears
     /// in the next step it answers at that time.
@@ -262,8 +264,12 @@ fn Referee.falls_behind(mut r: Referee, l: Lab<Toy, Press, Heard>) {
 fn Referee.of_room(mut r: Referee, l: Lab<Toy, Press, Heard>, h: u64) fails { Wrong } {
     let game = l.machines[h].core.game
     let all = [k for k: u64 in 0..l.n if l.machines[k].on && l.machines[k].core.game == game]
-    // Another room has them on its list, or the one that gave them the chair has taken it back.
-    for k in all { let start = l.machines[k].start; if (r.came[k].0 == l.machines[h].core.term.line) != l.machines[h].core.list.seats(start) { r.came[k].0 = 0 } }
+    // Another room has them on its list, or the one that gave them the chair has taken it back. Not when their own player sits there at another PC by now: that one may leave again, and somebody else may take the seat.
+    for k in all {
+        let (start, key) = (l.machines[k].start, "key:${l.machines[k].person}")
+        if l.machines[h].core.list.chairs.any({ x => x.taken && x.start != start && x.ids.contains(key) }) { r.came[k].0 = ELSEWHERE }
+        if (r.came[k].0 == l.machines[h].core.term.line) != l.machines[h].core.list.seats(start) { r.came[k].0 = 0 }
+    }
     for x in mut r.orders {
         if x.game != game { continue }
         let start = x.start
@@ -707,8 +713,8 @@ fn Referee.goes_on(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, busy: bool
     r.height[i] = (height, if may && height == r.height[i].0 { r.height[i].1 + 1 } else { 0 }, if r.speaks(l, i) { 0 } else { r.height[i].2 + 1 })
     if r.height[i].1 > 8 || r.height[i].2 > 40 { fail r.wrong(i, "a busy game held up the others") }
 }
-/// Whether machine `i` has just told somebody of its match how it stands, or can reach nobody there. Whoever has lost their chair only knocks, and not where they
-/// were refused (part 4.2).
+/// Whether machine `i` has just told somebody of its match how it stands, or can reach nobody there: a line to a program that is gone leads to nobody. Whoever has lost their chair only knocks, and not
+/// where they were refused (part 4.2).
 fn Referee.speaks(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> bool {
     let game = l.machines[i].core.game
     let goal = if l.machines[i].core.comes_anew() { l.machines[i].core.visit.goal } else { game }
@@ -716,7 +722,8 @@ fn Referee.speaks(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> bool {
     for k in 0..l.n {
         let start = l.machines[k].start
         if l.machines[i].core.comes_anew() && !(l.machines[i].core.peers.find_index({ x => x.who.start == start }) is .Some(j) && l.machines[i].core.may_open(j)) { continue }
-        if k != i && (l.machines[i].reach >> k) & 1 == 1 && l.lines[i * l.n + k].dead <= l.step && l.machines[i].core.list.chairs.any({ x => x.taken && x.start == start }) { return false }
+        let line = (l.machines[i].reach >> k) & 1 == 1 && l.machines[i].known[k].0 == start && l.lines[i * l.n + k].dead <= l.step
+        if k != i && line && l.machines[i].core.list.chairs.any({ x => x.taken && x.start == start }) { return false }
     }
     true
 }
