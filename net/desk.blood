@@ -496,11 +496,12 @@ fn Core.send_list<W, P, C>(mut c: Core<W, P, C>, p: u64, to: Peer) {
     c.others[p].told = c.clock
     for bytes in c.list_pieces() { c.errands.push(.Send { to, bytes: bytes.clone() }) }
 }
+/// Whoever knows nobody of its own number by this list hands it on under the number under which it came.
 fn Core.list_pieces<W, P, C>(c: Core<W, P, C>) -> Vec<Vec<u8>> {
     let bytes: Vec<u8> = []
     World.write(c.list, mut bytes)
     let total = (bytes.len() + PART - 1) / PART
-    [c.piece(Piece { what: 1, num: c.term.num, mark: c.listed, index, total }, bytes) for index: u64 in 0..total]
+    [c.piece(Piece { what: 1, num: if c.strange { c.source } else { c.term.num }, mark: c.listed, index, total }, bytes) for index: u64 in 0..total]
 }
 fn Core.send_piece<W, P, C>(mut c: Core<W, P, C>, to: Peer, x: Piece, all: [u8]) { let bytes = c.piece(x, all); c.errands.push(.Send { to, bytes }) }
 fn Core.piece<W, P, C>(c: Core<W, P, C>, x: Piece, all: [u8]) -> Vec<u8> {
@@ -902,6 +903,7 @@ fn Core.go<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P
     c.quit()
     // Of more than three packets with ticks the newest three: as a rule the heir has the rest by now.
     for k in 0..3 { c.last_words(c.turns.len().saturating_sub(3) + k) }
+    c.parted = c.clock
 }
 /// The last words of this machine to its match (part 6.6). They give its word to another one: a guest's to the machine that it said yes
 /// to last, if it hears that one, the holder's to whoever is to be the next one. After that it closes no tick there and says yes to nothing. `lost`: somebody who will never use it, and
@@ -925,8 +927,10 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     // room nobody else may be there to send it to them, and without it they may not know who leaves.
     if to is .Some(to) && heir != c.term.num & WHO && !c.strange { for bytes in c.list_pieces() { c.parting.push((to, bytes.clone())) } }
     c.turns = if to is .Some(_) { c.last_ticks(p) } else { [] }
-    let w = c.head(PLAYER)
-    Said { heir: .Some(heir), fit: 0, ..c.words() }.write(mut w)
+    let (w, last) = (c.head(PLAYER), Said { heir: .Some(heir), fit: 0, ..c.words() })
+    // Whoever came later may never have had it on a list. So its own word says which place it had. But in another history that may be somebody else's (part 5.8).
+    if !c.strange && life_of(last.speaks, c.place()) == 0 { last.speaks |= c.self_only() }
+    last.write(mut w)
     let bytes = w.finish()
     for k in 0..c.list.chairs.len() {
         let .Some(to) = c.line(k) else { continue }
@@ -937,7 +941,7 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     }
     // Whoever came while this machine heard nothing knows it by their own list, and can hand its word on.
     for x in c.peers { if x.game == c.game && !c.list.seats(x.who.start) { c.parting.push((x.peer, bytes.clone())) } }
-    c.parted = c.clock
+    c.parted = 0
     c.left = (c.game, to)
 }
 /// Somebody who may have come after this machine was out has shown it the newest list (part 3.3). Its last words are for them, under the place and the life that they have there. They may not know
@@ -951,7 +955,7 @@ fn Core.gives_way<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.quit()
     c.turns = []
     c.parting = [(to, w.finish())]
-    c.parted = c.clock
+    c.parted = 0
     c.left = (game, .Some(to))
     c.turn_away(why)
 }
@@ -1005,9 +1009,11 @@ fn Core.nearest<W, P, C>(c: Core<W, P, C>) -> Option<u64> {
     }
     who
 }
-/// The last words again, until the heir has them or half a second is over.
+/// The last words again, until the heir has them or half a second is over. The first time twice: one packet alone nobody believes, and this machine may be asleep or gone in the next step.
+/// The half second begins with the first time, for whoever slept right after leaving has said nothing yet (part 6.6).
 fn Core.say_goodbye<W, P, C>(mut c: Core<W, P, C>) {
     if c.parting.len() == 0 { return () }
+    if c.parted == 0 { c.parted = c.clock - 1; c.last_words(0) }
     if c.clock > c.parted + PARTING { c.close_lines(); return () }
     c.last_words(c.clock - c.parted)
 }
