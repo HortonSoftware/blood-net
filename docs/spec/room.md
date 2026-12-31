@@ -1411,7 +1411,8 @@ Why 60 steps of knocking: a program that has just started reaches everybody of i
 **Who follows.** Nobody has to press anything a second time.
 
 - Whoever is stuck, and gets a list that has the `game` of their own match among those four numbers and their own chair in it, knocks there and has their seat back by 5.3.
-- Two may press in the same moment. Whoever gets the list of a match that came out of the same one as their own goes there if its `game` is the lower number, but only in the first 600 steps of their own.
+- Two may press in the same moment. Whoever gets the list of a match that came out of the same one as their own goes there if its `game` is the lower number, but only in the first 600 steps of their own. If whoever holds that match has no chair on the list here, they go there also when it is the higher one (new): those will not come here, because they had said goodbye before this match was opened.
+- Nobody goes back into a match out of which their own came, not even if both came out of a third one (new): whoever is stuck there comes along. Without this one of two opened a new match, got the list of the old one and went back, while the other one was on the way into the new one. Each knocked at the other for good, and nobody answers while they are on the way themselves (5.1) *(measured: random matches, seed 942238)*.
 - Everybody else drops such a list. Whoever is not stuck has no reason to go.
 
 **What it means.** This is another match. If the others did play on, there are two from now on, and they never become one again; that is why a person decides it. It is no breach of 6.1 a: packets carry the number of their match, and the two never mix.
@@ -1980,6 +1981,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | list: whoever hears that somebody unknown is to hold the room speaks to them at once | 3.3, 4.2. But whoever has a say in this number and is not on its last list is out, and then that list is not old (new) |
 | stuck: one press takes along whoever is left | 6.8: within a second, and whoever crashed keeps their chair |
 | stuck: two who press at once end in one match | 6.8 |
+| stuck: of two new matches out of the same one everybody goes to the lower number | 6.8. Not when the list comes from somewhere else, not after ten seconds, and never back into a match out of which their own came |
 | stuck: somebody who may come back is waited for | 6.8: the holder has started again, the fourth has only lost their line |
 | stuck: a no of somebody without a line counts once nothing comes forward, and only if it sends this player out | 3.3: `Banned` while stuck: out, alone. `Banned` while all is well, `Closed` and `NotInvited`: nothing |
 | stuck: a second PC of the same person proves nothing | 6.8: the PC with the word sleeps, its player knocks from another one. Nobody opens a match until somebody presses |
@@ -2471,6 +2473,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever said goodbye and starts again counts as gone with their word; or as there although their heir is gone as well (nine rows) | 6.8, 2 | the review of the lent word; the model | again: whoever says goodbye and then starts the game again has given their word away; again: a word that was given away is gone only with whoever has it |
 | A knock from a second PC of the same person counts like a new start on the first | 6.8 | the first one sleeps and goes on alone when it wakes up: two matches (random matches, seeds 543, 779, 1902) | stuck: a second PC of the same person proves nothing |
 | The list of the new match is not followed | 6.8 | - | stuck: one press takes along whoever is left |
+| Whoever has opened a new match goes back into the one before, or into one from before that, when its list comes | 6.8 | seed 942238 | stuck: of two new matches out of the same one everybody goes to the lower number |
 | Whoever is left alone waits for ever; or one of the conditions of 6.8, 3 is left out (twelve rows) | 6.8 | - | alone: whoever is the last one left goes on by themselves ...; alone: nobody goes on by themselves ...; alone: whoever leaves last may have lost their chair before |
 | Whoever has their chair again by an older list is somebody of whom nothing is known; or is not, also in another match | 5.8 | random matches, seed 68961 | list: whoever has their chair again by the list of the next room has pressed what they had pressed; list: whoever has the same chair in another match is somebody of whom nothing is known |
 | Whoever has the list of another history before it goes over there takes its words along | 5.8 | reading the two joined mends | list: whoever is named may have another history, and then a word is somebody else's there |
