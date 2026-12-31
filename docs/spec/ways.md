@@ -1593,7 +1593,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept. Newcomers wait in a queue, 16 badges a round. In a full room somebody without a seat goes for the next one |
 | UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share. For new lines the same holds once more |
 | WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Whoever has eight addresses can still keep newcomers out for as long as they go on, with seven they cannot; five are enough for somebody who can also write the addresses of others on packets *(measured)*. Newcomers play over the relayed line meanwhile. 32 lines at once |
-| WebRTC, from somebody with a seat; nobody else gets such a line | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. Many small pieces of data in one packet still cost one look each for every piece. That is a change of this repository's in `vendor/rtc`: without it one packet of 1,156 bytes holds a program for 65 to 143 ms *(measured)* |
+| WebRTC, from somebody with a seat; nobody else gets such a line | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. That is a change of this repository's in `vendor/rtc`: without it one packet of 1,156 bytes holds a program for 65 to 143 ms *(measured)*. Many small pieces of data in one packet still cost one look each for every piece |
 | Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second, from all strangers together 120. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at |
 | The way to another match | Only whoever is `there` has a say: the `NO`, the list and the places of anybody else count for nothing. Whoever names the place that this player asks for, and so knows the link, can still say no in the name of that match |
 
@@ -1663,363 +1663,58 @@ Two things that nothing prevents and that a game should show plainly: a changed 
 
 ## 9 Tests
 
-### How they run
+[checks.md](checks.md) says how tests are run and what none of them may do. Here: which file shows what, for whoever changes something. The last words of a name say how a test runs:
 
-| Kind | How | How the name shows it |
+| Kind | How | The name ends in |
 |---|---|---|
 | pure | bytes in, bytes out | |
-| on made-up time | several programs in one `pretend.Town`, our real ways over `pretend.Steam` and `pretend.Browser`. Never sleeps | |
+| on made-up time | several programs in one `pretend.Town`, the real ways over `pretend.Steam` and `pretend.Browser`. Never sleeps | |
 | over a made-up network | `udp.Live` over `std.sim.SimNet` with loss, delay and cut lines | |
-| real sockets | on this PC only, waits for an event with a time limit, never for a fixed time | ends in "on 127.0.0.1" or "on ::1" |
-| real browser | as below, `@tag("browser")` | ends in "in Chrome" or "in Edge" |
+| real sockets | on this PC only. Waits for an event with a time limit, never for a fixed time | "on 127.0.0.1" or "on ::1" |
+| real browser | as below, `@tag("browser")` | "in Chrome" or "in Edge" |
 
-The tag is there to run these alone. `blood test` without a filter runs them all, and nothing is ever left out of it.
+No name stands twice in the whole repository. The bugs that were planted on purpose stand in `tools/accept`, one file for each part, each with the name of the test that has to find it.
 
-**No test opens a real Steam session**, needs an account, a name on the internet or a sound.
+| File | What it shows |
+|---|---|
+| `net/greeting_tests` | HELLO: written, read back the same, no danger when it is broken |
+| `net/why_tests` | the numbers of the reasons, also through Steam and from another version |
+| `net/keys_tests` | badges and seals in the hands of somebody who repeats packets, holds them back, changes them, or puts their own name on another's line |
+| `net/shelf_tests` | what is kept on a machine, two programs in one folder, a file that cannot be read just now, and codes as people type them |
+| `net/lines_tests` | the table of all lines by itself, one step at a time |
+| `ways/lines_tests` | `net.Lines` over two or three made-up ways (`pretend.Roads`): which lines are one peer, silence, places, `dial` and what ends it, back after a crash, a crowd at the door |
+| `steam/letters_tests` | every record that is read comes out of Valve's bytes |
+| `steam/tokens_tests` | the 16 bytes by which somebody is known under another number |
+| `steam/aloud_tests` | what the terminal shows of Steam's words, and that nothing in it says who somebody is |
+| `steam/live_tests` | what the search found and nobody wants any more |
+| `ways/steam_tests` | `steam.Live` and `steam.Serve` over the stand-in, each rule of [part 2](#2-steam). At the end of each `Valve.broken` is empty and `Valve.clean` true |
+| `pretend/steam_tests`, `pretend/talk_tests` | the stand-in itself: each of its manners, and each sentence of `broken`, called for on purpose |
+| `web/card_tests`, `web/words_tests`, `web/sums_tests` | cards and descriptions; the messages of the meeting server and links; the look that a page takes at its own sums |
+| `meeting/hall_tests` | the rules of the meeting server, without a socket |
+| `meeting/server/main_tests`, `meeting/server/sockets_tests` | its command line, the files that it hands out, and its rounds over real sockets |
+| `ways/web_tests` | the real `meeting.Hall` and the real `web.Live`, on made-up time: rooms, relayed and direct lines, old links, two at home in one room, a server that starts again |
+| `web/wires/wires_tests`, `web/wires/stranger_tests`, `web/wires/page_tests` | the way out of a PC: names, roots, TLS, WebRTC; somebody who changed their program or stands in between; pages that come in over WebTransport on the same socket |
+| `webtransport/host_tests`, `webtransport/stranger_tests` | the `Host` on a made-up road and made-up time; what somebody can do with and without a link |
+| `udp/udp_tests` | the packets, the socket, the handshake and whole programs that call each other: over a made-up network, then over the real one inside this PC |
+| `house/house_tests` | the command line, pauses, memory, the console, a room that stands still |
+| `ways/program_tests` | the server as a program: a room that falls over or stands still, Ctrl+C, a parent that is killed. And that only programs can open Steam |
+| `trial/talker_tests`, `trial/counted_tests`, `trial/browsers/stage_tests`, `trial/program/main_tests` | the tools of the tests below count rightly |
+| `vendor/rtc/*_tests` | the WebRTC package, with what this repository changed in it at the end of `sctp_tests` and `dtls_tests` |
+| `ways/browser_tests`, `meeting/server/browser_tests`, `webtransport/visits/visits_tests`, `tools/browser/browser_tests` | real pages in Chrome and Edge: every kind of line between pages and programs, hidden pages, tabs, links, a wrong build |
 
-The tables name the tests that must be there. A builder adds one for every other rule that has none.
+Tests that need more than one way live in the package `ways`, which holds nothing else: `pretend` depends on `net`, `steam`, `web` and `meeting`, so theirs cannot.
 
-**A test with a browser** is one program that holds the browser in front, and a child process for everything else:
+`trial` is two programs without a game: `out/trial.exe` and a page in `out/trial`. Each says 300 bytes to everybody 60 times a second and reports what it heard from whom, how much came twice, and the longest gap. `trial.Counted` stands right under `net.Lines`, changes nothing and counts the packets of each line.
 
-```blood
-provide { std.sys.Host, http.LiteralLookup, browser.Browser.Live(.Chrome) } { .. }
-```
-
-A `fork` can hold neither that layer nor Blood's web server *(measured)*. So the server and every player without a page are children, each in a job of its own (`own_group: true`): `out/meeting.exe --folder out/trial --port 0 --keep out/tests/NAME` and `out/trial.exe --meeting ADDRESS`. This holds for every test under [Browsers](#browsers) and in `ways/program_tests.blood`.
+**A test with a browser** is one program that holds the browser in front, and a child process for everything else: a `fork` can hold neither `browser.Browser.Live(.Chrome)` nor Blood's web server *(measured)*. So the server and every player without a page are children, each in a job of its own (`own_group: true`): `out/meeting.exe --folder out/trial --port 0 --keep out/tests/NAME` and `out/trial.exe --meeting ADDRESS`.
 
 - The test reads the address from the first line of the server, and the link from the first lines of a player.
-- The programs are built earlier in the same run. One that is not there: "out/trial.exe is missing. Was it built, or has Windows Defender taken it away?"
 - No test names a port. The server gets `--port 0` and says which one it has. For `--port` of a player the test opens a UDP socket on 127.0.0.1 with port 0, reads its number, closes it and passes the number on.
-- **What went over which way is counted**, printed and compared: in a program by `trial.Counted`, in a page by the first script, which wraps `send` of `WebSocket.prototype` and `RTCDataChannel.prototype`. A test in which too little went over the way it names has failed.
-- Edge gets the same test function as Chrome.
-
-`trial` is two programs without a game: `out/trial.exe` and a page in `out/trial`. Each says 300 bytes to everybody 60 times a second and reports what it heard from whom, how much came twice, and the longest gap. So `web.js` and all ways are tried before there is a game. Ten minutes with the game itself are in `game.md`. `trial.Talker` has no room. In each turn it says one numbered packet to everybody it knows, and it counts what comes, how much came twice, and the longest gap. `trial.Counted` stands right under `net.Lines`, changes nothing and counts the packets of each line.
-
-Tests that need more than one way live in a package `ways`, which holds nothing else: `pretend` depends on `net`, `steam`, `web` and `meeting`, so theirs cannot.
-
-"Bug" is what somebody plants to see the test fail. Those in **bold** go into `tools/accept`, into the file of the part that brings the test. The hunt for them calls each test by its name alone, in a fresh copy of the repository. So no name stands twice in the whole repository, and the test of a bold one needs no program that was built before.
-
-### Pure
-
-| Test | Shows |
-|---|---|
-| **`net/keys_tests.blood`** | |
-| a sealed packet opens at the other end, and only once | **Bug: a count that opened is not marked** |
-| a packet 1,023 behind still opens, one 1,024 behind does not | Bug: one off |
-| the largest count there is ends nothing | Bug: `count + LATE <= newest` |
-| a changed byte anywhere does not open | random bytes, random places |
-| a badge that its key has not signed is none | Bug: the signature is not looked at |
-| nobody on the way puts their own name on somebody else's line | one of the two badges is swapped for another with the same start. **Bug: only the two starts go into the salt** |
-| **`net/greeting_tests.blood`** | |
-| a greeting comes back as it was written | random names, ids, places |
-| greetings of any bytes are read or refused | random bytes, and true ones cut, lengthened and changed. Bug: a length is believed |
-| **`net/shelf_tests.blood`** | |
-| two programs in one folder are two players | the lock. **Bug: it is not looked at** |
-| the key is the same at the next start | |
-| what cannot be read for a moment is not written over | the file is refused once; half a key and 70,000 bytes are written over. **Bugs:** it is written over after all; too much counts as "not just now" |
-| a code is read as people type it | lower case, spaces, "-"; not with an O, not with 9 letters |
-| **`steam/letters_tests.blood`** | |
-| every record that we read comes out of Valve's bytes | for each number in `steam.knows`, filled at Valve's places for both packings. Bug: two neighbours swapped |
-| a record of another size is not read | comes as `Word.Other` |
-| what starts a game holds one place or none | `wish_in` with both forms, with an address, with rubbish in front. **Bug: an address is taken** |
-| the start text is read whatever letters stand before it | |
-| a program is asked for Steam wherever that stands on its command line | also as its first words: `Env.arg(0)` is already what stands behind the program's name |
-| no number of Valve's is typed by hand | reads `steam/*.blood` and `pretend/steam.blood`: none of the numbers of a callback stands there |
-| **`steam/tokens_tests.blood`** | |
-| a program says to each of the others what it says to nobody else | Bug: the number is not in it |
-| whoever says what only one can say is that one under another number | there and back. Somebody else who has the number later is not. Bug: what a number said before stays |
-| **`steam/aloud_tests.blood`** | |
-| what Steam says reaches the terminal without a name, a code or a whole number of Steam's | every record that we read, with its line, and Valve's own words with numbers and addresses in them. **Bug: they go through as they are** |
-| Valve's own words are read where they stand in a record | both packings, and nothing out of a record of another size |
-| the terminal hears nothing twice in a row about the same thing | Bug: everything is told |
-| the first session says which of Steam's names stand around it | |
-| **`web/card_tests.blood`, `web/words_tests.blood`, `web/sums_tests.blood`** | |
-| a browser's description becomes a card and comes back | texts of a real Chrome and a real Edge. **Bug: names in `.local` are left out** |
-| cards and descriptions of any bytes are read or refused | |
-| what games and the meeting server say of any bytes is read or refused | |
-| a link to another server is no place | |
-| a page calls no link that leads into somebody's home | 192.168.1.1, 10.0.0.1, 127.0.0.1, `::1`, `fe80::1`, a name, `http://`, 63 digits, a digit that is none. From a page of this PC 127.0.0.1 is well. Bug: the address is not looked at |
-| this build computes right | |
-| **`meeting/hall_tests.blood`** | |
-| everybody hears of everybody, whoever was there first comes first | |
-| nothing goes from one room into another | random words of 40 connections in 5 rooms. Bug: a member's number is looked up in the wrong room |
-| a wrong code costs its sender a second and nobody else anything | 4,000 connections guess without a pause, and a friend with the right code is in at once. **Bug: the answer to a wrong code comes at once.** Bug: the wrong ones of all are counted together |
-| a thousand quiet visitors are 20,000 looks a second | counts what `Hall.due` names. Bug: everybody in every round |
-| a connection that sends too much loses only its own messages | |
-| a ticket opens a shut door, and makes a room again that has gone | **Bug: the server knows no such room and says so** |
-| a ticket is worth nothing with another key | **Bug: the key is not in it** |
-| whoever is thrown out does not come back, and the old code is dead | somebody who was away during the ban comes back with a ticket for the old code, into the same room |
-| only the keeper shuts the door and throws out, and the next one takes over | Bugs: whoever has a seat may shut the door, or throw out |
-| whoever has no seat shuts no door and throws nobody out | somebody without a seat has been there the longest. **Bug: the longest one is the keeper, seat or not** |
-| whoever has a seat and says nothing for eight seconds is passed over for the next one with a seat, and for nobody else | the first player sleeps, and their browser answers the pings. When all are silent the first one has the word again, and never a stranger. **Bug: the longest one with a seat is the keeper, asleep or not** |
-| everybody hears of each member whether the match has named them, or whether they have made the room | the one who made the room, a player who comes back with their ticket, a stranger, and a copy of the player's badge. Bug: everybody is named |
-| whoever has made the room stays in a crowd, and keeps it once nobody with a seat is there | Ann makes her room again, and forty newcomers come before her first DOOR. A server without a player, whose line broke while a guest spoke. Bug: they go like everybody without a seat |
-| whoever comes back with their ticket has their seat again, also in a crowd | |
-| whoever a crowd pushes out of the room hears at once that too many are at the door | sixty people, one every 50 ms, open the link of a full match; in `ways/web_tests.blood`. Bug: the reason is dropped while their line still seems to stand |
-| whoever is refused goes back to the room of their own match, also when it has another code by now | somebody is banned there meanwhile; in `ways/web_tests.blood`. Bug: only the place that was asked for is left |
-| a copy of somebody's badge pushes nobody out and gets nobody's seat | Bug: a member with the same key goes |
-| sixteen strangers at the door keep no friend out | each of the sixteen goes for the next one who comes, and nobody with a seat does. **Bug: `Full` at sixteen** |
-| a room goes with its last member | with its bans. Ten thousand rooms one after the other leave nothing behind |
-| any bytes from anybody end nothing | |
-| **`house/house_tests.blood`** | |
-| a command line that is wrong is told in a sentence | all of them |
-
-### Lines, over two ways at once
-
-`ways/lines_tests.blood`, on made-up time.
-
-| Test | Shows |
-|---|---|
-| a packet goes out on every line of a pair | Steam and the relayed line; each is cut in turn and nothing is missing. **Bug: only the oldest line is used** |
-| two lines of one start are one peer | one `Came`, one name, both ids. Bug: each line is a peer |
-| a start number that somebody copied joins nothing | **Bug: only the number is compared** |
-| a greeting is repeated until it was answered | the first 20 packets are lost. Bug: it is said once |
-| another game, an older one and a newer one are told so | both sides. Bug: older and newer are swapped |
-| somebody with another version in the lobby keeps nobody out | their greeting fails first, the host's comes 2 s later |
-| a banned player gets in by no way | three ways, two ids. **Bug: only the first id is compared** |
-| whoever comes back within a minute is the same peer, and later another one | |
-| a program that is started again says so in its number | the upper half of the number stays as long as the shelf does; a second program beside the first has another one, and so has another PC. Bug: all 64 bits are drawn |
-| a room that is opened after `shut` is somebody new | another start number, also before the first `next`, and the others see another peer. Nothing from before the end comes up. Bug: the number stays |
-| a goodbye on one line is a goodbye on all, a closed line is not | Bug: the old line of a pair is closed with `Goodbye` |
-| a program that stood still does not take its own pause for silence | 90 s of sleep. **Bug: the pause is counted whole** |
-| a way that floods does not starve the others | **Bug: a way's own things always come first** |
-| a player who sends without end fills only their own share | |
-| a refusal is told only for the place that this player asked for | |
-| only the host leads others to another place | Bug: a place in anybody's greeting is dialled |
-| where the host is when it lets this player in, this one goes at once, and later after 3 s | |
-| a lobby that a way gives up later is asked for again | Steam gives up after 35 s, and 30 s later it goes. Also if this machine held the room for a moment, or a `dial` came to nothing in between |
-| a `dial` closes nothing until the new sign stands | two matches, and one who goes from one to the other. The old one hears them until `part`. **Bug: `dial` says goodbye first** |
-| a `dial` to where this player is already says so at once | `Refused(NoAnswer)` in the same step, and no place is left |
-| whoever was refused is back where their match is | refused by the way, and by the room, which puts up its old sign again. Bug: only the way that was asked goes back |
-| a stranger at this player's own door does not end their way to somebody who is slow | the friend's machine stands still for 4.5 s, and somebody with an old version of the game is at the own door, over each of the three ways. **Bug: every line of the way that was asked counts** |
-| whoever asks for the address of their match once more does not lose it | the network is away, nobody answers, and the way was never told to `leave` it. **Bug: `Ways.leave` in front of the `dial`** |
-| whoever leaves a match leaves its lobby and its room | by `dial` and by a goodbye, with the new sign before it or after it. Not whoever stays behind as the last one. **Bug: only `shut` leaves** |
-| a host who goes to another match leads nobody after them | their greeting names the new places, and the guests' sign names them for half a second more. **Bug: a guest follows at once** |
-| a `dial` to somebody who is at the door already leads into their match | both had a line before it. Bug: only a peer that came after the `dial` counts as new |
-| whoever was banned here can still take this player into their own match | Bug: the bans of the old sign are asked on the way |
-| two who are on the way to the same match do not lead each other astray | both dial at the same moment. Bug: places are named during a `dial` |
-| an invitation into a lobby leads to a host who is a page | the greeting of another guest leads into the room of the meeting server |
-| a server whose match a player holds is still in it | a player's machine holds the room for 40 s, and all three hear each other all the time. **Bug: only whoever has a seat belongs to the match** |
-| whoever leaves and can tell nobody leaves the lobby and the room as well | also if it held the room, if somebody else had left before, and if only the server was there. Bugs: whoever left before still counts; the server does not |
-| whoever was refused and stays at the line is let go after 30 s | |
-| whoever stands still on the way into a match is not sent away for it | for 33 s, between their `dial` and the answer. **Bug: silence counts as standing there** |
-| somebody is where this player wants to go when they name that place, or when their line leads to that address | `who(peer).there`: before a `dial`, during it, after whoever is there has set out themselves, and after the next `open`. Bugs: what the way has proven is not looked at; it is forgotten when they name nothing any more; it stays after the `open` |
-| whoever only calls somebody who is on the way leads them to no other place | an old mate calls a player who asks for an address. Bug: every greeting counts |
-| whoever this player has asked for before does not answer for the next place | first an address, then a lobby; and somebody who was turned away here stands at the door |
-| lines: a no of somebody who was refused here is not the answer of another match | over the stand-in of Steam. **Bug: `there` is true for everybody** |
-| of two lines that their way ends before a greeting, only the one to the address that was asked for is an answer | in `net/lines_tests.blood`. Bug: the way is asked where the line led, after its end |
-| a no that a way was given for ten seconds goes to the room, but not while this player is on the way elsewhere | in `net/lines_tests.blood` |
-| a line that has been silent for a minute is given back while others carry on, and stands again when it can | UDP is cut for 65 s, and Steam and the relayed line are not. Bug: only a newer line of the same way ends it |
-| whoever holds a match by plain address is back after a crash as well | with one, two and three guests; one host has a lobby in which nobody else is. Bugs: only what was dialled is written down; it is forgotten while no line stands; the address of a host who has left counts; whoever came first counts, not whoever sits first; it is still there in the next match |
-| nothing is written to the shelf while the lines are locked | a match, a minute in it, a goodbye of a guest and the end of a program. Bug: it is written inside the lock; the end writes nothing |
-| a program that ended without a goodbye goes back by itself | with its shelf kept, within 5 minutes. Not after a goodbye, not in a server, and an invitation comes first. If their match has gone, the player reads no refusal: they only started the game. Bug: a goodbye does not empty the entry |
-| sixteen silent lines at the door, and the next one still gets in | also a player with a seat who comes back |
-| a crowd at the door takes nothing from those who play | 40 strangers send all they can, and nobody with a seat loses a packet. **Bug: each line has its own share only** |
-| whoever shares a place finds everybody there, whatever happened before | random: three to six programs and three ways, one to three minutes of coming, going, crashes, sleeps, cuts, bans, floods and new addresses, and then quiet. In one of four a server, which loses its room to a player when it stands still. **Bug: only whoever has a seat belongs to the match** |
-
-### Steam, over the stand-in
-
-`ways/steam_tests.blood`, on made-up time. At the end of each `Valve.broken` and `Valve.clean()` are empty.
-
-| Test | Shows |
-|---|---|
-| two people over Steam hear each other | the pattern for all the others |
-| an invitation through Steam's window brings a friend in | |
-| without Steam's window the friends list invites | Bug: the window is asked for once and never again |
-| Join Game brings a friend in while their game runs | with a lobby (333) and with a text (337) |
-| Join Game starts the game and brings a friend in | both command lines, and Steam ready only 5 s later. **Bug: the wish is dialled once and lost** |
-| one click is one wish | Steam tells of it in two ways. A click on the place where somebody is already counts, the text of the start does not |
-| a lobby that does not let us in says why | all answers from 2 to 15, each with its sentence |
-| a lobby that is left by its last member is no match | also when two accept each other at the same moment |
-| a lobby that names the others a moment after its yes is a match | 0.3 and 0.9 s. Bug: nobody waits for the names |
-| the door says ready only when the relay is | both orders of the two answers. **Bug: the lobby is enough**. A Steam that is offline from the start says so. Bug: the relay is looked at first |
-| every lobby Steam ever let us into is left, also a late one | **Bug: an answer that nobody waits for is dropped** |
-| friends see Join Game while the room is open and nothing after | after `Nobody`, `leave`, `shut`, `dial` and the end. **Bug: only the host clears it** |
-| the lobby's places follow the room after every coming and going | the example in part 2. **Bug: they are set once** |
-| the kind of the lobby follows the sign | `Nobody` lets nobody in, invited or not |
-| Steam wants a break, and the game tries again | |
-| the id of a player comes from the line | they claim another one in the greeting (`pretend.Claims`). **Bug: ids of the greeting are shown** |
-| somebody in the lobby is let in although Steam tells of them late | 2.5 s. Bug: refused at once |
-| a stranger's call is not answered, and seventeen of them do not keep a friend out | |
-| two guests have a line of their own | the host's PC is cut off, they still hear each other. Bug: only the host is called |
-| a dead line is replaced while the other carries on | |
-| a player who starts again gets in at once | two dead lines stand in the way. Bug: a third call is refused |
-| a guest who falls silent comes back into their seat | without a network for 20 s and for 90 s. The line stands again within 16 s. Bug: nobody is called any more after `Left` |
-| the host leaves and the lobby stays the door | another machine writes the data now. Bug: only who holds the room writes |
-| a lobby whose owner does not play is left for a new one | the owner is banned, or has had no seat for 30 s. Everybody is in the new lobby, and a friend comes in through it. **Bug: nobody looks at the owner** |
-| Steam closes in mid-match and opens again | the match goes on over the relayed line, then back over Steam. **Bug: an old number is used after the end** |
-| a player whose Steam comes back under another account stays who they are | the one who holds the match, then a guest, with a second way, with Steam alone and at a server. Both numbers stand in their ids. Banned, a third account does not bring them in, and whoever comes with the first one is somebody else. **Bug: they say nothing by which they are known, and are a second person** |
-| Steam offline for a minute ends nothing | |
-| a relay that has failed is asked for again | a start before the network is there, two in one home whose router starts again, the guest of a server. Bug: nobody asks |
-| a Steam that is only just starting is asked again | it runs and says no for 15 s, to a player and to a server. Bug: the no is the last word |
-| a Steam that was found later and says no for a minute is believed | to a player and to a server. The first yes counts, and whoever closes that Steam for another one does not wait. Bug: the door says for good that no Steam runs |
-| a PC that slept for a minute finds its lines again | |
-| the other ways go on while Steam starts | real time, two threads, a start that takes half a second |
-| a game without Steam plays on and says why | every `NoSteam` with its sentence, and no second look where none helps |
-| a game that was started by hand says so, also while Steam is closed | Bug: it is told to start Steam, and then that this was not it |
-| a full queue leaves packets out and never makes them late | `choked`: nothing older than 50 ms arrives. **Bug: the queue is not looked at** |
-| whoever is removed hears it and may come back, whoever is banned may not | packets still reach them for 3 s after the ban. Bug: the line ends with the sign that brings it |
-| whoever was sent out and stays in the lobby does not hold up its door | their PC hangs. 8 s later the lobby is open to everybody, and somebody who looks for a match comes in. Bug: nothing is written as long as they are there |
-| a ban holds for the owner of a borrowed copy | **Bug: the owner is not put into `Who`** |
-| a bad ticket ends the line, a missing answer does not | |
-| open matches of this game are listed, others are not | strangers in the same game number |
-| quick match brings two lonely players together | in both orders of their numbers. **Bug: both move** |
-| quick match goes on when a match refuses | |
-| whoever sets out for a friend by another way looks for strangers no longer | and does again after a no. **Bug: Steam's way is not told of it** |
-| a server lets in whoever has its word and a ticket | not without the word, not with a bad or a used ticket. **Bug: the line opens before the ticket** |
-| silent callers do not keep anybody out of a server | 40 of them, without an end. Bug: the newest is turned away |
-| two guests of a server have a line of their own | |
-| a match whose server has gone gets a lobby | after a goodbye within 12 s, else after a minute and not after 37 s. A friend comes in through it, and whoever falls over then finds the match again. Bugs: the match stays with the server for good; its goodbye is not heard |
-| a server with another number after a break finds its guests | 8 s without a network, then 20 s, then two new numbers before it reaches anybody. Each guest knows it as one and the same machine, their door has the new link, the old one leads nowhere. The room here is made up and keeps every seat; `floe/whole/server_tests` plays half a minute with the real one. **Bug: it calls nobody, and the match stands still for ever** |
-| strange servers get no guest, and do not keep the right one out | 17 of them call at once, on eight lines each. Half say wrong bytes, half say nothing. Bug: whoever calls first is the server |
-| an achievement is marked once, also when Steam says no at first | |
-
-### The meeting server and pages, made up
-
-`ways/web_tests.blood`: the real `meeting.Hall` and the real `web.Live`, on made-up time.
-
-| Test | Shows |
-|---|---|
-| two pages meet by a link | and a third that typed the code |
-| the relayed line carries on when there is no direct one | |
-| the relayed line carries on when the direct one dies without a word | not one packet more than usual is missing. **Bug: the relayed line rests while a direct one stands** |
-| nobody gets a direct line before they have a seat | at the door of a full match, also with a changed program that sends cards and links and asks for them. **Bug: whoever is in the room gets one**, and so learns where everybody is. Bug: what they sent before counts against them once they have a seat |
-| whoever has got a seat has direct lines a few seconds later, also to a server without a player | the world of the match is there at once, after 3 s and after 9 s. Bug: a server without a seat is taken for a stranger. Bug: a link that comes a moment too early is thrown away |
-| a direct line is tried again until it stands, and not too often | at most 40 tries of each kind in an hour, although `renew` is asked every 5 s. Bug: every `renew` begins one |
-| a page is back on its way to a server soon after the road is | over WebTransport, away for half a minute, 2, 8 and 15 minutes: back within 110 s, and within 10 s if the relayed line was away as well. **Bug: a try ends after 10 s and the next one follows at once**, and Chrome's rule keeps the page out |
-| whoever comes back has one line to a server, not two | the page is back before the program has noticed that it was gone. **Bug: the older line stays** |
-| a pass is good for three minutes | an older one and an invented one end the line. Bug: the age is not looked at |
-| of whoever has gone the web way keeps forty bytes, and what the meeting server recorded of them opens nothing | twenty starts of one player come and go. **Bug: all seals are kept whole.** Bug: a seal that is made again begins with nothing |
-| whoever has a link that is still good comes in by it, however many have come and gone since then | twenty others who also went without a goodbye, and three minutes later their places are free. Bug: a link keeps no place. Bug: it keeps it for good |
-| however many have a link that is still good, there is a place for the next one | 1,100 of them. Bug: `None` for the 1,025th |
-| a server whose link changed is found again | the old one leads nowhere any more, and the new one came at once |
-| nobody is called any more after a goodbye | while the pause before the next try ran, and while a link was waiting; nor does the server take the pass in it any more. Bug: the try comes all the same |
-| a try that comes to nothing leaves nothing behind | the numbers of all old lines are dropped |
-| the meeting server stops for half a minute and nobody loses their place | restarted with the same secret. **Bug: the ticket is not shown** |
-| the meeting server reads nothing | none of the names, ids and packets stands in `Web.seen` |
-| a ban over the meeting server makes the old link useless | everybody else has the new code |
-| whoever cannot reach the server while a ban gives the room another code gets into it again, also through a shut door | they hear of it over their direct line only, and then that one goes as well. **Bug: whoever was in the room once has a ticket for good.** Bug: whoever still stands in the room counts, although they can hear nothing |
-| a page that was loaded again is back in its place, also through a shut door | |
-| whoever leaves a room says goodbye there first | to a player who can be reached over the meeting server only: they hear `Goodbye`, not silence. **Bug: the old socket ends at `leave`** |
-| a page behind another tab says so | |
-| a link that is opened while its sender is away leads in when they are back | the sender's socket has gone, and their room with it. **Bug: the way asks once** |
-| a link that was damaged on its way says so | the page is loaded with it, or has a match already: that goes on, and its code stands in the address again |
-| a door that opens again has its old link, also after the page was loaded anew | after that it opens by itself, and one that was shut stays shut. Bug: a new room each time. **Bug: the page that was loaded anew sets out for its own room**, and finds nobody. Bug: the code stays in the address when the door is shut |
-| whoever waits alone is back in their room 30 s after their line has died without a word | **Bug: only a room with others asks** |
-| old friends who open their link again meet, whoever comes first | all of them were there yesterday. Half a second and eight seconds apart, and for one of them it may be their own room. Whoever waits there has an open door. **Bug: whoever finds nobody goes home** |
-| whoever finds nobody at their link is at home there also when their page falls asleep in that moment | its socket has gone when it wakes. Bug: the door gets a new room, and the old link leads to nobody |
-| of three old friends who are on the way at once the first one stays, and the others are let in | one after the other and all in the same moment, and also if the first one goes before the three seconds are over. Bug: the number does not count, and all three read that nobody is there |
-| whoever opens a link and finds only a page that stands still does not take its place | also when its socket is dead and the server does not know it yet. **Bug: whoever says nothing is nobody** |
-| whoever is on the way asks on when the one who is at home there goes or falls asleep, or their own page has slept | right after the greeting, before the room has answered. **Bug: a greeting counts for good.** Bug: time in which the own page stood still does not count |
-| whoever is on the way asks on also when the one who is at home there goes before their first word | while somebody else is at home there whose page has just fallen asleep. Bug: what that one said before the goodbye counts |
-| two who are at home in one room and do not play together meet there | the page of one stood still while the other one opened the link. Both alone, or one of them with somebody else, or one of them a server without a player. **Bug: nobody goes.** Bugs: the lines hear that they are there already; an empty server is a player who is alone |
-| whoever gives up the way to somebody in the room of their own match is still at home there | also when the others have gone, with a goodbye or without one: then the next one gets in 3 s later. Bugs: the room is left with the way; the way goes on to nobody |
-| whoever slept while others came into their match and went is in it again, and nobody there sets out for them | the one who has slept still names somebody who has gone, and does not know the one who is there. **Bug: whoever has just come back is taken at their first word.** Bug: they do not say it when that has changed |
-| what somebody has said before their goodbye sends nobody after them | they are let in at once or after a while at the door, and go again, up to a quarter of a second later. Bug: their last word counts |
-| nobody leaves somebody they play with for others in their room | two and two in one room for a minute. Then one is alone, first with a shut door on one of the two sides. And one who holds the match of a server without a player. **Bugs:** somebody with others goes; somebody with a shut door goes; a shut door is said to be open; the server is nobody |
-| nobody goes to somebody whom they have banned | who has got the new link and is at home there while the page of the other one stands still. They say nothing until that one has been back for a while. Bug: only the other one's list counts |
-| only the link that a player has opened can open their door | the way looks for the last match after a crash. Then somebody shuts their door again, at home there and while the way asks on. **Bugs:** any room will do; the link counts on when the door is shut |
-| whoever lets others in keeps their room when they open another link and nobody is there | they move as soon as somebody comes there. Bug: they move at once |
-| whoever has another version of the game, or is banned, reads that and does not wait at the link | an older one and a newer one. **Bug: a no counts as a goodbye, and the player reads that nobody answered.** The lines tell the way nothing of it, or the way does not look at it |
-| whoever was banned meets nobody of that match at the old link | on the next day too |
-| a ban reaches the meeting server although the machine that held the match is gone | its PC loses its power a second after the ban, and ten seconds later the old link is dead |
-| what a new host says of a ban and of the door counts at the meeting server within ten seconds, although the page of the old one sleeps there | **Bug: DOOR and OUT are said only when something has changed** |
-| whoever has no seat and says that a room is that of their match is heard a second later than whoever has one | a stranger with a changed program is there before the newcomer. **Bug: everybody is believed at once** |
-| whoever holds a match is found although the meeting server does not name them | a server without a player whose guest was back before it, and a host who finds two friends in the room that they have made again. Bug: only those are heard whom the server names |
-| whoever shares a match over the meeting server finds everybody there, whatever happened before | random: three or four play for one to five minutes, and lines, sockets, pages, programs and the server fail |
-| old friends who open a link from yesterday are in one match half a minute later, whatever they do on the way | random: two or three of them, whose pages stand still, are loaded anew, crash or are closed on the way, ten times in all at the most. A minute if a socket has died without a word |
-
-### Sockets
-
-| Test | Shows |
-|---|---|
-| **`udp/udp_tests.blood`**, the first eight over a made-up network | |
-| the first answers are smaller than the questions | random orders of packets. **Bug: a short HI is answered** |
-| ten thousand first words leave nothing behind | |
-| a cookie is worth nothing from another address or a minute later | nor from another port of the same address. **Bug: the port is not in it** |
-| a first word that somebody recorded opens nothing | |
-| the word is asked of strangers, not of people with a seat | |
-| whoever has a seat gets in while strangers knock without end | 300 addresses, 4 SHOW a second from each. Bug: one limit for all |
-| a guest whose network was away for 90 s is back without the word | |
-| a road that loses, doubles and delays | 10 of 100 lost, a minute. The line stands |
-| two players by address on 127.0.0.1, two players by address on ::1 | two tests |
-| two guests of one host find each other on 127.0.0.1 | the host goes, they still hear each other |
-| two in one home hear each other when their host outside goes, also behind a router that sends nothing back in | **Bugs:** nobody hears where the other one is inside; somebody elsewhere hears it too |
-| a port that is taken is told at the door on 127.0.0.1 | |
-| a port that is free again is had within three seconds, but not in the middle of a match | **Bugs:** it is tried once; it is taken while a line stands |
-| the port on the command line | `--port` as the first word and as the last. **Bug: it counts from 1** |
-| a new address of the router costs three seconds, not eight | `udp.Live` under the real `net.Lines`, as in a program, over a made-up router. **Bug: `renew` takes the time of the turn before** |
-| a server without a player belongs to its match also after five minutes, and also while a guest holds it | the guest's network is away for 400 s; then a guest introduces the server and another guest to each other. Bugs: only `seated` is asked, by whoever calls and by whoever introduces |
-| whoever was banned while their network was away hears it after ten seconds in which nothing else came | 75 s. And one whom the other machine does not know yet for 9 s: nothing is told. Bugs: the first no counts; none is ever told |
-| whoever held a match and starts again gets in at the address of a guest, without a word | the way tells where a line goes. Bug: it does not |
-| a goodbye to the old start of a server leaves the new one its place | then the guest's network is away for 70 s. **Bug: only the key is compared** |
-| whoever got in only with the second try is back after 90 s too | refused by the room, and once more within 2 s, over a line that stands |
-| one person who makes line after line holds nobody up | the same start with ever new sessions: 4 new lines a second. **Bug: a start that is known needs no share for them** |
-| eight strangers with the host's own key keep out nobody who has a seat | **Bug: that key counts as one of a player with a seat** |
-| a changed bit in an OK opens nothing | on either side. Bug: the session stands beside the seal |
-| without --port nothing listens before the first call | counts the sockets of the made-up machine. Bug: one opens at the start |
-| a line that stands outlives the place that led to it | after `leave`. Bug: `leave` closes it |
-| **`web/wires/wires_tests.blood`** | |
-| a game reaches the meeting server over TLS on 127.0.0.1 | a small root and a leaf signed by it, made in the test |
-| a certificate that nobody vouches for is refused on 127.0.0.1 | |
-| the second address of a name is tried on 127.0.0.1 | `::1` first, where nobody listens |
-| looking up a name holds nobody up | a made-up `std.sys.Dns` that takes 300 ms; no call takes more than 20. **Bug: the thread is joined at once** |
-| the roots are those of their makers | SHA-256 of all eight |
-| two games find a direct line over WebRTC on 127.0.0.1 | |
-| a new line between the same two programs stands beside the old one on 127.0.0.1 | the old one goes on hearing. Bug: what comes from an address goes to its newest line only |
-| however many addresses over IPv6 say nothing, the one over IPv4 has its turn on 127.0.0.1 | Bug: in the order in which the system names them |
-| an address that takes the call and then fails is like one that says nothing on 127.0.0.1 | in TLS and in WebSocket. Bug: the call ends there |
-| a card with somebody else's address takes nothing from others on 127.0.0.1 | 40 of 40 words each way, also while the two are still finding each other. Bug: what is sealed goes only to the first line that knows the address |
-| a certificate counts from its first second to its last on 127.0.0.1 | Bug: a fixed date |
-| spoiled packets and cards disturb no line that stands on 127.0.0.1 | random. Bug: an empty packet is not looked for |
-| whatever a meeting server says, its socket is down once, and the next one stands, on 127.0.0.1 | random |
-| a program that runs for twelve days has a new link in time on 127.0.0.1 | the date is made up. Ten days and a second later if no page is in; with one in only after eleven days, and that page has heard it at once. **Bug: it waits until nobody is in** |
-| **`vendor/rtc`** | the author's tests, and these for what was changed here |
-| one packet about what was given up has every waiting piece looked at a few times, not a hundred | it counts the looks, not the time. Bugs: a message does not end where another begins, every FORWARD-TSN of a packet counts, every line of its list counts |
-| one packet of news has every chunk under way looked at once, however much news is in it | Bug: every SACK of a packet counts |
-| the turns that are over go to the last one named, and what is whole of them is handed over | Bug: the first one named counts |
-| two messages with the same turn, the first of them never whole, hold nothing up | Bug: the first one stops the search, and the program waits for ever |
-| a piece that begins another message, or comes after the end of one, is no part of this one | |
-| whoever sends their cookie again and again gets no longer packet for it | |
-| a message of the handshake in a thousand crumbs leaves only a few of them to look through | whoever then says it as everybody does is heard |
-| **`webtransport`**, **`webtransport/visits`** | come with the package: without a socket, and with the real Chrome and Edge on 127.0.0.1 |
-| **`house/house_tests.blood`**, beside those of the command line and of `Life` | |
-| a room of a server with Steam finds the number of the game around it | a child of a plan with `--steam` finds `SteamAppId` and `SteamGameId`, one without finds neither |
-| a room that stands still says so and makes place for a fresh one, but not while it starts or is only slow | the counting alone, and then the thread with a thousandth of a second between two looks and a console that hands on what is said. **Bugs:** nobody looks; a room that starts counts as standing still; the turns are not counted |
-| **`ways/program_tests.blood`** | |
-| a room that falls over takes no other with it on 127.0.0.1 | a server with two rooms, a player in each. The test ends one child by its number. The other player notices nothing, and a new room stands |
-| a room that stands still ends itself, and a fresh one takes its place, on 127.0.0.1 | the first process of the room stands still after its first turn, because the test has put a file into its folder. The parent reads 102, and the second process opens its door |
-| Ctrl+C lets every room say goodbye on 127.0.0.1 | |
-| only programs can open Steam | reads all manifests and sources: who names `steam.session` has an `entry` and no test, and none of the four calls stands anywhere else |
-
-### Browsers
-
-`ways/browser_tests.blood`. `first` is the script that runs before the page's own.
-
-| Test | How, and what it shows |
-|---|---|
-| a page and a game hear each other for a minute in Chrome, .. in Edge | joins by link. At least 99 of 100 packets each way, no gap above 250 ms, and packets came twice: both lines stood |
-| two pages hear each other for a minute, one in Chrome and one in Edge | |
-| without WebRTC the relayed line does it alone in Chrome, .. in Edge | `first` takes `RTCPeerConnection` and `WebTransport` away. No packet comes twice, and every one came over the WebSocket |
-| the meeting server stops and starts again in Chrome | the child is ended and started with the same `--keep` and port. The match goes on over WebRTC, and then the relayed line stands again |
-| a page behind another tab keeps its place in the match in Chrome | `Page.hide()` for 20 s. No gap above 1 s |
-| a page that holds the room behind another tab keeps the match going in Chrome | the same with the page as the one that opened it |
-| two tabs are two players in Chrome | two keys. Loaded again, the first one has its own again |
-| a page joins a program directly over WebTransport in Chrome, .. in Edge | `first` takes WebRTC away. The page gets the link over the relayed line, and then the meeting server is ended: for a minute everything comes over WebTransport alone |
-| WebRTC and WebTransport share one socket in Chrome | both stand to the same `trial.exe` |
-| a wrong build keeps its door shut in Chrome | the same page built without `BLOOD_CPU` |
-| a new build is loaded at once in Chrome | the same address, another folder: the browser asks and gets the new module |
-| with fingers the newest tab is the player in Chrome | the first tab says that the game goes on in another one, and gives up its seat. The second has its key |
-| with Chrome's coming question the relayed line does it alone in Chrome | Chrome with `--enable-features=LocalNetworkAccessChecksWebRTC` and `--ip-address-space-overrides=127.0.0.1:PORT=public`, with the page's port, so that the page counts as one from outside |
-| the page's module asks for nothing that the two scripts do not offer | reads the imports of both modules, that of `trial` and that of Floe. No browser |
-| a page that does not look for a while finds the newest packets in Chrome | for this row and the next two the test calls `web.js` itself, with a memory of its own, and holds a `webtransport.Host` in its own program. 3,000 packets come and nobody looks: then there are the newest 1,024. Bug: the list keeps everything |
-| a page that leaves while a try waits does not come in afterwards in Chrome | the `Host` hears nothing until the page has left. Bug: the try is forgotten, but not closed |
-| a link without a fingerprint is a line that is gone in Chrome | 63 digits, letters that are none, nothing behind the `#`. Bug: what is no digit counts as 0 |
-| whoever goes back is not led to the link that they once came by in Chrome | `page.js` and `web.js` together, around a module that does nothing: in the match of that link, after leaving it, and in another one. A link that is opened later counts. **Bug: every change of the address is a link** |
+- **What went over which way is counted** and compared: in a program by `trial.Counted`, in a page by a script that runs before its own and wraps `send` of `WebSocket.prototype` and `RTCDataChannel.prototype`. A test in which too little went over the way it names has failed.
 
 ### The tour
 
-In the acceptance run line 4 of the plan has one check: the program `out\whole.exe --tour`. The tests above are for whoever changes something. The tour goes through all twelve words in one go, on made-up time, with whole games of Floe over `steam.Live` and `steam.Serve` on the stand-in. Everybody has the meeting server as a second way. People act through the game's menu, and what they do in Steam's own windows is a call of `Valve`.
+`out\whole.exe --tour` (`floe/whole/tour.blood`) is what the acceptance run asks about Steam. It goes through all that Steam does for a match in one go, on made-up time, with whole games of Floe over `steam.Live` and `steam.Serve` on the stand-in. Everybody has the meeting server as a second way. People act through the game's menu, and what they do in Steam's own windows is a call of `Valve`.
 
 A round, in this order. Four people fit into a match.
 
@@ -2040,90 +1735,50 @@ A round, in this order. Four people fit into a match.
 
 Then everybody closes their game. `Valve.broken` is empty, `clean` is true for all of them, and of every settled tick that two players of a match had, both had the same world.
 
-**20 rounds**, each with a seed of its own, for `valve.dice` and for the `Habits` that are drawn: every time between nothing and three times its usual value, the two answers in either order, up to 30 of 100 packets lost. The program prints each word as it is done, and at the end one line: `rounds 20: lobby 20, invite 20, join game 20, join game closed 20, achievements 20, steam closed 20, identity 20, kick 20, ban 20, quick match 20, public lobbies 20, tickets 20, worlds compared N, different 0, broken 0`. The check demands 20 for each word, at least 1,000 worlds compared in a round, and nothing different or broken. `whole.exe` is a part of the game; its other commands are in `game.md`.
+**20 rounds**, each with a seed of its own, for `valve.dice` and for the `Habits` that are drawn: every time between nothing and three times its usual value, the two answers in either order, up to 30 of 100 packets lost. The program prints each word as it is done, and at the end one line: `rounds 20: lobby 20, invite 20, join game 20, join game closed 20, achievements 20, steam closed 20, identity 20, kick 20, ban 20, quick match 20, public lobbies 20, tickets 20, worlds compared N, different 0, broken 0`. The check demands 20 for each word, at least 1,000 worlds compared in a round, and nothing different or broken. The other commands of `whole.exe` are in [game.md](game.md).
 
-### What stands behind the words of the plan
+## 10 Packages and notices
 
-Which tests to run after a change, word by word. Line 4 and what else in the plan is decided below the room.
-
-| Words | Test |
-|---|---|
-| Invite | an invitation through Steam's window brings a friend in; without Steam's window the friends list invites |
-| Join Game with the game running | Join Game brings a friend in while their game runs |
-| and closed | Join Game starts the game and brings a friend in |
-| lobby | the door says ready only when the relay is; every lobby Steam ever let us into is left; the lobby's places follow the room; the host leaves and the lobby stays the door; a lobby whose owner does not play is left for a new one |
-| identity | the id of a player comes from the line; a stranger's call is not answered |
-| kick and ban | whoever is removed hears it and may come back, whoever is banned may not; a ban holds for the owner of a borrowed copy |
-| public lobbies | open matches of this game are listed, others are not |
-| quick match | quick match brings two lonely players together; quick match goes on when a match refuses |
-| dedicated server tickets | a server lets in whoever has its word and a ticket |
-| achievements | an achievement is marked once |
-| Steam closing in mid-match | Steam closes in mid-match and opens again |
-| Every Valve record | `b run records.main`: every record, number and function that we declare, the four calls of `steam.session` among them, and every name of Valve's that stands in `steam` as a text; every record that we read comes out of Valve's bytes |
-| over WebSocket alone | without WebRTC the relayed line does it alone; ten minutes of it with the game are in `game.md` |
-| runs as a program of its own | a room that falls over takes no other with it; the match on `floe-server` in `game.md` |
-| A page in Chrome joins over it | a page joins a program directly over WebTransport in Chrome |
-| with and without Steam | a game without Steam plays on and says why |
-| at least 12 bugs planted on purpose | the twelve are those in the room, in `room.md`. 42 more stand in bold above |
-
-## 10 Map
-
-What each package is stands in [The whole](#0-the-whole). Here only what holds for all of them.
+What each package is stands in [The whole](#0-the-whole). Here what holds for all of them.
 
 - **`workspace.blood`** names every member. One grant stands: `http` to `schedule`. Whoever needs `tls` or `tls.io` names it itself. Whoever has `webtransport` among its `deps` allows `.Fs`, because `tls` declares it; nothing there reads a file.
 - **`tools/setup.ps1`** also makes `steam/session/vendor/steam_api64.lib` with `zig dlltool`. **`b`** sets `BLOOD_CPU=-mno-simd128` for every build for browsers.
 - If `blood pkg lock` stops with an empty message, `mkdir -p refs/heads refs/tags` in the cached Git mirrors helps *(measured)*.
-
-### Notices
-
-`THIRD_PARTY.md` has a row for everything that is not ours, and `accept.clean.main` misses one that is not there. Two rows come with their parts:
-
-| Part | Line |
-|---|---|
-| `bquic` 0.4.0: QUIC, HTTP/3 and WebTransport, in every program that uses `web.wires` | fetched from https://github.com/deepso7/bquic by its tag. MIT License, Copyright (c) 2026 Deepso. Its own `THIRD-PARTY-NOTICES.md` names Blood, whose notice is there already |
-| The eight root certificates in `web/wires/ask.blood` | ISRG Root X1, X2, YE and YR of Let's Encrypt, from https://letsencrypt.org/certificates/. GTS Root R1 and R4 of Google Trust Services, from https://pki.goog/repository/. SSL.com TLS ECC and RSA Root CA 2022, from https://www.ssl.com/repository/. Nobody asks for a notice *(assumed)*; the line says where they are from |
-
-Whoever gives a game away with Steam in it gets `steam_api64.dll` from Valve and passes it on under Valve's terms. The repository only says so.
+- **`THIRD_PARTY.md`** has a row for everything that somebody else made, also for `bquic` and for the eight root certificates in `web/wires/ask.blood`. `accept.clean.main` misses one that is not there.
+- Whoever gives a game away with Steam in it gets `steam_api64.dll` from Valve and passes it on under Valve's terms.
 
 ## 11 Open questions
 
-Only a trial can answer these. None of them holds up the building: the text says what is built until then.
+Only a real Steam session, a phone, two homes or another system can answer these. Until then the library does what the parts above say. What comes out different over Steam goes into `pretend.Habits` first.
 
-### With the real Steam, by a person
-
-The first three need `tools\steam\first.cmd` and one account, the others two accounts on two PCs. What comes out different goes into `pretend.Habits` first.
+**With the real Steam, by a person.** The first three need `tools\steam\first.cmd` and one account, the others two accounts on two PCs.
 
 | Question | Trial | What hangs on it |
 |---|---|---|
-| Do all records have the size that we declare? How long does opening a session hold up its caller? | `first.cmd` prints both | the declarations; `Habits.start` |
+| Do all records have the size that is declared? How long does opening a session hold up its caller? | `first.cmd` prints both | the declarations; `Habits.start` |
 | Which of the two answers to a new lobby comes first, and can its data be read at once? | the same, 20 times | `entered_first`, `data` |
 | Which names does Steam set around a game that it starts? | `steam-first.exe` added to Steam's library by hand and started there, with nothing behind its name: its first line says it. It opens nothing then | `steam.session.leave`, and with it everybody who starts the finished game from Steam |
-| Does a private lobby let somebody in who only knows its number? | with 480 and with an own number | a sentence in part 2 and one in part 8 |
+| Does a private lobby let somebody in who only knows its number? | with 480 and with an own number | [Making a lobby](#making-a-lobby), [Guessed codes](#guessed-codes) |
 | "Join Game" with the game closed, with and without the switch on Valve's site | an own number, one click each; the game shows its two command lines | `launch_text`, `wish_in` |
-| Does Steam's own file, too, let "no delay" packets wait? | 6,000 packets of 100 bytes at one blow on a line held to 10 KB/s: how many come later than 200 ms | only `Habits.choked`; the check in front of a line stays |
+| Does Steam's own file, too, let "no delay" packets wait? | 6,000 packets of 100 bytes at one blow on a line held to 10 KB/s: how many come later than 200 ms | only `choked`; the check in front of a line stays |
 | Does Steam's window lie over the game if the session opens before the window? | Floe, Shift and Tab | the order in `main` |
-| Do lines go on while Steam is offline? | "Go offline" in mid-match | what the door says, `Habits.offline` |
+| After how long does Steam give up a relay that has failed? | the network away for some minutes | `Habits.gives_up` |
+| Do lines go on while Steam is offline? | "Go offline" in mid-match | what the door says, `offline` |
 | Do ten minutes between two homes go well, twice? | Floe over Valve's relay | everything |
-| Which files of Valve's does a server need on a PC without Steam? | `floe-server --steam` there | what the README tells people who run one |
-| May a game server open its door for calls before 101? | the last step of the first session | the order in "A server with tickets" |
-| Has a server another number after a break of its network? Do its lines go on, may it call players, and is it reached under the new number at once? | a player on `floe-server --steam`, the server's cable out for half a minute: whether its terminal shows a second link, and whether the player is back | "Another number" in "A server with tickets", `Habits.renumbers` |
+| Which files of Valve's does a server need on a PC without Steam? | `floe-server --steam` there | what the owner of a server has to be told |
+| May a game server open its door for calls before 101? | the last step of [the first session](#the-first-real-session) | the order in [A server with tickets](#a-server-with-tickets) |
+| Has a server another number after a break of its network? Do its lines go on, may it call players, and is it reached under the new number at once? | a player on `floe-server --steam`, the server's cable out for half a minute: whether its terminal shows a second link, and whether the player is back | "Another number" in [A server with tickets](#a-server-with-tickets), `Habits.renumbers` |
 | Can a program start its session a second time after Steam was closed and opened again? | the first session, then end Steam and start it | "a whole new start" at 704 |
 | Does a game go on when its player signs Steam in to another account? | a match of two PCs over Steam, the other account on the second one | whether [Under another number](#under-another-number) ever happens to a player |
-| Does a lobby name the others at the moment of 504, or a moment later? | the first match of two people: how long after "in" the game's terminal says that there are 2 | step 3 of "Getting in", `Habits.alone` |
+| Does a lobby name the others at the moment of 504, or a moment later? | the first match of two people: how long after "in" the game's terminal says that there are 2 | step 3 of [Getting in](#getting-in), `Habits.alone` |
 | Does the memory grow that Valve keeps for each thread? `SteamAPI_RunCallbacks` frees it, and whoever fetches the news by hand never calls that *(read: steam_api.h)* | ten minutes over Steam with the page Steam friends open, the game's memory in the task manager before and after | one call of `SteamAPI_ReleaseCurrentThreadMemory` after each round of news |
-| Does Valve's relay carry the 512 KB/s that we ask for? | two PCs in two homes, a newcomer gets the world | the rates of step 9 of the start, how long a newcomer waits |
+| Does Valve's relay carry the 512 KB/s that are asked for? | two PCs in two homes, a newcomer gets the world | the rates of step 9 of the start, how long a newcomer waits |
 
-### On this PC, in the first builds
-
-| Question | Trial | What hangs on it |
-|---|---|---|
-| Do a mutex and its shares outlive the calls of a page in their box? | the first run of `trial` in Chrome | `Kept` in part 0 |
-| Does Windows ask about its firewall when a game without `--port` calls somebody? | by a person, once | a sentence in the README |
-
-### Out in the world
+**Phones, homes and other systems.**
 
 | Question | Trial |
 |---|---|
+| Does Windows ask about its firewall when a game without `--port` calls somebody? | a person who starts one, once |
 | Does everything hold behind a real tunnel with `wss`, for hours? | the meeting server behind it, a page and a PC outside. How many header lines the tunnel adds is seen there as well |
 | Does a real router let the answers in when two guests of one host call each other? | two homes and an address, `--port` on one PC |
 | How many pairs of homes find a direct line, with and without `--stun`? | friends, and what the doors and `trial` say |
