@@ -36,8 +36,8 @@ struct History {
 /// themselves, because this one can never go on, and up to where each of its histories had ticks then.
 struct Match { game: u64, base: u64, sure: Vec<u64>, over: Option<Vec<u64>> }
 /// What the referee saw of a machine last: its stay, with its life at the place where a rule has it, the history it stands in, and how far it
-/// was. The worlds up to the one before tick `odd` were spoiled on purpose.
-@derive(Copy) struct Seen { start: u64, game: u64, word: u64, at: u64, line: u64, num: u64, floor: u64, confirmed: u64, settled: u64, odd: u64, rule: net.Rule }
+/// was. The worlds up to the one before tick `odd` were spoiled on purpose. `misses`: it knew that it did not have the newest list.
+@derive(Copy) struct Seen { start: u64, game: u64, word: u64, at: u64, line: u64, num: u64, floor: u64, confirmed: u64, settled: u64, odd: u64, rule: net.Rule, misses: bool = false }
 /// A press that has arrived before its tick was closed, and whose it is. `tick` is one more, 0 for none. Not `sure`: with the same mail came what
 /// says whose seat it is, perhaps only after it. `game`: the match that it is about.
 @derive(Copy) struct InTime { tick: u64, start: u64, life: u64, press: Press, sure: bool, game: u64 = 0 }
@@ -78,6 +78,8 @@ struct Referee {
     last: Vec<(u64, u64, u64, u64)>
     /// The match in which each machine says its last words, the line of the ticks that it stood in there, and its name.
     from: Vec<(u64, u64, u64)>
+    /// The same of a match that it has left in this step without a word, 0 for none. A program without a player does that when nobody plays on it any more.
+    mutely: Vec<(u64, u64, u64)>
     /// The match that each machine was in when its step began.
     was: Vec<u64>
     /// Its program ends: there may be no other step, so it says them three times more.
@@ -94,7 +96,8 @@ struct Referee {
     lost: Vec<(u64, u64)>
     orders: Vec<Sent>
     wishes: Vec<Wish>
-    /// How far each machine was when it came into its match, and in how many quiet steps since then the room that goes on without it had a seat for it.
+    /// In which history each machine came into its match: 0 as soon as its chair can not be lost with the room that gave it any more. And in how many quiet steps since then the room that goes on without
+    /// it had a seat for it.
     came: Vec<(u64, u64)>
     /// Of each machine that is a room: its match, and when its last step was over, on which seats somebody could sit down, and what its clock said. What it hears
     /// in the next step it answers at that time.
@@ -103,9 +106,10 @@ struct Referee {
     /// room by now.
     ways: Vec<u64>
     lags: Vec<Lag>
-    /// The quiet end, and there how often a machine has asked everybody with the same rule.
+    /// The quiet end, and there how often a machine has asked everybody with the same rule, since somebody came into its match who had not come there before. And who has come where.
     quiet: bool
     asked: Vec<(u64, net.Rule, u64)>
+    guests: Vec<(u64, u64)>
     /// Some world was spoiled on purpose.
     spoiled: bool
     /// How many worlds it has compared.
@@ -129,8 +133,8 @@ fn Referee.new(n: u64, seats: u64) -> Referee {
     let nothing = InTime { tick: 0, start: 0, life: 0, press: Press { x: 0, push: false }, sure: false }
     Referee {
         step: 0, seats, histories: [], matches: [], seen: Vec.filled(n, Seen { start: 0, game: 0, word: 0, at: 0, line: 0, num: 0, floor: 0, confirmed: 0, settled: 0, odd: 0, rule: net.Rule { members: 0, chief: 0 } }),
-        in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], mail: [], pressed: [Vec.filled(128, nothing) for _ in 0..n], ran: Vec.filled(n, (0, 0, false)), ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), from: Vec.filled(n, (0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
-        height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], came: Vec.filled(n, (0, 0)), open: Vec.filled(n, (0, 0, 0)), ways: Vec.filled(n * n, 0), lags: Vec.filled(n, Lag { game: 0, room: 0, ticks: 0, step: 0, owed: 0 }), quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
+        in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], mail: [], pressed: [Vec.filled(128, nothing) for _ in 0..n], ran: Vec.filled(n, (0, 0, false)), ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), from: Vec.filled(n, (0, 0, 0)), mutely: Vec.filled(n, (0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
+        height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], came: Vec.filled(n, (0, 0)), open: Vec.filled(n, (0, 0, 0)), ways: Vec.filled(n * n, 0), lags: Vec.filled(n, Lag { game: 0, room: 0, ticks: 0, step: 0, owed: 0 }), quiet: false, asked: [], guests: [], spoiled: false, worlds: 0, bytes: [], counts: [],
     }
 }
 fn Referee.wrong(r: Referee, machine: u64, what: str) -> Wrong { Wrong { step: r.step, machine, what: what.clone() } }
@@ -201,10 +205,12 @@ fn Referee.look(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong
     let old = r.seen[i]
     let stays = old.start == l.machines[i].start && old.game == l.machines[i].core.game && old.word == word_of(l.machines[i].core)
     r.was[i] = if old.start == l.machines[i].start { old.game } else { 0 }
+    r.mutely[i] = (0, 0, 0)
     if !stays {
-        if r.was[i] != 0 && l.machines[i].core.left.0 == old.game {
+        if r.was[i] != 0 {
             let place = old.word.trailing_zeros() / 7
-            r.from[i] = (old.game, old.line, old.word >> place * 7 << 4 | place)
+            let from = (old.game, old.line, old.word >> place * 7 << 4 | place)
+            if l.machines[i].core.left.0 == old.game { r.from[i] = from } else { r.mutely[i] = from }
         }
         r.moved(l, i)
     }
@@ -246,6 +252,8 @@ fn Referee.falls_behind(mut r: Referee, l: Lab<Toy, Press, Heard>) {
 fn Referee.of_room(mut r: Referee, l: Lab<Toy, Press, Heard>, h: u64) fails { Wrong } {
     let game = l.machines[h].core.game
     let all = [k for k: u64 in 0..l.n if l.machines[k].on && l.machines[k].core.game == game]
+    // Another room has them on its list, or the one that gave them the chair has taken it back.
+    for k in all { let start = l.machines[k].start; if (r.came[k].0 == l.machines[h].core.term.line) != l.machines[h].core.list.seats(start) { r.came[k].0 = 0 } }
     for x in mut r.orders {
         if x.game != game { continue }
         let start = x.start
@@ -323,7 +331,10 @@ fn Referee.moved(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     // A program without a player begins again in the very step in which it has sent out the last one.
     if !l.machines[i].core.setup.player && r.open[i].0 == old.game && old.start == l.machines[i].start { for x in mut r.orders { if x.game == old.game && x.host == old.start { x.free = true } } }
     r.wants[i] = false
-    r.came[i] = (l.machines[i].core.confirmed, 0)
+    r.came[i] = (l.machines[i].core.term.line, 0)
+    // Whoever comes, and may go on into another match later, is a reason to ask everybody again (part 6.4), but only once.
+    let into = l.machines[i].core.game
+    if r.quiet && !r.guests.contains((i, into)) { r.guests.push((i, into)); r.asked.retain { x => l.machines[x.0].core.game != into } }
     for x in mut r.in_time[i] { x.tick = 0 }
     // A match that goes on with the ticks of the one before knows what was pressed in them. Any other one, and another program, does not.
     let (first, same) = (l.machines[i].core.floor, old.start == l.machines[i].start)
@@ -360,6 +371,7 @@ fn Referee.begins(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> u64 fail
     }
     let up = r.grown(i, game, t)?
     r.agreed(l, i)?
+    r.waited(l, i)
     // It has gone on from the world that somebody spoiled for it. Or that was the room before it: whoever has no tick of that one may still have the right world of the ticks before.
     let own = r.seen[i].odd > 0
     if own { r.seen[i].odd = t.cut }
@@ -386,8 +398,8 @@ fn Referee.opens(mut r: Referee, game: u64, t: net.Term, up: Option<u64>, move w
 /// Machine `i` says its last words. If it held the room, it may have closed ticks in the step in which it left, or even have begun it: whoever makes no step
 /// for a while has several turns at once. The core does not know that any more, but whoever was told of those ticks has them rightly. So they are read from
 /// what it tells, tick by tick or as a world: at once, or later when a line is well again. What it told nobody, nobody can have.
-fn Referee.told(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong } {
-    let ((from, last, name), seats) = (r.from[i], r.seats)
+fn Referee.told(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, left: (u64, u64, u64)) fails { Wrong } {
+    let ((from, last, name), seats) = (left, r.seats)
     for f in l.flying {
         if f.over is .Some(_) { continue }
         let .Ok((game, line, term, first)) = (try news(f.bytes)) else { continue }
@@ -418,7 +430,10 @@ fn Referee.told(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong
             let world = r.histories[up].before(t.cut, seats)
             known = .Some(r.opens(from, t, .Some(up), world))
         }
-        if known is .Some(at) && x.tick == r.histories[at].end() + 1 { r.histories[at].add(x.last, mut r.bytes) }
+        let .Some(at) = known else { continue }
+        let end = r.histories[at].end()
+        // Of the ticks in between nobody was told, so nobody can have them. This world is all that is left of them.
+        if x.tick == end + 1 { r.histories[at].add(x.last, mut r.bytes) } else if x.tick > end { let _ = r.opens(from, net.Term { cut: x.tick, ..t }, .Some(at), x.world) }
     }
 }
 /// A world of this match, which comes in one piece, as these do, with what everybody did in the tick before it.
@@ -453,6 +468,17 @@ fn Referee.agreed(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong }
         if counts && l.machines[k].core.term.line == t.from && l.machines[k].core.confirmed > t.cut {
             fail r.wrong(k, "a player who agreed had to go back: from tick ${l.machines[k].core.confirmed} to ${t.cut}")
         }
+    }
+}
+/// Machine `i` has just begun a room, perhaps by an older list than somebody else has. Whoever knows that waits for the newest one, for half of its patience, when somebody who has said yes says that they have
+/// it (part 6.3, rule 5). So then nobody who has a chair by that list has lost it with the room that gave it.
+fn Referee.waited(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
+    if !r.seen[i].misses || l.machines[i].core.clock >= l.machines[i].core.said + l.machines[i].core.patience() / 2 { return () }
+    for m in 0..l.n {
+        let p = l.machines[m].core.place()
+        if !l.machines[m].on || l.machines[m].core.game != l.machines[i].core.game || l.machines[i].core.others[p].life != l.machines[m].core.life { continue }
+        if l.machines[i].core.others[p].said.num != l.machines[i].core.term.num || !l.machines[i].core.others[p].said.listed || l.machines[i].core.others[p].heard + 8 < l.machines[i].core.clock { continue }
+        for k in 0..l.n { let start = l.machines[k].start; if l.machines[k].core.game == l.machines[i].core.game && l.machines[m].core.list.seats(start) { r.came[k].0 = 0 } }
     }
 }
 /// What a machine has for certain, and what nobody can take back.
@@ -493,7 +519,7 @@ fn Referee.compare(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, stays
             if !r.is_right(at, c.settled, sum) { fail r.wrong(i, "confirmed a wrong world, tick ${c.settled}, the settled one") }
         }
     }
-    r.seen[i] = Seen { start: old.start, game: c.game, word: word_of(c), at, line: c.term.line, num: c.term.num, floor: c.floor, confirmed: c.confirmed, settled: c.settled, odd: r.seen[i].odd, rule: c.term.rule }
+    r.seen[i] = Seen { start: old.start, game: c.game, word: word_of(c), at, line: c.term.line, num: c.term.num, floor: c.floor, confirmed: c.confirmed, settled: c.settled, odd: r.seen[i].odd, rule: c.term.rule, misses: c.outdated() }
 }
 /// In the quiet end nobody has a reason to ask everybody again and again.
 fn Referee.asks(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, stays: bool, num: u64) fails { Wrong } {
@@ -513,7 +539,9 @@ struct Letter { flight: Flight, start: u64 }
 /// thing that it reads may bring it further before the next.
 fn Referee.arrives(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, mail: [Letter]) {
     for x in mail {
-        if x.flight.over is .Some(_) || x.flight.start != l.machines[i].start || l.over(x.flight) is .None { continue }
+        if x.flight.over is .Some(_) || x.flight.start != l.machines[i].start { continue }
+        // Their end of the line is gone, or it is another one by now.
+        if l.over(x.flight) is .None { r.loses(x.flight.from, i, x.flight.bytes); continue }
         let at: u64 = 0
         let .Ok(.Some(head)) = (try net.Head.read(x.flight.bytes, mut at)) else { continue }
         // The same mail may bring it into that match, and what it reads after that it has.
@@ -532,7 +560,9 @@ fn Referee.arrives(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, mail: [Let
         // Whoever sent it may have another life in their next match by now.
         let life = said.life
         // Their chair may come with the same mail, so whose seat it is is seen after the step.
-        let sure = !comes && l.machines[i].core.list.chairs.any({ s => s.taken && s.start == start && s.life.to_u64() == life })
+        // Only a room takes nothing from somebody without a chair.
+        let all = !l.machines[i].core.room
+        let sure = !comes && l.machines[i].core.list.chairs.any({ s => (s.taken || all) && s.start == start && s.life.to_u64() == life })
         let closed = if comes { 0 } else { l.machines[i].core.confirmed }
         for k in 0..said.pads.len() {
             let t = said.first + k
@@ -543,7 +573,9 @@ fn Referee.arrives(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, mail: [Let
 /// Machine `i` has read its mail, and knows by now whose seats they are, and from which tick on it needs presses.
 fn Referee.reads(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     for x in move std.mem.take(mut r.mail) {
-        let .Some(seat) = l.machines[i].core.list.chairs.find_index({ s => s.taken && s.start == x.1.start && s.life.to_u64() == x.1.life }) else { continue }
+        // Whoever lost their chair may have it again with the list of the next room (part 5.8), and what this machine has of them by then counts.
+        let all = x.1.sure || !l.machines[i].core.room
+        let .Some(seat) = l.machines[i].core.list.chairs.find_index({ s => (s.taken || all) && s.start == x.1.start && s.life.to_u64() == x.1.life }) else { continue }
         if x.0 != i || seat >= r.seats || seat == l.machines[i].core.me || x.1.tick > l.machines[i].core.confirmed + 128 || x.1.game != l.machines[i].core.game { continue }
         let old = r.in_time[i][seat * 128 + (x.1.tick - 1) % 128]
         if old.life != x.1.life || old.tick < x.1.tick || (old.tick == x.1.tick && x.1.sure) { r.in_time[i][seat * 128 + (x.1.tick - 1) % 128] = x.1 }
@@ -667,17 +699,17 @@ fn Referee.sends(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, turns: u64) 
         let at: u64 = 0
         let .Ok(.Some(head)) = (try net.Head.read(f.bytes, mut at)) else { continue }
         let (to, kind, game) = (f.to, head.kind, head.game)
+        let last: Option<net.Said<Press>> = if kind == 2 { last_words_of(f.bytes, at) } else { .None }
+        let bye = last is .Some(_) || (kind == 3 && game != l.machines[i].core.game)
         // Back in the same match with another life it says the last words of the stay before beside what it says now. No match has the number 0.
-        if kind == 2 && game == l.machines[i].core.game && last_words_of(f.bytes, at) is .Some(said) && said.life != l.machines[i].core.life { game = 0 }
+        if game == l.machines[i].core.game && last is .Some(said) && said.life != l.machines[i].core.life { game = 0 }
         elsewhere = elsewhere || (game != l.machines[i].core.game && (kind == 2 || kind == 3))
         let k = r.counts.find_index({ x => x.0 == to && x.1 == kind && x.2 == game }) ?? r.counts.len()
         if k == r.counts.len() { r.counts.push((to, kind, game, 0)) }
         r.counts[k].3 += 1
         // A knock, what a player says and the room's word go out once in a step. A list has at most 6 pieces, and of a world 3 go to one. Whoever leaves says their last words
-        // and the last ticks once more in that step (part 6.6): in the match that they have left, or as match 0 when they are back in it with another life. They may have come into another
-        // one in that step, and left that as well.
-        let left = if kind == 2 && r.was[i] == l.machines[i].core.game { 0 } else { r.was[i] }
-        let again: u64 = if more == 0 && (kind == 2 || kind == 3) && (game == left || game == l.machines[i].core.left.0) && r.gone.any({ g => g.machine == i && g.until == l.step + 12 }) { 1 } else { 0 }
+        // and the last ticks twice the first time (part 6.6), also in a match into which they came in that very step.
+        let again: u64 = if more == 0 && bye && r.last[i].0 == 0 { 1 } else { 0 }
         let most = if kind == 0 || kind == 2 || kind == 3 { turns + more + again } else if kind == 4 { 9 * turns + 6 } else { 60 }
         if r.counts[k].3 > most { fail r.wrong(i, "too much was sent: ${r.counts[k].3} of kind $kind to one machine in $turns steps") }
     }
@@ -724,7 +756,8 @@ fn Referee.last_words(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails {
             r.last[i] = words
         }
     }
-    if r.last[i].0 == r.from[i].0 { r.told(l, i)? }
+    if r.last[i].0 == r.from[i].0 { r.told(l, i, r.from[i])? }
+    if r.mutely[i].0 != 0 { r.told(l, i, r.mutely[i])? }
 }
 
 fn Referee.last_ones(r: Referee, i: u64) -> str { if r.last[i].0 == 0 { "were none" } else { "in ${r.last[i].0 % 1_000} were yes to ${numbered(r.last[i].1)} with ${r.last[i].3} of ${numbered(r.last[i].2)}" } }
@@ -742,7 +775,7 @@ fn Referee.goodbyes(mut r: Referee, l: Lab<Toy, Press, Heard>, deaf: [u64]) {
     for g in mut r.gone {
         if g.until < l.step { continue }
         let (i, here) = (g.machine, l.machines[g.machine].on && l.machines[g.machine].start == g.start)
-        g.near.retain { x => here && l.lines[i * l.n + x.0].dead <= l.step && deaf[x.0] <= l.step && (l.machines[i].reach >> x.0) & 1 == 1 }
+        g.near.retain { x => here && l.lines[i * l.n + x.0].dead <= l.step && deaf[x.0] <= l.step && (l.machines[i].reach >> x.0 & l.machines[x.0].reach >> i) & 1 == 1 }
     }
 }
 /// A packet of machine `i` to machine `to` is lost on the way. It may be one with last words.
@@ -765,10 +798,26 @@ fn Referee.admits(mut r: Referee, l: Lab<Toy, Press, Heard>, host: u64, guests: 
     r.wishes.retain { x => x.game != game }
     r.wishes.push(Wish { game, host: l.machines[host].start, word: word_of(l.machines[host].core), guests })
 }
-/// Whether somebody who is there has heard this goodbye: two of its packets came, or all of them could, and it is not the fault of a line that they did not.
+/// Whether somebody who is there has heard this goodbye.
 fn Referee.is_heard(l: Lab<Toy, Press, Heard>, g: Gone) -> bool {
-    for k in 0..l.n { if l.machines[k].on && l.machines[k].core.game == g.game && (g.reached[k] >= 2 || ((g.lost >> k) & 1 == 0 && g.near.contains((k, l.machines[k].start)))) { return true } }
+    for k in 0..l.n { if Referee.has_heard(l, g, k) { return true } }
     false
+}
+/// Whether machine `k` is there and has: two of its packets came, or all of them could, and it is not the fault of a line that they did not.
+fn Referee.has_heard(l: Lab<Toy, Press, Heard>, g: Gone, k: u64) -> bool {
+    l.machines[k].on && l.machines[k].core.game == g.game && (g.reached[k] >= 2 || ((g.lost >> k) & 1 == 0 && g.near.contains((k, l.machines[k].start))))
+}
+/// Whether the one whose word it is now can know of this goodbye: they have heard it, or somebody has who can hand it on.
+fn Referee.can_learn(r: Referee, l: Lab<Toy, Press, Heard>, g: Gone, word: u64) -> bool {
+    for k in 0..l.n { if Referee.has_heard(l, g, k) && (word_of(l.machines[k].core) == word || !r.is_nobody(l, k)) { return true } }
+    false
+}
+/// Whether the host has sent out this stay of machine `k`, a room has done it, and nobody else who is there has it on their list any more. Nobody believes what such a one hands on (part 6.6, point 4),
+/// and when it gets a chair again it has forgotten what it heard.
+fn Referee.is_nobody(r: Referee, l: Lab<Toy, Press, Heard>, k: u64) -> bool {
+    let (game, start, life) = (l.machines[k].core.game, l.machines[k].start, l.machines[k].core.life)
+    for m in 0..l.n { if m != k && l.machines[m].on && l.machines[m].core.game == game && l.machines[m].core.list.seats(start) { return false } }
+    r.orders.any({ x => x.game == game && x.start == start && x.life == life && x.free })
 }
 /// Whether the word of `g` is worth anything to those who are there (part 6.6). Somebody of them has to know as much as the last one who had the whole of it. And one of them has to
 /// be its heir. An heir who leaves gives it on with their own last words. If they left without it, it is for the lowest place with a say in that number
@@ -780,7 +829,7 @@ fn Referee.can_be_used(r: Referee, l: Lab<Toy, Press, Heard>, g: Gone) -> bool {
     let there = [k for k: u64 in 0..l.n if l.machines[k].on && l.machines[k].core.game == g.game]
     let (heir, giver, known) = (g.heir, g.clone(), net.rank(g.had.0, g.had.1))
     for _ in 0..9 {
-        if there.any({ k => word_of(l.machines[k].core) == heir }) { return there.any({ k => net.rank(l.machines[k].core.term.num, l.machines[k].core.confirmed) >= known }) }
+        if there.any({ k => word_of(l.machines[k].core) == heir }) { return r.can_learn(l, giver, heir) && there.any({ k => net.rank(l.machines[k].core.term.num, l.machines[k].core.confirmed) >= known }) }
         let .Some(j) = r.gone.find_index({ x => x.game == g.game && x.word == heir && Referee.is_heard(l, x) }) else { return false }
         if r.gone[j].speaks & g.word == g.word {
             // Whoever had the whole word may have used it for all that they knew. One that was only lent goes on as it was (part 6.6, point 6).
@@ -862,10 +911,10 @@ fn Referee.goes_without(l: Lab<Toy, Press, Heard>, i: u64) -> Option<u64> {
 fn Referee.counts_seats(mut r: Referee, l: Lab<Toy, Press, Heard>) {
     for i in 0..l.n { if r.quiet && l.machines[i].on && Referee.goes_without(l, i) is .Some(k) && r.open[k].1 != 0 { r.came[i].1 += 1 } }
 }
-/// Whether machine `i` has lost its chair with the room that gave it, and nobody can let it in (part 5.8). Nothing was settled any more after it had come. And a
+/// Whether machine `i` has lost its chair with the room that gave it, and nobody can let it in (part 5.8). No other room has ever had it on its list. And a
 /// seat was free, with the door open, for less than the time from one of its knocks to the next: 120 steps, and what it takes to ask and to be refused (part 3.3).
 fn Referee.has_no_seat(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> bool {
-    l.machines[i].core.settled <= r.came[i].0 && r.came[i].1 < 240 && Referee.goes_without(l, i) is .Some(_)
+    r.came[i].0 != 0 && r.came[i].1 < 240 && Referee.goes_without(l, i) is .Some(_)
 }
 /// What machine `i` waits for.
 fn Referee.why(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> str {
