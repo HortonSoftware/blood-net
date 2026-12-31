@@ -1431,73 +1431,82 @@ A second thing is open (new): **a packet that is on its way for longer than the 
 
 # 7. A busy game
 
-The game on the holder's machine does not call `step` for five seconds: its window is being dragged, a level loads, a debugger stops it. Nobody else may stand still for that.
+The game on the holder's machine does not call `step` for five seconds: its window is being dragged, a level loads, a debugger stops it. Nobody else may stand still for that. Code: `net/busy.blood`.
 
 ## 7.1 What Blood allows
 
-| Way | Verdict | Basis |
-|---|---|---|
-| A task of the pool next to the game, both hold the core behind one lock | **Chosen** | `net/busy.blood`, measured with real threads (review of the ground). A fork never runs on the thread that made it, and a task that sleeps gives its place to another thread, so it also runs while the game fills the pool: read, `std/tasks.blood:2040-2054`, `std/rt/sync.blood:10` |
-| The room always on a thread of its own, the game only looks | Rejected | Every press then waits for the other thread, a page cannot do it, and the usual case gets the price of the rare one |
-| `std.sys.Thread.spawn` | Rejected | It may use only layers without state, and the ways are layers with state (read, `std/sys/thread.blood:9-14`) |
-| `par_map` or a `scope` in each `step` | Rejected | They end with `step`. A busy game does not call it |
-| The room as a plain value without a lock | Rejected | Then nobody but the game's thread can reach it |
+A task of the pool stands beside the game, and both reach the core behind one lock. `fork` never runs a task on the thread that made it, and a task that sleeps gives its thread to another one. So the task runs also while the game computes, and while its other tasks fill the pool *(read: Blood's `std/tasks.blood`, `std/rt/sync.blood`)*.
 
-What it costs: `play` needs `std.tasks.Tasks`, `main` provides `std.tasks.PoolTasks`; world, pad and cue have to be `Portable` and `Storable`, which plain structs are; every layer below `Net` has to be `Shareable` (part 0).
+| Rejected | Because |
+|---|---|
+| The room always on a thread of its own, and the game only looks | Every press waits for the other thread, a page has no other thread, and the usual case pays for the rare one |
+| `std.sys.Thread.spawn` | It may use only layers without state, and the ways are layers with state |
+| `par_map` or a `scope` in each `step` | They end with `step`, and a busy game does not call it |
+| The room as a plain value without a lock | Only the game's thread could reach it |
+
+The price: `play` needs `std.tasks.Tasks`, and `main` provides `std.tasks.PoolTasks`. World, pad and cue have to be `Portable` and `Storable`, which plain structs are. Every layer below `Net` has to be `Shareable` (part 0).
 
 ## 7.2 How it works
 
-The code is `net/busy.blood`: `stand_in`, `fetch`, `run_errands`, `farewell`.
+1. `play` forks `stand_in` in a `scope`, and cancels it when the game returns. That ends its sleep, and with it the loop.
+2. The stand-in sleeps 8 ms, looks when the game last called `step`, and sleeps again if that was less than 50 ms ago (`BUSY`). That costs one lock every 8 ms.
+3. Else it does what `Room.step` does, but without a pad: it fetches the news (`fetch`, 256 at most), takes the lock, calls `Core.step(now, mail, .None)`, lets go, and runs the errands (`run_errands`). It makes no picture and hands out no cue.
+4. The lock is held only during `Core.step`: under 1 ms as a rule, 3 to 4 ms after a crash with 1,000 things (10.3). `Net.next` and `Net.send` are never called inside it. So a game that comes back waits a few milliseconds at most.
+5. The next `step` of the game finds the present: the world of now, and the cues of the last half second.
 
-1. `play` forks `stand_in` in a `scope` and cancels it when the game returns. That ends its sleep, and with it the loop.
-2. The stand-in sleeps 8 ms, looks at `core.called`, and sleeps again as long as the game called `step` in the last 50 ms. It costs one lock every 8 ms.
-3. Else it does what `Room.step` does, without a pad: fetch, lock, `Core.step(now, mail, .None)`, let go, run the errands. It makes no picture and hands out no cue.
-4. The lock is held only for `Core.step`: under 1 ms as a rule, 3 to 4 ms after a crash with 1,000 things (part 10). `Net.next` and `Net.send` are never called inside it. So a busy game that comes back waits a few milliseconds at most.
-5. The game's next `step` finds the present: the world of now, and the cues of the last half second.
+The stand-in takes over 58 ms after the last `step`, on a PC with one processor 72 ms, and then looks at least every 53 or 71 ms. So 3 or 4 ticks close late, once *(measured with real threads)*. Nobody else stands still, with two players or with eight.
 
-**What the stand-in presses.** Nothing. It never invents a press. For the ticks it runs there is no press of this player, and what 4.3 says for anybody holds for them too: the last one again for 60 ticks, not one more and not one less, then `Away` until the game is back. The holder's own player is no exception. When the game is back, a guest fills the hole in front of its first new press with the press before the hole, for at most 60 ticks, then with `Default`; the room has decided those ticks by then and ignores it.
+**What the stand-in presses: nothing.** It never invents a press. For the ticks that it runs, 4.3 holds as for anybody whose press is missing: the last one again for 60 ticks, then `Away` until the game is back. That is so for the holder's own player too. When the game is back, a guest fills the hole in front of its first new press with the press before the hole, for at most 60 ticks, then with `Default`. The room has decided those ticks by then and ignores it.
 
-**For which ticks a press is** (new). For every tick that is due when the game calls `step` with it. If none is due, for the next one, whoever runs that, also the stand-in: so no press is lost when the two take turns. A guest names in its packets no press for any tick after that, but how many of them it has run (`idle`, 3.5). A press belongs to its match and to its tick: whoever goes into another match has pressed nothing there yet, and a tick that is run once more by the stand-in, because a world has set the machine back, has no press either. Nor has one that came with the room's words before this machine got there, also when its world is wrong and it takes back that it has them (new): a press that waits is still waiting then *(random matches, seed 267422: the referee had it wrong)*.
+**For which ticks a press is.**
 
-So nobody else stands still at all, with two players or with eight. The stand-in takes over 58 ms after the last `step`, on a PC with one processor 72, and then looks at least every 53 or 71 ms: 3 or 4 ticks close late, once (measured with real threads for 2 seconds, review of the ground).
+- For every tick that is due when the game calls `step` with it. If none is due, for the next one, whoever runs that, also the stand-in. So no press is lost when the two take turns.
+- A guest names in its packets no press for any tick after that. It says how many of those it has run (`idle`, 3.5).
+- A press belongs to its match. Whoever goes into another match has pressed nothing there yet.
+- A press belongs to its tick. A tick that the stand-in runs once more, because a world has set the machine back, has no press. Nor has one that came with the room's words before this machine got there, also when its world turns out to be wrong and it takes back that it has them. A press that waits is still waiting after that.
+- After more than 250 ms without a step (`STALL`) the holder catches up with up to 60 of the missed ticks, and its own player has no press in them (4.8).
 
-**A game that is only slow.** It calls `step` every 40 ms: never busy, each call runs two or three ticks, the others get their words in bursts of three, and their presses are still in time because `margin` counts it. At 60 ms per picture the stand-in and the game take turns, which looks the same to the others. The lock keeps the core whole. What it does not keep is the order in which the two of them hand in news and run errands, because both happen outside of it:
+**A game that is only slow.** It calls `step` every 40 ms: it is never busy, each call runs two or three ticks, and the others get their words in bursts. Its presses are still in time, because `margin` counts that (4.4). At 60 ms for each picture the stand-in and the game take turns, which looks the same to the others.
 
-**Two hands, one order** (new; review of the ground). One of the two may be held up inside a way for half a second, while Steam starts, and hand in or carry out something that is old by then. Packets do not mind (3.1). Three things do:
+**Two threads, one order.** The lock keeps the core whole. It does not keep the order in which the two hand in news and run errands, because both happen outside of it. One of them may be held up inside a way for half a second, while Steam starts, and then hand in or carry out something old. Packets do not mind (3.1). Three things do:
 
-- *News.* `Left(5, ..)` can be handed in before `Came(5)`, and then somebody who is gone for good stands among those with a line, and everything for that player goes to a dead number. No number comes twice. So the last 64 numbers that have left are remembered, also those that stood on the list, and every `Came` for one of them is dropped: there can be two, because once a second everybody is asked again who they are and handed in as `Came`. Whoever has no `start` by the time they are handed in has left already and is not handed in.
-- *Signs.* An older sign can go up after a newer one. So the core only notes that a sign is due. Whoever has let go of the lock puts it up: one thread at a time, always the sign as it is at that moment, and at the end that thread looks whether another one has become due. The other thread leaves it to them and goes on, so nobody waits for a way.
-- *A sign and a `dial`.* The next `open` ends the way to another match. So no sign goes up from the moment in which `join` is decided until it is over, also not one that was due before. The `dial` goes the same way as a sign: the core only notes the place, and the thread that puts up signs calls it. After every `dial` that found something a sign is due, and it goes up when the way is over, however it ends.
+1. *News.* `Left(5)` can be handed in before `Came(5)`. Then somebody who is gone for good would stand among those with a line, and everything for that player would go to a dead number. No number of a line comes twice. So the last 64 numbers that have left are remembered, and every `Came` for one of them is dropped. Every one and not only the first: once a second the core asks again who everybody is, and that comes as `Came` too. Whoever has no `start` by the time it is asked has left already and is not handed in.
+2. *Signs.* An older sign can go up after a newer one. So the core only notes that a sign is due. Whoever has let go of the lock puts it up: one thread at a time (`Doorway`), always the sign as it is at that moment, and at the end that thread looks whether another one has become due. The other thread leaves it to them and goes on, so nobody waits for a way.
+3. *A sign and a `dial`.* The next `open` ends the way to another match. So no sign goes up from the moment in which `join` is decided until the way is over, also not one that was due before. The `dial` goes the same way as a sign: the core notes the place, and the thread in the doorway calls it. After every `dial` that found something a sign is due, and it goes up when the way is over, however it ends. A refusal that comes while the ways are still being told of the place is kept until they have been told, or the player would never read it. Whoever thinks better of it in that time goes nowhere: only a sign takes a `dial` back.
 
-`now` may be a little older than in the step before, because the game reads it before it waits for the lock. The core takes that for no time at all.
+`now` may be a little older than in the step before, because it is read before the wait for the lock. The core takes that for no time at all.
+
+**A wish from outside.** Before everything else `Room.step` asks the ways once what the player wants (`Net.wish`): a place to go to, as by `join`, or "", which opens the door for those who are invited. The stand-in never asks.
+
+**The end.** When the game returns, `farewell` takes over, with a step every 8 ms. If it is not known who is to have this machine's word, because the room may just have crashed, it waits for that first, for three rounds at most. Then one round says goodbye until somebody has heard it (6.6). A round is half a second by the clock and not a number of steps: a sleep may last twice as long as it was asked to, and nobody waits for a program that they have closed.
 
 **A debugger** that stops the whole program stops the stand-in too. Then the machine is silent, and with three or more players the room moves on after 0.4 s, as after a crash.
 
 ## 7.3 A page in a browser
 
-A page has one thread: `Tasks.width()` is 1, and a task made by `fork` runs at once in its place (read, `std/tasks.blood:2054-2056`). So nobody can stand in for it, and `stand_in` returns at once there, or it would run in front of the game and never end. Instead:
+A page has one thread, and a task made by `fork` runs at once in its place. So nobody can stand in for it, and `stand_in` returns at once there: it would run in front of the game and never end. Instead:
 
-1. **The beat comes from a worker.** `requestAnimationFrame` stops behind another tab, and in a frame that was scrolled out of sight; `setInterval` falls to once a second and after five minutes to once a minute; a dedicated worker keeps 56 to 62 a second for seven minutes, in Chrome 159 and Edge (measured, `F/reports/hidden-page.md`). The script (`page/page.js`) calls `frame` once for each picture, and while nobody sees the page for each beat and each packet that comes in. Calls that find nothing due return at once.
+1. **The beat comes from a worker.** `requestAnimationFrame` stops behind another tab, and in a frame that was scrolled out of sight. `setInterval` in the page falls to once a second, and after five minutes to once a minute. A worker keeps 56 to 62 beats a second for seven minutes, in Chrome 159 and Edge *(measured)*. `page/page.js` calls `frame` once for each picture. While nobody sees the page, that is while it is hidden or has had no picture for 200 ms, it calls it for each beat and for each packet that comes in. Calls that find nothing due return at once.
 2. **`Hidden(true)`** comes when the page goes behind another tab. If it holds the room, it gives it away to somebody better at once (6.5). If nobody is better, it goes on: the worker's beat is enough for that.
-3. **No call may take longer than 100 ms.** Whatever loads does so in slices and calls `frame` in between. That is a rule for the game, and one of its tests measures it.
-4. **On `pagehide` the script calls the page's `leave`, which is `Room.close`.** The goodbye goes out three times at once, with the page's word for its heir (6.6). Whether a browser still sends what a page hands over in `pagehide` is assumed.
+3. **No call may take longer than 100 ms.** Whatever loads does so in slices, and calls `frame` in between. That is a rule for the game, and the game tests it (`game.md`, 7.4).
+4. **On `pagehide` the script calls the page's `leave`, which is `Room.close`.** The goodbye goes out three times at once, with the page's word for its heir (6.6).
 
-**What is left.** The holder is a page, and it is blocked after all, for example by the browser's own dialog. With three or more players the room moves after 0.4 s, and nobody stands still. With two, the guest runs ahead: at 100 ms round trip it has 52 of its 60 ticks left, 0.87 s. Then it stands still until the page is back. So a block of up to 1.3 s breaks no promise of half a second, a longer one does (reckoned). Nothing can be done about it in one thread; the choice of the home (6.5) is why a page seldom holds a room with a program in it.
+**What is left.** The page that holds the room is blocked after all, for example by the browser's own dialog. With three or more players the room moves after 0.4 s, and nobody stands still. With two, the guest runs ahead: at 100 ms round trip it has 52 of its 60 ticks left, 0.87 s. Then it stands still until the page is back. So a block of up to 1.3 s keeps the others' picture still for less than half a second, a longer one does not *(reckoned)*. Nothing can be done about it in one thread. The choice of the home (6.5) is why a page seldom holds a room in which a program plays.
 
 # 8. Picture and sound
 
-What a game sees of all this is `world()`, `cues()`, `sure()` and the word `smooth` before a number. Code: `net/picture.blood`. Corrections have not been seen by a person yet.
+What a game sees of all this is `world()`, `cues()`, `sure()` and the word `smooth` before a number. Code: `net/picture.blood`, `net/cue.blood`.
 
 ## 8.1 Between two ticks
 
-The game draws at any pace, the world has 60 states a second. `T` is the newest tick that this machine has run, `part` how much of the way to the next one is over, 0 to 1.
+The game draws at any pace, the world has 60 states a second. `T` is the newest tick that this machine has run. `part` is how much of the way to the next one is over, 0 to 1.
 
-1. **The draft**: a copy of world `T` that runs one tick more, with what this player holds down *now* and the others' last presses. Its cues are thrown away.
+1. **The draft** is a copy of world `T` that runs one tick more, with what this player holds down at this moment and what the others did last. Its cues are thrown away.
 2. **The picture** is world `T`, moved by `part` of the way towards the draft.
 
-So the picture is not a tick late, as it would be between the last two ticks: a press shows in the next picture. The draft is made anew for each picture and never becomes a real tick.
+So a press shows in the very next picture. Between the last two ticks the picture would be a tick late. The draft is made anew for each picture and never becomes a real tick.
 
-While the world stands still because this machine is too far ahead (4.5), `part` stands at 1, the end of the way, and the picture stands with it. If it went on running from 0 to 1 without a new tick, everything smooth would tremble by one tick.
+While the world stands still because this machine is too far ahead (4.5), `part` stands at 1, and the picture stands with it. If it went on running from 0 to 1 without a new tick, everything smooth would tremble by one tick.
 
 ## 8.2 What moves and what jumps
 
@@ -1505,12 +1514,12 @@ While the world stands still because this machine is too far ahead (4.5), `part`
 @net.World(smooth: 60) pub x: f32
 ```
 
-- A number **with** `smooth: N` lies between the two worlds, if they are at most N apart. A longer way is a jump: a new place after a respawn, or an angle that goes from 6.28 to 0. It then shows the draft's value at once.
+- A number **with** `smooth: N` lies between the two worlds, if they are at most N apart. A longer way is a jump: a new place after a respawn, or an angle that goes from 6.28 to 0. Then the draft's value shows at once.
 - Everything else shows the draft's value.
-- It works for `f32`, `f64`, `i32`, for a struct of such numbers, and in lists: entry `i` belongs to entry `i`. So a thing keeps its place in the list as long as it lives. Taking one out of the middle moves the others up, and for one picture each of them seems to slide to its neighbour's place, unless that is farther than N. A game that minds keeps an `alive: bool`.
+- It works for `f32`, `f64`, `i32`, for a struct with such numbers in it, and in lists: entry `i` belongs to entry `i`. So a thing keeps its place in the list as long as it lives. Taking one out of the middle moves the others up, and for one picture each of them seems to slide to its neighbour's place, unless that is farther than N. A game that minds keeps an `alive: bool`.
 - In an `Option` or an enum nothing is smooth.
 
-Take for N ten to fifteen times the longest way of one tick: then a correction still fades when a guess was wrong for ten ticks, and a new place still jumps. The sample moves at most 4 a tick and takes 60. A rule of thumb (assumed).
+Take for N ten to fifteen times the longest way of one tick: then a correction still fades when a guess was wrong for ten ticks, and a new place still jumps. A thing that moves at most 4 a tick takes 60.
 
 ## 8.3 A correction that does not jump
 
@@ -1519,35 +1528,36 @@ When a guess was wrong, the ticks run again and world `T` is suddenly a little d
     mistake = what the last picture showed - what it should have shown, by today's worlds
     picture = the picture of 8.1 + mistake * 0.85 ^ (ticks since the last picture)
 
-Only `smooth` numbers, and only if the mistake is at most N. For an `i32` the fraction of what is left is cut off, not rounded: a mistake of 1 would never go away otherwise. After 6 ticks a third of it is left, after 15 a tenth. The next picture's mistake contains what is left of this one, so nothing has to be remembered but the last picture and its moment.
+- Only `smooth` numbers, and only if the mistake is at most N.
+- After 6 ticks a third of it is left, after 15 a tenth. The next picture's mistake contains what is left of this one, so only the last picture and its moment have to be remembered.
+- For an `i32` the fraction of what is left is cut off, not rounded. Rounded, a mistake of 1 would never go away.
+- The mistake is measured against today's worlds and not against yesterday's. So an ordinary movement is no mistake, and an evenly moving thing stays even on a screen with 144 pictures a second.
 
-Because the mistake is measured against today's worlds and not against yesterday's, an ordinary movement is no mistake, and an evenly moving thing stays even on a screen of 144 pictures a second.
+**When there is nothing to compare with, the new world shows at once**: the match is another one, a server has begun again, or a whole world came that sets this machine forward, or back by more than 60 ticks. The same when the last picture is 64 ticks old or more, or newer than the present tick. A world of the same match that repairs a wrong one (5.6) is faded like any correction.
 
-After a whole world came or the match was changed there is nothing to compare with: the new world shows at once. A world of the same match that repairs a wrong one (5.6) is faded like any correction.
-
-What it costs for each picture: one tick, four copies of the world, three walks over its smooth numbers: 0.1 ms for 1,000 things natively, 0.2 in a browser (reckoned from the tick and the copies of `spike-rollback.md`).
+One picture costs one tick, four copies of the world and three walks over its smooth numbers: 0.1 ms for 1,000 things natively, 0.2 in a browser *(reckoned)*.
 
 ## 8.4 A sound that happens once
 
-A tick puts cues into a list each time it runs. The room keeps, for every tick it has worlds for, the cues of the last run, and a list of what it has told the game already.
+A tick puts cues into a list each time it runs. For every tick of which a machine keeps the world it also keeps the cues of the last run, and beside them a list of what it has told the game already. Each time the game asks, for the ticks from the last settled one on:
 
-After each step, for the ticks from the last settled one on:
+1. **Each cue finds itself in the list of told ones**: an equal one in the same tick first, then in the nearest tick, at most 12 away (`NEAR`), of two equally near ones the earlier. Each told cue is used only once, so two equal cues in a row stay two.
+2. **What has no partner is new**, and the game hears it, unless its tick is more than 30 ticks old (`STALE`). Half a second late, a splash only confuses. One case stays silent that should not: a room takes the first of two equal cues back, the second one finds what was told of it, and the next room puts the first one in again when it is older than that.
+3. **What was told and whose tick is settled leaves the list**, and so does what was told and never came true, 12 ticks after the settled ones have passed it.
+4. **A confirmed tick is not final.** When a new room takes it back (6.7), what was heard of it is still on the list and finds itself again. What the new room puts into it is new, and is heard. Without this a goal that the old room had missed and the new one had in time would be silent. When the machine takes the world of another match, the list is emptied.
+5. **When a match of its own begins** (after `leave`, or 6.8), what was told of the ticks before its first is never the partner of a cue after it. A guess that the old room had not said by then comes true no more, so the press of a moment later is another one. What was told of the first tick and of later ones is forgotten: a world may have put this machine back just before, and then it plays those ticks anew.
 
-1. Each cue finds itself in the list of told ones: an equal one, in the same tick first, then in the nearest tick, at most 12 away. Each told cue is used only once, so two equal cues in a row stay two.
-2. What has no partner is new: the game hears it, unless its tick is more than 30 ticks old. Half a second late, a splash only confuses. So of two equal cues close together one can stay silent (new): a room takes the first one back, the second one finds what was told of it, and the next room puts the first one in again when it is that old. *(Measured: random matches, seed 26561.)*
-3. What was told and whose tick is settled leaves the list, and so does what was told and never came true, 12 ticks after the settled ones have passed it.
-4. **A confirmed tick is not final yet** (new). When a new room takes it back (6.7), what was heard of it is still on the list and finds itself again. What the new room puts into it is new, and is heard. *(Measured: random matches, seed 41318: the old room had closed a tick without a press and the new one had the press in it, so only two of three were heard. A goal that somebody shot in such a tick would have been silent as well.)* When the machine takes the world of another match, the list of told cues is emptied.
-5. When a match of its own begins (after `leave`, or 6.8), what was told of the ticks before its first is never the partner of a cue after it (new). A guess that the old room had not said by then comes true no more, so the press of a moment later is another one. What was told of its first tick and of later ones is forgotten: a world may have put this machine back just before, and then it plays those ticks anew *(measured: random matches, seed 504869)*.
+So a cue comes once, also when its tick runs ten times, moves by some ticks, or is run by the stand-in. What cannot be taken back is the cue of a guess that was wrong: a bump that did not happen. It is rare and short.
 
-So a cue comes once, also when its tick runs ten times, moves by some ticks, or is run by the stand-in. What cannot be taken back is a cue of a guess that was wrong: a bump that did not happen. It is rare and short. **What must not be wrong** the game takes from `sure()`: scores, achievements, the end of a round, a save. Its world is about a tenth of a second old and nobody can take it back. Only whoever has just got a whole world sees that one until the next tick is settled, and if another one comes before that, the other (new). *(Measured: random matches, seed 58917: the room changed right after somebody had come in, and for a few steps `sure()` still showed the world from before, with ticks that nobody had any more.)*
+**What must not be wrong the game takes from `sure()`**: scores, achievements, the end of a round, a save. Its world is about a tenth of a second old, and nobody can take it back. There is one exception: whoever has just got a whole world sees that one until the next tick is settled, and if another one comes before that, the other. Else `sure()` would show the world from before, with ticks that nobody has any more.
 
-A cue says what and whom, never where, and its derive refuses fractions for that reason (part 9): a tick that runs again puts the thing a little elsewhere, and the same bump would be a new cue. The place is in `world()`.
+**A cue says what and whom, never where.** Its derive takes only `bool`, `u8` and `u16` (9.6): a tick that runs again puts the thing a little elsewhere, and the same bump would be a new cue. The place is in `world()`.
 
-The numbers 12 and 30 are assumed. A cue that comes from another player's press lies as far off as the press was late, 7 ticks at 120 ms.
+A cue that comes from another player's press moves by as much as the press was late, 7 ticks at 120 ms. That is why the 12 are not less.
 
 # 9. What a world is made of
 
-`@derive(net.World)` stands above every struct and every enum in the world. Code: `net/world.blood`, `net/pad.blood`, `net/cue.blood`. What is refused stands in `tools/refused`, with all messages in `messages.txt` (measured: all 33 are refused, word for word).
+`@derive(net.World)` stands above every struct and every enum in the world. Code: `net/world.blood`, `net/pad.blood`, `net/cue.blood`. The folder `tools/refused` makes each mistake once, and its `messages.txt` holds what the author reads: 33 of 33 are refused, word for word (11.7).
 
 ## 9.1 What may be in it
 
@@ -1556,17 +1566,21 @@ The numbers 12 and 30 are assumed. A cue that comes from another player's press 
 | `u8` to `u64`, `i8` to `i64` | 1 to 8, lowest first | |
 | `f32`, `f64` | 4, 8 | 9.3 |
 | `bool` | 1 | Anything but 0 and 1 is refused when read |
-| `str` | 4 and the text | Has to be UTF-8 when read |
-| `Vec<T>` | 4 and the entries | 9.4 |
-| `Option<T>` | 1 and the value | |
+| `str` | 4 for its length, and the text | Has to be UTF-8 when read |
+| `Vec<T>` | 4 for its length, and the entries | 9.4 |
+| `Option<T>` | 1, and the value | |
 | A struct of the game | its fields in order | Needs a mark, or `value: true` (9.5) |
-| An enum of the game, with or without fields | 1 and the fields | At most 256 forms |
+| An enum of the game, with or without fields | 1 for the form, and its fields | At most 256 forms |
 | `std.rand.Rng` | 8 | 9.2 |
 | `net.Mark` | nothing | 9.5 |
 
+A length above the number of bytes that are left is refused at once. So everything in a world has at least one byte, or a list could claim any length: that is why a struct with nothing but a mark is refused, and a list of marks.
+
 Not there: tuples, arrays with a fixed length, `Map`, `Set`, functions, handles, shared things. A tuple becomes a small struct with a name; an array becomes a `Vec` with as many entries as the first world puts in.
 
-A world has no hidden part: whatever the rules remember stands in it. What only the picture needs, sparks or a camera, does not belong into it. It lives beside the room and follows the cues.
+**A world has no hidden part.** Whatever the rules remember stands in it. What only the picture needs, sparks or a camera, does not belong into it: it lives beside the room and follows the cues.
+
+**`shape`** is a number made of the names and the types of all fields and forms, in their order. It leaves out `smooth` and `value`. It travels in every knock (5.1).
 
 ## 9.2 Chance
 
@@ -1574,28 +1588,28 @@ A world has no hidden part: whatever the rules remember stands in it. What only 
 
 A match that always begins with the same number would always go the same way. Two cures, both allowed:
 
-- The first world may hold a number from the outside. `main` draws it and hands it to `World.new`. Only the machine that opens the match does that; everybody else gets the world itself.
-- Draw one number in every tick of the lobby. When the players start decides how the match goes. A program without a player needs this one, because it begins again and again with the same first world.
+- The first world holds a number from outside. `main` draws it and hands it to `World.new`. Only the machine that opens the match does that; everybody else gets the world itself.
+- Draw one number in every tick of the lobby. Then the moment in which the players start decides how the match goes. A program without a player needs this one, because it begins again and again with the same first world.
 
 ## 9.3 Fractions
 
-Twelve million results of `sin`, `cos`, `sqrt`, `atan2`, `exp` and `pow` were the same to the last bit in a release build, a dev build and WebAssembly, and `a * b + c` is never pulled together into one step (measured and read, `spike-rollback.md`). So a world may hold fractions, and rules may use all functions of `std.f32` and `std.f64`. Not measured: ARM, macOS, Linux, and the same twelve million in real browsers.
+A world may hold fractions, and rules may use all functions of `std.f32` and `std.f64`. Twelve million results of `sin`, `cos`, `sqrt`, `atan2`, `exp` and `pow` were the same to the last bit in a release build, a dev build and WebAssembly, and `a * b + c` is never pulled together into one step *(measured)*.
 
-**The one difference is not-a-number.** `0.0 / 0.0` has other bits in a dev build than in a release build, `atan2` and `pow` too (measured). So `World.write` writes every not-a-number as the same one. The sums then agree, and so do comparisons, which say `false` everywhere. What a rule must not do is look at the bits with `to_bits`. A not-a-number does not split a match; it makes a figure vanish on all screens alike. That is a mistake in the rules, and the small test for that rule finds it.
+**The one difference is not-a-number.** `0.0 / 0.0` has other bits in a dev build than in a release build, `atan2` and `pow` too *(measured)*. So `World.write` writes every not-a-number as the same one. The sums then agree, and so do comparisons, which say `false` everywhere. What a rule must not do is look at the bits with `to_bits`. A not-a-number does not split a match; it makes a figure vanish on all screens alike. That is a mistake in the rules, and the small test for that rule finds it.
 
-**Browser builds** need `BLOOD_CPU=-mno-simd128` (decision 24). Without it, loops that shift `u8` or `u16` lists come out differently there (measured, `sceptic.md`; the starter `b` sets it).
+**Browser builds** need `BLOOD_CPU=-mno-simd128`, which `b` sets. Without it, loops that shift `u8` or `u16` lists come out differently there *(measured)*.
 
 ## 9.4 Lists
 
 - A thing is named by its number in the list, never by a reference. Two lists of the same things keep the same order.
 - Taking a thing out of the middle gives all later ones another number: whatever named them names somebody else, and the picture slides (8.2). Keep it, with `alive: bool`, or put a new one in its place.
-- No `Map`: two equal maps can have different orders, because the order depends on how they were filled: two equal ones gave 1234 and 4321 (measured, `spike-rollback.md`). `for k in map` is refused by Blood, but `keys_view` is not, so the derive refuses the map itself.
+- No `Map`: the order in it depends on how it was filled. Two equal ones gave 1234 and 4321 *(measured)*. `for k in map` is refused by Blood, but `keys_view` is not, so the derive refuses the map itself.
 
 ## 9.5 The mark against silent copies
 
-`let foe = w.foes[0]` and `foe.hp -= 1` looks right, compiles, and changes a copy. Every machine makes the same mistake, so all worlds stay equal, and no sum and no test of the network ever finds it (measured, `fact-check.md`).
+`let foe = w.foes[0]` and `foe.hp -= 1` looks right, and changes a copy. Every machine makes the same mistake, so all worlds stay equal, and no sum and no test of the network ever finds it.
 
-With `mark: net.Mark` in the struct Blood refuses to copy it: the mark holds a `std.cell.Cell<()>`, which cannot be copied and takes no room. All seven ways to lose a change are refused then (measured, `sceptic.md`). The derive sees to it that nobody forgets it: a struct in the world needs a mark, or a field that has one, or `@net.World(value: true)`.
+With `mark: net.Mark` in the struct Blood refuses to copy it: the mark holds a `std.cell.Cell<()>`, which cannot be copied and takes no room. All seven ways to lose a change are refused then *(measured)*. The derive sees to it that nobody forgets it: a struct in the world needs a mark, or a field that has one, or `@net.World(value: true)`.
 
 `value: true` is for a small struct that is only ever replaced as a whole, `Pair { x, y }`, and for a list of plain numbers. There the trap is open: `let v = a.speed` and `v.x += 1.0` is lost. Whoever writes `value: true` promises to look.
 
@@ -1607,35 +1621,33 @@ The price is that the usual loops do not work on marked things: 1.9, point 1.
 |---|---|---|
 | `std.sys.Clock.now()` in a tick, also inside a helper | Blood | this call needs `std.sys.Clock`, which the enclosing definition does not hold |
 | `std.rand.below(...)` in a tick | Blood | the same with `std.sys.Random` |
-| Files, network, printing, arguments, threads, a global that changes, raw memory, C | Blood | the same with the name of the service, or that it is not allowed (measured, `spike-rollback.md`, part 3) |
+| Files, network, printing, arguments, threads, a global that changes, raw memory, C | Blood | the same with the name of the service, or that it is not allowed |
 | `let foe = w.foes[0]`; `for f in w.foes`; `w.clone()` | Blood | `.clone()` on a type parameter needs `std.Clone` in its bounds ... It means: this thing has a mark and is not copied. Read it by number |
 | `for f in w.foes { f.hp -= 1 }` | Blood | cannot mutate local `f` through an immutable borrow ... iterate `for f in mut xs` |
 | `w.foes.any { ... }` | Blood | a cell view argument that is not a place cannot be expanded yet |
+| `open` without `close` | Blood | linear value `room` must be consumed before scope exit |
+| A function or a handle in the world | Blood | no impl of `net.World` for `fn(u64) -> u64` |
 | A struct without a mark | derive | NoMark: a change to a copy would be lost without a word: give it a field `mark: net.Mark`, or write `@net.World(value: true)` above it if it is only ever replaced as a whole |
-| `hits: Vec<u32>` | derive | hits: a change to a copy of this list would be lost without a word: make what is in it a struct with a field `mark: net.Mark`, or write `@net.World(value: true)` before the field and change it only through the world |
-| A `Map`, `Set` or `OrderedMap`, also deep inside | derive | names: two equal maps can have different orders, and then two machines walk through them differently: keep a list, and let things name each other by a number |
+| `hits: Vec<u32>`, also in an `Option` | derive | hits: a change to a copy of this list would be lost without a word: make what is in it a struct with a field `mark: net.Mark`, or write `@net.World(value: true)` before the field and change it only through the world |
+| A `Map`, `Set` or `OrderedMap`, also in a list or an `Option` | derive | names: two equal maps can have different orders, and then two machines walk through them differently: keep a list, and let things name each other by a number |
 | A thing that holds things of its own kind | derive | Own: a thing cannot hold things of its own kind: keep them in one list, and let them name each other by a number |
-| `smooth` before a text, before an `Option`, an enum or a struct in which no such number is | derive | name: only an `f32`, an `f64` or an `i32` can be smooth, or a struct of such numbers |
+| A thing with a mark itself in an `Option` or in a form of an enum | derive | foe: Blood cannot look at a thing with a mark that is itself in an `Option` or in a form of an enum: keep it in a list, which may be empty, or write `@net.World(value: true)` above it and only ever replace it as a whole |
+| `cells: [u8; 9]`, also in a list or an `Option` | derive | cells: a world keeps lists, not arrays: write a `Vec` with `@net.World(value: true)` before it |
+| `home: (i32, i32)`, also in a list or an `Option` | derive | home: give what is in it names: a small struct with `@net.World(value: true)` above it |
+| A struct with nothing but a mark; a list of marks | derive | OnlyMark: there is nothing in it: a world has at least one byte for everything |
+| An enum with more than 256 forms | derive | Many: an enum in a world has at most 256 forms |
+| `smooth` before a text, an `Option`, an enum or a struct in which no such number is | derive | name: only an `f32`, an `f64` or an `i32` can be smooth, or a struct of such numbers |
 | `smooth: 0`, or with an N below it | derive | x: `smooth: N` is the longest way that is still shown as a movement: N has to be more than 0 |
 | `smooth` inside a form of an enum | derive | x: what is in a form of an enum is never shown on its way: put a number that has to be smooth beside the enum |
-| A bare list in an `Option` | derive | the same as for `hits: Vec<u32>` |
-| A thing with a mark itself in an `Option` or in a form of an enum | derive | foe: Blood cannot look at a thing with a mark that is itself in an `Option` or in a form of an enum: keep it in a list, which may be empty, or write `@net.World(value: true)` above it and only ever replace it as a whole |
-| A list of marks | derive | all: there is nothing in it: a world has at least one byte for everything |
-| An enum with more than 256 forms | derive | Many: an enum in a world has at most 256 forms |
-| A struct with nothing but a mark | derive | OnlyMark: there is nothing in it: a world has at least one byte for everything |
-| A function or a handle in the world | Blood | no impl of `net.World` for `fn(u64) -> u64` |
-| `cells: [u8; 9]`, also inside of a list or an `Option` | derive | cells: a world keeps lists, not arrays: write a `Vec` with `@net.World(value: true)` before it |
-| `home: (i32, i32)`, also inside of a list or an `Option` | derive | home: give what is in it names: a small struct with `@net.World(value: true)` above it |
 | A fraction, a text or an enum in a pad | derive | x: a pad holds whole numbers and `bool`s: a stick is two `i8`, an angle a `u16`, a choice a `u8` |
 | A pad of more than 128 bits | derive | WidePad: what a player holds down has at most 128 bits: it travels 60 times a second |
 | Anything but `bool`, `u8` and `u16` in a cue, such as a place | derive | x: a cue says what happened and to whom, with `bool`, `u8` or `u16`: a tick that runs again would give another place, and the sound would come twice |
-| `open` without `close` | Blood | linear value `room` must be consumed before scope exit |
 
 ## 9.7 What Blood accepts and what splits a match all the same
 
 | In a tick | What happens | Who notices |
 |---|---|---|
-| `std.perf.now_ns()`, a `Span` | Another number on each machine | The guard below; the sum in the first tick |
+| `std.perf.now_ns()`, a `Span` | Another number on each machine | The guard; the sum in the first tick |
 | `heap_allocs`, `heap_bytes`, `rss_bytes`, `thread_id` | the same | the guard |
 | `std.hot` handles, `std.cpu.has_aes()` | Differ between builds and PCs | the guard |
 | `std.os.target_os()` | Windows here, a browser there | Only the sum, in a mixed match |
@@ -1643,43 +1655,43 @@ The price is that the usual loops do not work on marked things: 1.9, point 1.
 | `dbg(...)` | Harmless | - |
 | A number below zero in a `u32`, an index beyond the end, a division by zero | The program ends, on every machine | Nobody, before it happens |
 
-(measured, `spike-rollback.md`, part 3)
-
-**The guard** is a test that runs the rules under `--engine vm`. Blood grades every test by all the code that it can reach, also branches that never run, and refuses one that reaches the machine: "host effects require native execution". It refused all 8 probes and accepts pure rules (measured, `spike-rollback.md`). Each game has one: `blood test --engine vm --tag rules` runs it. The pattern is the test with the tag `rules` in `games/stars`. For the two that it does not see, the check of 11.8 looks for the words `target_os` and `to_bits` in the files of the rules.
+**The guard** is a test that runs the rules in Blood's own engine: `blood test --engine vm --tag rules`. Blood grades every test by all the code that it can reach, also branches that never run, and refuses one that reaches the machine: "host effects require native execution". Each game has one test with the tag `rules`; the pattern is in `games/stars/stars_tests.blood`. The two that it does not see, `target_os` and `to_bits`, a game has to look for as words in the files of its rules. For Floe `accept.refused.main` does that (11.7).
 
 ## 9.8 Another version of the rules
 
-Two builds with other fields never meet: `shape` differs at the door. Two builds with the same fields and other rules do meet, and find out by the sum. So whoever changes a rule raises the number in `net.game("floe", 3)`, which the ways compare before a line stands (`ways.md`).
+Two builds with other fields never meet: `shape` differs at the door. Two builds with the same fields and other rules do meet, and find out by the sum. So whoever changes a rule raises the number in `net.game("floe", 1)`, which the ways compare before a line stands (`ways.md`).
 
 # 10. Limits and costs
 
 ## 10.1 Limits
 
+The numbers with a name stand in `net/numbers.blood`, and 4.9 has their reasons.
+
 | What | Limit | Beyond it |
 |---|---|---|
 | Seats | 1 to 8, and one program without a player | `Setup.seats` is cut to 1 or 8 |
-| World as bytes | 524,288 | Nobody can join or come back; `trouble` says so. The match itself goes on |
+| World as bytes | 524,288 (`LARGEST`) | Nobody can join or come back. `trouble`: "the world has N bytes, and at most 524288 can be sent: nobody can join". The match itself goes on |
 | Things that move | about 1,000 | No limit in the code: the time per picture is the limit (10.3) |
-| Pad | 128 bits; at most 48 of them that change in every tick | Refused by the derive; `trouble`: "what the players hold down changes too fast for one packet: the match falls behind" |
+| Pad | 128 bits. With 8 players at most 48 of them that change in every tick (3.9) | More than 128 are refused by the derive. If the packets have been too small for about 300 steps, `trouble`: "what the players hold down changes too fast for one packet: the match falls behind" |
 | Cues in one tick | no limit | |
 | Packet | 1,100 bytes | Rows and pads are left for the next one |
-| Ids of a person | 3, of 80 bytes | The weakest are left out |
+| Ids of a person | 3, each of 1 to 80 bytes | An empty or longer one is left out, and of more than three the weakest |
 | Name | 128 bytes | Cut at a letter |
 | Bans in a match | 32 | The oldest makes room |
-| List | 6,310 bytes | |
+| List | 6,450 bytes, 6 pieces | The most that 9 chairs, 32 bans and the rest of it can have (3.9) |
 | New numbers in one match | 2,097,000 | The match goes on, but nobody can come in and the room cannot move |
-| Length of a match | 4,294,967,295 ticks, 828 days | Not dealt with. A program without a player begins anew whenever it is empty |
-| Pads from the outside | for 128 ticks beyond the last closed one | The rest is ignored |
+| Length of a match | 2,147,483,647 ticks, 414 days | Nobody can take its world any more, so nobody can join or come back. At 4,294,967,295 ticks, 828 days, the 32 bits of a tick are full. Neither is dealt with: a program without a player begins anew whenever it is empty |
+| Pads from outside | for 128 ticks beyond the last closed one | The rest is ignored |
 
-Largest world and time: a proven run sent 265,175 bytes in 87 steps and 530,175 in 187, at 80 ms and 1% loss; from about 900,000 bytes on it never arrived (measured, breaker, `p-big`). So 524,288 is well inside. Everybody whose way in takes three seconds plays on in their own world meanwhile.
+A world of 265,175 bytes arrived in 87 steps and one of 530,175 in 187, at 80 ms and with 1% loss; from about 900,000 bytes on none ever arrived *(measured)*. So 524,288 is well inside. Whoever needs three seconds to come in plays on in their own world meanwhile.
 
 ## 10.2 Bytes a second
 
-The table is in 3.9. The worst line of it: with 2 players a guest sends 2.8 KB/s and gets 4.3; with 8 it sends 2.8 and gets 12.5, and the holder sends 88. A pack adds at most 3 x 1,100 x 60 = 198 KB/s to one guest, 396 KB/s to all, for as long as it takes. For Steam we set 512 KB/s for one connection (`ways.md`); whether Valve's relay carries that nobody has seen yet. Over the meeting server the relay sees the same bytes once more.
+The table is in 3.9. The worst line of it: with 2 players a guest sends 2.8 KB/s and gets 4.3; with 8 it sends 2.8 and gets 12.5, and the holder sends 88. A packed world adds at most 3 x 1,100 x 60 = 198 KB/s to one guest, 396 KB/s to all, for as long as it takes. Steam is asked for 512 KB/s for each connection (`ways.md`). Over the meeting server the same bytes go through the server once more.
 
 ## 10.3 Time per picture
 
-One thing costs a square root, an `atan2`, a sine, a cosine and a random number per tick: 52 µs a tick for 1,000 things in a release build, 58 to 60 in WebAssembly, 249 in a dev build (measured, `spike-rollback.md`). The library adds: a copy of the world, 2 to 5 µs with marks (measured, `sceptic.md`); the world as bytes with its sum, 120 µs for 1,000 things of ten numbers (measured, `steam-judge.md`), once for each word and not for each tick. Reckoned from that, at 60 pictures a second:
+One thing costs a square root, an `atan2`, a sine, a cosine and a random number per tick: 52 µs a tick for 1,000 things in a release build, 58 to 60 in WebAssembly, 249 in a dev build *(measured)*. The library adds a copy of the world, 2 to 5 µs with marks, and the world as bytes with its sum, 120 µs for 1,000 things of ten numbers, once for each word and not for each tick *(measured)*. From that, at 60 pictures a second *(reckoned)*:
 
 | | 64 things | 1,000 things | 1,000, browser | 1,000, dev build |
 |---|---|---|---|---|
@@ -1689,7 +1701,9 @@ One thing costs a square root, an `atan2`, a sine, a cosine and a random number 
 | The most that one step may run: 128 ticks | 0.7 ms | 7 ms | 8 ms | 32 ms |
 | Packing the world for a newcomer, once | - | 0.1 ms | 0.1 ms | - |
 
-So a game has 15 of its 16.7 ms left, and rules that cost ten times as much for each thing still fit in a release build at 120 ms. `Room.step` is the place to measure: a test plays the match with 1,000 things and prints these numbers; it passes if the guest's middle value is below 2 ms in a release build and below 3 ms in Chrome on this PC (new). A screen of 144 pictures a second pays for the picture each time, 0.1 ms.
+So a game has 15 of its 16.7 ms left, and rules that cost ten times as much for each thing still fit in a release build at 120 ms. A screen with 144 pictures a second pays for the picture each time, 0.1 ms.
+
+**`rooms time` measures it** (`net/lab/measure.blood`): four players, 1,000 things, 120 ms. It writes how long a step takes for somebody who is alone, for the holder, for a guest, for whoever was asleep for 110 steps, and for those who are left when the holder crashes; how long packing a world takes; and how long it takes to read one of 256 of the largest words. It ends with 0 only if a guest's middle step takes less than 2 ms.
 
 ## 10.4 Memory
 
@@ -1697,15 +1711,15 @@ So a game has 15 of its 16.7 ms left, and rules that cost ten times as much for 
 |---|---|---|---|
 | 128 worlds | 0.4 MB | 6 MB | 64 MB |
 | 512 rows with 8 seats, pads of 16 bytes | 0.1 MB | 0.1 MB | 0.1 MB |
-| 2 packs at most, and one that comes in | 10 KB | 150 KB | 1.6 MB |
+| 2 packed worlds at most, and one that comes in | 10 KB | 150 KB | 1.6 MB |
 
-(reckoned) Everything has a fixed size after the first seconds: the rings are filled in place (`World.become`), a pack is let go when it has arrived or is 480 ticks old, and no list grows with the length of a match. The test with 1,000 matches in one process shows it (part 11).
+*(reckoned)* Everything has a fixed size after the first seconds: the rings are filled in place (`World.become`), a packed world is let go when it has arrived or is 480 ticks old, and no list grows with the length of a match. The test "memory: a thousand matches need no more than two hundred" looks at the room alone, and `accept.thousand.main` at a whole server (`checks.md`).
 
 ## 10.5 Against a flood
 
-- 256 packets in one step, the rest later: at 1,100 bytes that is 17 MB a second. Reading one costs a few microseconds (assumed), so a flood takes at most about 1 ms of a step.
-- A stranger costs one answer of 6 bytes in 20 steps. A knock costs nothing until it passed all questions of 5.1.
-- Nothing is stored for somebody who has no chair, except when they were last answered, of at most 64, and their last words, of at most eight (new, 6.6). The oldest is forgotten first.
+- 256 packets in one step, the rest later: at 1,100 bytes that is 17 MB a second. `rooms time` says what reading one costs.
+- A stranger costs one answer of 6 bytes in 20 steps. A knock costs nothing until it has passed all questions of 5.1.
+- Nothing is stored for somebody who has no chair, except when they were last answered, of at most 64, and their last words, of at most eight (6.6). The oldest is forgotten first.
 - How many people may stand at the door at once is for the ways (`Busy`).
 
 # 11. Tests
