@@ -1259,7 +1259,7 @@ With 1,000 bodies the world is there after 13 to 17 steps, and the newcomer's pr
 
 **Packed worlds.**
 
-- There are at most two. A guest gets the one before the tick that it asked for by number (5.6), else the one that is on its way to it, else the newest, as long as one packet brings it from there into the present number.
+- There are at most two. A guest gets the one before the tick that it asked for by number (5.6), else the one that is on its way to it, also when it has not said yet that any of it has come, else the newest, as long as one packet brings it from there into the present number.
 - Whoever has stood in another room since a world was packed gets one of the present number, and a new one if there is none: nobody goes back into an older number (6.3, rule 7), so they would refuse the old one again and again *(measured)*.
 - A pack lives until everybody who takes it has it and has come after, or for 480 ticks. A new room begins with none.
 - A new one takes only the place of one that nobody else is taking. If there is none, whoever asks for it waits: else a guest who asks for another tick in every packet would keep everybody else from getting a whole world.
