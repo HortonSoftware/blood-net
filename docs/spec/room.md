@@ -1416,7 +1416,7 @@ The price of (a): when more than half are gone at once, nobody goes on by itself
 | `agreed` | The newest number it said yes to | that number |
 | `least` | Words under a number below this count no more | that number |
 | `top` | The highest number it has heard of, in a word of a player or of the room or in a piece | that number |
-| `said`, `tries` | When it last said yes, or first heard the room of a newer number. How often it has said yes since a tick was last settled | 0, 0 |
+| `promised`, `tries` | When it last said yes, or first heard the room of a newer number. How often it has said yes since a tick was last settled | 0, 0 |
 | `room`, `began` | Whether it is the holder, and since when | yes, 0 |
 | `mark`, `since` | The newest thing that came forward, `rank(term.num, holder ? settled : confirmed)`, and when | |
 | `others`, for each place | `life`; when it was last heard; since when it says `adrift`; its newest statement by (num, state, first); when (state, first) last grew; how many last words in a row | |
