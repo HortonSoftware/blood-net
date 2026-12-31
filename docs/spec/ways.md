@@ -314,7 +314,7 @@ A way promises besides:
 |---|---|---|
 | 0 | a packet of the room | 1 to 1,100 bytes, untouched. A longer one is dropped |
 | 1 | HELLO | see below, at most 602 bytes |
-| 2 | BYE | one byte, the number of a `Why` |
+| 2 | BYE | one byte, the number of a `Why`. A BYE of any other length is dropped |
 | 16 to 31 | the way's own words | never handed up |
 
 Anything else is dropped.
@@ -325,8 +325,8 @@ Anything else is dropped.
 |---|---|---|
 | 0 | 1 | 1 |
 | 1 | 1 | `GREETING` = 1, the version of this table |
-| 2 | 1 | `mine`: the number of this greeting. It starts with 1 and goes up by one when anything after byte 3 changes. After 255 comes 1 |
-| 3 | 1 | `yours`: the newest greeting of the other side that was taken; 0: none |
+| 2 | 1 | `mine`: the number of this greeting. It starts with 1 and goes up by one when anything after byte 3 changes. After 255 comes 1. It is one number for the whole program, the same on every line. Of two the newer one is 1 to 127 steps ahead |
+| 3 | 1 | `yours`: the newest greeting of the other side that was taken on this line; 0: none |
 | 4 | 8 | `start`: the number of this start of the program, another one after each `shut`; never 0. Lower 32 bits: drawn. Upper 32 bits: the first four bytes of the player's public key (`net-key`), little-endian. So the room can tell the same PC, started again, from a second PC of the same person ([room.md](room.md) 6.8) |
 | 12 | 4 | the number of the game's rules |
 | 16 | 1 + up to 32 | the game's name |
@@ -334,7 +334,7 @@ Anything else is dropped.
 | then | 1, and up to 3 times 1 + up to 80 | ids that this program says are its own |
 | then | 1, and up to 3 times 1 + up to 80 | where its match can be found; none while a `dial` is under way |
 
-Too long, cut short, bytes left over, no UTF-8, `start` 0, another version: not a greeting, dropped. A name is cut to 32 characters by whoever reads it, and characters below 32 become spaces.
+Too long, cut short, bytes left over, no UTF-8, `mine` or `start` 0, more than three ids or places, another version: not a greeting, dropped. Whoever writes one cuts names at a letter, and leaves out an id or a place of more than 80 bytes. A name is cut to 32 characters by whoever reads it, and characters below 32 become spaces.
 
 **Greeting.** When a line opens, HELLO goes out at once, then every 100 ms for 2 s, then once a second until it is confirmed. It is confirmed when a HELLO comes back with our number in `yours`, or when a packet of the room comes: nobody sends one before they took our greeting. A HELLO that tells something new, or that does not know our number yet, is answered with ours, at most every 100 ms. If name, ids or places change, the number goes up and it all begins again. A line on which nothing has gone out for 1 s gets a HELLO, so every line carries a word a second.
 
@@ -352,7 +352,7 @@ A machine may get another id while it runs: a player whose Steam is signed in to
 
 `Who.ids` holds only what a way has proven, `steam:` first. Ids from a greeting are used for the check above and against bans, and never shown to the room.
 
-**`Came`** is told when a greeting of theirs was taken and ours was confirmed. From then on both sides take packets. It comes again after `Lost`, with the same peer.
+**`Came`** is told when a greeting of theirs was taken and one of ours was confirmed, whichever: a newer one that is still on its way holds nothing up. From then on both sides take packets. It comes again after `Lost`, with the same peer.
 
 **Everything goes out on every line.** `send` puts the packet on each line of the peer that is greeted. A line is left out only when its way says no. Nothing is chosen, nothing is switched, and a packet that comes twice goes to the room twice: the room knows what it has. Two PCs can have five lines: two over Steam, one through the meeting server, one over WebRTC, one over UDP. A page has at most three to anybody. The cost is small: a player sends about 2 KB/s to each other one on each line *(measured)*.
 
@@ -368,11 +368,11 @@ A machine may get another id while it runs: a player whose Steam is signed in to
 
 When the new line is greeted, the old one is closed after 10 more seconds of silence. The room looks for a new host after 0.4 s by its own counting and does not wait for any of this.
 
-**Goodbye.** `part` and `shut` say BYE three times at once on every line and then close it. Whoever takes a BYE closes every line to that peer, and tells `Left(peer, why)` if the room knows them. A way that tells `Shut(line, why)` is taken for the same. Only `Silent`, `WayDown` and `Busy` say nothing about the person: they end this one line. So a line that is dead or one too many is closed with `Silent`. The way on whose line a BYE came hears its reason with `close`, or `Goodbye` for one of these three: over the meeting server it asks on after somebody who has left, and not after somebody who does not let this player in.
+**Goodbye.** `part` and `shut` say BYE three times at once on every line and then close it. Whoever takes a BYE closes every line to that peer, and tells `Left(peer, why)` if the room knows them, whatever the reason in it is. A way that tells `Shut(line, why)` is taken for the same, but for three reasons: `Silent`, `WayDown` and `Busy` say nothing about the person there, and end this one line. So a line that is dead or one too many is closed with `Silent`. The way on whose line a BYE came hears its reason with `close`, or `Goodbye` for one of these three: over the meeting server it asks on after somebody who has left, and not after somebody who does not let this player in.
 
 **Limits.** At most 16 lines that have not greeted yet, 5 s for each. The oldest goes for a new one, with `Busy`. Lines whose proven id stands in `Sign.seated` or `Sign.house` do not count among the 16 and are never the one that goes, so a flood of new lines does not keep out a player who is just coming back. At most 128 lines in all. Of one line 1,000 packets a second are taken, twice as many at once; the rest is dropped. A room sends 240 at most: three pieces of a world and a packet in each step.
 
-**Strangers share one small allowance.** Of all peers together that do not sit in this match (below) and were not met at the place of the last `dial`, 120 packets a second are taken, and from each of them ten; the rest is dropped. Greetings do not count. A room keeps to it: it says no more than nine things a second to somebody who is in another match ([room.md](room.md) 4.2), or its own words would push out its knock. Without this a crowd of strangers fills the 256 packets that a room fetches in a step, and the presses of the players come too late.
+**Strangers share one small allowance.** Of all peers together that do not sit in this match (below) and cannot be the one for whom this player has set out, 120 packets a second are taken, and from each of them ten; the rest is dropped. The one can be, while a `dial` is under way, whoever names no place, or one that is tried, or came over the way of the address that was asked for. Greetings do not count. A room keeps to it: it says no more than nine things a second to somebody who is in another match ([room.md](room.md) 4.2), or its own words would push out its knock. Without this a crowd of strangers fills the 256 packets that a room fetches in a step, and the presses of the players come too late.
 
 ### Where a match can be found
 
@@ -383,15 +383,16 @@ A match has at most one Steam lobby and one room of the meeting server. `net.Lin
 | This machine holds the room | It takes over what `Ways.places()` says, ten times a second: the ways make a lobby and a room by themselves. A place to which it was sent, and that it has not reached yet, stays |
 | The machine that `Sign.host` names was heard within the last second. It has had another place in its greeting for 3 s, or named it at most 1 s after it let this player in | `Ways.dial` for it, `Ways.leave` for the old one of the same kind, and `Ways.open` with the sign that stands. Nobody else's greeting counts |
 | A way refuses such a place, or gives it up later | It is no place of the match for this machine. 30 s later it is asked for again, if the host still names it |
-| `part(peer, .Goodbye)` goes to somebody whose greeting names one of these places, and this machine's sign has nobody else in it, or has not with the next `open` | It has left the match: `Ways.leave` for both |
+| `part(peer, .Goodbye)` goes to somebody who sits in this match (below), or this machine's sign has nobody else in it. Or somebody who sits in it has sent this machine away: `Removed`, `Banned`, `Elsewhere` | It has left the match: `Ways.leave` for both, as soon as its sign has nobody else in it, now or with the next `open` |
+| `part(peer, .Goodbye)` goes to somebody who does not sit in this match and names one of these places | They are places of the match before: `Ways.leave` for both at once |
 | `dial` of a player | Two matches run side by side until the next `open`. Meanwhile the first three lines of this table wait |
 
 **Why 3 s.** A host that goes to another match puts up its new sign at once and says goodbye to the old match up to half a second later. In between its greeting names the new places, and nobody shall follow it there.
 
 What `net/lines.blood` does step by step:
 
-- **`dial`.** `Ways.knows` says which place the text means; none: `false`. This player is there already, or their match has this address and whoever was met there still has a line: `Refused(.NoAnswer)`. The same place as the `dial` under way: nothing. Else `Ways.leave` for what the last `dial` tried, and `Ways.dial`. **The address of the present match is never left** as long as this player is in it, also not when they ask for it once more or a `dial` came to nothing. Else the way forgets a server without a player, and nobody calls it when the network is back *(measured)*.
-- **The next `open` ends it.** With a host who was not in the match before it has led into theirs: `Ways.leave` for every place and address of the old match, and whoever stands at the door and belongs elsewhere hears `NotInvited`. Of what was tried, what the host names belongs to the match now. Of a kind that the host does not name it is the one that somebody else of that match names; else the one where this machine has got in (`Ways.places()`), if the host was met there or names another place that was tried. And the address, if the host can be there. `Ways.leave` for the rest. With any other sign it has not: `Ways.leave` for what was tried, also if that has got another code since, `Ways.dial` for the places of this match again, and then `Ways.open` with its sign.
+- **`dial`.** `Ways.knows` says which place the text means; none: `false`. This player is there already, or their match has this address and whoever was met there still has a line: `Refused(.NoAnswer)`. The same place as the `dial` under way: nothing. Else `Ways.leave` for what the last `dial` tried, and `Ways.dial`. Before that whoever stands at the door and belongs to a third match hears `NotInvited`: the room would take their no for the answer of the new one. **The address of the present match is never left** as long as this player is in it, also not when they ask for it once more or a `dial` came to nothing. Else the way forgets a server without a player, and nobody calls it when the network is back *(measured)*.
+- **The next `open` ends it.** With a host who was not in the match before it has led into theirs: `Ways.leave` for every place and address of the old match. Of what was tried, what the host names belongs to the match now. Of a kind that the host does not name it is the one that somebody else of that match names; else the one where this machine has got in (`Ways.places()`), if the host was met there or names another place that was tried. And the address, if the host can be there. `Ways.leave` for the rest. With any other sign it has not: `Ways.leave` for what was tried, also if that has got another code since, `Ways.dial` for the places of this match again, and then `Ways.open` with its sign.
 - **Somebody sits in this match** if they are `Sign.host`, or if one of their proven ids stands in `Sign.seated` or `Sign.house`. So a server without a player belongs to its match also while a player's machine holds the room, because the server stood still or its network was bad for a moment.
 - Every `Refused` that the room hears comes with the way back and with `Ways.open` for the sign that stands.
 - **A `dial` ends by itself** after 36 s, or after 6 s at the address of the present match, if no way has said anything.
@@ -437,12 +438,12 @@ What is there and cannot be read just now, because a scanner or a backup has the
 
 For ways where no Steam says who somebody is: the meeting server and plain UDP.
 
-`net/keys.blood`. `net.new_keys()` takes this player's key from the shelf or makes one. A program shows a `Badge` of itself, 128 bytes: the lasting key, the key of this start, and the signature of the first over the second. `Keys.seal(theirs)` makes the secret of the two, `Keys.wrap` seals, `Seal.unwrap` opens.
+`net/keys.blood`. `net.new_keys()` takes this player's key from the shelf or makes one. A program shows a `Badge` of itself, 128 bytes: the lasting key (32), the key of this start (32), and the signature of the first over the second (64). `Keys.seal(theirs)` makes the secret of the two, `Keys.wrap` seals, `Seal.unwrap` opens.
 
-- **What lasts:** an Ed25519 key. It stays on the PC or in the browser. Its public half is who the player is: `key:` and 64 hex letters.
+- **What lasts:** an Ed25519 key. It stays on the PC or in the browser: `net-key` is its seed, 32 bytes. Its public half is who the player is: `key:` and 64 hex letters.
 - **What lives as long as the program:** an X25519 key. Its public half is signed by the lasting key over `blood-net badge 1` and the 32 bytes.
-- **The secret of two programs:** X25519 of both, then HKDF-Extract with SHA-256. Salt: `blood-net seal 1`, then both whole badges, 128 bytes each, first the one with the smaller `start`. Then HMAC-SHA-256 with `up` and with `down`: two keys, one for each direction. The one with the smaller `start` sends with `up`. With only the two starts in the salt somebody on the way could sign another player's start with a key of their own, swap the badge, and be taken for that player (the test "nobody on the way puts their own name on somebody else's line").
-- **A sealed packet:** a count of 8 bytes, ChaCha20-Poly1305 over the content with nonce 4 zero bytes and the count, a tag of 16 bytes. One count for all lines of one `Keys`, so it never comes twice under one key.
+- **The secret of two programs:** X25519 of both, then HKDF-Extract with SHA-256. Salt: `blood-net seal 1`, then both whole badges, 128 bytes each, first the one whose key of this start is smaller, compared byte by byte from the front. What comes out is the key of two HMAC-SHA-256, over `up` and over `down`: two keys, one for each direction. The one whose badge comes first sends with `up`. With only the two keys of the starts in the salt somebody on the way could sign another player's start with a key of their own, swap the badge, and be taken for that player (the test "nobody on the way puts their own name on somebody else's line").
+- **A sealed packet:** a count (8, little-endian), the sealed content, a tag (16). ChaCha20-Poly1305 without further data; the nonce is 4 zero bytes and the 8 of the count. The count begins with 1, and one with 0 does not open. It is one count for all lines of one `Keys`, so it never comes twice under one key, and whoever takes packets sees gaps in it.
 - **Repeats:** a window of 1,024 counts. Older ones and repeated ones do not open. No sum in this check may overflow: the count comes from a stranger. `count + LATE` would end the program for a count near 2^64.
 - **Who stands behind it:** all of this is in `std.crypto` (`ed25519_*`, `x25519_*`, `hkdf_sha256_extract`, `hmac_sha256`, `chacha20_poly1305_*`). Nobody has audited it *(read: Blood's guide)*. It is for games among friends.
 
