@@ -50,6 +50,8 @@ const SECOND: u64 = 1_000 * MS
 struct Desk {
     /// Why there is no session, whether one is being opened, and when Steam is looked for again.
     trouble: Option<NoSteam> = .None, starting: bool = false, look_at: u64 = 0
+    /// Since when a Steam that was found later says no, 0 if it does not, and when it is asked again once that has gone on for a minute.
+    no_since: u64 = 0, ask_at: u64 = 0
     /// The newest time that anybody has said, when the session began, when Steam was last asked for news, and when everything is looked after again.
     now: u64 = 0, begun: u64 = 0, heard: u64 = 0, run_at: u64 = 0
     /// What is ours and what comes from below take turns.
@@ -60,8 +62,8 @@ struct Desk {
     /// From the first `open` or `dial` until `shut`. `away`: from a `dial` until the next `open`. The sign is that of another match then.
     up: bool = false, away: bool = false
     tag: str = "", sign: net.Sign = net.Sign {}, seated: Vec<u64> = [], banned: Vec<u64> = []
-    /// Who sat here with this player, for as long as this player sits here alone since then.
-    parted: Vec<u64> = []
+    /// Who sat here with this player, for as long as this player sits here alone since then, and when that began.
+    parted: Vec<u64> = [], parted_at: u64 = 0
     /// Where this machine belongs, or wants to be. And the lobby that it really is in, 0 for none, and who is in it as far as Steam has said.
     aim: Option<Aim> = .None, lobby: u64 = 0, members: Vec<u64> = []
     /// Whose it is by Steam's word, 0 if it does not say, and when that was last somebody who plays. Only they may write into it: what we wrote last.
@@ -181,16 +183,25 @@ fn Desk.shall_start(mut d: Desk, now: u64) -> bool needs { Client } {
     d.now = std.num.max(d.now, now)
     if d.starting || !d.may_come_back() || d.now < d.look_at { return false }
     d.look_at = d.now + 5 * SECOND
-    d.starting = Client.is_running()
+    let runs = Client.is_running()
+    if !runs { d.no_since = 0 }
+    d.starting = runs && (!d.is_refused() || d.now >= d.ask_at)
     d.starting
 }
+/// Whether a Steam that was found later has said no for a minute by now. Then it is not only starting: the player reads that no, and it is asked once a minute.
+fn Desk.is_refused(d: Desk) -> bool { d.no_since != 0 && d.now >= d.no_since + 60 * SECOND }
 fn Desk.may_come_back(d: Desk) -> bool { d.trouble is (.Some(.NotRunning) | .Some(.Closed)) }
 fn Desk.started(mut d: Desk, no: Option<NoSteam>, now: u64) needs { Client } {
     d.now = std.num.max(d.now, now)
     d.starting = false
     d.look_at = d.now + 5 * SECOND
     // A Steam that has only just been started runs already, and says no as long as nobody is signed in to it. So a no is the last word only at the first start.
-    if no is .Some(.Refused) && d.may_come_back() { return () }
+    if no is .Some(.Refused) && d.may_come_back() {
+        if d.no_since == 0 { d.no_since = d.now }
+        d.ask_at = d.now + 60 * SECOND
+        return ()
+    }
+    d.no_since = 0
     d.trouble = no
     if no is .Some(_) { return () }
     d.begun = d.now
@@ -302,7 +313,7 @@ fn Desk.open(mut d: Desk, tag: str, sign: net.Sign) {
     d.tag = tag.clone()
     d.sign = sign.clone()
     let now = people_in(sign.seated)
-    if now.any({ who => who != d.me }) { d.parted = [] } else if d.seated.any({ who => who != d.me }) { d.parted = [who for who in d.seated if who != d.me] }
+    if now.any({ who => who != d.me }) { d.parted = [] } else if d.seated.any({ who => who != d.me }) { d.parted = [who for who in d.seated if who != d.me]; d.parted_at = d.now }
     d.seated = now
     d.banned = people_in(sign.banned)
     d.run_at = 0
@@ -517,8 +528,9 @@ fn Desk.room_for(d: Desk) -> u64 {
 /// Whoever is the owner now writes what differs from what they last wrote, each thing at most once a second. All machines have the same sign, so it does not matter who it is.
 fn Desk.write_lobby(mut d: Desk) needs { Client } {
     if !d.owns() || !d.up || d.away || !d.online { return () }
-    // The sign of a player who leaves is up before they are out of the lobby. As long as somebody who sat with them is in it, it is the lobby of those who stay.
-    if d.members.any({ who => d.parted.contains(who) }) { return () }
+    // The sign of a player who leaves is up before they are out of the lobby, by a moment. If somebody who sat with them is in it, it is the lobby of those who stay. Later than that it is that of
+    // whoever has sent the others out, and one of them has not gone.
+    if d.now < d.parted_at + 5 * SECOND && d.members.any({ who => d.parted.contains(who) }) { return () }
     let (kind, places, open) = (kind_for(d.sign.guests), d.room_for().to_u32(), !(d.sign.guests is .Nobody))
     for (key, value) in [
         ("kind", "$kind"), ("places", "$places"), ("open", "$open")
@@ -563,7 +575,7 @@ fn Desk.door(d: Desk) -> net.Door {
 }
 /// The first that fits.
 fn Desk.sentence(d: Desk) -> (str, bool) {
-    if !d.starting && d.trouble is .Some(no) { return (no.told(), false) }
+    if !d.starting && d.trouble is .Some(no) { return ((if d.is_refused() { NoSteam.Refused } else { no }).told(), false) }
     if d.starting { return ("Steam is getting ready.", false) }
     if !d.online { return ("Steam is offline. Nobody new can join over it until it is back.", false) }
     if d.relay != READY && d.now < d.begun + 30 * SECOND { return ("Steam is getting ready.", false) }

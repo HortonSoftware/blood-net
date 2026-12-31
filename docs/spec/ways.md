@@ -527,7 +527,7 @@ Nothing pops up and nothing is asked. The game plays, the other ways work, and t
 | `NoFile` | This copy of the game came without Steam. | no |
 | `WrongFile` | The file steam_api64.dll beside the game is of another version. | no |
 | `NotRunning` | Steam is not running. Start it and it will be found. | every 5 s |
-| `Refused` | Steam does not open this game for this account. | no. After `NotRunning` or `Closed` it does not count: a Steam that has only just been started runs already and says no until somebody is signed in to it *(assumed)*. The row before stays, and 5 s later it is asked again |
+| `Refused` | Steam does not open this game for this account. | no. After `NotRunning` or `Closed` it does not count: a Steam that has only just been started runs already and says no until somebody is signed in to it *(assumed)*. The row before stays, and 5 s later it is asked again. After a minute of that it is a no (new): this sentence stands at the door, and Steam is asked once a minute until it says yes or is closed. The same for a server |
 | `TooOld` | Steam is too old for this game. Let it update, then start the game again. Also when Steam opens the game and then lacks an interface | no |
 | `OtherGame` | Steam takes this for another game. | no |
 | `Closed` | Steam was closed. The match goes on without it. | every 5 s |
@@ -572,7 +572,7 @@ The lobby is the door of a match, never the match. A lobby that is gone, or Stea
 
 A machine makes one if it holds the room (`Sign.host` is `.None`), `guests` is not `Nobody`, it is in no lobby and on its way into none, an `open` has come since the last `dial`, and Steam is signed in.
 
-1. `Matchmaking.CreateLobby(kind, places)`. `Invited` is private (0), `Friends` friends only (1), `Everybody` public (2). When the sign changes later: `SetLobbyType`, and `SetLobbyJoinable(false)` as long as `guests` is `Nobody`: then nobody gets in, invited or not *(read)*. Whoever sits alone all at once writes nothing here as long as somebody who sat with them is in the lobby: if it was they who left, it is the lobby of those who stay.
+1. `Matchmaking.CreateLobby(kind, places)`. `Invited` is private (0), `Friends` friends only (1), `Everybody` public (2). When the sign changes later: `SetLobbyType`, and `SetLobbyJoinable(false)` as long as `guests` is `Nobody`: then nobody gets in, invited or not *(read)*. Whoever sits alone all at once writes nothing here for the first 5 s (new) if somebody who sat with them is in the lobby: if it was they who left, it is the lobby of those who stay, and they are out of it in a moment. Later than that it is they who have sent the others out, and one of those has not gone.
 2. Two answers come, in either order: `LobbyCreated_t` (513, `result` 1) as the answer to the call, `LobbyEnter_t` (504, `answer` 1) by itself. 0.2 s.
 3. `SetLobbyData` four times, then the status. A new lobby is joinable by itself *(read)*.
 
@@ -1856,12 +1856,14 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | Steam offline for a minute ends nothing | |
 | a relay that has failed is asked for again | a start before the network is there, two in one home whose router starts again, the guest of a server. Bug: nobody asks |
 | a Steam that is only just starting is asked again | it runs and says no for 15 s, to a player and to a server. Bug: the no is the last word |
+| a Steam that was found later and says no for a minute is believed (new) | to a player and to a server. The first yes counts, and whoever closes that Steam for another one does not wait. Bug: the door says for good that no Steam runs |
 | a PC that slept for a minute finds its lines again | |
 | the other ways go on while Steam starts | real time, two threads, a start that takes half a second |
 | a game without Steam plays on and says why | every `NoSteam` with its sentence, and no second look where none helps |
 | a game that was started by hand says so, also while Steam is closed | Bug: it is told to start Steam, and then that this was not it |
 | a full queue leaves packets out and never makes them late | `choked`: nothing older than 50 ms arrives. **Bug: the queue is not looked at** |
 | whoever is removed hears it and may come back, whoever is banned may not | packets still reach them for 3 s after the ban. Bug: the line ends with the sign that brings it |
+| whoever was sent out and stays in the lobby does not hold up its door (new) | their PC hangs. 8 s later the lobby is open to everybody, and somebody who looks for a match comes in. Bug: nothing is written as long as they are there |
 | a ban holds for the owner of a borrowed copy | **Bug: the owner is not put into `Who`** |
 | a bad ticket ends the line, a missing answer does not | |
 | open matches of this game are listed, others are not | strangers in the same game number |
