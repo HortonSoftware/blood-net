@@ -1594,7 +1594,10 @@ test "begin: a room does not ask everybody again in its first step" {
 // any moment. C's list has had fewer changes, and B takes it all the same.
 test "list: a guest takes every list of its holder, also after 255 changes and one with fewer" {
     let l = started(3, Line {}, 1)
+    let sent = l.machines[0].sent[net.PIECE]
     for k in 0..260 { l.machines[0].core.admit(if k % 2 == 0 { .Friends } else { .Everybody }); l.play(1) }
+    // Each of the two gets one in four steps at most.
+    assert l.machines[0].sent[net.PIECE] <= sent + 2 * (260 / 4 + 1)
     l.play(30)
     assert l.whole() && l.machines[2].core.list.changes < 20
     l.machines[1].news.push(.Hidden { on: true })
@@ -1606,6 +1609,32 @@ test "list: a guest takes every list of its holder, also after 255 changes and o
     // B hands it on, but that gets lost as well.
     for _ in 0..150 { l.play(1); l.flying.retain { f => f.to != 2 || !is_piece(f.bytes) } }
     assert l.whole() && l.machines[2].core.room && l.machines[1].core.list.changes < more
+}
+
+// B held the room for a moment, changed the list and left, and all of its words to C got lost. But the list itself came. By sending it B says which is the last one, and nobody else has it now.
+// So it is with A in a number that C knows, and then a word from before the change comes late, or the list from before it, also from D, who hands it on when nothing comes forward. Whoever takes it
+// holds the room no more. Or A had changed the list, B never got that one and goes on with the one before, and so C has the last one. Only a number that does not count changes nothing (rule 4): C
+// has said yes to D since, and D goes on with the list that C has.
+test "list: the one that the room itself sends is the last one, also when none of its words has come" {
+    for case in ["newer", "same", "late word", "late list", "handed on", "a room", "the one before", "does not count"] {
+        let s = scene(4, if case == "a room" { 0 } else { 2 })
+        let (m, t, before, l) = (s.num(), s.first(), net.World.fresh(s.core().list), net.World.fresh(s.core().list))
+        l.guests = 1
+        l.changes += 1
+        let (from, n): (u64, u64) = if case == "same" || case == "late word" || case == "late list" { (0, m) } else { (1, s.names(m, 1)) }
+        if case == "does not count" { let k = s.names(n, 3); s.lab.machines[2].core.promise(k) }
+        let old = case == "the one before"
+        if old { s.rules(0, net.Word { list: l.mark(), ..s.word(m, t, 1) }); s.steps(1); assert s.core().outdated() }
+        s.lists(s.peer(from), n, if old { before.mark() } else { l.mark() }, if old { net.World.fresh(before) } else { l })
+        s.steps(1)
+        if case == "late word" { s.rules(0, net.Word { list: before.mark(), ..s.word(m, t, 1) }); s.steps(1); assert s.first() == t + 1 }
+        if case == "late list" { s.lists(s.peer(0), m, before.mark(), before); s.steps(1) }
+        if case == "handed on" { s.steps(net.TOLD + 2); assert s.core().stuck(); s.lists(s.peer(3), n, before.mark(), before); s.steps(1) }
+        let has = if s.core().listed == l.mark() { "the new one" } else if s.core().listed == before.mark() { "the old one" } else { "another one" }
+        assert !s.core().room && "$case: $has, outdated ${s.core().outdated()}" == "$case: ${if old || case == "does not count" { "the old one" } else { "the new one" }}, outdated false"
+        // It may not stand in the history of that room yet, and then the words that it was given may be somebody else's there (part 5.8). By the list that it had it knows everybody.
+        assert "$case: ${s.core().strange}" == "$case: ${from == 1 && !old && case != "does not count"}"
+    }
 }
 
 // There are ten numbers left. C comes and goes until they are used up. Then nobody new is let in, but C still finds its chair, and the match goes on.
