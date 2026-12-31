@@ -307,6 +307,21 @@ test "rule: two guests crash one after the other, and the holder goes on" {
     l.play(100)
     assert l.at_place(0).room && l.at_place(0).confirmed == at + 100
 }
+// A was the room and crashed. What it said as the room comes late, first right before B becomes the room, so A has a say there as well, and then whenever B asks
+// everybody again. But it is nothing new. So A loses its say two seconds after its last new word, and B asks once before that and once after it.
+test "rule: what the room before said does not keep its say when it comes late" {
+    let l = started(4, Line { way: 2 }, 1)
+    let words = [f.bytes.clone() for f in l.flying if f.from == 0 && f.to == 1 && f.bytes[1] & 7 == net.ROOM]
+    l.crash(0)
+    let nums: Vec<u64> = []
+    for _ in 0..600 {
+        let c = l.at_place(1)
+        if c.room && (nums == [] || nums[nums.len() - 1] != c.term.num) { nums.push(c.term.num); assert nums.len() > 1 || net.life_of(c.term.rule.members, 0) > 0 }
+        if !c.room || c.agreed > c.term.num { l.flying.push(Flight { from: 0, to: 1, start: l.machines[1].start, due: l.step + 1, bytes: words[0].clone() }) }
+        l.play(1)
+    }
+    assert nums.len() == 3 && net.life_of(l.at_place(1).term.rule.members, 0) == 0
+}
 // While there was no room everybody ran on. The new one is with the others again after its first steps, and its own player with it a little later.
 test "pace: after a crash the new room catches up, and its own player waits for it" {
     let l = started(4, Line { way: 3 }, 1)
@@ -445,9 +460,10 @@ test "away: a new room repeats no press of whoever had the chair before" {
     }
 }
 // The same, but the next room is C's, who has never had that list: by C's, E sits there as before. Then B holds the room. If nobody else has pressed anything at that seat meanwhile, E's
-// last press goes on as after any crash.
+// last press goes on as after any crash. And if somebody else has, but C's room has closed ticks since then: in its ticks nobody but E was ever there. `early`: the list comes before the
+// first word of C's room, so all ticks here are still from A's.
 test "away: whoever has their chair again by the list of the next room keeps their last press" {
-    for (meanwhile, did) in [(false, "here"), (true, "away")] {
+    for (meanwhile, closed, early, did) in [(false, 0u64, false, "here"), (true, 0, false, "away"), (true, 0, true, "away"), (true, 2, false, "here")] {
         let s = scene(5, 1)
         let (m, t, before, l, old) = (s.num(), s.first(), net.World.fresh(s.core().list), net.World.fresh(s.core().list), s.life(4))
         l.sit(4, net.Who { start: 78, ids: l.chairs[4].ids.clone(), name: "" }, old % 127 + 1, 1)
@@ -459,8 +475,10 @@ test "away: whoever has their chair again by the list of the next room keeps the
         assert s.life(4) != old
         let rows: Vec<Vec<net.Seat<Press>>> = if meanwhile { [s.row(t), s.row(t)] } else { [] }
         if meanwhile { rows[0][4] = .Away; s.rules(0, net.Word { list: l.mark(), sum: s.sum_after(t, rows), rows: rows.clone(), ..s.word(m, t, 0) }); s.steps(1) }
-        let (n, end) = (s.names(m, 2), t + rows.len())
-        s.rules(2, net.Word { term: .Some(net.Term { num: n, line: n, from: s.core().term.line, cut: end, start: end, rule: s.rule([1, 2, 3], 2), before: s.core().term.rule }), list: before.mark(), ..s.word(n, end, 0) })
+        let (n, cut, end) = (s.names(m, 2), t + rows.len(), t + rows.len() + closed)
+        let more: Vec<Vec<net.Seat<Press>>> = [s.row(cut) for _ in 0..closed]
+        if early { s.lab.machines[1].core.list = net.World.fresh(before); s.lab.machines[1].core.take_list(n, false) }
+        s.rules(2, net.Word { term: .Some(net.Term { num: n, line: n, from: s.core().term.line, cut, start: cut, rule: s.rule([1, 2, 3], 2), before: s.core().term.rule }), list: before.mark(), sum: s.sum_after(cut, more), rows: more.clone(), ..s.word(n, cut, 0) })
         s.steps(1)
         s.lists(s.peer(2), n, before.mark(), before)
         s.steps(1)
@@ -468,7 +486,7 @@ test "away: whoever has their chair again by the list of the next room keeps the
         while s.core().agreed == n { for p in [0u64, 3] { s.says(p, lost(n, n, end)) }; s.steps(1) }
         let mine = s.core().agreed
         for _ in 0..net.WELCOME + 4 { for p in [0u64, 3] { s.says(p, lost(mine, n, end)) }; s.steps(1) }
-        assert "$meanwhile: ${s.first() > end}, ${match s.core().row(end)[4] { .Here(_) => "here", .Away => "away", .Empty => "empty" }}" == "$meanwhile: true, $did"
+        assert "$meanwhile, $closed, $early: ${s.first() > end}, ${match s.core().row(end)[4] { .Here(_) => "here", .Away => "away", .Empty => "empty" }}" == "$meanwhile, $closed, $early: true, $did"
     }
 }
 // B has A's list by which E is back, and no tick since. Then C holds the room. It has begun two ticks before that, and E has pressed in both of them. So B has just as many ticks as before when it
