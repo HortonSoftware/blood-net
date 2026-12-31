@@ -104,7 +104,7 @@ A `linear` value (a server, a child process, a `Mutex`, a `Shared`, `net.Room`) 
 
 - `--target wasm32-unknown-unknown --emit cdylib`, and always through `.\b`. `--opt=z` makes the module half as large and a call about a fifth slower.
 - A page cannot wait. It calls exported functions, and layers are made anew in each call; what lasts lies in a `Shared`. JavaScript queues what arrives meanwhile.
-- As soon as something in it reads the clock, the module asks for `env.__wasi_clock_time_get(kind, exact, at)`. The script has to offer it: `web/page/web.js`.
+- As soon as something in it reads the clock of `std`, the module asks for `env.__wasi_clock_time_get(kind, exact, at)`, and the build is refused with "undefined symbol". A page takes the time from its browser: `web.page.Browser` is a clock too.
 - What browsers do with a page (a tab in the background, private addresses, WebRTC) stands in [ways.md](spec/ways.md#4-browsers).
 
 ## Windows

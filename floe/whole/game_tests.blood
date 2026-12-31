@@ -412,6 +412,44 @@ test "a link over a way that is down is told, and the match goes on" {
     }
 }
 
+// Kim has sent the link and has opened the door on Steam as well. Eve comes over Steam, is banned, and opens the link of before in a browser in which she has never played.
+@timeout(ms: 120_000)
+test "somebody banned who came over Steam does not get back by the link that was sent before" {
+    let (town, valve, internet) = (pretend.Town.new(3), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Eve", "Nobody"])), Shared.new_mutex(pretend.Web.new([7; 32])))
+    let at = [Place.new() for _ in 0..3]
+    defer { (move town).end(); Shared.release_mutex(move valve); Shared.release_mutex(move internet); for p in move at { (move p).end() } }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Browser(internet.share(), 0), pretend.Steam(valve.share(), 0) } {
+        scope {
+            let one = fork { with_both(town, valve, internet, 1, at[0]) }
+            town.enter(1)
+            let two = fork { with_steam(town, valve, 2, at[1]) }
+            town.enter(2)
+            let three = fork { with_link(town, internet, 3, at[2]) }
+            town.enter(3)
+            at[0].keys(OPEN_THE_DOOR)
+            assert until(town, 20_000) { => at[0].link_at("Link") != "" && at[0].steam_link() != "" }
+            let link = at[0].link_at("Link")
+            valve.with_mutex { mut v => v.accept(2, 1) }
+            assert until(town, 20_000) { => at[0].people() == 2 && at[1].people() == 2 }
+            town.wait(5_000)
+            // "Invite", below "Steam friends" and "Copy link" the first person, and on their page "Ban".
+            at[0].keys("mdyddy${"-".repeat(60)}dy${"-".repeat(60)}bb")
+            assert until(town, 20_000) { => at[1].status() is .Out(.Banned) } && at[0].people() == 1
+            town.wait(10_000)
+            assert at[0].link_at("Link") != link && at[0].link_at("Link") != ""
+            at[2].does(screen.Hands { text: link.clone() })
+            assert !until(town, 20_000) { => at[2].people() == 2 } && at[0].people() == 1
+            // A friend who gets the new one comes in.
+            at[2].does(screen.Hands { text: at[0].link_at("Link") })
+            assert until(town, 20_000) { => at[2].people() == 2 && at[0].people() == 2 }
+            for who: u64 in 1..=3 { town.close(who) }
+            (move one).join_ok()
+            (move two).join_ok()
+            (move three).join_ok()
+        }
+    }
+}
+
 /// Kim alone has two fish and stands, all the others swim: with the next tick the match is Kim's.
 fn nearly_won() -> floe.rules.World {
     let w = floe.rules.World.new(7)

@@ -102,8 +102,8 @@ linear struct Desk {
     own: str = "", looked: Option<u64> = .None
 }
 /// One start of a program that was let in, or that this one called, and what the two share. All lines between the two are sealed with it, and it is kept when
-/// they are gone. So a packet from before opens nothing.
-struct Met { badge: net.Badge, key: str, seal: net.Seal, used: u64 }
+/// they are gone. So a packet from before opens nothing. `sat`: they have had a seat in the match of this program, and need its word no more.
+struct Met { badge: net.Badge, key: str, seal: net.Seal, used: u64, sat: bool }
 /// What is kept of a start whose place somebody else has taken: the SHA-256 of its badge, and the count of the newest packet that has opened. Whoever comes back
 /// with it is a stranger and gets a new seal, under which nothing opens that came before.
 @derive(Copy) struct Past { who: [u8; 32], last: u64 }
@@ -161,6 +161,7 @@ fn Desk.open(mut d: Desk, sign: net.Sign) needs { std.sys.Random } {
         let _ = try d.before.insert(0, std.mem.replace(mut d.word, net.new_code()))
         d.before.truncate(OLD_WORDS)
     }
+    for m in mut d.met { if sign.includes(m.key) { m.sat = true } }
     if sign.seated != d.sign.seated || sign.house != d.sign.house || sign.host != d.sign.host { d.newcomer = true }
     d.sign = sign.clone()
     d.visiting = false
@@ -318,7 +319,7 @@ fn Desk.free_place(d: Desk) -> Option<u64> {
 priv fn Desk.remember(mut d: Desk, at: u64, badge: net.Badge, move seal: net.Seal) {
     let who = std.crypto.sha256(badge.write())
     d.past.retain({ p => p.who != who })
-    let fresh = Met { badge, key: badge.id(), seal: move seal, used: d.now }
+    let fresh = Met { badge, key: badge.id(), seal: move seal, used: d.now, sat: d.sign.includes(badge.id()) }
     if at == d.met.len() { d.met.push(move fresh); return }
     if d.past.len() >= STARTS { let _ = try d.past.remove(0) } // the oldest first
     d.past.push(Past { who: std.crypto.sha256(d.met[at].badge.write()), last: d.met[at].seal.last() })
@@ -371,11 +372,16 @@ priv fn Desk.refusal(d: Desk, badge: net.Badge, shown: [u8]) -> Option<net.Why> 
     match d.sign.guests {
         .Nobody => .Some(.Closed)
         .Everybody => .None
-        .Invited | .Friends => if d.has_shown(badge, shown, d.word) || d.known(badge) is .Some(_) && d.before.any({ w => d.has_shown(badge, shown, w) }) { .None } else { .Some(.NotInvited) }
+        .Invited | .Friends => if d.has_shown(badge, shown, d.word) || d.knows_well(badge, shown) { .None } else { .Some(.NotInvited) }
     }
 }
-/// Whether that is what they show who know this word. One from before a ban is good only for a start that was in here already: it may have slept through the ban, and nobody
-/// can tell it the new one.
+/// Whether this start was in here already, and had a seat or shows a word from before a ban: it may have slept through that, and nobody can tell it the new one. Whoever had a seat may never have heard the word, because
+/// they came by the address of somebody else, or have forgotten it with the place, after five minutes without a line.
+priv fn Desk.knows_well(d: Desk, badge: net.Badge, shown: [u8]) -> bool {
+    let .Some(i) = d.known(badge) else { return false }
+    d.met[i].sat || d.before.any({ w => d.has_shown(badge, shown, w) })
+}
+/// Whether that is what they show who know this word.
 priv fn Desk.has_shown(d: Desk, badge: net.Badge, shown: [u8], word: str) -> bool { std.crypto.ct_eq(shown, knows(word, badge.start, d.keys.badge.start)) }
 /// They may come in. If only our OK was lost, they get another one, and no second line. A new line needs a share: with three goodbyes on the one that goes for it, and
 /// with what the ways above say on it, it costs ten times as much as a HI. One person who makes line after line would hold up everybody.

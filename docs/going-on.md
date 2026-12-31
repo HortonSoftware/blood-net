@@ -50,6 +50,8 @@ It has no black window beside it any more. If it ends by itself, `start out\mine
 | **Link** | anybody, in a browser or in the program, with a link or the ten letters | a meeting server that both can reach |
 | **Steam** | friends on Steam | Steam, and Valve's file beside the program |
 
+Somebody who came by address has a line to that PC and to the others who came the same way, but none to those who are here over Steam alone. If that PC crashes, the two sides have lost each other: of three on Steam and one by address two are left together. That is not more than half, so they stand still until one of them presses "Play on without them". After a goodbye they play on at once. Where everybody reaches the same meeting server, all have a line to each other.
+
 Windows may ask once whether the program may be reached through its firewall. Whoever said no is not asked again: in "Windows Defender Firewall with Advanced Security", under Inbound Rules, delete the two rules with the program's name, and start it once more. Whoever only goes to others needs no port.
 
 **The meeting server** introduces people to each other, hands out the page of your game, and carries the packets of those whom nothing else connects. It takes no part in a match. The next chapter builds and starts it.
@@ -111,7 +113,7 @@ Then:
 out\mine-server.exe --rooms 4 --port 4433 --address 203.0.113.7 --meeting https://play.example.org --folder out\server
 ```
 
-It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints its links once more. The one over the meeting server is still good. The other ones are new, so give those out again. When somebody is banned the room gets new links as well, and prints them: with the old ones they could come back. Ctrl+C says goodbye to everybody, and their matches go on among them.
+It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints its links once more. The one over the meeting server is still good. The other ones are new, so give those out again. When somebody is banned the room gets new links as well, and prints them: with the old one over the meeting server they could come back. By address this server lets in everybody, so there a ban holds only for the copy of the game that they had. Ctrl+C says goodbye to everybody, and their matches go on among them.
 
 Each room keeps its key in the folder behind `--folder`. By it players know your server again, so give it to nobody, and keep it out of Git.
 

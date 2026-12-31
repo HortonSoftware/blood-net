@@ -16,8 +16,8 @@ pub struct Desk {
     given: u64 = 0, direct: u32 = 0, sockets: u32 = 0
     /// What the room says of its match, and since when. `visiting`: from a `dial` until the next `open` it is that of another match.
     sign: net.Sign = net.Sign {}, signed: u64 = 0, visiting: bool = false
-    /// Who is banned from this match, and since when.
-    bans: Vec<(str, u64)> = []
+    /// Who is banned from this match, since when, and the code that its room had then.
+    bans: Vec<(str, u64, str)> = []
     /// Where pages find this program itself, and when it looks again.
     link: str = "", looks: u64 = 0
     /// What is told next, with its bytes, and where this player wants to go. `wanted`: the code of the last link that they have opened or typed, until they shut their door. Only for that
@@ -217,7 +217,9 @@ fn Desk.is_single(d: Desk) -> bool { d.is_alone() && d.sign.house.is_empty() }
 fn Desk.open(mut d: Desk, sign: net.Sign) needs { net.Shelf, Pipes, std.sys.Random } {
     d.knows_itself()
     if !d.owns_room() { for v in mut d.visits { if v.aim == .Match { v.company = d.age } } }
-    for id in sign.banned { if !d.bans.any({ b => b.0 == id }) { d.bans.push((id.clone(), d.age)) } }
+    // Whoever has just come into the match finds bans from before, and their own link is known to nobody who was banned there.
+    let code = if d.is_alone() { "" } else if d.visits.find_index({ v => v.aim == .Match }) is .Some(i) { d.visits[i].code.clone() } else { "" }
+    for id in sign.banned { if !d.bans.any({ b => b.0 == id }) { d.bans.push((id.clone(), d.age, code.clone())) } }
     d.bans.retain({ b => sign.banned.contains(b.0) })
     let new = [id.clone() for id in sign.seated if !d.sign.seated.contains(id)]
     if sign.guests is .Nobody && !(d.sign.guests is .Nobody) { d.wanted = "" }
@@ -677,12 +679,15 @@ fn Desk.speaks(mut d: Desk, i: u64) needs { Pipes } {
     if d.age - d.visits[i].said >= again { d.visits[i].anew = false; d.visits[i].door = []; d.visits[i].outs = [] }
     if door != d.visits[i].door && d.age - d.visits[i].said >= SECOND / 10 && Pipes.tell(d.visits[i].n, door) { d.visits[i].door = door; d.visits[i].said = d.age }
     // The room tells them first, and 3 s are enough for that.
-    for (key, since) in d.bans.clone() {
+    for (key, since, _) in d.bans.clone() {
         if d.age - since < 3 * SECOND { continue }
         let who = [m.number for m in d.visits[i].members if d.met[m.met].key == key]
         for g in d.visits[i].gone { if g.1 == key { who.push(g.0) } }
         for number in who { if !d.visits[i].outs.contains(number) && Pipes.tell(d.visits[i].n, Ask.Out { who: number }.write()) { d.visits[i].outs.push(number) } }
     }
+    // Somebody who came over another way was never in this room, and may know its code all the same: the link was sent to all friends. So after a ban it is another one in any case.
+    let code = d.visits[i].code.clone()
+    if d.bans.any({ b => b.2 == code && d.age - b.1 >= 5 * SECOND }) && !d.visits[i].outs.contains(0) && Pipes.tell(d.visits[i].n, Ask.Out { who: 0 }.write()) { d.visits[i].outs.push(0) }
 }
 
 // ---- The relayed line ----
