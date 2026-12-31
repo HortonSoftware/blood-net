@@ -66,6 +66,24 @@ test "storm: whoever is stuck late in the quiet end is asked too, and the end wa
     assert (try t.presses_late()) is .Err(w) && sentence(w.what) == "goes on too late"
 }
 
+// B is 24 steps away, and the list changes at the very end. B hears of it, says that it misses it, and gets it. Over a line that is down it does not.
+test "storm: a list that has changed at the end gets the three ways that it takes" {
+    for cut in [false, true] {
+        let ways = [Way { way: if i / 5 == i % 5 || (i / 5 != 1 && i % 5 != 1) { 2 } else { 24 }, more: 0 } for i: u64 in 0..25]
+        let s = Storm.new(Plan { seed: 1, players: 3, seats: 3, house: false, pages: 0, high: false, ways, far: true, lost: 0, twice: 0, late: 0, knocks: false, presses: true, steps: 0, events: [], patience: 0, halves: .None, fates: .None })
+        s.admit(0, true)
+        for i in 1..3 { s.soon(1 + i * 2, "join", i, 0) }
+        assert s.until(400) == ""
+        s.r.remember(s.l)
+        assert s.until(100) == ""
+        s.l.machines[0].core.changed()
+        if cut { s.cut(0, 1, 1_000) }
+        let (step, what) = (s.l.step, if (try s.comes_to_rest()) is .Err(w) { sentence(w.what) } else { "" })
+        assert "$cut $what" == "$cut ${if cut { "did not come together" } else { "" }}"
+        assert cut || (s.l.step - step > 60 && s.l.step - step < 80)
+    }
+}
+
 // B leaves and wants to be back at once, but nobody hears it for a second. So it closes its lines, and the others still have their ends.
 test "storm: over a closed line nothing comes, and two at one place get another one" {
     let s = calm(3)
@@ -95,6 +113,38 @@ test "referee: a room whose world is spoiled" {
     s.l.machines[0].core.world.things[0].hp += 1
     for w in mut s.l.machines[0].core.ring { w.things[0].hp += 1 }
     assert s.until(30) == "confirmed a wrong world"
+}
+// The world of B is spoiled, and before anybody can compare, A crashes and B holds the room. The others hear of its number, but get no tick of it, and then B crashes too. So the next room
+// begins with the same tick, from the right world, which only B never had. If that one is wrong as well, the referee says so.
+test "referee: whoever has no tick of a room with a spoiled world goes on from the right one" {
+    for right in [true, false] {
+        let s = calm(5)
+        s.spoil(1, 0)
+        s.crash(0)
+        for w in mut s.wheel { w.clear() }
+        while !s.l.machines[1].core.room { assert s.until(1) == "" && s.l.step < 400 }
+        let term = s.l.machines[1].core.term
+        s.crash(1)
+        for w in mut s.wheel { w.retain { x => x.flight.from != 1 } }
+        for k in 2..5 {
+            let bits = net.Bits.new()
+            net.Head { kind: net.ROOM, why: 0, game: s.l.machines[1].core.game }.write(mut bits)
+            // The sum is from before its world was spoiled.
+            let word: net.Word<Press> = net.Word { num: term.num, term: .Some(term), list: s.l.machines[1].core.listed, first: term.cut, margin: 255, lag: 255, sum: s.l.machines[k].core.sum_before(term.cut), rows: [] }
+            word.write(s.l.machines[k].core.row(term.cut - 1), mut bits)
+            s.wheel[(s.l.step + 1) % 1_024 * s.l.n + k].push(Letter { flight: Flight { from: 1, to: k, start: s.l.machines[k].start, due: 0, bytes: bits.finish(), by: s.l.machines[k].known[1].1 }, start: s.l.machines[1].start })
+        }
+        assert s.until(2) == ""
+        for k in 2..5 {
+            if right { break }
+            s.l.machines[k].core.world.things[0].hp += 1
+            for t in term.cut..s.l.machines[k].core.tick { s.l.machines[k].core.ring[t % 128].things[0].hp += 1 }
+        }
+        let what = ""
+        for _ in 0..100 { if what == "" { what = s.until(1) } }
+        assert what == (if right { "" } else { "confirmed a wrong world" })
+        for k in 2..5 { assert s.l.machines[k].core.term.from == term.line && s.l.machines[k].core.term.cut == term.cut || !right }
+    }
 }
 test "referee: two halves that both settle" {
     let s = calm(4)
@@ -239,6 +289,30 @@ test "referee: a press is asked for only as far ahead as a machine keeps it" {
     assert s.r.mail.len() == 36
     for x in s.r.mail { assert "${x.1.tick - closed} ${x.1.sure}" == "${x.1.tick - closed} ${x.1.tick - closed <= 128}" }
 }
+// C comes back into the match. In the mail that brings it there a packet of B lies right behind the world. When C holds the room later it closes ticks with what it has of B by then, also
+// when B is gone. A packet about another match counts for nobody, although somebody has the same life there.
+test "referee: a press that is read right after the world that brings somebody into the match can count" {
+    for this in [true, false] {
+        let s = calm(4)
+        s.crash(2)
+        s.comes_back(2, 1)
+        let game = s.l.machines[0].core.game
+        for _ in 0..40 {
+            if s.l.machines[2].core.game == game { break }
+            let bytes = s.l.machines[1].said[0].clone()
+            if !this { bytes[2] ^= 1 }
+            s.wheel[(s.l.step + 1) % 1_024 * s.l.n + 2].push(Letter { flight: Flight { from: 1, to: 2, start: s.l.machines[2].start, due: 0, bytes, by: s.l.machines[2].known[1].1 }, start: s.l.machines[1].start })
+            assert s.until(1) == ""
+        }
+        let (at, has): (u64, u64) = (s.l.machines[2].core.confirmed, 0)
+        for t in at..at + 60 {
+            let (x, y) = (s.l.machines[2].core.others[1].inbox[t % 128].0 == t + 1, s.r.in_time[2][128 + t % 128])
+            if x { has += 1 }
+            assert "$t: ${y.tick == t + 1 && !y.sure}" == "$t: $x"
+        }
+        assert s.l.machines[2].core.game == game && (has > 0) == this
+    }
+}
 test "referee: a press that goes on for too long, and one that ends too early" {
     // The game of a guest is busy, and then the holder's own.
     for (i, long) in [(1u64, true), (1, false), (0, true), (0, false)] {
@@ -256,6 +330,36 @@ test "referee: a press that goes on for too long, and one that ends too early" {
             what = s.until(1)
         }
         assert what == (if long { "a press went on for too long" } else { "a seat was away too early" })
+    }
+}
+// C's game crashed, and A gives its chair back while the lease holds A up. A few ticks later nobody gets A's words any more, only the list, and A crashes. So B's room begins with
+// the very tick that was the first one with C's new life. What C held down before that is over, and not repeated.
+test "referee: whoever came back with the tick where the next room begins has pressed nothing before it" {
+    for right in [true, false] {
+        let s = calm(5)
+        let life = s.l.machines[0].core.list.chairs[2].life
+        s.crash(2)
+        for k in [1u64, 3, 4] { s.cut(k, 0, 200) }
+        assert s.until(36) == "" && s.l.machines[0].core.confirmed == s.l.machines[0].core.settled + 32
+        s.comes_back(2, 1)
+        while s.l.machines[0].core.list.chairs[2].life == life { assert s.until(1) == "" }
+        s.sleep(2, 100, false)
+        assert s.until(2) == ""
+        let cut = s.l.machines[1].core.confirmed
+        for k in [1u64, 3, 4] { s.l.lines[k * s.l.n].dead = 0 }
+        while [1u64, 3, 4].any({ k => s.l.machines[k].core.outdated() }) {
+            for w in mut s.wheel { w.retain { x => x.flight.from != 0 || x.flight.bytes[1] & 7 == net.PIECE } }
+            assert s.until(1) == ""
+        }
+        assert s.r.histories[s.r.seen[0].at].since[2] == cut && s.r.histories[s.r.seen[0].at].end() > cut
+        s.crash(0)
+        for w in mut s.wheel { w.retain { x => x.flight.from != 0 } }
+        let what = ""
+        for _ in 0..60 {
+            if !right { s.l.machines[1].core.others[2].sat = .None }
+            if what == "" { what = s.until(1) }
+        }
+        assert "$right: $what, ${s.l.machines[1].core.term.cut == cut}" == "$right: ${if right { "" } else { "a press went on for too long" }}, true"
     }
 }
 test "referee: a busy machine that stands still" {
@@ -297,6 +401,27 @@ test "referee: a cue that is heard twice, and one that is not heard" {
             if what != "" { break }
         }
         assert what == "a cue was heard"
+    }
+}
+// The word that B gets has a press of B in a tick that B had confirmed without one before. That is what a new room can do as long as the tick is not settled, and then its sound has to
+// be heard as well.
+test "referee: a sound in a tick that was confirmed and is not settled yet" {
+    for heard in [1u64, 0] {
+        let s = calm(3)
+        // Nobody else makes a sound.
+        s.plan.presses = false
+        assert s.until(120) == ""
+        while s.l.machines[1].core.settled == s.l.machines[1].core.confirmed { assert s.until(1) == "" }
+        let t = s.l.machines[1].core.settled
+        let (k, press, i) = (s.r.closed_by(s.r.seen[1].at, t), Press { x: 0, push: true }, t % 512 * 3 + 1)
+        let cues: Vec<Heard> = [Heard.Push(1) for _ in 0..heard]
+        let before = s.l.machines[1].core.rows[i]
+        s.l.machines[1].core.rows[i] = .Here(press)
+        s.r.histories[k].rows[(t - s.r.histories[k].cut) * 3 + 1] = .Here(press)
+        assert (try s.r.listens(s.l.machines[1].core, 1, cues)) is .Ok(_)
+        // Every row goes out as what is new since the one before, so the others must not see this one.
+        s.l.machines[1].core.rows[i] = before
+        assert s.until(120) == (if heard == 1 { "" } else { "a cue was heard" })
     }
 }
 // A holds the room and leaves. What it would have closed later goes out in place of its last words.
@@ -344,6 +469,32 @@ test "referee: a match that never goes on" {
     s.r.remember(s.l)
     assert s.until(100) == ""
     assert (try s.r.finish(s.l)) is .Err(w) && sentence(w.what) == "stands still for good"
+}
+// A is 16 steps away from everybody. It has let B in, and now C and D get their say one after the other. With each of them a new number begins, and nothing is settled for a
+// way there and back. The match goes on all the same.
+test "referee: a match in which nothing is settled for a while goes on" {
+    let ways = [Way { way: if i / 6 == i % 6 || (i / 6 > 0 && i % 6 > 0) { 2 } else { 16 }, more: 0 } for i: u64 in 0..36]
+    let s = Storm.new(Plan { seed: 1, players: 4, seats: 4, house: false, pages: 0, high: false, ways, far: true, lost: 0, twice: 0, late: 0, knocks: false, presses: true, steps: 0, events: [], patience: 0, halves: .None, fates: .None })
+    s.admit(0, true)
+    for (i, at) in [(1u64, 1u64), (2, 36), (3, 76)] { s.soon(at, "join", i, 0) }
+    while s.l.machines[0].core.settled == s.l.machines[0].core.confirmed { assert s.until(1) == "" }
+    let settled = s.l.machines[0].core.settled
+    s.r.remember(s.l)
+    assert s.until(100) == "" && s.l.machines[0].core.settled < settled + 50 && s.l.machines[0].core.confirmed > settled + 100
+    let what = if (try s.r.finish(s.l)) is .Err(w) { sentence(w.what) } else { "" }
+    assert what != "stands still for good"
+    // Somebody has to have got 50 more ticks, and all that they had before have to be settled.
+    for (more, less, wrong) in [(50u64, 0u64, false), (49, 0, true), (50, 1, true)] {
+        let t = calm(3)
+        t.r.remember(t.l)
+        assert t.r.late[0].1 == t.l.machines[0].core.confirmed && t.l.machines[0].core.settled < t.l.machines[0].core.confirmed
+        assert t.until(100) == ""
+        for i in 0..3 { t.l.machines[i].core.settled = t.r.late[i].1 }
+        t.l.machines[1].core.confirmed = t.r.late[1].1 + more
+        t.l.machines[1].core.settled -= less
+        what = if (try t.r.finish(t.l)) is .Err(w) { sentence(w.what) } else { "" }
+        assert "$more $less $what" == "$more $less ${if wrong { "stands still for good" } else { "" }}"
+    }
 }
 test "referee: somebody who waits although the match can go on" {
     let s = calm(3)
@@ -543,6 +694,11 @@ test "referee: a word that nobody who is there can use is no reason to go on, an
         s.r.gone = [Gone { heir: c, rule: net.Rule { members, chief: 0 }, ..g.clone() }, Gone { word: c, had: (state, 0), ..g.clone() }]
         assert s.r.can_be_used(s.l, s.r.gone[0]) == (members != (g.word | c) && state == g.had.0)
     }
+    // C had it, and gives it on to B. If C knew more than B does, B has both words only lent.
+    for more in [0u64, 1] {
+        s.r.gone = [Gone { heir: c, ..g.clone() }, Gone { word: c, speaks: g.word, had: (g.had.0, g.had.1 + more), ..g.clone() }]
+        assert s.r.can_be_used(s.l, s.r.gone[0]) == (more == 0)
+    }
 }
 // B has the word of A already, but only lent. It counts if anybody who is there knows as much as A did.
 test "referee: a word that is only lent is no reason to go on when nobody knows as much as its owner did" {
@@ -614,5 +770,49 @@ test "referee: somebody who was sent out for good is only asked, unless somebody
         assert t.until(100) == "" && t.l.machines[1].core.status is .Retrying && !t.l.machines[1].core.list.chairs.all({ x => !x.taken })
         t.r.gone = [Gone { word, start, heir: word_of(t.l.machines[1].core), had: (0, 0), game: t.l.machines[1].core.game, reached: Vec.filled(t.l.n, 2), ..g.clone() }]
         assert (try t.r.in_time(t.l, 1)) is .Err(_) == knows
+    }
+}
+// A and E hear nobody but each other. E sits down there, and then A crashes. The others go on without that chair, and F takes the seat, or nobody does.
+test "referee: whoever lost their chair with the room that gave it stays out only when there is no seat for them" {
+    for taken in [true, false] {
+        let s = calm(4)
+        s.leave(3)
+        assert s.until(60) == "" && !s.l.machines[0].core.list.chairs[3].taken
+        for k in 1..4 { for i in [0u64, 4] { s.cut(i, k, 1_000); s.cut(k, i, 1_000) } }
+        s.begins(4, 4)
+        s.l.join(4, 0)
+        assert s.until(20) == "" && s.l.machines[4].core.me == 3 && s.l.machines[4].core.game == s.l.machines[1].core.game
+        s.crash(0)
+        assert s.until(120) == ""
+        let (h, start): (u64, u64) = (if s.l.machines[1].core.room { 1 } else { 2 }, s.l.machines[4].start)
+        let knows = s.l.machines[h].core.list.seats(start)
+        assert s.l.machines[h].core.room && !knows
+        if taken { s.begins(5, 5); s.l.join(5, h) }
+        s.calms()
+        assert s.until(600) == ""
+        knows = s.l.machines[h].core.list.seats(start)
+        assert knows == !taken && (s.l.machines[4].core.status is .Retrying) == taken
+        assert s.late() == ""
+        if !taken { continue }
+        // Only a few of the quiet steps had a seat for it. Each of them counts, but not for whoever has a chair.
+        let (settled, was) = (s.l.machines[4].core.settled, s.r.came[4])
+        assert was.0 >= settled && was.1 < 60
+        for (quiet, free) in [(true, 8u64), (true, 0), (false, 8)] { s.r.quiet = quiet; s.r.open[h].1 = free; s.r.counts_seats(s.l) }
+        assert s.r.came[4].1 == was.1 + 1 && s.r.came[1].1 == 0
+        // With one more of them it had the time to get in. And as soon as something was settled after it had come, enough of the others know its chair.
+        for (far, free, wrong) in [(settled, 239u64, false), (settled, 240, true), (settled - 1, 0, true)] {
+            s.r.came[4] = (far, free)
+            assert (s.late() == "goes on too late") == wrong
+        }
+        s.r.came[4] = was
+        // The room has a chair for it after all, or for its player at another PC.
+        let chair = s.l.machines[h].core.list.chairs[3].clone()
+        s.l.machines[h].core.list.chairs[3].start = start
+        assert s.late() == "goes on too late"
+        s.l.machines[h].core.list.chairs[3] = chair.clone()
+        s.l.machines[h].core.list.chairs[3].ids.push("key:4")
+        assert s.late() == "goes on too late"
+        s.l.machines[h].core.list.chairs[3] = chair
+        assert s.late() == ""
     }
 }

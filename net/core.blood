@@ -13,7 +13,7 @@ struct View<W, C> { world: W, sure: W, cues: Vec<C>, me: u64, players: Vec<Playe
 /// Somebody with a line, as the ways know them now. `game`: which match their newest packet was about, 0 while none has come. How often this
 /// machine has knocked there on its way to another match, when last, and the no that it got. When they knocked here last, and since when they
 /// have done so without a longer break. `house`: as a program without a player. `begun`: the highest number under which they spoke as a room of this
-/// match that is not known here.
+/// match that is not known here, or stand in it as a player without a chair in this list.
 struct Near { peer: Peer, who: Who, game: u64 = 0, knocks: u64 = 0, knocked: u64 = 0, no: Option<Why> = .None, asked: u64 = 0, asks: u64 = 0, house: bool = false, begun: u64 = 0 }
 
 /// What this machine knows of whoever has a place: what they said last, and when. Times are steps of `clock`, 0 is long ago.
@@ -42,6 +42,8 @@ struct Other<P> {
     /// Somebody else had this seat until now. When they sat down.
     anew: bool
     seated: u64
+    /// The tick before which their chair changed hands, if no row after that was here yet, and whether it was somebody else's until then.
+    sat: Option<(u64, bool)> = .None
     /// When the list went out to them last, and each piece of the world before tick `pack`.
     told: u64
     pack: u64
@@ -103,11 +105,14 @@ struct Core<W, P, C> {
     stays: Vec<(u64, u64)>
     list: List
     /// The mark of `list`, and of the one that the room spoke of last. `root`: the line of the history that `list` is from, `ELSEWHERE` if that is not certain. `strange`:
-    /// that is neither the one of `term` nor the one right before it, of which the list may only lack the last changes.
+    /// that is neither the one of `term` nor the one right before it, of which the list may only lack the last changes. `source`: the number under which it came, or came once more.
     listed: u64
     spoken: u64
+    source: u64 = 0
     root: u64
     strange: bool
+    /// Every row before this tick was closed with `list`, or with an older one.
+    current: u64 = 0
     /// The match under its present number: who holds the room, and who has a say. What this machine said yes to, whose words count no
     /// more, and the highest number it has heard of (part 6.2).
     term: Term
@@ -134,7 +139,11 @@ struct Core<W, P, C> {
     moved: u64
     /// By place, one for each of the nine.
     others: Vec<Other<P>>
+    /// Who had each of them right before that: the next room may go on with an older list, and give a chair back.
+    was: Vec<Other<P>>
     former: Vec<Former<P>>
+    /// The last words of whoever the list here does not have. The list that has them may come later.
+    unknown: Vec<Former<P>> = []
     /// Whoever left and gave this machine their word, one life each. Of those who knew more than it did then: how much that was, as `rank` counts it.
     given: Vec<u64>
     lent: Vec<(u64, u64)>
@@ -215,7 +224,7 @@ fn Core.new<W: World + std.Storable, P: Pad + Copy + Default, C: Copy>(move worl
         setup: set, me, mine, life: 1, tick: 0, world, ring, heard: [[] for _ in 0..RING], floor: 0, rows, sums: Vec.filled(KEPT, NO_SUM), own: Vec.filled(RING, (0, nothing.clone())), fresh: false, spent: false, busy: false,
         confirmed: 0, settled: 0, sure, pad: nothing, due: now, lean: 0, clock: DAWN, beat: now, called: now, asked: now, peers: [], over: [], game: match_number(start, 1), opened: 1, stays: [],
         list, listed, spoken: listed, root: num, strange: false, term: Term.first(num, 0), agreed: num, least: num, top: num, said: 0, tries: 0, room: true, began: 0, lately: LATELY, held: 0,
-        mark: rank(num, 0), since: DAWN, pause: Pause {}, adrift: false, lost: 0, height: (0, 0), moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], former: [], given: [], lent: [], margin: .None, gains: [], paced: 0, newest: (0, 0),
+        mark: rank(num, 0), since: DAWN, pause: Pause {}, was: [Other.new<P>(0) for _ in 0..PLACES], adrift: false, lost: 0, height: (0, 0), moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], former: [], given: [], lent: [], margin: .None, gains: [], paced: 0, newest: (0, 0),
         lacks: false, wrong: .None, copy, wrongs: [], parts: Parts.none(), pages: Parts.none(), packs: [], pieces: 0, porter: Porter.new(set.seats + 1), visit: Visit.new(false, 0, 0), visits: 0, trail: Trail.new(0), hidden: false, page: std.os.target() is .Wasm, seek: false, status: .Alone, out: .None, trouble: "",
         first, errands: [], doorway: Doorway {}, shown: (listed + 1, 0, false), leaving: (0, 0), parting: [], turns: [], parted: 0, left: (0, .None), ear: Ear { told: [], done: 0 }, eye: Eye { tick: 0, part: 0.0, last, fresh: true },
     }
@@ -251,7 +260,7 @@ fn Core.step<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
     // world (part 5.4). In a page the clock may have stood still, but the ways tell that it is shown again.
     let slept = (passed > GONE || mail.any({ m => m is .Hidden { on } && !on })) && !c.alone()
     if slept && !c.adrift { c.adrift = true; c.lost = c.clock }
-    let tries = c.tries
+    let (tries, ahead) = (c.tries, c.tick.to_i64() - c.confirmed.to_i64())
     c.take_in(mail)
     if slept { c.mark = c.forward(); c.adrift = !c.alone() }
     // A long stall is not made up for. Whoever slept right after leaving has said nothing yet: the half second for that begins now (part 6.6).
@@ -261,6 +270,8 @@ fn Core.step<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
         c.beat += (passed - 1) * TICK
         c.due = c.beat
         if c.room && !c.alone() { c.misses(passed - 1) }
+        // A guest has lost its lead, and knows that before the room has heard anything new of it (part 4.4).
+        if !c.room { c.gains.push((c.tick, 16 * (c.tick.to_i64() - c.confirmed.to_i64() - ahead))) }
     }
     // It has as long as anybody to find the others.
     if slept { c.moved = c.clock; c.since = c.clock; if c.tries != tries { c.said = c.clock } }
@@ -361,6 +372,7 @@ fn Core.turn<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: 
     c.clock += 1
     c.pieces = PIECES_ALL
     if c.leaving.0 > 0 && c.may_go() { c.quit() }
+    c.trail.notes(c.term)
     c.notice()
     c.inherit()
     // The yes that it waited for may just have come.
@@ -547,6 +559,7 @@ fn Core.close<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C:
     }
     if rows.len() == 0 { return () }
     c.know(first, rows)
+    c.current = c.confirmed
     if c.tick == c.confirmed { c.due = c.beat + TICK }
     if c.packs.len() == 0 { return () }
     // A packed world stays until whoever takes it has it and has come after. So long every sum is kept, because that can take longer
@@ -598,6 +611,7 @@ fn Core.take_word<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default
     if (x.num, end) >= c.newest {
         c.newest = (x.num, end)
         c.spoken = x.list
+        c.trail.named = (x.num, x.list)
         if x.margin < 255 { c.hears_early(end, x.margin.to_i64() - 127) }
     }
     let same = term.line == c.term.line
@@ -605,6 +619,7 @@ fn Core.take_word<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default
     // It cannot tell how the two belong together, or has no tick that old any more.
     if (!same && term.from != c.term.line) || keep < c.oldest() { c.lacks = true }
     if c.lacks || x.first > keep || end < keep || end < term.start { return () }
+    if !same && c.needs(rank(x.num, end)) { return () }
     let rows = [x.rows[t - x.first].clone() for t: u64 in keep..end]
     c.know(keep, rows)
     if c.sum_at(end) != .Some(x.sum) {
@@ -616,16 +631,21 @@ fn Core.take_word<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default
     c.wrong = .None
     let line = c.term.line
     c.term = term
+    if x.list == c.listed { c.current = end } else if !same { c.current = std.num.min(c.current, keep) }
     c.goes_over(line)
     if x.lag < 255 { c.advance(end.saturating_sub(x.lag)) }
 }
+/// Whether it might forget a word that it has only lent, and whose owner knew more than that: in another history without the list of that one it may forget them all.
+/// Nobody may who knows less. The word may have been used, and whoever sees this machine leave without it would use it once more. So it stays where it is, until
+/// there is a number in which it knows as much.
+fn Core.needs<W, P, C>(c: Core<W, P, C>, known: u64) -> bool { (c.strange || c.spoken != c.listed) && c.lent.any({ x => x.1 > known }) }
 /// It stands in another number now, or in the same one again; until now it stood in the history `line`. In another one without the list of that it knows nobody
 /// (part 5.8), unless that grew right out of the one that its list is from. The words that it was given may be somebody else's there. It forgets them only now, because until
 /// now it said that it has them, and `inherit` takes them again if that list still knows whoever left.
 fn Core.goes_over<W, P, C>(mut c: Core<W, P, C>, line: u64) {
     let (same, strange) = (c.term.line == line, c.strange)
     if c.spoken == c.listed { c.strange = false; c.root = c.term.line } else if !same { c.strange = c.term.from != c.root }
-    if !same && (strange || c.strange) { c.given = []; c.lent = []; c.trail.ended = [] }
+    if !same && (strange || c.strange) { c.given = []; c.lent = []; c.trail.ended = []; c.trail.terms = [] }
     // By which start somebody was known who has no chair any more nobody can tell there.
     if !same { c.former = [] }
 }
@@ -672,8 +692,8 @@ fn Core.rows_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
 fn Core.word_from<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, first: u64) -> Option<(Bits, u64)> {
     let .Some((rows, right)) = c.rows_from(first) else { return .None }
     let (before, end) = (c.row(first + KEPT - 1), first + rows.len())
-    // Whoever has not said yes to this number yet has sent their presses to the room before, and what this machine has heard of them is old.
-    let margin = if c.others[p].upto == 0 || c.others[p].said.num != c.term.num { 255 } else { std.num.min((c.others[p].upto + 127).saturating_sub(c.confirmed), 254) }
+    // Whoever has not said yes to this number yet has sent their presses to the room before, and what this machine has heard of them is old. The same when nothing of them has come lately.
+    let margin = if c.others[p].upto == 0 || c.others[p].heard + LATELY < c.clock || c.others[p].said.num != c.term.num { 255 } else { std.num.min((c.others[p].upto + 127).saturating_sub(c.confirmed), 254) }
     let term: Option<Term> = if c.others[p].said.state == c.term.num { .None } else { .Some(c.term) }
     let w = c.head(ROOM)
     Word { num: c.term.num, term, list: c.spoken, first, margin, lag: std.num.min(end.saturating_sub(c.settled), 255), sum: right, rows }.write(before, mut w)
@@ -755,10 +775,15 @@ fn Core.hears<W, P, C>(c: Core<W, P, C>) -> u64 {
     for p in 0..PLACES { if c.others[p].life > 0 && c.others[p].heard + window >= c.clock { out |= 1 << p } }
     out
 }
+/// Whether it misses a world that somebody can still give it: the room that has it may be there, or somebody is heard who knows more and can hold the room. When they are all gone, what
+/// this machine has is the best that is left.
+fn Core.misses_world<W, P, C>(c: Core<W, P, C>) -> bool {
+    c.lacks && (!c.adrift || c.others.any({ o => o.life > 0 && o.heard + LATELY >= c.clock && o.said.fit > 0 && c.behind(o.said) }))
+}
 /// How well this machine can hold the room: as in `Said.fit`.
 fn Core.fit<W, P, C>(c: Core<W, P, C>) -> u64 {
     // Whoever differs may be the one whose world is right. But a machine that was wrong twice computes wrongly (part 5.6).
-    if c.lacks || c.strange || c.leaving.0 > 0 { 0 } else if c.hidden || c.wrongs.len() > 1 { 1 } else if c.page { 2 } else { 3 }
+    if c.misses_world() || c.strange || c.leaving.0 > 0 { 0 } else if c.hidden || c.wrongs.len() > 1 { 1 } else if c.page { 2 } else { 3 }
 }
 
 fn Core.head<W, P, C>(c: Core<W, P, C>, kind: u64) -> Bits {
