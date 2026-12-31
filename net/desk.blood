@@ -105,7 +105,7 @@ fn Core.learn<W, P: Copy + Default, C>(mut c: Core<W, P, C>, who: Who) {
     // A start is only a number, and somebody else may give it for their own.
     if i != c.me && !who.ids.any({ id => old.ids.contains(id) }) { return () }
     if i != c.me && c.list.bars(who) { c.send_out(i, true); return () }
-    c.list.sit(i, who, old.life.to_u64(), old.visit.to_u64())
+    c.list.sit(i, who, old.life.to_u64(), old.visit.to_u64(), old.line, old.since)
     // A way that is down just now takes nothing away.
     if c.list.chairs[i].ids.len() < old.ids.len() && !c.list.chairs[i].ids.any({ id => !old.ids.contains(id) }) { c.list.chairs[i].ids = old.ids.clone() }
     if c.list.chairs[i].name.len() == 0 { c.list.chairs[i].name = old.name.clone() }
@@ -369,11 +369,11 @@ fn Core.sit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, vis
     let life = c.list.next_life(i, c.place(), lives)
     if life == 0 { return () }
     c.list.sent_out.retain { x => x != who.start }
-    c.list.sit(i, who, life, visit)
+    let old = c.list.chairs[i].clone()
+    let back = old.start == who.start || by_now(old.ids).any({ id => by_now(who.ids).contains(id) })
+    c.list.sit(i, who, life, visit, c.term.line.to_u32(), (c.confirmed << 1 | (if back { 0 } else { 1 })).to_u32())
     c.changed()
     let p = c.list.place(i)
-    // Also where nobody has sat before.
-    if c.others[p].sat is .None { c.others[p].sat = .Some((c.confirmed, true)) }
     c.others[p].seated = c.clock
     c.others[p].heard = c.clock
     c.porter.answers.retain { x => x.peer != to }
@@ -384,8 +384,6 @@ fn Core.sit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, vis
 /// The room has changed its list. Every word tells its mark, and whoever does not have it yet says so.
 fn Core.changed<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
     c.porter.changed = c.confirmed
-    // Every tick here was closed before that.
-    c.current = c.confirmed
     c.list.changes = ((c.list.changes.to_u64() + 1) & 255).to_u8()
     c.take_list(c.term.num, false)
     // Whoever got the one before just now does not wait all of the 20 steps for it: the lines may be gone by then.
@@ -412,17 +410,11 @@ fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, num: u64, far: 
             // nothing of whom the rule there means by this life.
             let old = c.others[p].life
             if !strange && old != life && c.counts(one(p, old)) { c.former.push(Former { place: p, start: c.others[p].start, ids: c.others[p].ids.clone(), said: c.others[p].said.clone(), parted: c.others[p].parted, heard: c.others[p].heard }) }
-            let back = c.others[p].start == start || by_now(c.list.chairs[i].ids).any({ id => by_now(c.others[p].ids).contains(id) })
             // The room before may have given the chair away, and the next one knows nothing of that. Then it is the same stay as before.
             let known = if c.was[p].life == life && c.was[p].start == start { c.was[p].clone() } else { Other.new(life) }
-            // And if nobody has been there since they lost it, the newest row here shows what they pressed themselves. So does each tick of the room that has this list: it has never
-            // known of anybody else there.
-            let theirs = known.start == start && ((num & WHO == c.term.num & WHO && c.confirmed > c.term.cut) || (c.others[p].sat is .Some((t, _)) && c.stayed(i, t)))
             c.was[p] = c.others[p].clone()
             c.others[p] = known
             c.others[p].start = start
-            // From `current` on the rows here may be from after the change.
-            if old > 0 && !theirs { c.others[p].sat = .Some((c.current, !back)) }
             c.recalls(i, p)
             if c.list.chairs[i].taken { c.out = .None }
         }
@@ -843,9 +835,12 @@ fn Core.move_in<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, 
     // Back in the match that it has left: whoever is a stranger there is told so again.
     if c.left.0 == v.game { c.left = (0, .None) }
     c.begin_anew(v.game, v.list, v.me, got.term.num, got.tick)
+    // Whom it refused at its own door may be on the way to this match as well, and then the two need their line here.
+    c.porter.answers.clear()
     if v.own { c.trail.entered = entered }
     c.room = false
     c.term = got.term
+    c.notes_line()
     c.spoken = v.spoken
     c.settled = got.settled
     c.trouble = ""
@@ -889,7 +884,7 @@ fn Core.begin_anew<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, game: u6
     c.wrong = .None
     c.parts = Parts.none(); c.pages = Parts.none()
     c.margin = .None; c.gains = []; c.came = .None
-    c.current = 0
+    c.notes_line()
     c.newest = (0, 0)
     c.lean = 0
     c.strange = false
@@ -1097,7 +1092,9 @@ fn Core.close_lines<W, P, C>(mut c: Core<W, P, C>) {
     let done: Vec<Peer> = []
     for k in 0..old.len() {
         let to = old[k].0
-        let stays = (c.visit.on && c.visit.goal == left) || (c.start_of(to) is .Some(start) && (c.list.seats(start) || (c.visit.on && c.visit.list.seats(start))))
+        // By itself it may have set out for a match since in which they are: then this line is the way there.
+        let leads = c.visit.on && c.visit.goal != 0 && c.peers.any({ x => x.peer == to && x.game == c.visit.goal })
+        let stays = leads || (c.visit.on && c.visit.goal == left) || (c.start_of(to) is .Some(start) && (c.list.seats(start) || (c.visit.on && c.visit.list.seats(start))))
         let there = k < c.guessed || c.peers.any({ x => x.peer == to && x.game == left })
         if there && !stays && !done.contains(to) { done.push(to); c.part_from(to, .Goodbye) }
     }
