@@ -1293,9 +1293,12 @@ fn Scene.goes_to_b(mut s: Scene, list: net.List, far: bool) -> u64 {
     if far { let _ = s.follows(0, list.mark() + 1) }
     s.follows(1, list.mark())
 }
-// C goes over into a history that came right out of its own, without the list of that one. Whether it still knows everybody hangs on where the list is from that it has.
+// C goes over into a history that came right out of its own, without the list of that one. Whether it still knows everybody hangs on where the list is from that it has. With one from two before it does if the last
+// room goes on with the very list of which the one between spoke last (case 14): then nobody has come or gone since. But not if it knew nobody there already (case 15), and it has to be a room in which it
+// stood: a later one, into which it could not go over, may have named that list as well (case 16). When the last room changes its list after that, C misses changes of two rooms, and knows nobody any more. For
+// whoever has the list of the last room, or of the one right before, nothing changes then: also when it got that one only here (case 17), and when it lacks more than one change of its own room (case 18).
 test "list: whoever goes over needs a list of the new history or of the one right before" {
-    for case in 0..14 {
+    for case in 0..19 {
         let s = scene(4, 2)
         let (m, l) = (s.num(), net.World.fresh(s.core().list))
         l.changes += 1
@@ -1308,7 +1311,31 @@ test "list: whoever goes over needs a list of the new history or of the one righ
             0 => { s.lab.machines[2].core.spoken = l.mark(); s.lists(s.peer(0), m, l.mark(), l) }
             1 => { s.steps(LONG); let mine = s.names(m, 2); for _ in 0..4 { for k in [0u64, 1, 3] { s.says(k, lost(mine, m, s.first())) }; s.steps(1) }; assert s.core().room && s.num() == mine }
             // Two before.
-            2 => { let _ = s.follows(1, l.mark()) }
+            2 | 14 => { let _ = s.follows(1, l.mark()) }
+            15 => { let _ = s.follows(1, l.mark()); let _ = s.follows(3, l.mark() + (9 << 16)) }
+            16 => {
+                let (n, t) = (s.follows(1, l.mark()), s.first())
+                let late = s.names(n, 3)
+                let term = net.Term { num: late, line: late, from: n, cut: t + 3, start: t + 3, rule: s.rule([0, 1, 2, 3], 3), before: s.core().term.rule }
+                s.rules(3, net.Word { term: .Some(term), list: l.mark() + (9 << 16), ..s.word(late, t + 3, 0) })
+                s.steps(1)
+                assert s.num() == n && s.core().spoken == l.mark() + (9 << 16)
+            }
+            17 => {
+                let before = s.follows(0, l.mark())
+                let n = s.follows(1, l.mark() + (1 << 16))
+                for _ in 0..net.TOLD + 4 { s.says(3, lost(n, before, s.first())); s.steps(1) }
+                s.lists(s.peer(3), before, l.mark(), l)
+                s.steps(1)
+                s.rules(1, net.Word { list: l.mark() + (2 << 16), ..s.word(n, s.first(), 1) })
+                s.steps(1)
+                assert s.num() == n && s.core().listed == l.mark() && s.core().fit() == 3
+            }
+            18 => {
+                let n = s.follows(1, s.core().listed)
+                for k: u64 in 1..4 { s.rules(1, net.Word { list: l.mark() + (k << 16), ..s.word(n, s.first(), 1) }); s.steps(1) }
+                assert s.num() == n && s.core().spoken == l.mark() + (3 << 16) && s.core().fit() == 3
+            }
             // B's list was there before C went over into its number, because more ticks were missing than came. Or they never came, and D's history is another one.
             3 | 4 => {
                 let (n, t) = (s.names(m, 1), s.first())
@@ -1334,8 +1361,13 @@ test "list: whoever goes over needs a list of the new history or of the one righ
         }
         s.steps(1)
         let p: u64 = if case == 3 || case == 4 { 3 } else if case == 8 || case == 11 { 1 } else { 0 }
-        let n = if case == 9 || case == 13 { s.follows_again(again, l.mark() + (9 << 16)) } else { s.follows(p, l.mark() + (9 << 16)) }
-        assert case * 10 + (if s.num() == n { s.core().fit() } else { 9 }) == case * 10 + (if case == 2 || case == 4 || case == 5 || case == 7 || case == 10 || case == 11 || case == 13 { 0 } else { 3 })
+        let n = if case == 9 || case == 13 { s.follows_again(again, l.mark() + (9 << 16)) } else { s.follows(p, l.mark() + (if case == 14 { 0 } else { 9 << 16 })) }
+        for changed in [false, true] {
+            let knows = if case == 14 { !changed } else { !(case == 2 || case == 4 || case == 5 || case == 7 || case == 10 || case == 11 || case == 13 || (case > 14 && case < 18)) }
+            assert "$case $changed ${s.num() == n} ${s.core().fit()}" == "$case $changed true ${if knows { 3u64 } else { 0u64 }}"
+            s.rules(net.owner(n), net.Word { list: l.mark() + (10 << 16), ..s.word(n, s.first(), 1) })
+            s.steps(1)
+        }
     }
 }
 // B's room came right out of the history in which C stood with the right list. So C lacks no more than the last changes: each room gives lives of its own, and nobody in B's list
