@@ -114,22 +114,27 @@ fn Core.hear_former<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: 
     // In a newer number than this one the match may have gone on, or may still do so with them (part 6.8).
     for y in mut c.peers { if y.peer == from { y.begun = std.num.max(y.begun, x.state) } }
     if c.room && p < PLACES && x.heir is .None && c.others[p].told + PIECE_AGAIN <= c.clock { c.send_list(p, from) }
-    // Or they were out before this machine came, and give it their word by the list that it has shown them. Then their own word is among those that they have. In one number the same place and life is
-    // the same person for everybody who stands in it (part 5.8), so that says whose it is.
-    if x.heir is .Some(_) && x.state == c.term.num && !c.former.any({ f => f.said.life == x.life && f.start == start }) {
-        for k in 0..PLACES {
-            if life_of(x.speaks, k) != x.life || x.less >> k & 1 == 1 || !c.counts(one(k, x.life)) || c.others[k].life == x.life { continue }
-            c.former.push(Former { place: k, start, ids: c.who_of(from).ids.clone(), said: x.clone(), parted: 0, heard: 0 })
-            break
-        }
-    }
-    let .Some(k) = c.former.find_index({ f => f.said.life == x.life && f.start == start && c.machine_of(start, f.ids) == .Some(from) }) else { c.keeps(from, start, x); return () }
+    let .Some(k) = c.former.find_index({ f => f.said.life == x.life && f.start == start && c.machine_of(start, f.ids) == .Some(from) }) else { c.keeps(PLACES, start, c.who_of(from).ids, x); return () }
     c.hear_late(k, .Some(from), x)
 }
+/// Or they were out before this machine came, so that it never had them on a list. Then their own word is among those that they have. In one number the same place and life is the same person for
+/// everybody who stands in it (part 5.8), so that says which place they had, as soon as this machine stands in that number as well.
+fn Core.makes_out<W, P: Copy, C>(mut c: Core<W, P, C>) {
+    for i in 0..c.unknown.len() {
+        let (place, start, x) = (c.unknown[i].place, c.unknown[i].start, c.unknown[i].said.clone())
+        if x.state == c.term.num && !c.former.any({ f => f.said.life == x.life && f.start == start }) {
+            for k in if place < PLACES { place..place + 1 } else { 0..PLACES } {
+                if life_of(x.speaks, k) != x.life || x.less >> k & 1 == 1 || !c.counts(one(k, x.life)) || c.others[k].life == x.life { continue }
+                c.former.push(Former { place: k, ..c.unknown[i].clone() })
+                break
+            }
+        }
+    }
+}
 /// Last words of somebody whom the list here does not have. They came while this machine heard nothing, and nobody may hear them any more when the list comes that says whose words these
-/// are (part 6.6). So the newest of them stay as they are, with how often they came and what was proven on that line.
+/// are (part 6.6). So the newest of them stay as they are, with how often they came and what was proven on that line. `place`: which one they had, if somebody else has handed them on.
 const UNKNOWN: u64 = 8
-fn Core.keeps<W, P: Copy, C>(mut c: Core<W, P, C>, from: Peer, start: u64, move x: Said<P>) {
+fn Core.keeps<W, P: Copy, C>(mut c: Core<W, P, C>, place: u64, start: u64, ids: [str], move x: Said<P>) {
     if x.heir is .None { return () }
     let k = c.unknown.find_index({ f => f.start == start }) ?? c.unknown.len()
     let parted: u64 = 1
@@ -139,12 +144,12 @@ fn Core.keeps<W, P: Copy, C>(mut c: Core<W, P, C>, from: Peer, start: u64, move 
         let _ = try c.unknown.remove(k)
     } else if k == UNKNOWN { let _ = try c.unknown.remove(0) }
     x.pads = []
-    c.unknown.push(Former { place: PLACES, start, ids: c.who_of(from).ids, said: x, parted, heard: c.clock })
+    c.unknown.push(Former { place, start, ids: ids.to_vec(), said: x, parted, heard: c.clock })
 }
 /// Somebody new has chair `i`, at place `p`. They may have said their last words here before this list came.
 fn Core.recalls<W, P: Copy, C>(mut c: Core<W, P, C>, i: u64, p: u64) {
     let (start, life) = (c.list.chairs[i].start, c.list.chairs[i].life.to_u64())
-    let .Some(k) = c.unknown.find_index({ f => f.start == start && f.said.life == life && c.list.chairs[i].ids.any({ id => f.ids.contains(id) }) }) else { return () }
+    let .Some(k) = c.unknown.find_index({ f => f.start == start && f.said.life == life && (f.place == p || c.list.chairs[i].ids.any({ id => f.ids.contains(id) })) }) else { return () }
     c.top = std.num.max(c.top, c.unknown[k].said.num)
     c.trail.begun = std.num.max(c.trail.begun, c.unknown[k].said.state)
     c.others[p].said = c.unknown[k].said.clone()
@@ -169,9 +174,9 @@ fn Core.hear_late<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
 /// the place and the life alone it could be somebody of another history, so the start has to be the same as well.
 fn Core.hear_passed<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, move x: Passed<P>) {
     let (p, start, life) = (x.place, x.start, x.said.life)
-    if p == c.place() { return () }
+    if p == c.place() && life == c.life { return () }
     if c.others[p].life == life && c.others[p].start == start { c.hear_said(p, .None, x.said); return () }
-    if c.former.find_index({ f => f.place == p && f.said.life == life && f.start == start }) is .Some(k) { c.hear_late(k, .None, x.said) }
+    if c.former.find_index({ f => f.place == p && f.said.life == life && f.start == start }) is .Some(k) { c.hear_late(k, .None, x.said) } else { c.keeps(p, start, [], x.said) }
 }
 /// Hands on the last words that this machine has heard to the one who has to take that word, as long as they do not say that they have it: none of those
 /// packets may have reached them, and without the word nobody may be able to go on. A new room may have begun already and need it for its first tick.

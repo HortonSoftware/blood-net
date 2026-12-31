@@ -151,8 +151,10 @@ test "goodbye: the last words of whoever had the chair before still count" {
 }
 // D was out before B came, so B does not know it. D gives B its word all the same, and says among its words which place it had. That counts from the second packet on, when D stands in the number of B: there
 // the same place and life is the same person. Not when no rule has that life, or when B knows somebody else by it. A word of C that D has only lent, with the same life, is not taken for D's own.
+// It is the same when A hands those words on, and also when B itself has the chair of D by now (how 9), or comes into D's number only after them (how 10). Then it is the place that A says, also when
+// D has a word of C, who had the same life (how 12).
 test "goodbye: whoever was out before this machine came says which place they had" {
-    for how in 0..7 {
+    for how in 0..13 {
         let s = scene(4, 1)
         let (m, t, mine, c) = (s.num(), s.first(), s.life(3), s.life(2))
         for p in [2u64, 3] {
@@ -162,15 +164,27 @@ test "goodbye: whoever was out before this machine came says which place they ha
             s.lab.machines[1].core.list.chairs[p].life = new.to_u8()
             s.lab.machines[1].core.others[p] = net.Other.new(new)
         }
+        // The chair of B was that of somebody else before, who has a say.
+        let (place, life) = if how == 9 { (1u64, s.life(1)) } else { (3u64, mine) }
+        if how == 9 { s.lab.machines[1].core.life = life % 127 + 1; s.lab.machines[1].core.list.chairs[1].life = (life % 127 + 1).to_u8() }
+        if how == 12 { let all = net.one(0, s.life(0)) | net.one(1, s.life(1)) | net.one(2, mine) | net.one(3, mine); s.lab.machines[1].core.term.rule.members = all; s.lab.machines[1].core.term.before.members = all }
         s.steps(LONG)
-        let own = net.Said { life: mine, speaks: net.one(3, mine), heir: .Some(1), ..farewell(m, m, t) }
+        let next = net.number_above(m, 0, s.life(0))
+        let own = net.Said { life, speaks: net.one(place, life), heir: .Some(1), ..farewell(m, m, t) }
         let x = match how {
-            1 => net.Said { state: net.number_above(0, 0, s.life(0)), ..own }, 3 => net.Said { speaks: 0, ..own }, 4 => net.Said { speaks: net.one(4, mine), ..own },
-            5 => net.Said { life: c, speaks: net.one(2, c) | net.one(4, c), less: 4, need: net.rank(m, t + 9), ..own }, _ => own,
+            1 => net.Said { state: net.number_above(0, 0, s.life(0)), ..own }, 3 | 8 => net.Said { speaks: 0, ..own }, 4 => net.Said { speaks: net.one(4, mine), ..own },
+            5 => net.Said { life: c, speaks: net.one(2, c) | net.one(4, c), less: 4, need: net.rank(m, t + 9), ..own }, 10 => net.Said { num: next, state: next, ..own },
+            12 => net.Said { speaks: net.one(2, mine) | net.one(3, mine), ..own }, _ => own,
         }
-        for _ in 0..(if how == 2 { 1u64 } else { 3 }) { s.says(3, x); s.steps(1) }
-        let word: Vec<u64> = if how == 0 { [net.one(3, mine)] } else { [] }
-        assert "$how ${s.core().given}" == "$how $word" && (s.sent(net.NO) > 0) == (word.len() > 0)
+        for _ in 0..(if how == 2 || how == 11 { 1u64 } else { 3 }) { if how >= 7 && how != 10 { s.hands_on(0, place, s.lab.machines[3].start, x) } else { s.says(3, x) }; s.steps(1) }
+        if how == 10 {
+            assert s.core().given.len() == 0
+            s.rules(0, net.Word { term: .Some(net.Term { num: next, line: s.core().term.line, from: s.core().term.from, cut: s.core().term.cut, start: t, rule: s.core().term.rule, before: s.core().term.rule }), ..s.word(next, t, 1) })
+            s.steps(1)
+            assert s.num() == next
+        }
+        let word: Vec<u64> = if how == 0 || how == 7 || how == 9 || how == 10 { [net.one(place, life)] } else if how == 12 { [net.one(3, mine), net.one(2, mine)] } else { [] }
+        assert "$how ${s.core().given}" == "$how $word" && (s.sent(net.NO) > 0) == (how == 0) && s.core().former.len() < 2
     }
 }
 
@@ -675,11 +689,24 @@ test "goodbye: whoever leaves has said it often enough after one step" {
     }
 }
 
+// Among its last words B says its own: whoever came later may never have had it on a list, and sees by that which place it had. Not with a list of another history, where that may be somebody
+// else's. The word of whoever had the same chair before stays as it is, because only one of the two can stand there.
+test "goodbye: whoever leaves says which place it had" {
+    for how in 0..3 {
+        let s = scene(3, 1)
+        let (own, old) = (net.one(1, s.life(1)), net.one(1, s.life(1) % 127 + 1))
+        if how == 1 { s.lab.machines[1].core.strange = true } else if how == 2 { s.lab.machines[1].core.given = [old] }
+        s.lab.machines[1].core.quit()
+        s.steps(1)
+        assert s.said(0)?.heir is .Some(_) && s.said(0)?.speaks == match how { 0 => own, 1 => 0, _ => old }
+    }
+}
+
 // D came while B heard nothing, and leaves with a word for B before B has the list in which D is. That comes a second later from C, and by then nothing is heard of D any more. Its word counts
 // as if D had said it only then: not after one packet alone, not for another stay of D's, and not when that line was somebody else's. Of eight more such people B keeps the newest eight, and
-// none of them for its next match. When the word is for C, B hands it on.
+// none of them for its next match. When the word is for C, B hands it on. In the last case B has all of that only from C.
 test "goodbye: last words count also when the list that says whose they are comes later" {
-    for case in 0..6 {
+    for case in 0..7 {
         let s = scene(4, 1)
         let (m, t, l) = (s.num(), s.first(), s.missed_d())
         let life = l.chairs[3].life.to_u64()
@@ -690,7 +717,7 @@ test "goodbye: last words count also when the list that says whose they are come
         if case == 3 { for y in mut s.lab.machines[1].core.peers { if y.who.start == l.chairs[3].start { y.who.ids = ["key:77"] } } }
         s.steps(1)
         for k in 0..net.TOLD {
-            if k > 0 && k < (if case == 1 { 2 } else { 3 }) { s.says(3, last) }
+            if k > 0 && k < (if case == 1 { 2 } else { 3 }) { if case == 6 { s.hands_on(2, 3, l.chairs[3].start, last) } else { s.says(3, last) } }
             if case == 4 && k > 9 && k < 18 {
                 let peer = net.Peer { id: 2_000 + k }
                 s.lab.machines[1].news.push(.Came { peer, who: who(50 + k, 9_000 + k) })
@@ -702,7 +729,7 @@ test "goodbye: last words count also when the list that says whose they are come
         assert s.core().given.len() == 0 && s.core().unknown.len() == (if case == 4 { 8 } else { 1 })
         s.lists(s.peer(2), m, l.mark(), l)
         for _ in 0..net.LATELY + 1 { s.says(2, lost(m, m, t)); s.steps(1) }
-        assert s.core().list.chairs[3].taken && s.core().given == (if case == 0 { [net.one(3, life)] } else { [] })
+        assert s.core().list.chairs[3].taken && s.core().given == (if case == 0 || case == 6 { [net.one(3, life)] } else { [] })
         if case == 5 { assert s.sent(net.PASSED) > 0 && s.core().top >= num && s.core().trail.begun == num } else { assert s.sent(net.PASSED) == 0 }
         s.lab.machines[1].core.quit()
         assert s.core().unknown.len() == 0
