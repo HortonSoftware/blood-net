@@ -349,19 +349,16 @@ fn Core.hear<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
     if head.game != c.game || (c.comes_anew() && !(head.kind == PLAYER && says_goodbye<P>(bytes, at)?)) { c.hear_there(from, start, head, bytes, mut at)?; return () }
     if c.hear_unknown(from, start, head.kind, bytes, at)? { return () }
     if head.kind == PIECE && c.astray() { let x = Piece.read(bytes, mut at)?; c.hear_list(start, x, bytes[at / 8..bytes.len()]); return () }
-    let .Some(i) = seat else {
-        if head.kind == PLAYER { let x: Said<P> = Said.read(bytes, mut at)?; c.hear_former(PLACES, from, start, x) }
-        if head.kind == NO { c.hear_no(PLACES, Why.from(head.why.to_u8())) }
-        if head.kind == ROOM { let x: Word<P> = Word.read(bytes, mut at, { _ => .None })?; c.hear_term(from, start, x) }
-        if head.kind == PASSED { let x: Passed<P> = Passed.read(bytes, mut at)?; c.keeps(x.place, x.start, c.who_of(from).ids, start, x.said) }
-        return ()
-    }
+    let .Some(i) = seat else { return c.hear_other(from, start, head, bytes, mut at)? }
     let p = c.list.place(i)
     if c.others[p].life == 0 { return () }
+    // Whoever has no chair any more may have been sent out, and can say anything. So they count like a member only as long as their life has a say, and only when this match does not go on by itself (part 3.1).
+    if !c.list.chairs[i].taken && head.kind != PLAYER && !(c.needs_others() && c.has_a_say(one(p, c.others[p].life))) { return c.hear_other(from, start, head, bytes, mut at)? }
     match head.kind {
         PLAYER => {
             let x: Said<P> = Said.read(bytes, mut at)?
-            if x.life == c.others[p].life { c.hear_said(p, .Some(from), x) } else { c.hear_former(p, from, start, x) }
+            // Of whoever has no say any more either only last words are kept.
+            if x.life == c.others[p].life && (x.heir is .Some(_) || c.is_part(p, x.life)) { c.hear_said(p, .Some(from), x) } else { c.hear_former(p, from, start, x) }
         }
         ROOM => {
             let before = c.row_before(reach(bytes)?.1)
@@ -371,6 +368,17 @@ fn Core.hear<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
         PIECE => { let x = Piece.read(bytes, mut at)?; c.hear_piece(p, x, bytes[at / 8..bytes.len()]) }
         NO => c.hear_no(p, Why.from(head.why.to_u8()))
         PASSED => { let x: Passed<P> = Passed.read(bytes, mut at)?; c.hear_passed(x, p) }
+        _ => ()
+    }
+}
+
+/// The same from somebody without a chair here.
+fn Core.hear_other<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + std.Storable, C: Copy>(mut c: Core<W, P, C>, from: Peer, start: u64, head: Head, bytes: [u8], mut at: u64) fails { std.Malformed } {
+    match head.kind {
+        PLAYER => { let x: Said<P> = Said.read(bytes, mut at)?; c.hear_former(PLACES, from, start, x) }
+        NO => c.hear_no(PLACES, Why.from(head.why.to_u8()))
+        ROOM => { let x: Word<P> = Word.read(bytes, mut at, { _ => .None })?; c.hear_term(from, start, x) }
+        PASSED => { let x: Passed<P> = Passed.read(bytes, mut at)?; c.keeps(x.place, x.start, c.who_of(from).ids, start, x.said) }
         _ => ()
     }
 }

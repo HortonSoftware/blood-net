@@ -79,7 +79,7 @@ The seam to [ways.md](ways.md). The block at the end of this part is `net/ways.b
 - **A `Peer` is one start of one program over all ways together.** The room counts promises by it, and everything goes out on every open line.
 - **After `shut`** the next `who(.None).start` is another number: a room that is closed and opened again in the same program has forgotten its promises too.
 - **`Who.ids`** holds all that is proven, so whoever came by Steam yesterday and by link today finds their seat. `owner` is for bans of borrowed copies.
-- **Every machine of a match puts up the same sign**, so a link stays good as long as one of them is there, and leads to any of them. Only this differs: `host` is empty on the holder; `seek` is each player's own wish; `name` is each one's own in the match of a program without a player; and `taken` is 0 on such a program that holds the room behind an open door and has heard nobody with a seat for ten seconds.
+- **Every machine of a match puts up the same sign**, so a link stays good as long as one of them is there, and leads to any of them. Only this differs: `host` is empty on the holder; `seek` and `waits` are each player's own wishes, and `waits` is there from the moment when a way ended with `NoAnswer` until its player tries something else; `name` is each one's own in the match of a program without a player; and `taken` is 0 on such a program that holds the room behind an open door and has heard nobody with a seat for ten seconds.
 - **A wish has a function of its own**, because behind a flood of packets it would wait.
 
 What no signature shows. The room relies on all of it:
@@ -162,6 +162,8 @@ pub struct Sign {
     pub host: Option<Peer> = .None
     /// This player looks for any open match. See "Quick match".
     pub seek: bool = false
+    /// The last `dial` got no answer, neither yes nor no, and its player still wants to go there. A way that can asks on by itself.
+    pub waits: bool = false
     /// For the list of open matches, at most 32 characters.
     pub name: str = ""
     /// What friends read in Steam under "View game info", such as "Round 3 of 5".

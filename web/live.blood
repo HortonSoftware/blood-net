@@ -21,8 +21,8 @@ pub struct Desk {
     /// Where pages find this program itself, and when it looks again.
     link: str = "", looks: u64 = 0
     /// What is told next, with its bytes, and where this player wants to go. `wanted`: the code of the last link that they have opened or typed, until they shut their door. Only for that
-    /// room the way opens it again.
-    tidings: Vec<(net.Tiding, Vec<u8>)> = [], wishes: Vec<str> = [], wanted: str = ""
+    /// room the way opens it again. `let_go`: that of the room that this machine has just left on the way there. The next sign says why.
+    tidings: Vec<(net.Tiding, Vec<u8>)> = [], wishes: Vec<str> = [], wanted: str = "", let_go: str = ""
     /// When this player was sent last to somebody else who is at home in the room of their match, and whether they are on the way there: that room stays the one of their match.
     moved: u64 = 0, over: bool = false
     /// Why the server makes no room for this match.
@@ -113,7 +113,7 @@ const LINK: u64 = 100 * SECOND
 const PASS: u64 = 180 * SECOND
 /// So long somebody on the way waits in a room where nobody is at home, and so long after their last word somebody there counts as awake.
 const WHILE: u64 = 3 * SECOND
-/// A room gives up 40 s after it has set out, and its page may have stood still for nearly all of them. The way has to tell it before that, or nobody asks on.
+/// A room gives up 40 s after it has set out if nobody there has come, and its page may have stood still for nearly all of them. Then the way has told it before that.
 const PATIENT: u64 = 35 * SECOND
 /// How many starts of programs are remembered. Of those that nobody needs any more only the last few whole, of the others 40 bytes: a server that runs for weeks shall not grow with each
 /// player who was there once.
@@ -227,6 +227,9 @@ fn Desk.open(mut d: Desk, sign: net.Sign) needs { net.Shelf, Pipes, std.sys.Rand
     d.over = false
     d.due = 0
     if d.visits.find_index({ v => v.aim == .Dial }) is .Some(i) { d.moves_in(i) } // the dial has led in
+    // The room has given up, and its player has not: somebody was there, and said neither yes nor no. Their answer was lost with this network or while this page stood still, or their match stands still itself.
+    if sign.waits && d.let_go != "" && d.let_go == d.wanted && d.is_alone() { if d.visits.find_index({ v => v.aim == .Leaving && v.code == d.wanted }) is .Some(i) { d.asks_on(i) } }
+    d.let_go = ""
     for v in mut d.visits { if v.aim == .Match { for m in mut v.members {
         // What they were told of this match is from before.
         if m.line != 0 { m.said = 0 }
@@ -280,7 +283,7 @@ fn Desk.dial(mut d: Desk, code: str) needs { net.Shelf, Pipes } {
 fn Desk.leave(mut d: Desk, code: str) needs { Pipes } {
     let .Some(i) = d.visits.find_index({ v => v.code == code && (v.aim == .Match || v.aim == .Dial) }) else { return }
     if d.visits[i].aim == .Match && d.over { return } // the way there is over, and they are at home there as before
-    if d.visits[i].aim == .Match { Pipes.show("") }
+    if d.visits[i].aim == .Match { Pipes.show("") } else { d.let_go = code.clone() }
     d.visits[i].aim = .Leaving
     d.visits[i].until = d.age + 10 * SECOND
     d.due = 0
@@ -481,9 +484,9 @@ fn Desk.minds_visit(mut d: Desk, i: u64) -> bool needs { Pipes, std.sys.Random }
     // The same for whoever was sent to somebody in the room of their own match. They stay there, and let others in again.
     if aim == .Match && d.over && d.visits[i].greeted && d.visits[i].me != 0 && quiet { d.visits[i].greeted = false; d.tidings.push((.Refused(WAY, .NoAnswer), [])) }
     if aim == .Dial && (over || first) && !d.visits[i].greeted {
-        // Whoever is in the room and says nothing has a page that stands still, as on a phone that shows something else. While the socket is down nobody knows who is there.
+        // Whoever is in the room and says nothing has a page that stands still, as on a phone that shows something else. While the socket is down, or before it was ever up, nobody knows who is there.
         let (been, unsure) = (d.visits[i].been, !d.has_been(i) || !d.visits[i].members.is_empty())
-        let waits = d.is_alone() && (slept || been && (first || unsure))
+        let waits = d.is_alone() && (slept || first || unsure)
         if waits { d.asks_on(i) } else { d.end(i) }
         d.tidings.push((.Refused(WAY, if been || slept { .NoAnswer } else { .WayDown }), []))
         return waits
