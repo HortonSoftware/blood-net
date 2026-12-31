@@ -1153,7 +1153,7 @@ One program, one port, on 127.0.0.1 only. Whatever gives it an address for other
   - Nobody goes to somebody who came less than 3 s ago. Whoever has slept while their match went on with others knows nothing of that when they come back. They hear it first, and with their next sign everybody in the room hears from them what holds now.
   - The way gives `web:CODE` as a wish. `net.Lines` would answer a `dial` to a place where this player is already with `NoAnswer`, so for one second `places` does not name it. The room stays that of their match until they have a seat in the other one, also after a `leave`. So if nothing comes of it, everything is as before.
 - **Only a page needs that.** Phones throw one away without asking. Nobody ends a program without knowing it, and at its next start nothing says that its door was open: to open it all the same would call the meeting server at every start. The next press on Invite gives the same link again. Steam and plain UDP never give an empty wish.
-- With others in the room something comes at least once a second. If nothing comes for 5 s, the socket is called anew, because a dead one often says nothing.
+- With others in the room something comes at least once a second. After 2 s of silence the way sends a word to its own number, and if nothing comes for 5 s, the socket is called anew, because a dead one often says nothing.
 - **Whoever is alone in the room of their match** sends PASS with one byte to their own number every 10 s, and the server gives it back as FROM like any other. If nothing at all has come for 15 s, the socket is called anew. Else a line that died without a word would stay "open" for the one who waits for friends, and every friend would be told that there is no such match.
 
 **Its door**, "Link", the first line that fits:
@@ -1314,7 +1314,7 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 
 *(measured, Chrome 159 and Edge)* Behind another tab a page gets no pictures any more, and its timers come once a second, after five minutes once a minute. A worker keeps its beat of 60 a second. A phone may stop all of it. A page in a frame of another one that was scrolled out of sight gets no pictures either, and its `document.hidden` stays `false` *(measured, Chrome 159)*.
 
-So the page's own script starts a worker that posts every 16 ms, and runs a frame on each beat while nobody sees it: while `document.hidden`, or once no picture was due for 200 ms. `soon()` runs one as well when something comes in. Of a hidden page, which the browser may stop, the way tells the room `Hidden(true)`. What the room makes of that is in `room.md`; the ways go on as before. Tests in a real Chrome hold both down (`ways/browser_tests.blood`).
+So the page's own script starts a worker that posts every 16 ms, and runs a frame on each beat while nobody sees it: while `document.hidden`, or once no picture was due for 200 ms. `soon()` runs one as well when something comes in. Of a hidden page, which the browser may stop, the way tells the room `Hidden(true)`. What the room makes of that is in [room.md](room.md); to the ways it changes nothing. Tests in a real Chrome hold both down (`ways/browser_tests.blood`).
 
 ### A game on a PC reaches the meeting server
 
