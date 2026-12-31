@@ -53,7 +53,7 @@ struct Lag { game: u64, room: u64, ticks: u64, step: u64, owed: i64 }
 /// Somebody who said goodbye: their word, whom they gave it to and which other words with it, how much they had, which of those words were only lent and for how much, and who had a say in their number. To whom
 /// a whole line led in every step before `until`: each machine with the start that it had. How many of their last words each machine has got: two are
 /// believed (part 6.6). And a bit for each machine to which one of them was lost on the way.
-struct Gone { game: u64, machine: u64, start: u64, word: u64, heir: u64, speaks: u64, had: (u64, u64), less: u64, need: u64, rule: net.Rule, near: Vec<(u64, u64)>, reached: Vec<u64>, lost: u64, until: u64 }
+struct Gone { game: u64, machine: u64, start: u64, word: u64, heir: u64, speaks: u64, had: (u64, u64), less: u64, need: [u64; 9], rule: net.Rule, near: Vec<(u64, u64)>, reached: Vec<u64>, lost: u64, until: u64 }
 
 /// Somebody whom the host sent out, `good`: for good. Their seat with its life and the start of their program, who they are, and the host: the start of their
 /// program and their word in this match. `free`: a room has them on its list no more. `out`: that was not because they had left by themselves, or they have read it.
@@ -305,7 +305,7 @@ fn Referee.moved(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     // The same program: it has said goodbye to the match before.
     if old.start == l.machines[i].start && old.game != 0 {
         let near: Vec<(u64, u64)> = [(k, l.machines[k].start) for k: u64 in 0..l.n if k != i && l.machines[k].core.game == old.game]
-        let g = Gone { game: old.game, machine: i, start: old.start, word: old.word, heir: 0, speaks: 0, had: (0, 0), less: 0, need: 0, rule: old.rule, near, reached: Vec.filled(l.n, 0), lost: 0, until: l.step + 12 }
+        let g = Gone { game: old.game, machine: i, start: old.start, word: old.word, heir: 0, speaks: 0, had: (0, 0), less: 0, need: [0; 9], rule: old.rule, near, reached: Vec.filled(l.n, 0), lost: 0, until: l.step + 12 }
         // Also when it has spoken in its next match since, in the same step, or has left that one as well.
         let told: Vec<Vec<u8>> = [x.1.clone() for x in l.machines[i].core.parting]
         told.append_move([f.bytes.clone() for f in l.flying if f.from == i])
@@ -392,8 +392,8 @@ fn Referee.grown(r: Referee, i: u64, game: u64, t: net.Term) -> u64 fails { Wron
 /// A new history from tick `t.cut` on, with the world before it.
 fn Referee.opens(mut r: Referee, game: u64, t: net.Term, up: Option<u64>, move world: Toy) -> u64 {
     let lives = if up is .Some(k) { r.histories[k].lives.clone() } else { Vec.filled(r.seats, 0) }
-    // Whoever got a chair with tick `cut` itself has pressed nothing before it, like whoever came later.
-    let since = if up is .Some(k) { [if x == t.cut { x + 1 } else { x } for x in r.histories[k].since] } else { Vec.filled(r.seats, 0) }
+    // Whoever got a chair with tick `cut` itself or later has pressed nothing before it, and is not there in it (part 4.3).
+    let since = if up is .Some(k) { [if x >= t.cut { t.cut + 1 } else { x } for x in r.histories[k].since] } else { Vec.filled(r.seats, 0) }
     let (sum, first) = (r.sum(world), net.World.fresh(world))
     r.histories.push(History { game, line: t.line, cut: t.cut, up, rows: [], sums: [sum], world, kept: [first], lives, since })
     r.histories.len() - 1
@@ -598,7 +598,9 @@ fn Referee.runs(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     // What a guest has jumped over with the room's words it has never pressed. That may have been right before it became the room itself. And from a world on that has set it back it
     // presses anew, also the tick that it runs in this very step.
     let from = std.num.max(if to < ran { 0 } else { ran }, if l.machines[i].core.room { l.machines[i].core.term.cut } else { l.machines[i].core.confirmed })
-    if from < to && fresh {
+    // By itself it runs no more than 60 ticks further than that. With a wrong world it takes back what it has confirmed, and stands at a tick to which the room's words have brought it.
+    let leaps = l.machines[i].core.wrong is .Some(_) && to > l.machines[i].core.confirmed + 60
+    if from < to && fresh && !leaps {
         for t in from..(if busy { from + 1 } else { to }) { r.pressed[i][t % 128] = InTime { tick: t + 1, start: 0, life: 0, press: pad, sure: l.step < step + 15 } }
         fresh = false
     }
@@ -634,7 +636,8 @@ fn Referee.presses(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, at: u64, t
             if row[s] is .Here(_) && !(held && perhaps) { fail r.wrong(i, "a press went on for too long, tick $tick, seat $s") }
         }
         if mine && now && x.sure && !(row[s] is .Here(p) && p == x.press) { fail r.wrong(i, "a press was lost, tick $tick, seat $s") }
-        if another || !now || mine || !x.sure || !l.machines[i].core.list.chairs[s].taken || l.machines[i].core.list.chairs[s].start != x.start { continue }
+        // Nobody is there in the first tick of their chair, also when a new room begins with it.
+        if another || tick < r.histories[at].since[s] || !now || mine || !x.sure || !l.machines[i].core.list.chairs[s].taken || l.machines[i].core.list.chairs[s].start != x.start { continue }
         // The seat of somebody who said goodbye is empty at once.
         if l.started(x.start) is .Some(k) { if l.machines[k].core.game != game || l.machines[k].core.life != life { continue } } else { continue }
         if !(row[s] is .Here(p) && p == x.press) { fail r.wrong(i, "a press was lost, tick $tick, seat $s") }
@@ -841,7 +844,8 @@ fn Referee.can_be_used(r: Referee, l: Lab<Toy, Press, Heard>, g: Gone) -> bool {
             // Whoever had the whole word may have used it for all that they knew. One that was only lent goes on as it was (part 6.6, point 6).
             giver = r.gone[j].clone()
             heir = giver.heir
-            known = if giver.less >> std.num.min(g.word.trailing_zeros() / 7, 8) & 1 == 1 { giver.need } else { net.rank(giver.had.0, giver.had.1) }
+            let p = std.num.min(g.word.trailing_zeros() / 7, 8)
+            known = if giver.less >> p & 1 == 1 { giver.need[p] } else { net.rank(giver.had.0, giver.had.1) }
             continue
         }
         if !r.gone[j].is_without(giver, g.word) { return false }

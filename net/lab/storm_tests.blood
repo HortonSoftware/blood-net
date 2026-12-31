@@ -452,9 +452,10 @@ test "referee: a press that goes on for too long, and one that ends too early" {
     }
 }
 // C's game crashed, and A gives its chair back while the lease holds A up. A few ticks later nobody gets A's words any more, only the list, and A crashes. So B's room begins with
-// the very tick that was the first one with C's new life. What C held down before that is over, and not repeated.
+// the very tick that was the first one with C's new life. What C held down before that is over, and not repeated. If B hears C by then, C is there one tick later (4.3), and in no other
+// tick C's press may be missing.
 test "referee: whoever came back with the tick where the next room begins has pressed nothing before it" {
-    for right in [true, false] {
+    for (case, wrong) in [("C sleeps", ""), ("B repeats what C held down", "a press went on for too long"), ("C is awake", ""), ("C is awake, and B drops the next press too", "a press was lost")] {
         let s = calm(5)
         let life = s.l.machines[0].core.list.chairs[2].life
         s.crash(2)
@@ -473,12 +474,18 @@ test "referee: whoever came back with the tick where the next room begins has pr
         assert s.r.histories[s.r.seen[0].at].since[2] == cut && s.r.histories[s.r.seen[0].at].end() > cut
         s.crash(0)
         for w in mut s.wheel { w.retain { x => x.flight.from != 0 } }
+        let (awake, drops) = (case != "C sleeps" && case != "B repeats what C held down", case == "C is awake, and B drops the next press too")
+        if awake { s.l.machines[2].asleep = 0 }
+        // The room before may have given the chair away a little later than the tick with which the next one begins.
+        if drops { s.r.histories[s.r.seen[0].at].since[2] += 5 }
         let what = ""
         for _ in 0..60 {
-            if !right { s.l.machines[1].core.others[2].sat = .None }
+            if wrong == "a press went on for too long" { s.l.machines[1].core.others[2].sat = .None }
+            if drops { s.l.machines[1].core.others[2].inbox[(cut + 1) % 128].0 = 0 }
             if what == "" { what = s.until(1) }
         }
-        assert "$right: $what, ${s.l.machines[1].core.term.cut == cut}" == "$right: ${if right { "" } else { "a press went on for too long" }}, true"
+        assert "$case: $what, ${s.l.machines[1].core.term.cut == cut}" == "$case: $wrong, true"
+        assert "$case: ${s.l.pressed_in(1, cut, 2)}, ${s.l.pressed_in(1, cut + 1, 2) == "away"}" == "$case: ${if wrong == "a press went on for too long" { "1" } else { "away" }}, ${!awake && wrong == "" || drops}"
     }
 }
 // B is 70 ticks further than the world of a new room that it gets, so it goes on from there, and runs the first tick after it in the same step (part 5.2). That one has a press of its player as well.
@@ -554,6 +561,25 @@ test "referee: a press that waits for a tick belongs to the next one that runs, 
         if how == 2 { assert s.until(2) == "" }
         let first = if how == 0 { s.l.machines[1].core.term.cut } else { s.l.machines[1].core.floor }
         assert "$how ${steps < 400} ${s.l.machines[1].core.own[first % 128].0 == first + 1} ${s.r.pressed[1][first % 128].tick == first + 1}" == "$how true ${how < 2} ${how < 2}"
+    }
+}
+// The same B, but its world is wrong as well, and it hears A again before anybody is gone. A's words take it further than it may run by itself, the sums differ, and it takes back what it has
+// confirmed. That comes again with each word until A's world is here. So the press waits for the tick after all of them. A game that is not busy, beside a wrong world that does not stand
+// still, presses something for each tick.
+test "referee: whoever stands still with a wrong world has run none of the ticks that the room's words bring" {
+    for stands in [true, false] {
+        let s = calm(3)
+        if stands { s.cut(0, 1, 400); assert s.until(72) == "" }
+        s.spoil(1, 0)
+        while !stands && s.l.machines[1].core.wrong is .None { assert s.until(1) == "" }
+        let end = s.l.machines[1].core.tick
+        assert s.l.machines[1].core.stands() == stands
+        if stands { s.l.machines[1].busy = s.l.step + 600; s.l.lines[1].dead = 0 }
+        let steps: u64 = 0
+        while (if stands { s.l.machines[1].core.fresh } else { s.l.machines[1].core.wrong is .Some(_) }) && steps < 200 { assert s.until(1) == ""; steps += 1 }
+        let ticks = [t for t: u64 in end..s.l.machines[1].core.tick]
+        let (own, booked) = ([t - end for t in ticks if s.l.machines[1].core.own[t % 128].0 == t + 1], [t - end for t in ticks if s.r.pressed[1][t % 128].tick == t + 1])
+        assert "$stands: ${ticks.len() > 2}, ${own.len() == (if stands { 1 } else { ticks.len() })}, $booked" == "$stands: true, true, $own"
     }
 }
 test "referee: a cue that is heard twice, and one that is not heard" {
@@ -944,7 +970,7 @@ fn alone() -> (Storm, Gone) {
     s.crash(0)
     assert s.until(100) == "" && s.l.machines[1].core.status is .Retrying && s.late() == ""
     let t = s.l.machines[1].core.term
-    let g = Gone { game: s.l.machines[1].core.game, machine: 0, start, word, heir: word_of(s.l.machines[1].core), speaks: 0, had: (t.num, s.l.machines[1].core.confirmed), less: 0, need: 0, rule: t.rule, near: [], reached: Vec.filled(s.l.n, 2), lost: 0, until: 0 }
+    let g = Gone { game: s.l.machines[1].core.game, machine: 0, start, word, heir: word_of(s.l.machines[1].core), speaks: 0, had: (t.num, s.l.machines[1].core.confirmed), less: 0, need: [0; 9], rule: t.rule, near: [], reached: Vec.filled(s.l.n, 2), lost: 0, until: 0 }
     (s, g)
 }
 /// What the referee says when the time to go on by oneself is over.
@@ -969,7 +995,10 @@ test "referee: a word that nobody who is there can use is no reason to go on, an
     }
     // C had the whole word and knew more than A: it may have used it for what nobody here has. When it had it only lent, only what A knew counts.
     for (more, less, need, wrong) in [(0u64, 0u64, 0u64, true), (1, 0, 0, false), (1, 1, 0, true), (1, 1, 1, false)] {
-        s.r.gone = [Gone { heir: c, ..g.clone() }, Gone { word: c, speaks: g.word, had: (g.had.0, g.had.1 + more), less, need: net.rank(g.had.0, g.had.1 + need), ..g.clone() }]
+        // It says so for each place, and A's is the first one.
+        let known: [u64; 9] = [NEVER; 9]
+        known[0] = net.rank(g.had.0, g.had.1 + need)
+        s.r.gone = [Gone { heir: c, ..g.clone() }, Gone { word: c, speaks: g.word, had: (g.had.0, g.had.1 + more), less, need: known, ..g.clone() }]
         assert s.late() == (if wrong { "goes on too late" } else { "" })
     }
     // Without a say it is not for B. And whoever left out of a newer number may have used it.
@@ -1061,7 +1090,7 @@ test "referee: a goodbye that only somebody has heard who was sent out is no rea
     s.crash(3)
     assert s.until(100) == "" && s.l.machines[2].core.status is .Retrying && s.late() == ""
     let (b, c, seat, t) = (word_of(s.l.machines[1].core), word_of(s.l.machines[2].core), s.l.machines[1].core.me, s.l.machines[2].core.term)
-    let g = Gone { game: s.l.machines[2].core.game, machine: 0, start, word, heir: c, speaks: 0, had: (t.num, s.l.machines[2].core.confirmed), less: 0, need: 0, rule: t.rule, near: [], reached: [0, 2, 0, 0, 0, 0], lost: 0, until: 0 }
+    let g = Gone { game: s.l.machines[2].core.game, machine: 0, start, word, heir: c, speaks: 0, had: (t.num, s.l.machines[2].core.confirmed), less: 0, need: [0; 9], rule: t.rule, near: [], reached: [0, 2, 0, 0, 0, 0], lost: 0, until: 0 }
     let order = Sent { game: g.game, start: s.l.machines[1].start, life: s.l.machines[1].core.life, good: false, free: true }
     let other = (1u64, s.l.machines[1].start)
     for (sent, heir, both, knows, wrong) in [
