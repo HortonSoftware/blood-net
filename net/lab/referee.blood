@@ -130,7 +130,11 @@ struct Referee {
     /// Every person with each machine at which they ever were.
     seats_of: Vec<(u64, u64)>
     /// Whom somebody ever wanted out: the start of their program, who they are, and whether it was for good.
-    unwanted: Vec<(u64, u64, bool)>
+    unwanted: Vec<(u64, u64, bool, u64)>
+    /// What each machine showed after its last step for being out, and with which reasons it was refused on its way. And the start of a machine for each time that it has read that it was sent out.
+    shows: Vec<Option<net.Why>>
+    noes: Vec<Vec<net.Why>>
+    outs: Vec<u64>
     /// At which room each machine can come in in the quiet end while it is on its way there, by the start of its program, 0 for none, since when, and how often it had knocked there before that.
     knocks: Vec<(u64, u64, u64)>
 }
@@ -150,7 +154,7 @@ fn Referee.new(n: u64, seats: u64) -> Referee {
     Referee {
         step: 0, seats, histories: [], matches: [], seen: Vec.filled(n, Seen { start: 0, game: 0, word: 0, at: 0, line: 0, num: 0, floor: 0, confirmed: 0, settled: 0, odd: 0, rule: net.Rule { members: 0, chief: 0 } }),
         in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], beside: [[] for _ in 0..n], mail: [], pressed: [Vec.filled(128, nothing) for _ in 0..n], ran: Vec.filled(n, (0, 0, false)), ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), from: Vec.filled(n, (0, 0, 0)), mutely: Vec.filled(n, (0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
-        height: Vec.filled(n, (0, 0, 0)), owed: Vec.filled(n, 0), sat: [(0, 0, []) for _ in 0..n], seats_of: [], unwanted: [], knocks: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], came: Vec.filled(n, (0, 0)), open: Vec.filled(n, (0, 0, 0)), ways: Vec.filled(n * n, 0), lags: Vec.filled(n, Lag { game: 0, room: 0, ticks: 0, step: 0, owed: 0 }), quiet: false, asked: [], guests: [], spoiled: 0, worlds: 0, bytes: [], counts: [],
+        height: Vec.filled(n, (0, 0, 0)), owed: Vec.filled(n, 0), sat: [(0, 0, []) for _ in 0..n], seats_of: [], unwanted: [], shows: Vec.filled(n, .None), noes: [[] for _ in 0..n], outs: [], knocks: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], came: Vec.filled(n, (0, 0)), open: Vec.filled(n, (0, 0, 0)), ways: Vec.filled(n * n, 0), lags: Vec.filled(n, Lag { game: 0, room: 0, ticks: 0, step: 0, owed: 0 }), quiet: false, asked: [], guests: [], spoiled: 0, worlds: 0, bytes: [], counts: [],
     }
 }
 fn Referee.wrong(r: Referee, machine: u64, what: str) -> Wrong { Wrong { step: r.step, machine, what: what.clone() } }
@@ -320,17 +324,23 @@ fn Referee.keeps_chairs(mut r: Referee, l: Lab<Toy, Press, Heard>, h: u64) fails
         // Whoever has left is in another match by now, or in this one with another life.
         if now.any({ x => x.0 == start }) || !l.machines[k].on || l.machines[k].core.game != game || l.machines[k].core.life != life { continue }
         let (person, key) = (l.machines[k].person, "key:${l.machines[k].person}")
-        let goes = r.unwanted.any({ x => x.0 == start || (x.2 && x.1 == person) }) || l.machines[h].core.list.chairs.any({ x => x.taken && x.ids.contains(key) })
+        let goes = r.unwanted.any({ x => (x.0 == start && x.3 == life) || (x.2 && x.1 == person) }) || l.machines[h].core.list.chairs.any({ x => x.taken && x.ids.contains(key) })
         if !goes { fail r.wrong(k, "a chair was taken away for nothing") }
     }
 }
-/// Nobody reads that they are out whom nobody has sent out, and nobody that they play at another place who was never at one.
+/// Nobody reads that they are out whom nobody has sent out, or once more than that. Nobody reads that they play at another place who was never at one. And that a match is full or lets nobody in reads only whoever was
+/// told so on this way: whether it was true, the room that said it has to answer for (`of_room`).
 fn Referee.told_out(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong } {
     let (start, person) = (l.machines[i].start, l.machines[i].person)
     if !r.seats_of.contains((person, i)) { r.seats_of.push((person, i)) }
-    let .Out(why) = l.machines[i].core.status else { return () }
+    let noes = if l.machines[i].core.visit.on { r.noes[i].clone() } else { std.mem.take(mut r.noes[i]) }
+    let shown: Option<net.Why> = if l.machines[i].core.status is .Out(why) { .Some(why) } else { .None }
+    let new = std.mem.replace(mut r.shows[i], shown) != shown
+    let .Some(why) = shown else { return () }
+    if new && why is .Removed { r.outs.push(start) }
     let right = match why {
-        .Removed => r.unwanted.any({ x => x.0 == start })
+        .Removed => [x for x in r.unwanted if x.0 == start].len() >= [x for x in r.outs if x == start].len()
+        .Full | .Closed | .NotInvited => !new || noes.contains(why)
         .Banned => r.unwanted.any({ x => x.2 && x.1 == person })
         .Elsewhere => r.seats_of.any({ x => x.0 == person && x.1 != i })
         .Differs => r.spoiled > 0
@@ -637,11 +647,12 @@ fn Referee.arrives(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, mail: [Let
     for x in mail {
         if x.flight.start != l.machines[i].start { continue }
         let whole = l.over(x.flight) is .Some(_)
-        if x.flight.over is .Some(_) { if whole { shut |= 1 << x.flight.from }; continue }
+        if x.flight.over is .Some(why) { if whole { shut |= 1 << x.flight.from; r.noes[i].push(why) }; continue }
         // Their end of the line is gone, or it is another one by now. Or the news that it is closed came before this packet: after that nothing comes over it.
         if !whole || shut >> x.flight.from & 1 == 1 { r.loses(x.flight.from, i, x.flight.bytes); continue }
         let at: u64 = 0
         let .Ok(.Some(head)) = (try net.Head.read(x.flight.bytes, mut at)) else { continue }
+        if head.kind == net.NO { r.noes[i].push(net.Why.from(head.why.to_u8())) }
         // The same mail may bring it into that match, and what it reads after that it has.
         let comes = head.game != l.machines[i].core.game
         if comes && head.kind != 2 { continue }
@@ -936,7 +947,7 @@ fn Referee.loses(mut r: Referee, i: u64, to: u64, bytes: [u8]) {
 fn Referee.sends_out(mut r: Referee, l: Lab<Toy, Press, Heard>, host: u64, seat: u64, good: bool, kind: str) {
     let start = l.machines[host].core.list.chairs[seat].start
     let .Some(i) = l.started(start) else { return () }
-    r.unwanted.push((start, l.machines[i].person, good))
+    r.unwanted.push((start, l.machines[i].person, good, l.machines[host].core.list.chairs[seat].life.to_u64()))
     if r.is_host(l, host) { r.orders.push(Sent { game: l.machines[host].core.game, start, seat, life: l.machines[host].core.list.chairs[seat].life.to_u64(), person: l.machines[i].person, host: l.machines[host].start, word: word_of(l.machines[host].core), kind: kind.clone(), good }) }
 }
 /// And opens or closes the door.

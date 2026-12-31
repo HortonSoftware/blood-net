@@ -1218,19 +1218,20 @@ test "referee: somebody who is refused at an open door although a seat is free" 
 // begun a room, or has taken over the list of another one.
 test "referee: a chair that a room takes away for nothing" {
     let cases: Vec<(str, bool)> = [
-        ("nothing", true), ("it was sent out", false), ("somebody else was sent out", true), ("its player was banned", false), ("its player was sent out with another program", true), ("its player sits there", false),
+        ("nothing", true), ("it was sent out", false), ("it was sent out before it came back", true), ("somebody else was sent out", true), ("its player was banned", false), ("its player was sent out with another program", true), ("its player sits there", false),
         ("its player sat there", true), ("it has crashed", false), ("it is in another match", false), ("it is back with another life", false), ("the room has just begun", false), ("the room is in another match", false),
         ("the room has the list of another one", false), ("A holds the room no more", false),
     ]
     for (name, wrong) in cases {
         let s = calm(3)
         assert (try s.r.keeps_chairs(s.l, 0)) is .Ok(_) && s.r.sat[0].2.len() == 3
-        let (start, person) = (s.l.machines[2].start, s.l.machines[2].person)
+        let (start, person, life) = (s.l.machines[2].start, s.l.machines[2].person, s.l.machines[2].core.life)
         match name {
-            "it was sent out" => { s.r.unwanted = [(start, 77, false)] }
-            "somebody else was sent out" => { s.r.unwanted = [(s.l.machines[1].start, s.l.machines[1].person, true)] }
-            "its player was banned" => { s.r.unwanted = [(77, person, true)] }
-            "its player was sent out with another program" => { s.r.unwanted = [(77, person, false)] }
+            "it was sent out" => { s.r.unwanted = [(start, 77, false, life)] }
+            "it was sent out before it came back" => { s.r.unwanted = [(start, person, false, life + 1)] }
+            "somebody else was sent out" => { s.r.unwanted = [(s.l.machines[1].start, s.l.machines[1].person, true, life)] }
+            "its player was banned" => { s.r.unwanted = [(77, person, true, 0)] }
+            "its player was sent out with another program" => { s.r.unwanted = [(77, person, false, life)] }
             "its player sits there" => { s.l.machines[0].core.list.chairs[1].ids.push("key:$person") }
             "its player sat there" => { s.l.machines[0].core.list.chairs[2].ids.push("key:$person") }
             "it has crashed" => { s.crash(2) }
@@ -1256,15 +1257,55 @@ test "referee: somebody who is told for nothing that they are out" {
         (net.Why.Banned, (77, person, true), 1, 0, false), (net.Why.Banned, (start, person, false), 1, 0, true), (net.Why.Banned, (start, 77, true), 1, 0, true),
         (net.Why.Elsewhere, (start, person, true), 1, 0, true), (net.Why.Elsewhere, (77, 77, false), 2, 0, false),
         (net.Why.Differs, (start, person, true), 1, 0, true), (net.Why.Differs, (77, 77, false), 1, 1, false),
-        (net.Why.Full, (77, 77, false), 1, 0, false), (net.Why.NoAnswer, (77, 77, false), 1, 0, false),
+        (net.Why.NoAnswer, (77, 77, false), 1, 0, false),
     ] {
-        s.r.unwanted = [unwanted]
+        s.r.unwanted = [(unwanted.0, unwanted.1, unwanted.2, 1)]
         s.r.seats_of = [(77, 2), (person, machine)]
         s.r.spoiled = spoiled
+        s.r.outs = []
+        s.r.shows[1] = .None
         s.l.machines[1].core.status = .Out(why)
         let what = if (try s.r.told_out(s.l, 1)) is .Err(w) { "${w.what} ${w.machine}" } else { "" }
         assert "$why $machine: $what" == "$why $machine: ${if wrong { "was told for nothing that it is out: $why 1" } else { "" }}"
         assert s.r.seats_of.contains((person, 1))
+    }
+}
+// B reads that it was sent out: once, for as long as that stands there, and then once more. That is wrong if nobody has sent it out again.
+test "referee: somebody who is told once too often that they were sent out" {
+    for again in [false, true] {
+        let s = calm(3)
+        let (start, person) = (s.l.machines[1].start, s.l.machines[1].person)
+        s.r.unwanted = [(start, person, false, 1), (s.l.machines[2].start, 77, false, 1)]
+        if again { s.r.unwanted.push((start, person, false, 2)) }
+        let read = ""
+        for shown in [true, true, false, true] {
+            s.l.machines[1].core.status = if shown { .Out(.Removed) } else { .Alone }
+            read.push(if (try s.r.told_out(s.l, 1)) is .Ok(_) { " right" } else { " wrong" })
+        }
+        assert read == " right right right ${if again { "right" } else { "wrong" }}"
+    }
+}
+// E sets out for A and then reads that the match is full or closed. That is wrong unless somebody has said so on this way: A in a packet, or with the end of the line. The door stands open.
+test "referee: somebody who reads for nothing that a match lets nobody in" {
+    for why in [net.Why.Full, .Closed, .NotInvited] {
+        for said in 0..6u64 {
+            let s = calm(4)
+            s.leave(3)
+            assert s.until(200) == ""
+            s.begins(4, 4)
+            assert s.until(60) == ""
+            for k in 0..3 { s.cut(4, k, 5_000) }
+            let w = net.Bits.new()
+            // What A says: nothing (0), this (1), something else (2), this with the end of the line (3), this before E sets out (4), or this over a line of which it has no end any more (5).
+            net.Head { kind: net.NO, why: (if said == 2 { net.Why.Busy } else { why }).number().to_u64(), game: s.l.machines[0].core.game }.write(mut w)
+            let flight = Flight { from: 0, to: 4, start: s.l.machines[4].start, due: 0, bytes: w.finish(), by: if said == 5 { 77 } else { 0 }, over: if said == 3 { .Some(why) } else { .None } }
+            if said != 4 { s.join(4, 0); assert s.until(2) == "" }
+            if said > 0 { s.r.arrives(s.l, 4, [Letter { flight, start: s.l.machines[0].start }]) }
+            if said == 4 { assert s.until(1) == ""; s.join(4, 0); assert s.until(2) == "" }
+            s.l.machines[4].core.refused(why)
+            let what = if (try s.r.told_out(s.l, 4)) is .Err(w) { "${w.what} ${w.machine}" } else { "" }
+            assert "$said: $what" == "$said: ${if said == 1 || said == 3 { "" } else { "was told for nothing that it is out: $why 4" }}"
+        }
     }
 }
 // E wants to come to A in the quiet end, and nothing that it says gets there. Its 30 knocks are over after ten seconds. That is wrong if it could have come in all that time.
@@ -1283,7 +1324,8 @@ test "referee: somebody who knocks at an open door for ten seconds and hears not
         match name {
             "there is trouble" | "there was trouble" => { s.r.quiet = false }
             "the door is closed" | "the door was closed" => { s.admit(0, false) }
-            "no seat is free" => { s.join(3, 0) }
+            // D would hear E, and the room would come to D and say so.
+            "no seat is free" => { s.join(3, 0); s.cut(4, 3, 5_000) }
             "A stands still" => { s.crash(1); s.crash(2) }
             _ => {}
         }

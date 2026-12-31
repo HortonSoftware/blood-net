@@ -2318,8 +2318,9 @@ It knows the truth: from what each holder closes it keeps the rows of every hist
 | At the end somebody whom the host sent out sits there with the same life, or the door stands otherwise than the host wanted it last | an order of the host is still owed |
 | At the end somebody banned has a seat, at any machine of theirs | somebody banned has a seat |
 | A room answers a knock with `Full` or `Closed`, although its door was open and the same seat was free before that step and after it. If somebody else sat down there in that step, it was free for nobody | somebody was refused at an open door |
-| A room takes the chair of somebody who is there with that life, although nobody has sent them out or banned them and their player sits nowhere else in it | a chair was taken away for nothing |
-| Somebody reads `Removed`, `Banned`, `Elsewhere` or `Differs` whom nobody has sent out or banned, who has never played at another PC, or in whose match no world was spoiled | was told for nothing that it is out |
+| A room takes the chair of somebody who is there with that life, although nobody has sent out this stay or banned them and their player sits nowhere else in it | a chair was taken away for nothing |
+| Somebody reads `Removed`, `Banned`, `Elsewhere` or `Differs` whom nobody has sent out or banned, who has never played at another PC, or in whose match no world was spoiled. Or `Removed` more often than they were sent out | was told for nothing that it is out |
+| Somebody reads `Full`, `Closed` or `NotInvited`, and nobody has said that to them on this way, in a packet or with the end of a line. Whether it was true, the room answers for that said it: see above | was told for nothing that it is out |
 | In the quiet end somebody has been on the way to a friend for 580 steps, and reads that nobody answered, although all that time the friend's match went on with a line to its room, an open door and a free seat | nobody answered at an open door |
 
 ### How it counts
