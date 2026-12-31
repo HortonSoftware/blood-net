@@ -327,7 +327,7 @@ Anything else is dropped.
 | 1 | 1 | `GREETING` = 1, the version of this table |
 | 2 | 1 | `mine`: the number of this greeting. It starts with 1 and goes up by one when anything after byte 3 changes. After 255 comes 1 |
 | 3 | 1 | `yours`: the newest greeting of the other side that was taken; 0: none |
-| 4 | 8 | `start`: the number of this start of the program, another one after each `shut`; never 0. Lower 32 bits: drawn. Upper 32 bits: the first four bytes of the player's public key (`net-key`), little-endian. So the room can tell the same PC, started again, from a second PC of the same person (`room.md` 6.8) |
+| 4 | 8 | `start`: the number of this start of the program, another one after each `shut`; never 0. Lower 32 bits: drawn. Upper 32 bits: the first four bytes of the player's public key (`net-key`), little-endian. So the room can tell the same PC, started again, from a second PC of the same person ([room.md](room.md) 6.8) |
 | 12 | 4 | the number of the game's rules |
 | 16 | 1 + up to 32 | the game's name |
 | then | 1 + up to 64 | the player's name |
@@ -372,7 +372,7 @@ When the new line is greeted, the old one is closed after 10 more seconds of sil
 
 **Limits.** At most 16 lines that have not greeted yet, 5 s for each. The oldest goes for a new one, with `Busy`. Lines whose proven id stands in `Sign.seated` or `Sign.house` do not count among the 16 and are never the one that goes, so a flood of new lines does not keep out a player who is just coming back. At most 128 lines in all. Of one line 1,000 packets a second are taken, twice as many at once; the rest is dropped. A room sends 240 at most: three pieces of a world and a packet in each step.
 
-**Strangers share one small allowance.** Of all peers together that do not sit in this match (below) and were not met at the place of the last `dial`, 120 packets a second are taken, and from each of them ten; the rest is dropped. Greetings do not count. A room keeps to it: it says no more than nine things a second to somebody who is in another match (room.md, 4.2), or its own words would push out its knock. Without this a crowd of strangers fills the 256 packets that a room fetches in a step, and the presses of the players come too late.
+**Strangers share one small allowance.** Of all peers together that do not sit in this match (below) and were not met at the place of the last `dial`, 120 packets a second are taken, and from each of them ten; the rest is dropped. Greetings do not count. A room keeps to it: it says no more than nine things a second to somebody who is in another match ([room.md](room.md) 4.2), or its own words would push out its knock. Without this a crowd of strangers fills the 256 packets that a room fetches in a step, and the presses of the players come too late.
 
 ### Where a match can be found
 
@@ -429,7 +429,7 @@ A game takes any other name, and its own never begins with `net-`. Else its save
 
 Banned people are remembered by the game, by their `Player.id`. In a page the same two functions go to `localStorage`, and in a second tab to `sessionStorage` ([The page's JavaScript](#the-pages-javascript)).
 
-A lock file, `in-use`, belongs to the first program that opens the folder. A second one beside it is another player with a key for this one time. All its ways get the same key, because what it puts there stays until it ends: a room knows somebody by their key (`room.md` 3.1). If the first one crashes, the system lets go of the lock.
+A lock file, `in-use`, belongs to the first program that opens the folder. A second one beside it is another player with a key for this one time. All its ways get the same key, because what it puts there stays until it ends: a room knows somebody by their key ([room.md](room.md) 3.1). If the first one crashes, the system lets go of the lock.
 
 What is there and cannot be read just now, because a scanner or a backup has the file, is not written over. `get` gives nothing then, and what is put under that name lasts until the program ends. So for one time this player is a stranger, or starts a game without their save, and the next time everything is there again. Written over is only what is missing, too long, or a key of the wrong length.
 
@@ -1147,7 +1147,7 @@ One program, one port, on 127.0.0.1 only. Whatever gives it an address for other
   - That holds only for the last link that this player has opened or typed, only while they play alone, and not once they have shut their door.
   - Somebody who is there and has said nothing for 3 s is not nobody. Their page may stand still, and this may be their room. Then nobody takes their place, and the way asks on.
   - Whoever has an open door elsewhere keeps that room, because somebody may have its link. They give it up as soon as somebody is there with whom they can be at home in the other one.
-- **Two can be at home in one room and not play together.** Ann's page stood still until the server had let go of her. Meanwhile Ben has opened the link and waits there, and now Ann comes back with her ticket. Whoever plays alone goes to whoever does not, and of two who play alone the one with the larger number goes to the other. If both have others in their match, nothing moves. A server without a player is somebody else in the match too. A seat here does not count if its player is at home in another match in this room. If those to whom somebody was sent are gone, or have said nothing for 6 s, the way ends with `NoAnswer`: else nobody would get in by the link meanwhile.
+- **Two can be at home in one room and not play together.** Ann's page stood still until the server had let go of her. Meanwhile Ben has opened the link and waits there, and now Ann comes back with her ticket. Whoever plays alone goes to whoever does not, and of two who play alone the one with the larger number goes to the other. If both have others in their match, nothing moves, also if those others are away and only keep their seat. A server without a player is somebody else in the match too. A seat here does not count if its player is at home in another match in this room. If those to whom somebody was sent are gone, or have said nothing for 6 s, the way ends with `NoAnswer`: else nobody would get in by the link meanwhile.
   - Nobody goes who has shut their door, nobody goes to a door that is shut or to somebody whom their own match has banned, and nobody more than once in 10 s.
   - A word counts only if it came a second after this machine's last sign or later. Whoever says goodbye may have said just before that others play with them.
   - Nobody goes to somebody who came less than 3 s ago. Whoever has slept while their match went on with others knows nothing of that when they come back. They hear it first, and with their next sign everybody in the room hears from them what holds now.
