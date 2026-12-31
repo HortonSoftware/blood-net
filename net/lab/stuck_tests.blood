@@ -1205,6 +1205,23 @@ fn Scene.knocks(mut s: Scene, from: net.Peer, house: bool) {
     net.Knock { shape: s.core().shape(), house, visit: 1 }.write(mut w)
     s.lab.machines[s.me].news.push(.Packet { from, bytes: w.finish() })
 }
+// A, C and D of six have crashed, and their players knock here again. B has the word of F, sees that the old match is over, and opens a new one. E may still have a yes of D from before. With
+// B's word it could go on alone with that. So B gives its word to D, whose old program can never use it. If D had left before that, somebody else would take what is for D: then C gets it.
+test "again: the word of whoever opens a new match is for somebody who has started the game again" {
+    for left in [false, true] {
+        let s = scene(6, 1)
+        let (m, t, game, f) = (s.num(), s.first(), s.core().game, s.group([5]))
+        s.lab.machines[1].core.given = [f]
+        for k: u64 in 0..3 { s.lab.machines[1].news.push(.Came { peer: net.Peer { id: 1_010 + k }, who: who([0u64, 2, 3][k], 77 + k) }) }
+        for k in 0..200 {
+            if left && k < 3 { s.says(3, net.Said { heir: .Some(2), ..farewell(m, m, t) }) }
+            if k % 20 == 0 { for i: u64 in 0..3 { s.knocks(net.Peer { id: 1_010 + i }, false) } }
+            if s.core().game == game { s.says(4, lost(m, m, t)) }
+            s.steps(1)
+        }
+        assert s.core().game != game && heir_of(s.said(4)?) == .Some(if left { 2 } else { 3 })
+    }
+}
 // A holds the room and has crashed, and B alone is too few. Then A's player starts the game again and knocks here, once in 20 steps. After a second of that
 // B opens a new match. But not after a single knock, nor while it still hears the old program, nor when it is that one that knocks, or B's own player at
 // another machine, or a program without a player on A's PC. Nor while it knows that its list is old, or has the one of a room into which it has not come
@@ -1275,6 +1292,65 @@ test "again: a number of which somebody here has a tick is not over because of t
         }
         assert if has == 0 { s.core().game != game } else { s.core().game == game && s.core().stuck_too(2) }
     }
+}
+// B, C and D are enough by the rule of this number, but nobody of them had a say in the one before it. A had, and is gone. If nobody here has a tick of this number, they can never settle
+// one. If B or C has one, they can still give it to the others, and A may have had it too: then the number counts.
+test "again: whoever is here and has a tick of the newest number can still give it to the others" {
+    for (mine, his) in [(false, false), (true, false), (false, true)] {
+        let s = scene(4, 1)
+        let (m, t, game, peer) = (s.num(), s.first(), s.core().game, net.Peer { id: 1_005 })
+        let start = if mine { t - 1 } else { t }
+        s.lab.machines[1].core.term = net.Term { start, rule: s.rule([1, 2, 3], 1), before: s.rule([0], 0), ..s.core().term }
+        s.lab.machines[1].core.settled = start
+        s.lab.machines[1].news.push(.Came { peer, who: who(0, 77) })
+        for k in 0..300 {
+            if k % 20 == 0 { s.knocks(peer, false) }
+            // They do not hear B, or the match would go on.
+            s.says(2, net.Said { hears: 0, ..lost(m, m, if his { start + 1 } else { start }) })
+            s.says(3, net.Said { hears: 0, ..lost(m, m, start) })
+            s.steps(1)
+        }
+        assert "$mine $his ${s.core().game != game}" == "$mine $his ${!mine && !his}"
+    }
+}
+// A's player has started the game again and has knocked here for long. B and C are enough without A, until C leaves too. Its word is for the old program of A, so it is gone. But C says its
+// last words for half a second, and with them it may still give somebody a tick. So B waits for a second after it was heard last.
+test "again: nobody opens a new match while the last words of somebody may still be on their way" {
+    let s = scene(3, 1)
+    let (m, t, game, peer) = (s.num(), s.first(), s.core().game, net.Peer { id: 1_005 })
+    s.lab.machines[1].news.push(.Came { peer, who: who(0, 77) })
+    for k in 0..300 {
+        if k % 20 == 0 { s.knocks(peer, false) }
+        s.says(2, net.Said { hears: 0, ..lost(m, m, t) })
+        s.steps(1)
+        assert s.core().game == game
+    }
+    let steps = 0u64
+    while s.core().game == game {
+        if steps % 20 == 0 { s.knocks(peer, false) }
+        if steps < 30 { s.says(2, net.Said { heir: .Some(s.core().list.chairs[0].life.to_u64() << 4), ..farewell(m, m, t) }) }
+        s.steps(1)
+        steps += 1
+        assert steps < 200
+    }
+    assert steps == 29 + net.TURN
+}
+// A holds the room and has heard nobody for long. The players of C, D and E have started their games again and knock here. Before they have done so for a second B says goodbye: it may have
+// opened a new match in that moment, and then its list is on its way. So A lets nobody into the old one. After a second it opens one itself.
+test "again: nobody is let into a match that somebody has just left" {
+    let s = scene(5, 0)
+    let (m, t, game, starts) = (s.num(), s.first(), s.core().game, [x.start for x in s.core().list.chairs])
+    s.steps(net.LEASE + net.TOLD + 5)
+    for k: u64 in 0..3 { s.lab.machines[0].news.push(.Came { peer: net.Peer { id: 1_010 + k }, who: who(2 + k, 77 + k) }) }
+    let steps: u64 = 0
+    while s.core().game == game {
+        if steps % 20 == 0 { for k: u64 in 0..3 { s.knocks(net.Peer { id: 1_010 + k }, false) } }
+        if steps >= 50 && steps < 53 { s.says(1, farewell(m, m, t)) }
+        s.steps(1)
+        steps += 1
+        assert steps < 200 && (s.core().game != game || [x.start for x in s.core().list.chairs] == starts)
+    }
+    assert steps == 52 + net.TURN
 }
 // The story of the seed 31483. B stands in a number of which A, C and E never had a tick: they are here and stuck too, in the number before it. D and F, whom B
 // needs, have started their games again, so by its own rule B can never go on. But by the rule before that one A, C and E are enough, and they may go on as if B's
