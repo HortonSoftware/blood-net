@@ -389,8 +389,8 @@ fn Referee.grown(r: Referee, i: u64, game: u64, t: net.Term) -> u64 fails { Wron
 /// A new history from tick `t.cut` on, with the world before it.
 fn Referee.opens(mut r: Referee, game: u64, t: net.Term, up: Option<u64>, move world: Toy) -> u64 {
     let lives = if up is .Some(k) { r.histories[k].lives.clone() } else { Vec.filled(r.seats, 0) }
-    // Whoever got a chair with tick `cut` itself has pressed nothing before it, like whoever came later.
-    let since = if up is .Some(k) { [if x == t.cut { x + 1 } else { x } for x in r.histories[k].since] } else { Vec.filled(r.seats, 0) }
+    // Whoever got a chair with tick `cut` itself or later has pressed nothing before it, and is not there in it (part 4.3).
+    let since = if up is .Some(k) { [if x >= t.cut { t.cut + 1 } else { x } for x in r.histories[k].since] } else { Vec.filled(r.seats, 0) }
     let (sum, first) = (r.sum(world), net.World.fresh(world))
     r.histories.push(History { game, line: t.line, cut: t.cut, up, rows: [], sums: [sum], world, kept: [first], lives, since })
     r.histories.len() - 1
@@ -591,7 +591,9 @@ fn Referee.runs(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
     if to < ran || l.machines[i].core.floor != r.seen[i].floor || l.machines[i].core.wrong is .Some(_) { for x in mut r.pressed[i] { x.sure = false } }
     // What a guest has jumped over with the room's words it has never pressed. That may have been right before it became the room itself.
     let from = std.num.max(ran, if l.machines[i].core.room { l.machines[i].core.term.cut } else { l.machines[i].core.confirmed })
-    if from < to && fresh {
+    // By itself it runs no more than 60 ticks further than that. With a wrong world it takes back what it has confirmed, and stands at a tick to which the room's words have brought it.
+    let leaps = l.machines[i].core.wrong is .Some(_) && to > l.machines[i].core.confirmed + 60
+    if from < to && fresh && !leaps {
         for t in from..(if busy { from + 1 } else { to }) { r.pressed[i][t % 128] = InTime { tick: t + 1, start: 0, life: 0, press: pad, sure: l.step < step + 15 } }
         fresh = false
     }
@@ -627,7 +629,8 @@ fn Referee.presses(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, at: u64, t
             if row[s] is .Here(_) && !(held && perhaps) { fail r.wrong(i, "a press went on for too long, tick $tick, seat $s") }
         }
         if mine && now && x.sure && !(row[s] is .Here(p) && p == x.press) { fail r.wrong(i, "a press was lost, tick $tick, seat $s") }
-        if another || !now || mine || !x.sure || !l.machines[i].core.list.chairs[s].taken || l.machines[i].core.list.chairs[s].start != x.start { continue }
+        // Nobody is there in the first tick of their chair, also when a new room begins with it.
+        if another || tick < r.histories[at].since[s] || !now || mine || !x.sure || !l.machines[i].core.list.chairs[s].taken || l.machines[i].core.list.chairs[s].start != x.start { continue }
         // The seat of somebody who said goodbye is empty at once.
         if l.started(x.start) is .Some(k) { if l.machines[k].core.game != game || l.machines[k].core.life != life { continue } } else { continue }
         if !(row[s] is .Here(p) && p == x.press) { fail r.wrong(i, "a press was lost, tick $tick, seat $s") }
