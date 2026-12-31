@@ -2068,6 +2068,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 |---|---|
 | still: with five players a crash or a goodbye of the holder stops nobody's picture either | At 120 ms: never more than 2 steps without a tick, and all who are left have the same world |
 | still: every number of players is judged, and so is a fifth of a second | 11.7: one bad number in any of the judged rows, and `rooms still` does not end with 0 |
+| still: a far match goes on, also when it is looked at in the middle of a round trip | 11.7. Whoever hears nothing any more is never up to date |
 | random matches count only if their worlds were compared | 11.3: 500 for each match at least |
 
 ## 11.3 The random matches
@@ -2413,7 +2414,7 @@ A changed number means that Blood computes differently or that somebody changed 
 
   It ends with 0 only if every match went on, A is at most 15 (a quarter of a second, line 3 of the plan), C is 0, B is at most 60 and D at most 2: a guest that slows down a little leaves out one tick now and then. The same is asked of each of the other rows, which stand before that line, but that with 5 to 8 players C may be 1: of so many somebody leaves out a tick at nearly every goodbye. If one of them fails, the row says so, and the last line begins with "NOT GOOD ENOUGH".
 
-  It also writes, and does not judge, how it is farther away: with one of those who are left at 350 ms and the others near, and with everybody at 350, 417, 517 and 617 ms. A way there takes so many steps or one more, and the number is what a packet and its answer need in the middle.
+  It also writes, and does not judge, how it is farther away: with one of those who are left at 350 ms and the others near, and with everybody at 350, 417, 517 and 617 ms. A way there takes so many steps or one more, and the number is what a packet and its answer need in the middle. A match has gone on when everybody who is left has 300 ticks more after 600 steps, and is up to date at one moment of the next second: a room that far away closes its 32 ticks in one go in every round trip (4.6).
 - **What the compiler refuses**: the folder `tools/refused`, outside of `workspace.blood`. `accept.refused.main` copies it beside `net` into `out/refused`, runs `blood check` there, and passes if every line of `messages.txt` that begins with `[` comes out word for word: 33 of 33 (run). The folder has a `package.blood` of its own, and `accept.clean` knows that it lies outside of the workspace on purpose. A new version of Blood may word them differently; then part 9.6 has to follow.
 - **The guard for rules**: `blood test --engine vm --tag rules`. Every game tags that one test with `rules`. For what it does not see, `accept.refused.main` looks into Floe's rules too: the words `target_os` and `to_bits` must not stand there.
 - **A page.** `net` has none of its own, so these belong to the game (`game.md`), with `tools/browser`. (a) A page holds the room and is hidden for 60 s: the others get 60 ticks a second all the time; and when a program is in the match, the room moves there. (b) A page that holds the room is closed: the others go on without 24 silent steps, so its last words arrived. (c) No call into the page takes longer than 100 ms, from its start to the end of a match. (d) The match with 1,000 things: the middle value of a step below 3 ms.
