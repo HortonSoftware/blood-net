@@ -807,7 +807,7 @@ The rows for one guest begin with the tick after the last one it said it has. So
 
 ## 3.8 `NO` and `STRANGER`: 48 bits, 6 bytes. `PASSED`
 
-`NO` and `STRANGER` are only the head. `NO` is said once for each packet of theirs, at most once in 20 steps and for 120 steps; then the room calls `part(peer, why)`. So a lost `NO` does no harm. When they sit down again before that, both end.
+`NO` and `STRANGER` are only the head. `NO` is said once for each packet of theirs, at most once in 20 steps and for 120 steps; then the room calls `part(peer, why)`. So a lost `NO` does no harm. But it does not close the line as long as the rule, or the one before, still counts their word and it is not here yet (new): when they have heard nothing for those two seconds, the closed line would be the first that they learn of it, and their last words would find no way back *(measured: random matches, seed 173485: four machines stood still for good for want of one word)*. When they sit down again before that, both end.
 
 `PASSED` (new) is the place of somebody who has left, 4 bits, their `start`, 64 bits, and their last `PLAYER` as it was, without pads and with the one whose word it is now for `heir` (6.6). Place above 8, no `heir`, or pads: dropped. The `start` is there because the same life at the same place may be somebody else in another history (5.8).
 
@@ -1773,6 +1773,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | goodbye: whoever cannot wait gives its word to somebody who is there | 6.6, point 1. Six cases: who has more ticks, who was heard last, also after more than a second, who speaks only every half second, who is lost, who is lost and silent while somebody has just got a chair |
 | goodbye: whoever comes back with another life gives the word of the one that they had | 6.6, point 1. The first tick of the room's number still needs it |
 | goodbye: nobody tells ticks that they have no more | 6.6, point 2: B held the room and sent C a world, then it followed D, who had parted from it before that world, and now it leaves |
+| goodbye: whoever may need somebody's word keeps the line to them | 4.2: A holds the room, C has crashed, and B hears nobody while its player sits down at another PC, or while the host sends it out. The line is back just after the last `NO` |
 | goodbye: nobody who was sent out gets the word or the room | 6.5, point 2: A has just sent C out and leaves, while the line to B was dead for a moment. Or A crashes, and C had the newest tick |
 | goodbye: nobody sends on a world from ticks that they took back | 6.6, point 2: B held the room and packed its world for C. Then D holds it from an earlier tick on, by D's sum B's world is wrong, and D is gone before its own world comes. The same when D goes on from before the first tick of B's number |
 | goodbye: the heir answers once in a step, however many last words are there | 6.6, point 2: 40 last words wait for whoever wakes up |
@@ -2305,6 +2306,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | A tick is final for the ear as soon as it is confirmed: what a new room puts into it is never heard, or what was heard of it is heard twice | 8.4, point 4 | random matches, seed 41318 | cue: what a new room puts into a tick that it has taken back is heard; cue: what was heard stays heard when a new room takes ticks back |
 | A guess of the match before swallows a sound of the new one | 8.4, point 5 | S27 in storm-found.md | cue: a guess of the match before is not taken for a sound of the new one |
 | Last words come with ticks of a history that was given up | 6.6, point 2 | S28 in storm-found.md | goodbye: nobody tells ticks that they have no more |
+| The line to somebody who is out is closed after two seconds although their word is needed; or only when somebody else has their chair, or only when nobody has it, it stays; or one packet of last words is taken for enough | 4.2 | random matches, seeds 173485 and 165439 | goodbye: whoever may need somebody's word keeps the line to them |
 | Somebody who has no chair any more is named or gets a word | 6.5, point 2 | random matches, seed 172786 | goodbye: nobody who was sent out gets the word or the room |
 | Last words come with a world from ticks that were taken back; or with one from before the first tick of its number | 6.6, point 2 | random matches, seed 109531 | goodbye: nobody sends on a world from ticks that they took back |
 | Every room gives the life right after the last one | 5.8 | S23 in storm-found.md | life: no two rooms give the same one |
