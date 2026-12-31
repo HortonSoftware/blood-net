@@ -209,7 +209,7 @@ test "goodbye: whoever was out before this machine came says which place they ha
         let next = net.number_above(m, 0, s.life(0))
         let own = net.Said { life, speaks: net.one(place, life), heir: .Some(1), ..farewell(m, m, t) }
         let x = match how {
-            1 => net.Said { state: net.number_above(0, 0, s.life(0)), ..own }, 3 | 8 => net.Said { speaks: 0, ..own }, 4 => net.Said { speaks: net.one(4, mine), ..own },
+            1 => net.Said { state: net.number_above(0, 2, c), ..own }, 3 | 8 => net.Said { speaks: 0, ..own }, 4 => net.Said { speaks: net.one(4, mine), ..own },
             5 => net.Said { life: c, speaks: net.one(2, c) | net.one(4, c), less: 4, need: net.rank(m, t + 9), ..own }, 10 => net.Said { num: next, state: next, ..own },
             12 => net.Said { speaks: net.one(2, mine) | net.one(3, mine), ..own }, _ => own,
         }
@@ -222,6 +222,54 @@ test "goodbye: whoever was out before this machine came says which place they ha
         }
         let word: Vec<u64> = if how == 0 || how == 7 || how == 9 || how == 10 { [net.one(place, life)] } else if how == 12 { [net.one(3, mine), net.one(2, mine)] } else { [] }
         assert "$how ${s.core().given}" == "$how $word" && (s.sent(net.NO) > 0) == (how == 0) && s.core().former.len() < 2
+    }
+}
+
+// The player of place 3 has left C's match at another machine, of which B's list knows nothing: a room gave it that chair and crashed. It has nothing to say in B's rule, but it has the word of C, and gives it to
+// B. B takes that from the second packet on: their player has a chair here, and somebody else may hand it on as well (how 1), if they sit here (how 15). Not from a line of somebody else's (how 2), not when that
+// chair is free (how 3), not when the word is for C (how 4) or came once (how 5), nor from a number that B does not know (how 6). From the next one it has it only lent, once the room has told of that (how 7).
+// Nor when somebody with a say has that life whom B does not know: it could be them, and B could not say that it has their word (how 8, or in its own chair, how 9). But when it is somebody whom B knows (how 10)
+// or B itself (how 16); if only they do not say that they are that one (how 18). What they had only lent B has only lent (how 11). They have said yes to a higher number than B: then B says yes to it too (how 12), but not while it hears its room (how 14). And B stands in
+// a number after theirs (how 13). There they may have a say by now, although they had none yet where they stood: then their own word is among those that count (how 17).
+test "goodbye: whoever leaves brings the words that they had, also when no list here has them" {
+    for how in 0..19 {
+        let s = scene(4, 1)
+        let (m, t, c) = (s.num(), s.first(), s.life(2))
+        let mine = if how == 16 { s.life(1) } else if how == 17 { s.life(3) } else { s.life(3) % 127 + 1 }
+        s.lab.machines[1].core.list.chairs[3].start += 1 << 32
+        if how == 17 { s.lab.machines[1].core.list.chairs[3].life = (mine % 127 + 1).to_u8(); s.lab.machines[1].core.others[3] = net.Other.new(mine % 127 + 1) }
+        if how == 2 { for y in mut s.lab.machines[1].core.peers { if y.who.start == s.lab.machines[3].start { y.who.ids = ["key:77"] } } }
+        if how == 3 { s.lab.machines[1].core.list.chairs[3].taken = false }
+        // The rule has that life at a place where B knows somebody else, nobody, or this very one.
+        if how > 7 && how < 11 || how == 18 {
+            let k: u64 = if how == 9 { 1 } else { 0 }
+            if how == 9 { s.lab.machines[1].core.life = mine % 127 + 1; s.lab.machines[1].core.list.chairs[1].life = (mine % 127 + 1).to_u8() }
+            if how == 10 || how == 18 { s.lab.machines[1].core.others[0].life = mine; s.lab.machines[1].core.list.chairs[0].life = mine.to_u8() }
+            s.lab.machines[1].core.term.before.members = (s.core().term.before.members & ~(127 << (k * 7))) | net.one(k, mine)
+        }
+        s.steps(LONG)
+        let next = net.number_above(m, 0, s.life(0))
+        if how == 7 || how == 13 {
+            // It lacks a tick of that number, or has all.
+            let from = if how == 7 { t + 1 } else { t }
+            s.rules(0, net.Word { term: .Some(net.Term { num: next, line: s.core().term.line, from: s.core().term.from, cut: s.core().term.cut, start: from, rule: s.core().term.rule, before: s.core().term.rule }), ..s.word(next, from, 1) })
+            s.steps(1)
+            assert s.num() == (if how == 7 { m } else { next })
+            s.steps(LONG)
+        }
+        let own = net.Said { life: mine, speaks: net.one(2, c), heir: .Some(1), ..farewell(m, m, t) }
+        let far = net.number_above(m + 8_192, 0, s.life(0))
+        let x = match how {
+            4 => net.Said { heir: .Some(2), ..own }, 6 => net.Said { state: net.number_above(0, 2, c), ..own }, 7 => net.Said { num: next, state: next, ..own },
+            11 => net.Said { less: 4, need: net.rank(m, t + 9), ..own }, 18 => net.Said { speaks: net.one(0, mine) | net.one(2, c), ..own }, 17 => net.Said { state: net.number_above(0, 0, s.life(0)), speaks: net.one(3, mine), ..own }, 12 | 14 => net.Said { num: far, ..own }, _ => own,
+        }
+        for _ in 0..(if how == 5 { 1u64 } else { 3 }) {
+            if how == 14 { s.rules(0, s.word(m, t, 1)) }
+            if how == 1 { s.hands_on(0, 3, s.lab.machines[3].start, x) } else if how == 15 { s.strange_hand(2_000, 9_000, 3, s.lab.machines[3].start, x) } else { s.says(3, x) }
+            s.steps(1)
+        }
+        let word: Vec<u64> = if how < 2 || how == 7 || how > 9 && how < 14 || how == 16 { [net.one(2, c)] } else if how == 17 { [net.one(3, mine)] } else { [] }
+        assert "$how ${s.core().given}" == "$how $word" && s.core().only_lent(net.one(2, c)) == (how == 7 || how == 11) && (s.core().agreed == far) == (how == 12)
     }
 }
 
