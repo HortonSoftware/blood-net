@@ -168,6 +168,8 @@ pub struct Sign {
     /// What friends read in Steam under "View game info", such as "Round 3 of 5".
     pub words: str = ""
 }
+/// Whether whoever has proven this id belongs to this match: they have a seat, or are its program without a player.
+pub fn Sign.includes(s: Sign, id: str) -> bool { s.seated.contains(id) || s.house.contains(id) }
 
 /// What comes in.
 @derive(Copy, Eq, Show)
