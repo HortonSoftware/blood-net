@@ -1617,31 +1617,30 @@ The price is that the usual loops do not work on marked things: 1.9, point 1.
 
 ## 9.6 What is refused, and what the author reads
 
-| What they wrote | Who refuses it | What it says |
+`messages.txt` has every message word for word. The derives name the field or the struct first, then what is wrong with it, then what to write instead. Blood's own messages need a translation:
+
+| What they wrote | What Blood says | What it means |
 |---|---|---|
-| `std.sys.Clock.now()` in a tick, also inside a helper | Blood | this call needs `std.sys.Clock`, which the enclosing definition does not hold |
-| `std.rand.below(...)` in a tick | Blood | the same with `std.sys.Random` |
-| Files, network, printing, arguments, threads, a global that changes, raw memory, C | Blood | the same with the name of the service, or that it is not allowed |
-| `let foe = w.foes[0]`; `for f in w.foes`; `w.clone()` | Blood | `.clone()` on a type parameter needs `std.Clone` in its bounds ... It means: this thing has a mark and is not copied. Read it by number |
-| `for f in w.foes { f.hp -= 1 }` | Blood | cannot mutate local `f` through an immutable borrow ... iterate `for f in mut xs` |
-| `w.foes.any { ... }` | Blood | a cell view argument that is not a place cannot be expanded yet |
-| `open` without `close` | Blood | linear value `room` must be consumed before scope exit |
-| A function or a handle in the world | Blood | no impl of `net.World` for `fn(u64) -> u64` |
-| A struct without a mark | derive | NoMark: a change to a copy would be lost without a word: give it a field `mark: net.Mark`, or write `@net.World(value: true)` above it if it is only ever replaced as a whole |
-| `hits: Vec<u32>`, also in an `Option` | derive | hits: a change to a copy of this list would be lost without a word: make what is in it a struct with a field `mark: net.Mark`, or write `@net.World(value: true)` before the field and change it only through the world |
-| A `Map`, `Set` or `OrderedMap`, also in a list or an `Option` | derive | names: two equal maps can have different orders, and then two machines walk through them differently: keep a list, and let things name each other by a number |
-| A thing that holds things of its own kind | derive | Own: a thing cannot hold things of its own kind: keep them in one list, and let them name each other by a number |
-| A thing with a mark itself in an `Option` or in a form of an enum | derive | foe: Blood cannot look at a thing with a mark that is itself in an `Option` or in a form of an enum: keep it in a list, which may be empty, or write `@net.World(value: true)` above it and only ever replace it as a whole |
-| `cells: [u8; 9]`, also in a list or an `Option` | derive | cells: a world keeps lists, not arrays: write a `Vec` with `@net.World(value: true)` before it |
-| `home: (i32, i32)`, also in a list or an `Option` | derive | home: give what is in it names: a small struct with `@net.World(value: true)` above it |
-| A struct with nothing but a mark; a list of marks | derive | OnlyMark: there is nothing in it: a world has at least one byte for everything |
-| An enum with more than 256 forms | derive | Many: an enum in a world has at most 256 forms |
-| `smooth` before a text, an `Option`, an enum or a struct in which no such number is | derive | name: only an `f32`, an `f64` or an `i32` can be smooth, or a struct of such numbers |
-| `smooth: 0`, or with an N below it | derive | x: `smooth: N` is the longest way that is still shown as a movement: N has to be more than 0 |
-| `smooth` inside a form of an enum | derive | x: what is in a form of an enum is never shown on its way: put a number that has to be smooth beside the enum |
-| A fraction, a text or an enum in a pad | derive | x: a pad holds whole numbers and `bool`s: a stick is two `i8`, an angle a `u16`, a choice a `u8` |
-| A pad of more than 128 bits | derive | WidePad: what a player holds down has at most 128 bits: it travels 60 times a second |
-| Anything but `bool`, `u8` and `u16` in a cue, such as a place | derive | x: a cue says what happened and to whom, with `bool`, `u8` or `u16`: a tick that runs again would give another place, and the sound would come twice |
+| `std.sys.Clock.now()` or `std.rand.below(...)` in a tick, also inside a helper; files, network, printing, arguments, threads, a global that changes, raw memory, C | this call needs `std.sys.Clock`, which the enclosing definition does not hold. For the others the name of that service, or that it is not allowed | A tick takes nothing from outside |
+| `let foe = w.foes[0]`; `for f in w.foes`; `w.clone()` | `.clone()` on a type parameter needs `std.Clone` in its bounds ... | This thing has a mark and is not copied. Read it by number |
+| `for f in w.foes { f.hp -= 1 }` | cannot mutate local `f` through an immutable borrow ... | `for f in mut w.foes` |
+| `w.foes.any { ... }` | a cell view argument that is not a place cannot be expanded yet | Walk through it by number |
+| A function or a handle in the world | no impl of `net.World` for `fn(u64) -> u64` | Not in a world |
+| `open` without `close` | linear value `room` must be consumed before scope exit | |
+
+What the derives refuse, and why:
+
+| What they wrote | Why, and what to write instead |
+|---|---|
+| A struct without a mark; `hits: Vec<u32>`, also in an `Option` | A change to a copy would be lost without a word (9.5). A mark, or `value: true` |
+| A `Map`, `Set` or `OrderedMap`, also in a list or an `Option` | 9.4. A list |
+| A thing that holds things of its own kind | One list, in which they name each other by a number |
+| A thing with a mark itself in an `Option` or in a form of an enum | Blood cannot look at it there. A list, which may be empty, or `value: true` |
+| An array or a tuple, also in a list or an `Option` | A `Vec`; a small struct with names |
+| A struct with nothing but a mark; a list of marks; an enum with more than 256 forms | 9.1 |
+| `smooth` before anything in which no `f32`, `f64` or `i32` can move; before something in a form of an enum; with an N of 0 or less | 8.2 |
+| A fraction, a text or an enum in a pad; a pad of more than 128 bits | It travels 60 times a second. A stick is two `i8`, an angle a `u16`, a choice a `u8` |
+| Anything but `bool`, `u8` and `u16` in a cue, such as a place | A tick that runs again would give another place, and the sound would come twice (8.4) |
 
 ## 9.7 What Blood accepts and what splits a match all the same
 
@@ -1745,7 +1744,7 @@ The tests lie in the package, in the namespaces `net` and `net.lab`, because onl
 
 ## 11.2 The small tests
 
-**Where a test goes.** The names of the tests say what they show.
+**Where a test goes.** The names of the tests say what they show. Each file of this table ends in `.blood`.
 
 | File | What it shows | How it is written |
 |---|---|---|
@@ -2023,7 +2022,7 @@ It ends with 0 only if every match went on and each of these rows keeps to that.
 
 It also writes, and does not judge, how it is farther away: with one of those who are left at 350 ms and the others near, and with everybody at 350, 417, 517 and 617 ms.
 
-**What the compiler refuses**: `accept.refused.main` copies the folder `tools/refused` beside `net` into `out/refused`, runs `blood check` there, and passes if every line of `messages.txt` that begins with `[` comes out word for word, and no other: 33 of 33. The folder lies outside of `workspace.blood` on purpose, because a package that is refused would stop everything. A new version of Blood may word its messages differently; then 9.6 follows. The same program looks for the words `target_os` and `to_bits` in Floe's rules (9.7).
+**What the compiler refuses**: `accept.refused.main` copies the folder `tools/refused` beside `net` into `out/refused`, runs `blood check` there, and passes if every line of `messages.txt` that begins with `[` comes out word for word, and no other: 33 of 33. The folder lies outside of `workspace.blood` on purpose, because a package that is refused would stop everything. A new version of Blood may word its messages differently; then `messages.txt` and 9.6 follow. The same program looks for the words `target_os` and `to_bits` in Floe's rules (9.7).
 
 **The guard for rules**: `blood test --engine vm --tag rules` (9.7).
 
