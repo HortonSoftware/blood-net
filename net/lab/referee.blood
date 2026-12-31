@@ -763,10 +763,26 @@ fn Referee.admits(mut r: Referee, l: Lab<Toy, Press, Heard>, host: u64, guests: 
     r.wishes.retain { x => x.game != game }
     r.wishes.push(Wish { game, host: l.machines[host].start, word: word_of(l.machines[host].core), guests })
 }
-/// Whether somebody who is there has heard this goodbye: two of its packets came, or all of them could, and it is not the fault of a line that they did not.
+/// Whether somebody who is there has heard this goodbye.
 fn Referee.is_heard(l: Lab<Toy, Press, Heard>, g: Gone) -> bool {
-    for k in 0..l.n { if l.machines[k].on && l.machines[k].core.game == g.game && (g.reached[k] >= 2 || ((g.lost >> k) & 1 == 0 && g.near.contains((k, l.machines[k].start)))) { return true } }
+    for k in 0..l.n { if Referee.has_heard(l, g, k) { return true } }
     false
+}
+/// Whether machine `k` is there and has: two of its packets came, or all of them could, and it is not the fault of a line that they did not.
+fn Referee.has_heard(l: Lab<Toy, Press, Heard>, g: Gone, k: u64) -> bool {
+    l.machines[k].on && l.machines[k].core.game == g.game && (g.reached[k] >= 2 || ((g.lost >> k) & 1 == 0 && g.near.contains((k, l.machines[k].start))))
+}
+/// Whether the one whose word it is now can know of this goodbye: they have heard it, or somebody has who can hand it on.
+fn Referee.can_learn(r: Referee, l: Lab<Toy, Press, Heard>, g: Gone, word: u64) -> bool {
+    for k in 0..l.n { if Referee.has_heard(l, g, k) && (word_of(l.machines[k].core) == word || !r.is_nobody(l, k)) { return true } }
+    false
+}
+/// Whether the host has sent out this stay of machine `k`, a room has done it, and nobody else who is there has it on their list any more. Nobody believes what such a one hands on (part 6.6, point 4),
+/// and when it gets a chair again it has forgotten what it heard.
+fn Referee.is_nobody(r: Referee, l: Lab<Toy, Press, Heard>, k: u64) -> bool {
+    let (game, start, life) = (l.machines[k].core.game, l.machines[k].start, l.machines[k].core.life)
+    for m in 0..l.n { if m != k && l.machines[m].on && l.machines[m].core.game == game && l.machines[m].core.list.seats(start) { return false } }
+    r.orders.any({ x => x.game == game && x.start == start && x.life == life && x.free })
 }
 /// Whether the word of `g` is worth anything to those who are there (part 6.6). Somebody of them has to know as much as the last one who had the whole of it. And one of them has to
 /// be its heir. An heir who leaves gives it on with their own last words. If they left without it, it is for the lowest place with a say in that number
@@ -778,7 +794,7 @@ fn Referee.can_be_used(r: Referee, l: Lab<Toy, Press, Heard>, g: Gone) -> bool {
     let there = [k for k: u64 in 0..l.n if l.machines[k].on && l.machines[k].core.game == g.game]
     let (heir, giver, known) = (g.heir, g.clone(), net.rank(g.had.0, g.had.1))
     for _ in 0..9 {
-        if there.any({ k => word_of(l.machines[k].core) == heir }) { return there.any({ k => net.rank(l.machines[k].core.term.num, l.machines[k].core.confirmed) >= known }) }
+        if there.any({ k => word_of(l.machines[k].core) == heir }) { return r.can_learn(l, giver, heir) && there.any({ k => net.rank(l.machines[k].core.term.num, l.machines[k].core.confirmed) >= known }) }
         let .Some(j) = r.gone.find_index({ x => x.game == g.game && x.word == heir && Referee.is_heard(l, x) }) else { return false }
         if r.gone[j].speaks & g.word == g.word {
             // Whoever had the whole word may have used it for all that they knew. One that was only lent goes on as it was (part 6.6, point 6).
