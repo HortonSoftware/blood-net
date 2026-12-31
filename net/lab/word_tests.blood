@@ -1359,9 +1359,12 @@ fn Scene.goes_to_b(mut s: Scene, list: net.List, far: bool) -> u64 {
     if far { let _ = s.follows(0, list.mark() + 1) }
     s.follows(1, list.mark())
 }
-// C goes over into a history that came right out of its own, without the list of that one. Whether it still knows everybody hangs on where the list is from that it has.
+// C goes over into a history that came right out of its own, without the list of that one. Whether it still knows everybody hangs on where the list is from that it has. With one from two before it does if the last
+// room goes on with the very list of which the one between spoke last (case 14): then nobody has come or gone since. But not if it knew nobody there already (case 15), and it has to be a room in which it
+// stood: a later one, into which it could not go over, may have named that list as well (case 16). When the last room changes its list after that, C misses changes of two rooms, and knows nobody any more. For
+// whoever has the list of the last room, or of the one right before, nothing changes then: also when it got that one only here (case 17), and when it lacks more than one change of its own room (case 18).
 test "list: whoever goes over needs a list of the new history or of the one right before" {
-    for case in 0..14 {
+    for case in 0..19 {
         let s = scene(4, 2)
         let (m, l) = (s.num(), net.World.fresh(s.core().list))
         l.changes += 1
@@ -1374,7 +1377,31 @@ test "list: whoever goes over needs a list of the new history or of the one righ
             0 => { s.lab.machines[2].core.spoken = l.mark(); s.lists(s.peer(0), m, l.mark(), l) }
             1 => { s.steps(LONG); let mine = s.names(m, 2); for _ in 0..4 { for k in [0u64, 1, 3] { s.says(k, lost(mine, m, s.first())) }; s.steps(1) }; assert s.core().room && s.num() == mine }
             // Two before.
-            2 => { let _ = s.follows(1, l.mark()) }
+            2 | 14 => { let _ = s.follows(1, l.mark()) }
+            15 => { let _ = s.follows(1, l.mark()); let _ = s.follows(3, l.mark() + (9 << 16)) }
+            16 => {
+                let (n, t) = (s.follows(1, l.mark()), s.first())
+                let late = s.names(n, 3)
+                let term = net.Term { num: late, line: late, from: n, cut: t + 3, start: t + 3, rule: s.rule([0, 1, 2, 3], 3), before: s.core().term.rule }
+                s.rules(3, net.Word { term: .Some(term), list: l.mark() + (9 << 16), ..s.word(late, t + 3, 0) })
+                s.steps(1)
+                assert s.num() == n && s.core().spoken == l.mark() + (9 << 16)
+            }
+            17 => {
+                let before = s.follows(0, l.mark())
+                let n = s.follows(1, l.mark() + (1 << 16))
+                for _ in 0..net.TOLD + 4 { s.says(3, lost(n, before, s.first())); s.steps(1) }
+                s.lists(s.peer(3), before, l.mark(), l)
+                s.steps(1)
+                s.rules(1, net.Word { list: l.mark() + (2 << 16), ..s.word(n, s.first(), 1) })
+                s.steps(1)
+                assert s.num() == n && s.core().listed == l.mark() && s.core().fit() == 3
+            }
+            18 => {
+                let n = s.follows(1, s.core().listed)
+                for k: u64 in 1..4 { s.rules(1, net.Word { list: l.mark() + (k << 16), ..s.word(n, s.first(), 1) }); s.steps(1) }
+                assert s.num() == n && s.core().spoken == l.mark() + (3 << 16) && s.core().fit() == 3
+            }
             // B's list was there before C went over into its number, because more ticks were missing than came. Or they never came, and D's history is another one.
             3 | 4 => {
                 let (n, t) = (s.names(m, 1), s.first())
@@ -1400,8 +1427,13 @@ test "list: whoever goes over needs a list of the new history or of the one righ
         }
         s.steps(1)
         let p: u64 = if case == 3 || case == 4 { 3 } else if case == 8 || case == 11 { 1 } else { 0 }
-        let n = if case == 9 || case == 13 { s.follows_again(again, l.mark() + (9 << 16)) } else { s.follows(p, l.mark() + (9 << 16)) }
-        assert case * 10 + (if s.num() == n { s.core().fit() } else { 9 }) == case * 10 + (if case == 2 || case == 4 || case == 5 || case == 7 || case == 10 || case == 11 || case == 13 { 0 } else { 3 })
+        let n = if case == 9 || case == 13 { s.follows_again(again, l.mark() + (9 << 16)) } else { s.follows(p, l.mark() + (if case == 14 { 0 } else { 9 << 16 })) }
+        for changed in [false, true] {
+            let knows = if case == 14 { !changed } else { !(case == 2 || case == 4 || case == 5 || case == 7 || case == 10 || case == 11 || case == 13 || (case > 14 && case < 18)) }
+            assert "$case $changed ${s.num() == n} ${s.core().fit()}" == "$case $changed true ${if knows { 3u64 } else { 0u64 }}"
+            s.rules(net.owner(n), net.Word { list: l.mark() + (10 << 16), ..s.word(n, s.first(), 1) })
+            s.steps(1)
+        }
     }
 }
 // B's room came right out of the history in which C stood with the right list. So C lacks no more than the last changes: each room gives lives of its own, and nobody in B's list
@@ -1446,6 +1478,36 @@ test "list: whoever went over without its list counts nobody" {
             s.steps(1)
             assert s.core().room == (k >= 8) && s.core().given.len() == (if k < 8 { 0 } else if leaves { 2 } else { 1 })
         }
+    }
+}
+// The same, and B leaves for C with the word of D. But its list never comes, and nobody else may have it. B's last words name its own place and life, and it stood in the very number in which C stands. So they are
+// certain without that list. When nothing has come forward for a second C goes on with its own one. A is there, knows nobody either and says yes, but C does not know who that is: it does not count A, and gives it no say.
+//
+// The same when A, who stands in the number of its own room, the one right before, has B's word and leaves with it: it is lent, but C knows as much as B did (case 7).
+//
+// It does not begin when B does not say which place it had, says it with another life or has that word only lent, when B stood in a number from before those two, or when B's words are not enough.
+test "list: whoever knows nobody of its number goes on with the words that somebody of that number gave it" {
+    for case in 0..8 {
+        let s = scene(4, 2)
+        let (m, own, list) = (s.num(), s.core().listed, net.World.fresh(s.core().list))
+        list.changes += 1
+        let n = s.goes_to_b(list, true)
+        let (t, mine, before) = (s.first(), s.names(n, 2), s.core().term.from)
+        let speaks = match case { 1 => s.group([3]), 2 => s.group([3]) | net.one(1, s.life(1) + 9), 5 => s.group([1]), 7 => s.group([0, 1, 3]), _ => s.group([1, 3]) }
+        // B has said that the first tick of its number is settled.
+        if case == 6 { s.lab.machines[2].core.settled = t }
+        for k in 0..net.TOLD + 20 {
+            if case == 7 { if k < 20 { s.says(0, net.Said { heir: .Some(2), speaks, less: 2, need: [net.rank(n, t); 9], ..farewell(mine, before, t - 1) }) } }
+            else {
+                if k < 20 { s.says(1, net.Said { heir: .Some(2), speaks, less: if case == 3 { 2u64 } else { 0 }, need: [net.rank(n, t + 9); 9], ..farewell(mine, if case == 4 { m } else { n }, t) }) }
+                s.says(0, net.Said { listed: false, fit: 0, ..lost(mine, n, t) })
+            }
+            s.steps(1)
+            if s.core().room { assert k > 50; break }
+        }
+        let goes_on = case == 0 || case > 5
+        assert "$case ${s.core().room} ${s.core().strange}" == "$case $goes_on ${!goes_on}"
+        if goes_on { assert s.num() == mine && s.core().spoken == own && s.core().listed == own && s.core().term.rule.members == if case == 6 { s.group([2]) } else { s.group([0, 1, 2, 3]) } }
     }
 }
 // B is stuck and has the list of D, who stood in a newer number. C misses the list, so B hands it on, but under the number under which it came: in its own B knows nobody by it.
@@ -1511,6 +1573,49 @@ test "list: whoever knows nobody of its number takes the list of the history rig
         // It waits a while, because D says that it has a newest list.
         for _ in 0..100 { if !s.core().room { s.says(0, lost(mine, n, s.first())); s.says(3, net.Said { listed, ..lost(mine, std.num.min(state, n), s.first()) }); s.steps(1) } }
         assert "$case ${s.core().room} ${s.sent(net.KNOCK)}" == "$case ${case < 2 || case == 8} $knocks"
+    }
+}
+// B has heard of a room of C, which it cannot follow, and has the list of that one. So it knows nobody of its own number. Then C is gone, and nobody else stands there. D has the list of A's room, in whose
+// number B stands: with it B counts again, although it has heard of a newer number. The second time A has asked everybody again since, and D hands the list on under the number from before that. So it is
+// when E stands in a newer number of A's (case 6), or C in an older one of its own from which B's list is (case 7).
+//
+// It takes none while C is still heard in that newer number (case 2); none under a number of somebody else's (case 3) or from an earlier room of A's (case 4); nor an older one, when it knows everybody
+// (case 5) or has one that came under that very number (case 8).
+//
+// Or C's room had gone on with the very list of A's, and that is the one that D hands on. Then B only learns that it is from A's room as well, so C may still be there.
+test "list: whoever knows nobody of its number takes any list of that room, also when it has heard of a newer one" {
+    for round in 0..18 {
+        let (case, same) = (round / 2, round % 2 == 1)
+        let s = scene(5, 1)
+        let (m, t, own, other) = (s.num(), s.first(), net.World.fresh(s.core().list), net.World.fresh(s.core().list))
+        own.changes += 1
+        other.changes = if same { own.changes } else { 200 }
+        let n = if case == 1 { s.names(m, 0) } else { m }
+        if case == 1 { s.rules(0, net.Word { term: .Some(net.Term { num: n, ..s.core().term }), ..s.word(n, t, 1) }); s.steps(1) }
+        if case == 4 { s.lab.machines[1].core.term.line = m }
+        assert s.num() == n
+        let c = s.names(s.names(n, 2), 2)
+        let term = net.Term { num: c, line: c, from: s.core().term.line, cut: t + 5, start: t + 5, rule: s.rule([0, 1, 2, 3], 2), before: s.core().term.rule }
+        s.steps(net.TOLD + 4)
+        s.rules(2, net.Word { term: .Some(term), list: other.mark(), ..s.word(c, s.first() + 5, 0) })
+        s.steps(1)
+        if case != 5 { s.lists(s.peer(3), c, other.mark(), other); s.steps(1) }
+        assert "$case ${s.num() == n} ${s.core().strange} ${s.core().fit()}" == "$case true ${case != 5} ${if case == 5 { 3u64 } else { 0 }}"
+        let has = s.core().listed
+        let before = c - (4 << 11)
+        if case == 7 { s.lab.machines[1].core.source = before }
+        if case == 8 { s.lab.machines[1].core.source = m }
+        // C is heard in its own number, or not at all any more.
+        s.says(2, lost(c, if case == 7 { before } else { c }, s.first() + 5))
+        for _ in 0..net.LATELY + 2 { s.steps(1); if case == 2 || case == 7 { s.says(2, lost(c, if case == 7 { before } else { c }, s.first() + 5)) }; if case == 6 { s.says(4, lost(c, s.names(m, 0), s.first())) } }
+        let num = match case { 3 => s.names(m, 4), 4 => m - (1 << 11), _ => m }
+        let old = case == 5 || case == 8
+        if old && !same { own.changes -= 2 }
+        s.lists(s.peer(3), num, own.mark(), own)
+        s.steps(1)
+        let takes = case < 2 || case == 6 || case == 7
+        if same { assert "$case ${s.core().fit()}" == "$case ${if case == 3 || case == 4 { 0u64 } else { 3 }}"; continue }
+        assert "$case ${s.core().listed == own.mark()} ${s.core().listed == has} ${s.core().fit()}" == "$case $takes ${!takes} ${if takes || case == 5 { 3u64 } else { 0 }}"
     }
 }
 // B is stuck and has the list of D, who stood in a newer number. So it knows nobody of its own. Then D leaves and gives its word to B. Nobody in B's number can use it, but C stands in
