@@ -883,7 +883,7 @@ Reading comes before deciding and closing, so that a machine that slept decides 
 | GUEST | the holder | `PLAYER` | every step |
 | GUEST | every other guest, also one who has just come from another match | `PLAYER` | every 30 steps, at another step for each place |
 | ADRIFT, WAITING | everybody on the list | `PLAYER` | every step |
-| stuck, or it has to look for the list (3.3) | everybody else with a line | `PLAYER` | every step |
+| stuck; or the others mean somebody unknown; or adrift without the last list of the room (3.3) | everybody else with a line | `PLAYER` | every step |
 | ADRIFT, or has said yes to them, and has the last list of the room (3.3 has the cases without it) | whoever was heard in the last 8 steps and misses it, or stands in an older number | its pieces, beside the lines above | with the yes, then every 4 steps to whoever has that yes and every 20 to everybody else |
 | stuck, and has the newest list of its own history | somebody who is adrift in an older number, is out by that list, and is needed here (3.3) | its pieces | in every 20th step |
 | WAITING | the one to whom it said yes, if they name the same number and have fewer ticks | a `ROOM` under the old number with those ticks, beside the line above | every step |
@@ -893,7 +893,7 @@ Reading comes before deciding and closing, so that a machine that slept decides 
 | whoever has heard last words | the one who has to take that word and does not say that it has it; if that one is silent or unknown and this machine is stuck, everybody (6.6, point 2) | `PASSED` | every 8 steps, as long as the leaver has a say in the rule or the rule before, or left out of a number above its own |
 | stuck, and keeps last words of somebody whom only a newer list knows | whoever sent that list (3.3) | `PASSED` | once each time that it comes |
 | whoever has the word of somebody who left | them | `NO` with `Goodbye` | for each of their packets, once in a step |
-| the holder | whoever is not let in, was sent out, or speaks as a member without a chair | `NO`, or `STRANGER` if they only have to knock | when they speak, at most every 20 steps (5.7) |
+| the holder | whoever is not let in, was sent out, or speaks as a member without a chair | `NO`; or, unless the holder is stuck, `STRANGER` if they only have to knock | when they speak, at most every 20 steps (5.7) |
 | the holder | whoever speaks with another life than their place has | its list (3.1) | at most every 20 steps |
 | GUEST, with the present list | whoever is out by it and adrift (3.3) | `NO`; its list if they stand in the same number and do not hear it | when they speak, at most every 30 steps; the list in every 20th step |
 
@@ -1190,7 +1190,7 @@ If the holder does not have that tick any more, it sends its newest world, and `
 
 **Banned** (`ban`). The same with `NO` `Banned`, and their ids and the owner of their copy go on the list of bans, at most 32; the oldest makes room. The sign has the bans too, so the ways know them. They travel with the list and outlive a change of the room. When the ways learn an id of somebody who sits here and it is banned, they are sent out for good.
 
-**The holder is sent out.** The host may be a guest and send out the machine that holds the room. Then that machine leaves like any holder (6.6) and reads "You were removed from this match." A tampered program could refuse; then only leaving helps. A program without a player is sent out by nobody, whoever has the say: the match is its own.
+**The holder is sent out.** The host may be a guest and send out the machine that holds the room. Then that machine leaves like any holder (6.6) and reads the same. A tampered program could refuse; then only leaving helps. A program without a player is sent out by nobody, whoever has the say: the match is its own.
 
 **What becomes of an order:**
 
@@ -1212,7 +1212,7 @@ The price: a change that nobody had yet when the holder crashed is lost. Whoever
 
 1. Whoever opens a match has life 1. Whoever sits down gets the next of the room's own numbers after the chair's last one; after 127 comes 1. A chair that nobody had yet goes on from `mixed(start, visit) % 127`, so that two histories seldom give the same one.
 2. **A room's own numbers are those that leave its place when they are divided by nine**, 14 or 15 for every chair. Two rooms that do not hear each other go on from the same last life, and so they never give two people the same one.
-3. Left out is each number that the list, the present rule, the rule before, a given word or the last words of somebody without a chair still have at that place. A given word that no rule counts any more is dropped first: a guest can name a life that never was with each word that it leaves with, and coming and going 64 times would stop the room for good. If all are still counted, nobody sits down there in this step, and the next knock is heard.
+3. Left out is each number that the list, the present rule, the rule before, a given word or the last words of somebody without a chair still have at that place. A given word that nobody needs any more is dropped first (6.6, point 6): a guest can name a life that never was with each word that it leaves with, and coming and going 64 times would stop the room for good. If all are still counted, nobody sits down there in this step, and the next knock is heard.
 4. Nobody takes a life at a place where this start had it before in this match. It knocks once more, on another visit, and gets another life. A program remembers its last 64 stays.
 
 The same place can still give the same life in two histories that parted long ago. There another `start` is somebody new.
