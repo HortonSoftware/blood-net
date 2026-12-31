@@ -937,8 +937,10 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
         if c.named(c.term.num) && c.list.place(k) != p { for ticks in c.last_ticks(c.list.place(k)) { c.parting.push((to, ticks.clone())); break } }
         c.parting.push((to, bytes.clone()))
     }
-    // Whoever came while this machine heard nothing knows it by their own list, and can hand its word on.
-    for x in c.peers { if x.game == c.game && !c.list.seats(x.who.start) { c.parting.push((x.peer, bytes.clone())) } }
+    // Whoever came while this machine heard nothing knows it by their own list, and can hand its word on. That may be anybody else with a line, also when they were last heard in another
+    // match. But nobody of the match into which it goes: they would take it for somebody who is still in this one.
+    c.guessed = c.parting.len()
+    for x in c.peers { if !c.list.seats(x.who.start) && !(c.visit.on && c.visit.list.seats(x.who.start)) { c.parting.push((x.peer, bytes.clone())) } }
     c.parted = c.clock
     c.left = (c.game, to)
 }
@@ -952,6 +954,7 @@ fn Core.gives_way<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.quit()
     c.turns = []
     c.parting = [(to, w.finish())]
+    c.guessed = 1
     c.parted = c.clock
     c.left = (game, .Some(to))
     c.turn_away(why)
@@ -1019,15 +1022,18 @@ fn Core.last_words<W, P, C>(mut c: Core<W, P, C>, k: u64) {
 }
 /// Whoever is only in the match that it has left needs no line any more. But if this match came out of that one, whoever has no chair here had left it
 /// before. They may have opened one out of it as well, in that moment, and then one of the two comes over. And whoever wants back in at once may have a chair
-/// there again before its last words are over: then it needs its lines, and a goodbye would count for the new stay.
+/// there again before its last words are over: then it needs its lines, and a goodbye would count for the new stay. Of those who are not on the old list only
+/// whoever speaks of that match is in it.
 fn Core.close_lines<W, P, C>(mut c: Core<W, P, C>) {
     let (old, left) = (std.mem.take(mut c.parting), c.left.0)
     c.turns = []
     if c.list.out_of.any({ g => g.to_u64() == left }) { return () }
     let done: Vec<Peer> = []
-    for x in old {
-        let stays = c.start_of(x.0) is .Some(start) && (c.list.seats(start) || (c.visit.on && c.visit.list.seats(start)))
-        if !stays && !done.contains(x.0) { done.push(x.0); c.part_from(x.0, .Goodbye) }
+    for k in 0..old.len() {
+        let to = old[k].0
+        let stays = c.start_of(to) is .Some(start) && (c.list.seats(start) || (c.visit.on && c.visit.list.seats(start)))
+        let there = k < c.guessed || c.peers.any({ x => x.peer == to && x.game == left })
+        if there && !stays && !done.contains(to) { done.push(to); c.part_from(to, .Goodbye) }
     }
 }
 /// Somebody of the match says that this player is out. That counts from the machine that holds the room or is to hold it. When nothing has come for a
