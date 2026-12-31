@@ -66,10 +66,10 @@ struct Said<P> {
     /// somebody else may still sit at that place.
     heir: Option<u64>
     /// Whose words this machine holds besides its own, as in `Rule.members`. `less`: those of them that it has only lent, a bit for each place, because
-    /// their owners knew more than it does. `need`: how much the one who knew most did, as `rank` counts it. Whoever knows as much may count them.
+    /// their owners knew more than it does. `need`: for each of these places how much that was, as `rank` counts it. Whoever knows as much may count that word.
     speaks: u64
     less: u64 = 0
-    need: u64 = 0
+    need: [u64; 9] = [0; 9]
     /// How well this machine can hold the room: 0 not at all, its world is not here yet, it has no list of this history, or it wants to
     /// leave; 1 it may be stopped at any moment, or its world was wrong twice; 2 a page; 3 a program, which has a second thread.
     fit: u64
@@ -94,7 +94,7 @@ fn Said.write<P: Pad + Copy + Default>(s: Said<P>, mut w: Bits) {
     w.flag(s.speaks != 0)
     if s.speaks != 0 { w.put(s.speaks, 63) }
     w.flag(s.less != 0)
-    if s.less != 0 { w.put(s.less, 9); w.put(s.need, 64) }
+    if s.less != 0 { w.put(s.less, 9); for p in 0..PLACES { if s.less >> p & 1 == 1 { w.put(s.need[p], 64) } } }
     w.put(s.fit, 2)
     w.flag(s.listed)
     w.flag(s.order is .Some)
@@ -116,7 +116,8 @@ fn Said.read<P: Pad + Copy + Default>(src: [u8], mut at: u64) -> Said<P> fails {
     let heir: Option<u64> = if flag(src, mut at)? { .Some(take(src, mut at, 11)?) } else { .None }
     let speaks = if flag(src, mut at)? { take(src, mut at, 63)? } else { 0 }
     let lent = flag(src, mut at)?
-    let (less, need): (u64, u64) = if lent { (take(src, mut at, 9)?, take(src, mut at, 64)?) } else { (0, 0) }
+    let (less, need): (u64, [u64; 9]) = (if lent { take(src, mut at, 9)? } else { 0 }, [0; 9])
+    for p in 0..PLACES { if less >> p & 1 == 1 { need[p] = take(src, mut at, 64)? } }
     let (fit, listed) = (take(src, mut at, 2)?, flag(src, mut at)?)
     let order: Option<Order> = if flag(src, mut at)? { .Some(Order { what: take(src, mut at, 2)?, place: take(src, mut at, 4)?, life: take(src, mut at, 7)? }) } else { .None }
     let want: Option<Want> = if flag(src, mut at)? { .Some(Want { at: take(src, mut at, 32)?, tick: take(src, mut at, 32)?, below: take(src, mut at, 11)?, have: take(src, mut at, 64)? }) } else { .None }
@@ -128,8 +129,8 @@ fn Said.read<P: Pad + Copy + Default>(src: [u8], mut at: u64) -> Said<P> fails {
     let numbers = life > 0 && (num == 0 || is_number(num)) && (state == 0 || is_number(state)) && state <= num
     let places = match heir { .Some(who) => owner(who) < PLACES && owner_life(who) > 0, .None => true } && match order { .Some(o) => o.what < 3 && o.place < (if o.what == 0 { 4 } else { PLACES }), .None => true }
     // Only a word that it has can be lent, and only by somebody who had said yes to no more than it has itself.
-    let words = !lent || (less != 0 && is_number(need >> 32) && need >> 32 <= num)
-    for p in 0..PLACES { if less >> p & 1 == 1 && life_of(speaks, p) == 0 { words = false } }
+    let words = !lent || less != 0
+    for p in 0..PLACES { if less >> p & 1 == 1 && (life_of(speaks, p) == 0 || !is_number(need[p] >> 32) || need[p] >> 32 > num) { words = false } }
     if !numbers || !places || !words { fail std.Malformed { at: at / 8 } }
     ends(src, at)?
     Said { life, num, state, hears, adrift, heir, speaks, less, need, fit, listed, order, want, first, pads, idle }
