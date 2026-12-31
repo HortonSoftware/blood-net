@@ -780,7 +780,7 @@ Under one number only its room changes the list, one change after the other. So 
 | the same, and I am stuck | also does not hear me; or is adrift and has not said yes to my number 30 steps after I did, so that they hear somebody else at that place; or says `fit` 0, if I know everybody: they may have this very list from another room and learn by mine that it counts here too |
 | not the newest, and I am stuck and know everybody | is any of these: theirs may be older still, and then they do not know everybody whose word they have |
 
-A stuck machine with the newest list, who knows everybody in it, also shows it once in 20 steps to three kinds of people who are adrift in an older number with a life that it does not know. Nobody else tells them, because only a room says `STRANGER`, and not even that when it is stuck:
+A stuck machine with the newest list, who knows everybody in it, also shows it once in 20 steps to three kinds of people who are adrift in an older number with a life that it does not know. Nobody else tells them, because only a room says `STRANGER`, and not while it is stuck:
 
 - those who have a word that counts here, and whose player has or had a chair in it, or beside me in the room before (6.6, point 4), and is neither sent out nor banned: the old room gave them a chair, and then its word, because they were the only one whom it heard;
 - those who have a chair in it under a later life and say no word of others: they may have heard last words that nobody else knows;
