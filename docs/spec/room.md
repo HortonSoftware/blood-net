@@ -1,71 +1,130 @@
 # The room: specification of the package `net`
 
-For whoever builds `net`. Whoever writes a game reads only part 1.
+`net` holds the room, the core that plays ahead and goes back, and the change of the room from one machine to another. This text is for whoever changes that package or builds a second one that plays with it. Whoever writes a game reads only part 1.
 
-The package holds the room, the core that plays ahead and goes back, and the change of the room from one machine to another. How packets get from one machine to the other is `ways.md`. The game is `game.md`. How one works here, and what proves what, is `checks.md`.
+How packets get from one machine to the other is [ways.md](ways.md). The game Floe is [game.md](game.md). How one works here, and what proves what, is [checks.md](checks.md). The package stands in `net/`, with a made-up network for its tests in `net/lab`.
 
-The package stands in the repository as `net/`, with a made-up network in `net/lab`. Where this text and the code differ in a name, a signature or the form of a packet, the code in `main` is right. Where they differ in a rule, this text is.
+**When text and code differ.** In a name, a signature, a number or the form of a packet the code is right. In a rule this text is right, and the code has a fault.
 
-**Marks.** *measured*: somebody ran it, with the place where it is written. *read*: read in a source, with the place. *checked*: `blood check` accepts or refuses it. *reckoned*: arithmetic from measured numbers. *new*: not in the proven code; part 11 names the test. *assumed*: nobody knows yet; the list at the end of part 11 names the test.
+**Marks.** *measured*: somebody ran it. *reckoned*: arithmetic from measured numbers. *checked*: `blood check` accepts or refuses it. *read*: from a source, which is named. *assumed*: nobody knows yet; the list at the end of part 11 says which test would tell.
 
-F is the folder `from` in the working folder of the build, `C:/Users/Stephen/AppData/Local/blood-net/from`, as in `BUILDING.md` there: what is left of the trials. The *proven code* is `F/room-moves`, and `moves` is its report, `F/reports/room-moves.md`. `breaker` is somebody who tried to break that code: `F/reports/room-breaker.md`, and a name such as `p-deaf4` is a file in `F/room-breaker/out`. 11.4 says for each case that they found what answers it. `core` is the report of the first builder of the core, `reports/build-room-core-1.md` in the working folder, and the *review of the ground* is `reports/review-room-base.md` there. The *model* is the package `agree` (11.5).
-
-Contents: 0 the service `Net` · 1 the interface · 2 states · 3 packets · 4 time · 5 coming, staying, going · 6 the change of the room · 7 a busy game · 8 picture and sound · 9 what a world is made of · 10 limits and costs · 11 tests, and what is new or assumed · 12 where everything comes from.
+Contents: 0 the service `Net` · 1 the interface · 2 states · 3 packets · 4 time · 5 coming, staying, going · 6 the change of the room · 7 a busy game · 8 picture and sound · 9 what a world is made of · 10 limits and costs · 11 tests, and what nobody knows yet · 12 the files of `net`.
 
 ## Words
+
+**Time**
 
 | Word | Meaning |
 |---|---|
 | tick | One sixtieth of a second of the game. World t is the world before tick t. |
-| step | One sixtieth of a second on a machine's own clock. On Windows that clock also runs while the machine sleeps; in pages on phones, Macs and Linux it stands still. All waiting times are in steps. |
-| room | The part that closes ticks: it decides what every seat did in a tick. It runs inside one of the machines of the match. |
-| holder | The machine on which the room is now. |
-| guest | Every other machine of the match. `Guests` is something else: who may come in without an invitation. |
-| host | The player who opened the match. Only they decide about the door. They may be a guest, and a guest may hold the room. |
-| seat, place | Seats are 0 to 7. Places are the seats and place 8 for a program without a player. |
-| start | One start of one program. Another start is somebody new, because it has forgotten what it promised. |
-| life | A number from 1 to 127 that tells the starts at one place apart. |
-| number | The number under which a machine holds the room. Numbers only grow. A *term* is the number with its rule. |
-| rule | The lives that have a say. *Enough* is more than half of them; the holder's word weighs half a word more. |
-| history | The row of ticks that one room makes. When another machine takes over, a new history grows out of the old one. In the code it is `Term.line`. |
-| closed | The room has decided the tick. |
+| step | One sixtieth of a second on a machine's own clock. All waiting times are in steps. On Windows that clock also runs while the machine sleeps; in pages on phones, on Macs and on Linux it stands still. |
+| press | What one player holds down in one tick: a `Pad`. |
+| row | What every seat did in one tick. |
+| guess | A tick that a machine runs before it knows the row. When the row is another one it goes back and runs the ticks again. |
+| closed | The room has decided the row of the tick. |
 | confirmed | A machine has the room's word for every tick before this one. |
 | settled | Enough machines have every tick before this one. Nobody can take them back. |
-| sum | 32 bits over the world written as bytes. |
+| lease | How far a room may close ticks that are not settled yet (4.5). |
+| margin, lag | What the room tells each guest of its presses: how early they come, and how old the last one is (3.6). |
+
+**Who**
+
+| Word | Meaning |
+|---|---|
+| room | The part that closes ticks. It runs inside one machine of the match. |
+| holder | The machine on which the room is now. |
+| guest | Every other machine of the match. The enum `Guests` is something else: who may come in without an invitation. |
+| host | The player who opened the match. Only they decide about the door. They may be a guest, and a guest may hold the room. |
+| program without a player | A program on a server. It only holds the room. In the code it is the `house`. |
+| seat, place | Seats are 0 to 7. Places are the seats, and place 8 for a program without a player. |
+| chair | A place in the list with somebody in it: their start, ids, name, life and visit. It stays theirs while their line is down. |
+| start | One start of one program. Another start is somebody new: it has forgotten what it promised. |
+| life | A number from 1 to 127 that tells apart who had one place one after the other. |
+| peer | One start of one program as the ways hand it to the room (part 0). |
+| stranger | Somebody who sends packets and has no chair here. |
+| visit | The count of the ways that one start went into a match, 8 bits. A later one is a new arrival. |
+| comes anew | A machine gives up its chair and all that it promised, and knocks at the same match with the next visit. |
+
+**The number, and who may take the room**
+
+| Word | Meaning |
+|---|---|
+| number | The number under which a machine holds the room: a count and the holder's place and life. Numbers only grow. |
+| rule | The lives that have a say. *Enough* is more than half of them; the chief's word weighs half a word more. |
+| term | A number with its rule, the rule before it, and the ticks where it took over and began. |
+| history, line | The row of ticks that one room makes. When another machine takes over, a new history grows out of the old one. In the code it is `Term.line`. |
+| to stand in a number | To have taken over its term, and to have run the last ticks under it. In a packet it is `state`. |
+| yes | A machine's promise to follow a number and no lower one. In a packet it is `num`. |
+| word of the room | A `ROOM`: which number holds, and the rows. |
+| word of a machine | Its yes, with how many ticks it has. It counts when the machine has a say. |
+| last words, goodbye | The `PLAYER` in which somebody who leaves gives their word away for good (6.6). |
+| heir | Whoever gets it. They speak for the one who left. |
+| lent | A word that counts only for whoever has at least as many ticks as the one who gave it. |
+| owner of a word, of a list | Whoever said the word; the room that made the list. |
+| adrift | Nothing has come forward here for so long that the room must be gone: 24 steps, longer on a slow line (4.6). |
+| stuck | Nothing has come forward for more than 60 steps. The player is told. |
+| patience | How long a machine waits for the one it said yes to (4.6). |
+| to come forward | A tick closes, a tick of the room arrives, or a tick settles (2.1). |
+
+**What travels**
+
+| Word | Meaning |
+|---|---|
 | way, line | A way is Steam, a browser's lines, UDP. A line is one open connection over a way. |
-| adrift | Nothing has come forward here for so long that the room must be gone: 24 steps. |
-| stuck | Nothing has come forward for 60 steps, also for a holder that may close no more ticks. The player is told. |
+| to hear somebody | A packet of theirs came within the last 8 steps. Where another time holds it is named. |
+| to knock | To ask for a chair with a `KNOCK`. |
+| list | Who sits where, who may not come in, and how the door stands (5.8). It is made by the room, and each change adds 1 to its `changes`. |
+| mark | 32 bits that name one list: its `changes` and part of its sum. Of a world it is its tick. `net.Mark` is something else: a field against silent copies (9.5). |
+| to know nobody | The machine stands in a number whose list it does not have, so it does not know whose life is whose. In the code it is `strange`. |
+| pack, piece | A whole world as bytes with all that belongs to it; and one of the parts in which it travels (3.7). |
+| sum | 32 bits over the world written as bytes. |
+| shape | A number over the names and kinds of all fields of world and pad. Two games with different shapes never play together. |
+| fit | How well a machine could hold the room: 0 not at all, 1 badly, 2 a page, 3 a program. |
+| sign, door | The sign is what a room tells the ways about itself: `Sign`. The door is who may come in, `Guests`; on a menu a `Door` is one way in. |
+
+**The program**
+
+| Word | Meaning |
+|---|---|
+| cue | Something that is heard or flashes once. |
+| stand-in | The second thread that goes on while the game is busy (part 7). |
+| picture | What the player sees between two ticks. |
+| correction | The smooth way from a wrong guess to the right world in the picture (8.3). |
+| model | The package `agree`: a small copy of the rules of part 6 of which every case is walked through (11.5). |
+| random matches, referee | Matches that are played with random faults on a made-up network, and what checks each of their steps (11.3). |
 
 # 0. The service `Net`
 
-The seam to `ways.md`. The block at the end of this part stands in `net/ways.blood` and in part 1 of `ways.md` as well, to the letter. Neither side changes it alone.
+The seam to [ways.md](ways.md). The block at the end of this part is `net/ways.blood`, and stands in part 1 of `ways.md` as well. Whoever changes one of the three changes all three.
 
 - **Two threads may call it at once** (`shareable`), because the stand-in of part 7 fetches and sends while the game is busy. So every layer below has to be Portable and Shareable. One with a plain `Cell` is refused with `worker_violation` (checked).
 - **A `Peer` is one start of one program over all ways together.** Everything goes out on every open line, so the ways must know which lines end at the same program. The room counts promises by it.
 - **`Who.start`** tells a program that was started again from the one before. After `shut` the next `who(.None).start` is another number: a room that is closed and opened again in the same program has forgotten its promises too.
 - **`Who.ids`** holds all that is proven, so whoever came by Steam yesterday and by link today finds their seat. `owner` is for bans of borrowed copies.
-- **Every machine of a match puts up the same sign**, but for `host`, which whoever holds the room leaves empty, and for `name` in the match of a program without a player: there each gives its own. So a link stays good as long as one machine of the match is there, and leads to any of them.
+- **Every machine of a match puts up the same sign**, so a link stays good as long as one of them is there, and leads to any of them. Four things differ. `host` is empty on the holder. `seek` is each player's own wish. `name` is each one's own in the match of a program without a player. `taken` is 0 on a program without a player that holds the room behind an open door and has heard nobody with a seat for ten seconds.
 - **A wish has a function of its own**, because behind a flood of packets it would wait.
 
 What no signature shows. The room relies on all of it:
 
-1. **Lines between all.** The ways connect every two machines of a match by themselves, from `Sign.seated`, as early as they can: Steam needs seconds before its relay is warm (read, `steam-map.md`). A newcomer gets a line to each of them, first to the one in `Sign.host`, because only the holder answers a knock, and a link may lead to any machine of the match. They keep those lines open although two guests speak to each other only twice a second.
-2. **`Came` comes first.** Before the first packet of a peer, and from then on `who` knows their `start`. Once a second the room asks `who` again about everybody, because a way may learn a second id, a name, an owner or a place later.
+1. **Lines between all.** The ways connect every two machines of a match by themselves, from `Sign.seated`, as early as they can: Steam needs seconds before its relay is warm. A newcomer gets a line to each of them, first to the one in `Sign.host`, because only the holder answers a knock, and a link may lead to any machine of the match. The lines stay open although two guests speak to each other only twice a second.
+2. **`Came` comes first.** Before the first packet of a peer, and from then on `who` knows their `start`. Once a second the room asks `who` again about everybody and about itself, because a way may learn a second id, a name, an owner or a place later.
 3. **A line that carries only one way is no line.** The way finds that out with its own greeting. The room survives such a line, but it cannot always go on through one (part 6).
-4. **Nothing arrives damaged.** Steam, WebRTC and TLS see to it. Plain UDP needs its own check, because its 16-bit sum is weak and may be missing. When 5 of 100 player packets were spoiled, 11 of 100 matches did not get whole again (measured, breaker, `p-dirt0`).
+4. **Nothing arrives damaged.** Steam, WebRTC and TLS see to it. Plain UDP needs its own check, because its 16-bit sum is weak and may be missing. When 5 of 100 `PLAYER` packets were spoiled, 11 of 100 matches did not get whole again (measured).
 5. **`send` never waits** for more bytes to fill a packet, and never queues behind a full line: it returns `false`.
 6. **`next` is the pulse.** The game or its stand-in calls it at least every 16 ms (assumed for Windows), a page at every beat. A way may do its own work in there.
 7. **The ways decide who may come in**, by the sign. Whoever is in `seated` always may. The room decides who gets a seat.
 8. **`Left(peer, .Goodbye)` only when that program said so.** A dead line is `Lost`, and after a minute of silence `Left(peer, .Silent)`. Only for `Goodbye` the room frees the chair (6.6). Whoever comes back after `Silent` has another `Peer` and the same `start`, and is the same member (5.3).
-9. **`dial` closes nothing.** The lines of the present match stand until the room calls `part` for each, because the old match runs on until the new one is here. Then a match that is full costs the player nothing, and whoever holds a room can still give it away. The room puts up no sign between `dial` and the moment when it is in or refused; then the new match's, or its old one again, and that `open` ends the `dial`. Whoever dials the place where they are already hears `Refused(NoAnswer)` at once. A real silence takes the ways 2 s at least. So a `NoAnswer` in the first 60 steps means "you are there already", and nothing is said. It ends the join at once if nobody with a line speaks with the number of another match (5.1). Else that is decided after 120 steps: by then `who` says of everybody whether they are `there`, and if nobody else is, nothing is said either (new).
+9. **`dial` closes nothing.** The old match runs on until the new one is here, and its lines stand until the room calls `part` for each. So a match that is full costs the player nothing, and whoever holds a room can still give it away. Two things follow:
+   - The room puts up no sign between `dial` and the moment when it is in or refused. Then it puts up the new match's, or its old one again, and that `open` ends the `dial`.
+   - Whoever dials the place where they are already hears `Refused(NoAnswer)` at once, while a real silence takes the ways 2 s at least. So a `NoAnswer` in the first 60 steps means "you are there already": the way ends and nothing is said. Only if somebody with a line speaks with the number of another match it is not sure yet (5.1). Then it is decided after 120 steps: by then `who` says of everybody whether they are `there`, and if nobody else is, nothing is said either.
 10. **`part(peer, .Goodbye)` is how the ways learn that this machine has left a match**, and with it a lobby. The room calls it after its last words (6.6), for everybody of that match who has no chair in the new one.
 11. **Late packets** of a line that was closed, or of an earlier start, are dropped by the way.
 12. **Two tabs of one browser** are two people when the page asks for it. Otherwise nobody can try the game alone.
 13. **Whoever starts their game again reaches everybody of their old match** whom they can reach at all, as soon as the lines are up. Part 6.8 relies on it.
 14. **The search for any match** (`Sign.seek`) gives what it finds to `wish()`, never the same place twice while it is being tried, and of two lonely players only one moves.
-15. The room fills `Sign.name` with the host's name and leaves `Sign.words` empty. If the friends list is to say "Round 3 of 5", the game needs a call for it. There is none now.
+15. **`Sign.name`** is the host's name, filled in by the room. `Sign.words` stays empty: a game that wants its friends to read "Round 3 of 5" would need a call for it, and there is none.
 
-**The service.** `enum Why` with its sentences is in `ways.md`, part 1.
+**The service.** `enum Why` with its sentences is in part 1 of `ways.md`.
 
 ```blood
 /// No packet of a room is larger. Every way carries this much in one piece, with all that it wraps around it.
@@ -79,7 +138,7 @@ pub struct Peer { pub id: u64 }
 pub struct Who {
     /// The number of this start of their program. Another start is another number, also on the same PC. The upper 32 bits come from the
     /// player's key, which one running program has at a time: whoever comes back with the same ones has started the game again on the
-    /// same PC, and what ran there before is gone for good (new).
+    /// same PC, and what ran there before is gone for good.
     pub start: u64 = 0
     /// All that is proven, the strongest first: "steam:7656..." or "key:" and 64 hex letters. Theirs tomorrow too. A seat
     /// belongs to whoever proves one of these. Empty: nobody vouches for them.
@@ -130,6 +189,8 @@ pub struct Sign {
     /// What friends read in Steam under "View game info", such as "Round 3 of 5".
     pub words: str = ""
 }
+/// Whether whoever has proven this id belongs to this match: they have a seat, or are its program without a player.
+pub fn Sign.includes(s: Sign, id: str) -> bool { s.seated.contains(id) || s.house.contains(id) }
 
 /// What comes in.
 @derive(Copy, Eq, Show)
