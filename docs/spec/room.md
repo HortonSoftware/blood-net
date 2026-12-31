@@ -1098,6 +1098,7 @@ If the holder does not have that tick any more, it sends its newest world, and `
 - **Banned.** The same, and their ids and the owner of their copy go on the list of bans: `NO` with `Banned` from now on, at the ways too, because the sign has the bans. At most 32; the oldest makes room. The bans travel with the list, so they outlive a change of the room.
 - **The holder is sent out.** The host may be a guest and send out the machine that holds the room. Then that machine leaves like any holder (6.6) and reads "You were removed". A tampered program could refuse; then only leaving helps. A program without a player is sent out by nobody, whoever has the say: no honest game asks for it, and the match is its own (new).
 - An order that is on its way when the holder crashes is not lost: the host's packets repeat it to the next one.
+- **The last wish for the door stays until there is another one** (new). With each new wish the host's machine drops the older ones that its list shows as done. But that list can be from before an earlier wish: the host shuts the door, the room does it, and before that list is here the host opens the door again and sends somebody out. In the list here the door was never shut, so the wish for the open door seemed to be done, and the door stayed shut for good *(measured: random matches, seeds 26711, 64254)*.
 - **While the room is adrift no order is carried out** (new), neither at the door nor against anybody: somebody else may hold the room by now, perhaps the one who is to go. It waits until ticks are settled again. If the host's own machine held the room and somebody else holds it afterwards, the order is over, and the host gives it once more if they still want it. For the same reason nobody is sent out before the next step has begun: until then a machine that slept takes itself for the room.
 - Whoever turns to the number of somebody else forgets whom it was about to show the door, and leaves their line as it is. It may need that line now (new).
 
@@ -1974,6 +1975,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | trouble: a world that is too large, and pads that are too large | The two sentences of 10.1 |
 | numbers: a match that has used them all goes on | It begins with the count 2,096,990: nothing ends, and a newcomer is refused |
 | host: a guest who is the host gives three orders in one moment | 5.7. One after the other, and the door as well |
+| host: the last wish for the door stays until there is another one, whatever the list here shows | 5.7 |
 | host: whoever is banned while their line is down stays out and reads it | 5.7 |
 | search: whoever is not alone opens the door and looks for nobody | 5.9 |
 | door: an invitation opens a closed door and leaves an open one as it is | 1.6 |
@@ -2143,6 +2145,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever is stuck believes a late `STRANGER` of somebody who has said yes to them since then; or none of theirs any more, however long they are silent | 3.3 | random matches, seed 16932 | stranger: a late one of somebody who has said yes to this machine changes nothing |
 | A guest greets nobody at seven of the nine places who was last heard in another match | 4.2 | random matches, seed 19241 | stranger: whoever has just come from another match is greeted like everybody else |
 | Whoever is stuck believes only those on their list that they are out | 3.3 | random matches, seeds 9856, 13459, 17961 | stranger: whoever is stuck believes anybody in the match that they are out |
+| The wish for the door is forgotten with the next one, because an old list shows it as done | 5.7 | random matches, seeds 26711, 64254 | host: the last wish for the door stays until there is another one, whatever the list here shows |
 | A room that is adrift carries out an order, says it in its packets, or keeps it when somebody else holds the room | 5.7 | random matches, seeds 492, 1899 | the three tests host: whoever is cut off carries out no order ..., a room that is adrift keeps the order ..., whoever turns to somebody else ... |
 | A machine keeps silent towards strangers in a match that it had left once | 5.4 | random matches, seed 1913 | stranger: whoever has left a match and is in it again answers like anybody else |
 | A piece of a list that looks older is dropped | 3.7 | - | list: a guest takes every list of its holder, also after 255 changes and one with fewer |
