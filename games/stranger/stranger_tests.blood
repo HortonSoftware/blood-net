@@ -1,0 +1,143 @@
+/// Two players in one program over real sockets, whom nobody sees or hears, and tests of the rules.
+namespace stranger
+
+fn player(stage: view Shared<Mutex<screen.Stage>>, port: u16) needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Net } {
+    provide { net.Shelf.Forget, net.Ways.None, udp.Live(port, "127.0.0.1"), net.Lines(net.game("stranger", RULES)), screen.Acted(stage.share()) } { play() }
+}
+/// What this player does from now on: the stick and the button stay as they are until something else comes, everything else counts once.
+fn does(stage: view Shared<Mutex<screen.Stage>>, move h: screen.Hands) { stage.with_mutex { mut s => s.hands.push(h) } }
+/// What this player has copied, "" before that.
+fn link(stage: view Shared<Mutex<screen.Stage>>) -> str { stage.with_mutex { mut s => if s.copied.len() > 0 { s.copied[0].clone() } else { "" } } }
+/// The picture of this player, without the line at its foot, which says something else to each of them.
+fn field(stage: view Shared<Mutex<screen.Stage>>) -> Vec<u32> { stage.with_mutex { mut s => if s.dots.len() < 160 * 320 { [] } else { s.dots[0..160 * 320].to_vec() } } }
+/// The same as one number.
+fn sum(stage: view Shared<Mutex<screen.Stage>>) -> u64 { let all: u64 = 7; for dot in field(stage) { all = (all * 31 + dot.to_u64()) % 4_294_967_291 }; all }
+/// How many dots of this colour the player sees.
+fn dots(stage: view Shared<Mutex<screen.Stage>>, hex: u32) -> u64 { [d for d in field(stage) if d == screen.ink(hex)].len() }
+/// Asks for ten seconds, again and again, whether it has come to that.
+fn soon(there: () -> bool from { there }) -> bool needs { std.sys.Clock } {
+    for _ in 0..1_000 { if there() { return true }; std.sys.Clock.sleep(std.time.millis(10)) }
+    false
+}
+
+/// A UDP port that nobody uses now, so that this test can run beside others.
+fn free_port() -> u16 needs { std.sys.Net } {
+    let .Some(s) = move udp.open_socket(0, "127.0.0.1") else { return 0 }
+    let port = s.port()
+    (move s).close()
+    port
+}
+
+@timeout(ms: 60_000)
+test "two players meet, and both see the same" {
+    let (one, two) = (Shared.new_mutex(screen.Stage {}), Shared.new_mutex(screen.Stage {}))
+    defer { Shared.release_mutex(move one); Shared.release_mutex(move two) }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let port = free_port()
+        scope {
+            let first = fork { player(one, port) }
+            let second = fork { player(two, 0) }
+            does(one, screen.Hands { yes: true }) // Enter: invite, and copy the link
+            let invited = soon { => link(one) != "" }
+            does(two, screen.Hands { text: link(one) }) // Ctrl+V: join
+            let met = soon { => dots(one, DISCS[1]) > 50 && dots(two, DISCS[1]) > 50 }
+            // The clock changes the picture as well, so what counts is that the first player sees the tiles of the second one: 225 dots each.
+            does(two, screen.Hands { x: -127 })
+            let walked = met && soon { => dots(one, TILES[2]) > 225 * 4 }
+            does(two, screen.Hands {})
+            let before = dots(one, TILES[2])
+            does(two, screen.Hands { button: true }) // the splash, at least four tiles more at once
+            let splashed = walked && soon { => dots(one, TILES[2]) > before + 225 * 4 }
+            does(two, screen.Hands {})
+            // Where something always moves, two programs never show the same at one moment. So it counts what each of them has shown.
+            let (ones, twos): (Vec<u64>, Vec<u64>) = ([], [])
+            let same = met && soon { => ones.push(sum(one)); twos.push(sum(two)); twos.contains(ones[ones.len() - 1]) || ones.contains(twos[twos.len() - 1]) }
+            keep(one, "stranger-one")
+            keep(two, "stranger-two")
+            one.with_mutex { mut s => s.open = false }
+            two.with_mutex { mut s => s.open = false }
+            (move first).join_ok()
+            (move second).join_ok()
+            assert invited && met && walked && splashed && same
+        }
+    }
+}
+/// The last picture of this player as a file in `out`, each dot three by three.
+fn keep(stage: view Shared<Mutex<screen.Stage>>, name: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all("out")
+    let _ = try std.sys.Fs.write("out/$name.png", stage.with_mutex { mut s => screen.png(s.dots, s.wide, 3) })
+}
+
+/// One tick for a full table.
+fn table(one: Pad, two: Pad) -> Vec<net.Seat<Pad>> { [.Here(one), .Here(two)] }
+
+// Run it as `.\b test --engine vm --tag rules`: then Blood refuses it if the rules take the time, chance or anything else from outside.
+@tag("rules") test "rules: a tick takes nothing but its world and the presses" {
+    let w = World.new()
+    for _ in 0..600 { w.tick(table(Pad { x: 100, y: 100, splash: false }, Pad { x: 0, y: -100, splash: true }), mut []) }
+    assert w.painters[0].y == 152 && w.painters[0].x == 312 && w.painters[1].y == 24 && w.count(0) > 10 && w.count(1) > 8 && w.left == ROUND - 600
+}
+// It writes wild numbers over the bytes of a match that runs, again and again.
+test "rules: no world and no press ends a tick" (seed: u64, mut t: std.Tape) {
+    let w = World.new()
+    for _ in 0..200 {
+        let (bytes, at): (Vec<u8>, u64) = ([], 0)
+        net.World.write(w, mut bytes)
+        assert bytes.len() <= 524_288 // the room takes no larger world
+        let (inner, last): (u8, u8) = match t.pick(4) { 0 => (0, 128), 1 => (255, 127), 2 => (0, 0), _ => (255, 255) } // the smallest and the largest number of a type, 0 and -1
+        let (from, many): (u64, u64) = (t.pick(bytes.len()), 1 << t.pick(4))
+        for i in from..std.num.min(from + many, bytes.len()) { bytes[i] = if i + 1 == from + many { last } else { inner } }
+        w = net.World.read<World>(bytes, mut at) ?? net.World.fresh(w) // what is no world never comes this far
+        let seats = table(press(mut t), press(mut t))
+        for _ in 0..10 { w.tick(seats, mut []) }
+    }
+}
+/// Anything that a pad can hold.
+fn press(mut t: std.Tape) -> Pad { let at: u64 = 0; net.Pad.read(Pad.default(), [t.pick(256).to_u8() for _ in 0..20], mut at) ?? Pad.default() }
+
+/// A world in which two have met and nothing has happened yet but their first tick.
+fn met() -> World { let w = World.new(); w.tick(table(Pad.default(), Pad.default()), mut []); w }
+
+test "a splash colours nine tiles, once for each press, and then rests" {
+    let (w, press) = (met(), table(Pad { splash: true, ..Pad.default() }, Pad.default()))
+    assert w.count(0) == 1 && w.count(1) == 1
+    w.tick(press, mut [])
+    assert w.count(0) == 9
+    for i in 0..w.tiles.len() { w.tiles[i] = 0 }
+    for _ in 0..REST + 10 { w.tick(press, mut []) } // held down all the time: nothing more
+    assert w.count(0) == 1
+    w.tick(table(Pad.default(), Pad.default()), mut [])
+    w.tick(press, mut [])
+    assert w.count(0) == 9
+    w.tick(table(Pad.default(), Pad.default()), mut [])
+    for i in 0..w.tiles.len() { w.tiles[i] = 0 }
+    w.tick(press, mut []) // too early
+    assert w.count(0) == 1
+}
+test "whoever has more tiles when the time is up wins, and then the next round begins" {
+    let (w, still) = (met(), table(Pad.default(), Pad.default()))
+    w.tiles[0] = 2
+    w.left = 1
+    w.tick(still, mut [])
+    assert w.over == SHOWN && w.winner == 1 && w.painters[1].wins == 1 && w.painters[0].wins == 0
+    for _ in 0..SHOWN { w.tick(still, mut []) }
+    assert w.over == 0 && w.left == ROUND && w.count(0) == 0 && w.count(1) == 0 && w.painters[1].wins == 1
+}
+test "with as many tiles for both the next tile decides" {
+    let (w, still) = (met(), table(Pad.default(), Pad.default()))
+    w.left = 1
+    for _ in 0..100 { w.tick(still, mut []) }
+    assert w.over == 0 && w.left == 0
+    w.tick(table(Pad { splash: true, ..Pad.default() }, Pad.default()), mut [])
+    assert w.over == SHOWN && w.winner == 0
+}
+test "alone there is no clock, a guest begins it anew, and a match waits for whoever is away" {
+    let (w, alone): (World, Vec<net.Seat<Pad>>) = (World.new(), [.Here(Pad { x: 100, ..Pad.default() }), .Empty])
+    for _ in 0..200 { w.tick(alone, mut []) }
+    assert w.left == ROUND && w.count(0) > 10
+    w.tick(table(Pad.default(), Pad.default()), mut [])
+    assert w.count(0) == 1 && w.left == ROUND - 1
+    let away: Vec<net.Seat<Pad>> = [.Here(Pad { x: 100, ..Pad.default() }), .Away]
+    for _ in 0..200 { w.tick(away, mut []) }
+    assert w.count(0) == 1 && w.left == ROUND - 1
+}
