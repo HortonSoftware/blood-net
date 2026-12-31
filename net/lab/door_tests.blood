@@ -47,8 +47,8 @@ test "door: a damaged packet of somebody who has a chair is not taken for anothe
     assert l.machines[1].core.status is .Joined && l.taken(0) == 2
 }
 
-// Nothing of what A says gets through to C, who knocks, nor to B, who is sent out. After two seconds A closes both lines. Nor does C hear B, who plays alone
-// then and would say no as well.
+// Nothing of what A says gets through to C, who knocks, nor to B, who is sent out. A closes the line to C after two seconds, and the one to B, who may not have heard it for so long, after sixteen.
+// Nor does C hear B, who plays alone then and would say no as well.
 test "door: whoever hears no refusal reads the reason when the line is closed" {
     let l = apart(3, Line {}, 1)
     l.join(1, 0)
@@ -56,8 +56,12 @@ test "door: whoever hears no refusal reads the reason when the line is closed" {
     l.machines[0].core.admit(.Nobody)
     l.machines[0].core.kick(1, false)
     l.join(2, 0)
-    for _ in 0..200 { l.play(1); l.flying.retain { f => f.from == 2 || f.over is .Some(_) } }
-    assert l.machines[2].core.status is .Out(.Closed) && l.machines[1].core.status is .Out(.Removed)
+    for k in 0..1_100 {
+        l.play(1)
+        l.flying.retain { f => f.from == 2 || f.over is .Some(_) }
+        if k == 200 { assert l.machines[2].core.status is .Out(.Closed) && !(l.machines[1].core.status is .Out(_)) }
+    }
+    assert l.machines[1].core.status is .Out(.Removed)
 }
 
 // They set out as in the next test. The ways tell A nothing of B, so A waits before it answers. Shortly before that time is over three of B's knocks are lost.
@@ -838,6 +842,7 @@ test "house: whoever a server has sent out reads it also long after it has begun
         assert l.machines[0].core.opened == 2
         l.machines[0].core.admit(.Nobody)
         l.play(2)
+        l.machines[0].core.porter.answers = []
         l.machines[0].core.knocked(net.Peer { id: l.machines[1].start }, l.machines[1].start, 0, net.Knock { shape: l.machines[0].core.shape(), house: false, visit: 2 })
         if case == 3 { l.machines[0].core.porter.before.0 += 1 }
         l.play(if case == 1 { 868 } else { 0 })
@@ -846,6 +851,31 @@ test "house: whoever a server has sent out reads it also long after it has begun
         for _ in 0..40 { l.play(1); if l.machines[1].core.status is .Out(why) { read = "$why" } }
         assert "$case $read" == (match case { 2 => "2 Why.Banned", 3 => "3 ", _ => "$case Why.Removed" })
         assert (l.machines[1].core.game == there) == (case == 3)
+    }
+}
+// A server sends out B, its only player, and begins again in the same step. The first no is lost. B sleeps for a second and a half and finds the next ones when it wakes up, although the server has crashed by then (case 0).
+// It is the same when the server hears nothing of B (case 1). Nor does it close the line as long as B may not have read it: B's player sits at another PC, which has no line to B, and B hears nothing for three seconds and speaks
+// all the time (case 2), or neither hears the other for five (case 3). Whoever never reads it keeps the line for sixteen seconds and no longer (case 4).
+test "house: a server says it again to whoever it has sent out, until they close the line" {
+    for (case, why) in [(0u64, net.Why.Removed), (1, .Banned), (2, .Elsewhere), (3, .Removed), (4, .Removed)] {
+        let (l, read) = (served(3, Line {}, 1), "")
+        l.join(1, 0)
+        l.play(200)
+        assert l.machines[1].core.status is .Joined
+        if case == 0 { l.machines[1].asleep = l.step + 94 }
+        if case == 1 || case == 3 { l.lines[3].dead = l.step + 300 }
+        l.lines[1].dead = l.step + match case { 2 => 190, 3 => 300, 4 => FOR_GOOD, _ => 10 }
+        if case == 2 { l.sits_down(2, 1); l.join(2, 0); l.cut(1, 2, FOR_GOOD) } else { l.machines[0].core.kick(0, case == 1) }
+        for k in 0..950 {
+            l.play(1)
+            if k == 60 && case < 2 { l.crash(0) }
+            if l.machines[1].core.status is .Out(x) { read = "$x" }
+        }
+        assert "$case $read" == (if case == 4 { "4 " } else { "$case $why" })
+        if case < 4 { continue }
+        assert l.machines[0].reach == 2
+        l.play(30)
+        assert l.machines[0].reach == 0 && l.machines[0].core.opened == 2
     }
 }
 // B hears the server no more. In the second round C comes meanwhile, and the server begins again for them: B's number is not its number any more.

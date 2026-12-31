@@ -39,8 +39,9 @@ struct Pack { tick: u64, bytes: Vec<u8> }
 struct Visit { on: bool, count: u64, since: u64, no: Option<(Why, u64)>, game: u64, list: List, listed: u64, spoken: u64, me: u64, pages: Parts, parts: Parts, goal: u64 = 0, own: bool = false, home: bool = false, num: u64 = 0 }
 fn Visit.new(on: bool, count: u64, since: u64) -> Visit { Visit { on, count, since, no: .None, game: 0, list: List.new(1), listed: 0, spoken: 0, me: 0, pages: Parts.none(), parts: Parts.none() } }
 
-/// What somebody without a seat was told: why, or only that they have to knock. Since when, when for the last time, and about which match.
-struct Answer { peer: Peer, why: Option<Why>, since: u64, last: u64, game: u64 = 0 }
+/// What somebody without a seat was told: why, or only that they have to knock. Since when, when for the last time, and about which match. `out`: that they have their chair no more. As long as their line
+/// is there they may not have heard it.
+struct Answer { peer: Peer, why: Option<Why>, since: u64, last: u64, game: u64 = 0, out: bool = false }
 /// What the door remembers beside the list. None of it travels.
 struct Porter {
     answers: Vec<Answer>
@@ -300,7 +301,7 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
     if why is .None && head.game == c.porter.before.0 { why = c.porter.before.1.puts_out(c.who_of(from)); about = head.game }
     // A room that is stuck may be the one that knows too little: this may be somebody who came after it was cut off.
     // A program without a player begins again as soon as it has sent out the last one. They read a no only about the match that they are in.
-    if why is .Some(_) || !c.stuck() { c.tells(from, why, if why is .Some(_) && about == head.game { about } else { c.game }) }
+    if why is .Some(_) || !c.stuck() { c.tells(from, why, if why is .Some(_) && about == head.game { about } else { c.game }, why is .Some(_)) }
     true
 }
 /// Somebody who is out by the list here gets it, so that they see that for themselves. Once in a step: after a sleep all their packets are here at once.
@@ -315,8 +316,8 @@ fn List.puts_out(l: List, who: Who) -> Option<Why> {
 /// By now this person plays on at another machine. This one must not throw them out there.
 fn Core.plays_elsewhere<W, P, C>(c: Core<W, P, C>, who: Who) -> Option<Why> { if c.list.chair_of(who, false) is .Some(i) && c.list.chairs[i].taken { .Some(.Elsewhere) } else { .None } }
 /// Tells somebody without a chair why, or only that they have to knock. At most once in 20 steps, whatever they send.
-fn Core.answer<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>) { c.tells(to, why, c.game) }
-fn Core.tells<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>, game: u64) {
+fn Core.answer<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>) { c.tells(to, why, c.game, false) }
+fn Core.tells<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>, game: u64, out: bool) {
     let k = c.porter.answers.find_index({ x => x.peer == to }) ?? c.porter.answers.len()
     if k == STRANGERS { c.forget(0); k -= 1 }
     if k == c.porter.answers.len() { c.porter.answers.push(Answer { peer: to, why, since: c.clock, last: 0, game }) }
@@ -324,6 +325,7 @@ fn Core.tells<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>, game: u
     if c.porter.answers[k].why is .None { c.porter.answers[k].since = c.clock }
     c.porter.answers[k].why = why
     c.porter.answers[k].game = game
+    c.porter.answers[k].out = out
     c.porter.answers[k].last = c.clock
     let w = Bits.new()
     let (kind, number): (u64, u64) = if why is .Some(x) { (NO, x.number().to_u64()) } else { (STRANGER, 0) }
@@ -471,9 +473,11 @@ fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     c.knows_words()
     c.drops_words()
     c.former.retain { f => (rule.of(one(f.place, f.said.life)) | before.of(one(f.place, f.said.life))) != 0 }
-    // After two seconds everybody has heard why. But not while this machine is on its way itself: it may be the place where it wants to go. And not as long as their word may be needed: the
-    // closed line would be the first that they hear, and their last words would find no way back.
-    if !c.visit.on && c.porter.answers.find_index({ x => now >= x.since + REFUSE && !c.waits_for(x.peer) }) is .Some(k) { c.forget(k) }
+    // Whoever is out may be asleep, or cannot be heard, and when they speak again this machine may be gone, and nobody else who knows it. So they are told without having said anything.
+    if c.room { for x in c.porter.answers.clone() { if x.out { c.tells(x.peer, x.why, x.game, true) } } }
+    // After two seconds everybody at the door has heard why. Whoever is out may hear nothing for longer, and closes the line half a second after they have read it. But not while this machine is on its way
+    // itself: it may be the place where it wants to go. And not as long as their word may be needed: the closed line would be the first that they hear, and their last words would find no way back.
+    if !c.visit.on && c.porter.answers.find_index({ x => now >= x.since + (if x.out { 8 * REFUSE } else { REFUSE }) && !c.waits_for(x.peer) }) is .Some(k) { c.forget(k) }
     // What this player wanted is over once somebody else has the say, also if it comes back to them.
     if !c.hosts() { c.porter.wants.clear(); c.porter.bans.clear() }
     c.obey()
@@ -1280,5 +1284,5 @@ fn Core.empties<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, why: Why)
     let line = c.line(i)
     c.list.chairs[i].taken = false
     c.changed()
-    if line is .Some(to) { c.answer(to, .Some(why)) }
+    if line is .Some(to) { c.tells(to, .Some(why), c.game, true) }
 }
