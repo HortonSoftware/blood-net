@@ -937,17 +937,23 @@ test "list: whoever is stuck sees by a newer list of their own number that they 
 }
 
 // The same with the list of a newer number, of which B has heard nothing, if B has the word of somebody. C has left and given B its word, and D stands in that newer number. B gives D both words, C's and its own, and comes
-// anew: its player reads nothing of it, and their lines stay, also when a late packet of D is about another match. When nobody answers it knocks on, as long as anybody speaks of that match (how 0), and not any more when all of them are gone (how 1). What D answers is read (how 2),
-// and so is the reason if the list says one (how 3), also when B has no word but its own: its player sits there at another PC (how 8). But without a word of somebody (how 4), with a chair in that list (how 5), when B has heard of a newer number than that one (how 6), or while its room is there (how 7) B stays.
+// anew: its player reads nothing of it, and their lines stay. When nobody answers it knocks on, as long as anybody speaks of that match (how 0), and not any more when all of them are gone (how 1) or their lines are there but nobody
+// speaks of anything but another match (how 8). What D answers is read (how 2), and so is the reason if the list says one (how 3), also when B has no word but its own: its player sits there at another PC (how 9). But without a word
+// of somebody (how 4), with a chair in that list (how 5), when B has heard of a newer number than that one (how 6), or while its room is there (how 7) B stays.
 test "list: whoever has the word of somebody and no chair by the list of a newer number gives it away and comes anew" {
-    for how in 0..9 {
+    for how in 0..10 {
         let s = scene(4, 1)
         let (m, t, game, life, word) = (s.num(), s.first(), s.core().game, s.core().life, s.group([2]))
+        let old = s.spoken(3, lost(m, m, t))
+        let w = net.Bits.new()
+        net.Head { kind: net.PLAYER, why: 0, game: game ^ 1 }.write(mut w)
+        s.filled(3, lost(m, m, t)).write(mut w)
+        let other = w.finish()
         let l = net.World.fresh(s.core().list)
-        for _ in 0..3 { if how != 4 && how != 8 { s.says(2, farewell(m, m, t)) }; s.steps(1) }
-        l.chairs[1].taken = how == 5 || how == 8
+        for _ in 0..3 { if how != 4 && how != 9 { s.says(2, farewell(m, m, t)) }; s.steps(1) }
+        l.chairs[1].taken = how == 5 || how == 9
         if how == 3 { l.ban("key:1") }
-        if how == 8 { l.chairs[1].start += 1 << 40; l.chairs[1].life = (life % 127 + 1).to_u8() }
+        if how == 9 { l.chairs[1].start += 1 << 40; l.chairs[1].life = (life % 127 + 1).to_u8() }
         l.changes += 1
         let num = s.names(m, 0)
         for k in 0..net.TOLD + 2 {
@@ -958,24 +964,23 @@ test "list: whoever has the word of somebody and no chair by the list of a newer
         }
         s.lists(s.peer(3), num, l.mark(), l)
         s.steps(1)
-        assert "$how ${s.core().game != game} ${s.core().visit.on && s.core().visit.goal == game && !s.core().visit.own}" == "$how ${how < 4 || how == 8} ${how < 3}"
-        if how > 3 && how != 8 { continue }
+        let comes = how < 4 || how >= 8
+        assert "$how ${s.core().game != game} ${s.core().visit.on && s.core().visit.goal == game && !s.core().visit.own}" == "$how $comes ${comes && how != 3 && how != 9}"
+        if !comes { continue }
         let x = s.said(3)?
-        assert x.life == life && x.heir == .Some(l.chairs[3].life.to_u64() << 4 | 3) && x.state == m && x.first == t && x.speaks == ((if how == 8 { 0 } else { word }) | net.one(1, life)) && x.less == 0
+        assert x.life == life && x.heir == .Some(l.chairs[3].life.to_u64() << 4 | 3) && x.state == m && x.first == t && x.speaks == ((if how == 9 { 0 } else { word }) | net.one(1, life)) && x.less == 0
         // D may never have been in the number of B. By the term it sees who is who there.
         assert s.ruled(3)?.term is .Some(y) && y.num == m && s.ruled(3)?.rows.len() == 0
         assert s.farewells(3) == 2 && s.farewells(0) + s.farewells(2) == 0
-        s.steps(net.PARTING - 10)
-        if how == 0 { let w = net.Bits.new(); net.Head { kind: net.STRANGER, why: 0, game: game + 1 }.write(mut w); s.hand(3, w.finish()) }
-        s.steps(30)
-        assert "$how ${s.lab.flying.any({ f => f.from == 1 && f.over is .Some(_) })}" == "$how ${how == 3 || how == 8}"
+        s.steps(net.PARTING + 20)
+        assert "$how ${s.lab.flying.any({ f => f.from == 1 && f.over is .Some(_) })}" == "$how ${how == 3 || how == 9}"
         for i in [0u64, 2, 3] {
             if how == 1 { let peer = s.peer(i); s.lab.machines[1].news.push(.Left { peer, why: .Goodbye }) }
             if how == 2 { s.no(i, .Full, game) }
         }
-        s.steps(240)
+        for k in 0..240 { if (how == 0 || how == 8) && k % 60 == 0 { s.hand(3, if how == 0 { old.clone() } else { other.clone() }) }; s.steps(1) }
         let read = if s.core().status is .Out(w) { w.number() } else { 0 }
-        assert "$how ${s.core().visit.on} $read" == match how { 0 => "0 true 0", 1 => "1 false ${net.Why.NoAnswer.number()}", 2 => "2 false ${net.Why.Full.number()}", 3 => "3 false ${net.Why.Banned.number()}", _ => "8 false ${net.Why.Elsewhere.number()}" }
+        assert "$how ${s.core().visit.on} $read" == match how { 0 => "0 true 0", 1 | 8 => "$how false ${net.Why.NoAnswer.number()}", 2 => "2 false ${net.Why.Full.number()}", 3 => "3 false ${net.Why.Banned.number()}", _ => "9 false ${net.Why.Elsewhere.number()}" }
     }
 }
 
@@ -1373,7 +1378,7 @@ test "stuck: of two new matches everybody goes to the one whose holder does not 
         assert "$lower $theirs $ours $stuck ${s.core().visit.on && s.core().visit.goal == game}" == "$lower $theirs $ours $stuck $goes"
     }
 }
-// B has left C's match for this one, and is on its way back there now. The last that has come from C was about that match, and nobody answers. B is out of nothing: it stays where it is, its player can press, and it tries it again later.
+// B has left C's match for this one, and is on its way back there now. C still speaks of that match, but nobody answers. B is out of nothing: it stays where it is, its player can press, and it tries it again later.
 test "stuck: whoever goes along and finds nobody there stays where they are" {
     let s = scene(3, 1)
     let (l, game) = (net.World.fresh(s.core().list), s.core().game - 1)
@@ -1383,7 +1388,11 @@ test "stuck: whoever goes along and finds nobody there stays where they are" {
     for x in pieces(game, net.number_above(0, 2, s.life(2)), l) { s.hand(2, x.clone()) }
     s.steps(1)
     assert s.core().visit.on && s.core().visit.goal == game
-    s.steps(net.REFUSE + 5)
+    let w = net.Bits.new()
+    net.Head { kind: net.PLAYER, why: 0, game }.write(mut w)
+    s.filled(2, lost(s.num(), s.num(), s.first())).write(mut w)
+    let old = w.finish()
+    for k in 0..net.REFUSE + 5 { if k % 40 == 20 { s.hand(2, old.clone()) }; s.steps(1) }
     assert !s.core().visit.on && s.core().trail.again > s.core().clock && s.core().status is .Retrying
 }
 // The same person may be away for more than one of them.
@@ -1512,6 +1521,24 @@ test "door: whoever names the match has their chair at once, also while the hold
     }
 }
 
+// By the last list of A's somebody else has B's seat, but A crashes before it has said so, and C has gone with it. So nobody tells B that it is out. Its player presses, and goes on with the world as it is there: in it they have that seat. So they have it on the
+// list of the new match too, with the life under which B holds the room.
+test "again: whoever is out by the last list keeps the seat that they have in the world when they open a new match" {
+    let s = scene(3, 1)
+    let (m, game, life, start, l) = (s.num(), s.core().game, s.core().life, s.lab.machines[1].start, net.World.fresh(s.core().list))
+    l.sit(1, who(9, 77), life % 127 + 1, 1)
+    l.changes += 1
+    s.rules(0, net.Word { list: l.mark(), ..s.word(m, s.first(), 1) })
+    s.steps(1)
+    s.lists(s.peer(0), m, l.mark(), l)
+    s.steps(1)
+    assert s.core().listed == l.mark() && s.core().game == game
+    s.steps(net.TOLD + 4)
+    s.lab.machines[1].core.play_on()
+    assert s.core().game != game && s.core().room && s.core().life == life && s.core().list.has(1, life, start)
+    assert net.owner(s.num()) == 1 && net.owner_life(s.num()) == life && s.core().list.chairs[0].taken && s.core().list.chairs[2].taken
+}
+
 // A, C and D of six have crashed, and their players knock here again. B has the word of F, sees that the old match is over, and opens a new one. E may still have a yes of D from before. With
 // B's word it could go on alone with that. So B gives its word to D, whose old program can never use it. If D had left before that, somebody else would take what is for D: then C gets it.
 test "again: the word of whoever opens a new match is for somebody who has started the game again" {
@@ -1527,6 +1554,23 @@ test "again: the word of whoever opens a new match is for somebody who has start
             s.steps(1)
         }
         assert s.core().game != game && heir_of(s.said(4)?) == .Some(if left { 2 } else { 3 })
+    }
+}
+// C, D and E load their page anew in the same moment, and A, who holds the room, gives them their chairs at once. So nobody knocks, and A and B alone are too few for ever. A opens a new match. B may still
+// have a yes of C from before. With the word of A it could begin a room in the old match with that. So A gives its word to the old program of E, or to that of D if E had left before that.
+test "again: the word of whoever opens a new match is for somebody who has started again, also when they sit here already" {
+    for left in [false, true] {
+        let s = scene(5, 0)
+        let (m, t, game, d, e) = (s.num(), s.first(), s.core().game, s.life(3), s.life(4))
+        for k: u64 in 0..3 { s.lab.machines[0].news.push(.Came { peer: net.Peer { id: 1_010 + k }, who: who(2 + k, 77 + k) }) }
+        for k in 0..300 {
+            if left && k < 3 { s.says(4, net.Said { heir: .Some(d << 4 | 3), ..farewell(m, m, t) }) }
+            if k == 5 { for i: u64 in 0..3 { s.knocks(net.Peer { id: 1_010 + i }, false) } }
+            if s.core().game == game { s.says(1, if k < 60 { voice(m, m, t) } else { lost(m, m, t) }) }
+            s.steps(1)
+            if k == 20 { assert s.core().trail.ended.len() == 3 && s.core().game == game }
+        }
+        assert s.core().game != game && s.said(1)?.heir == .Some(if left { d << 4 | 3 } else { e << 4 | 4 })
     }
 }
 // A holds the room and has crashed, and B alone is too few. Then A's player starts the game again and knocks here, once in 20 steps. After a second of that
