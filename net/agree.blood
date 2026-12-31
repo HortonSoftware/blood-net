@@ -114,8 +114,33 @@ fn Core.hear_former<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: 
     // In a newer number than this one the match may have gone on, or may still do so with them (part 6.8).
     for y in mut c.peers { if y.peer == from { y.begun = std.num.max(y.begun, x.state) } }
     if c.room && p < PLACES && x.heir is .None && c.others[p].told + PIECE_AGAIN <= c.clock { c.send_list(p, from) }
-    let .Some(k) = c.former.find_index({ f => f.said.life == x.life && f.start == start && c.machine_of(start, f.ids) == .Some(from) }) else { return () }
+    let .Some(k) = c.former.find_index({ f => f.said.life == x.life && f.start == start && c.machine_of(start, f.ids) == .Some(from) }) else { c.keeps(from, start, x); return () }
     c.hear_late(k, .Some(from), x)
+}
+/// Last words of somebody whom the list here does not have. They came while this machine heard nothing, and nobody may hear them any more when the list comes that says whose words these
+/// are (part 6.6). So the newest of them stay as they are, with how often they came and what was proven on that line.
+const UNKNOWN: u64 = 8
+fn Core.keeps<W, P: Copy, C>(mut c: Core<W, P, C>, from: Peer, start: u64, move x: Said<P>) {
+    if x.heir is .None { return () }
+    let k = c.unknown.find_index({ f => f.start == start }) ?? c.unknown.len()
+    let parted: u64 = 1
+    if k < c.unknown.len() {
+        let old = c.unknown[k].said
+        if (old.life, old.num, old.state, old.first) == (x.life, x.num, x.state, x.first) && old.heir == x.heir { parted += c.unknown[k].parted }
+        let _ = try c.unknown.remove(k)
+    } else if k == UNKNOWN { let _ = try c.unknown.remove(0) }
+    x.pads = []
+    c.unknown.push(Former { place: PLACES, start, ids: c.who_of(from).ids, said: x, parted, heard: c.clock })
+}
+/// Somebody new has chair `i`, at place `p`. They may have said their last words here before this list came.
+fn Core.recalls<W, P: Copy, C>(mut c: Core<W, P, C>, i: u64, p: u64) {
+    let (start, life) = (c.list.chairs[i].start, c.list.chairs[i].life.to_u64())
+    let .Some(k) = c.unknown.find_index({ f => f.start == start && f.said.life == life && c.list.chairs[i].ids.any({ id => f.ids.contains(id) }) }) else { return () }
+    c.top = std.num.max(c.top, c.unknown[k].said.num)
+    c.trail.begun = std.num.max(c.trail.begun, c.unknown[k].said.state)
+    c.others[p].said = c.unknown[k].said.clone()
+    c.others[p].parted = c.unknown[k].parted
+    c.others[p].heard = c.unknown[k].heard
 }
 /// Last words of the `k`th of those who lost their chair.
 fn Core.hear_late<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, k: u64, from: Option<Peer>, move x: Said<P>) {
