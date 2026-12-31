@@ -27,8 +27,8 @@ pub struct Desk {
     moved: u64 = 0, over: bool = false
     /// Why the server makes no room for this match.
     state: Option<net.Why> = .None
-    /// What was put on the shelf as "net-ticket". `lost`: the code of a room where this player's other self is now.
-    kept: Vec<u8> = [], lost: str = ""
+    /// What the shelf is to hold as "net-ticket". `to_write`: it does not yet. `writes`: somebody is writing it. `lost`: the code of a room where this player's other self is now.
+    kept: Vec<u8> = [], to_write: bool = false, writes: bool = false, lost: str = ""
     /// `now` is the latest time that anybody named, for pauses and for what others count as well. `age` is for patience: it goes on by a tenth of a second at a time at the most, so
     /// that a program which stood still does not take its own pause for the silence of others. It begins with ten seconds: whatever has a 0 here was long ago.
     now: u64 = 0, age: u64 = 10_000_000_000, due: u64 = 0, own_first: bool = false
@@ -126,7 +126,12 @@ pub fn at(address: str) -> Shared<Mutex<Desk>> { Shared.new_mutex(Desk { address
 
 /// `desk` is `web.at(..)`. A page keeps its own share of it from one call to the next.
 pub layer Live(move desk: Shared<Mutex<Desk>>): net.Ways needs { net.Ways, net.Shelf, Pipes, std.sys.Clock, std.sys.Random } {
-    fn open(tag: str, sign: net.Sign) { let now = std.sys.Clock.now(); desk.with_mutex { mut d => d.pass(now); d.open(sign) }; net.Ways.open(tag, sign) }
+    fn open(tag: str, sign: net.Sign) {
+        let now = std.sys.Clock.now()
+        desk.with_mutex { mut d => d.pass(now); d.open(sign) }
+        write_down(desk) // a page may be gone in the next moment
+        net.Ways.open(tag, sign)
+    }
     fn knows(text: str) -> Option<str> { let own = desk.with_mutex { mut d => d.reads(text) }; if own is .Some(code) { .Some("web:$code") } else { net.Ways.knows(text) } }
     fn dial(place: str) -> u8 {
         let .Some(code) = desk.with_mutex({ mut d => d.room_of(place) }) else { return net.Ways.dial(place) }
@@ -157,7 +162,15 @@ fn next_of(own_first: bool, desk: view Shared<Mutex<Desk>>, mut into: Vec<u8>) -
     if !own_first { let below = net.Ways.next(mut into); if below is .Some(_) { return below } }
     let now = std.sys.Clock.now()
     let own = desk.with_mutex { mut d => d.next(mut into, now) }
+    write_down(desk)
     if own is .Some(_) || !own_first { own } else { net.Ways.next(mut into) }
+}
+/// A slow disk takes several turns of the game for a few bytes. So the ticket is written while nobody holds the desk, and by one thread at a time.
+fn write_down(desk: view Shared<Mutex<Desk>>) needs { net.Shelf } {
+    let fresh: Option<Vec<u8>> = desk.with_mutex { mut d => if d.to_write && !d.writes { d.writes = true; .Some(d.kept.clone()) } else { .None } }
+    let .Some(bytes) = fresh else { return }
+    let _ = net.Shelf.put("net-ticket", bytes)
+    desk.with_mutex { mut d => d.writes = false; d.to_write = d.kept != bytes }
 }
 
 /// The code in a full link to this server, in "web:CODE", or typed. A chat may have put something of its own behind a `?`. `.None`: no such text, or a link to somebody else's server.
@@ -220,7 +233,6 @@ fn Desk.open(mut d: Desk, sign: net.Sign) needs { net.Shelf, Pipes, std.sys.Rand
         // Whoever stood at the door for too long had their line closed for good. Now they have a seat, and are heard again.
         if m.deaf == EVER && new.contains(d.met[m.met].key) { m.deaf = 0 }
     } } }
-    // The page may be gone in the next moment.
     if d.visits.find_index({ v => v.aim == .Match && v.been }) is .Some(i) { Pipes.show(d.visits[i].code); d.keeps(i) }
     if !d.is_alone() { d.ends_all(.Quest) }
 }
@@ -422,19 +434,20 @@ fn Desk.keeps_room(mut d: Desk) needs { net.Shelf, Pipes } {
 /// "net-ticket": the code of the last match's room and the ticket for it, so that a page that is loaded again gets back in, also through a shut door. One byte more says that others had a
 /// seat in that match. Without it that is the room of this player alone, and good for their next match too. Nobody throws a ticket away: a page says goodbye whenever it goes, and whether
 /// the browser has still sent that nobody knows. Whoever has their seat no more hears it from the room.
-fn Desk.keeps(mut d: Desk, i: u64) needs { net.Shelf } {
+fn Desk.keeps(mut d: Desk, i: u64) {
     let kept = std.bytes.of_str(d.visits[i].code)
     kept.push_bytes(d.visits[i].ticket)
     // Whoever leaves has a sign with nobody else in it a moment before their goodbye, or after it.
     if !d.owns_room() || d.age - d.visits[i].company < 3 * SECOND { kept.push_byte(1) }
-    if kept != d.kept { let _ = net.Shelf.put("net-ticket", kept); d.kept = kept }
+    if kept != d.kept { d.kept = kept; d.to_write = true }
 }
+fn Desk.on_shelf(d: Desk) -> Vec<u8> needs { net.Shelf } { if d.to_write { d.kept.clone() } else { net.Shelf.get("net-ticket") } }
 fn Desk.ticket_for(d: Desk, code: str) -> Vec<u8> needs { net.Shelf } {
-    let kept = net.Shelf.get("net-ticket")
+    let kept = d.on_shelf()
     if kept.len() < net.CODE + TICKET || code == d.lost || std.text.from_utf8_lossy(kept[..net.CODE]) != code { [] } else { kept[net.CODE..net.CODE + TICKET].to_vec() }
 }
 fn Desk.own_room(d: Desk) -> Option<(str, Vec<u8>)> needs { net.Shelf } {
-    let kept = net.Shelf.get("net-ticket")
+    let kept = d.on_shelf()
     if kept.len() != net.CODE + TICKET { return .None }
     let code = net.code_in(std.text.from_utf8_lossy(kept[..net.CODE]))?
     if code == d.lost { .None } else { .Some((code, kept[net.CODE..].to_vec())) }

@@ -1210,6 +1210,25 @@ test "patience: a higher number that somebody spoke of before counts too when th
     assert steps < 200 && s.said(1)?.num == s.names(other, 1)
 }
 
+// A has crashed, D has said yes to B, and nothing comes of it. B and C are with a new room by now, which D cannot take because of its yes, and say so. Then packets of them come that were under way for much longer: there
+// they had lost everybody too. If those counted as their newest words D would name C, who no longer needs anybody, and the new room would have to ask everybody once more. If they really have lost that room as well, D names C.
+test "patience: a late packet of somebody who had lost everybody does not say that they have again" {
+    for again in [false, true] {
+        let s = scene(4, 3)
+        let (m, t, k) = (s.num(), s.first(), 0u64)
+        let (room, first) = (s.names(m, 0), s.names(m, 1))
+        while s.core().agreed != first { for p in [1u64, 2] { s.says(p, lost(m, m, t + 1)) }; s.steps(1); k += 1; assert k < 2 * LONG }
+        for _ in 0..2 * net.PATIENCE {
+            for p in [1u64, 2] {
+                s.says(p, voice(room, m, t + 5))
+                s.says(p, if again { lost(room, m, t + 5) } else { lost(m, m, t + 1) })
+            }
+            s.steps(1)
+        }
+        assert "$again ${s.core().agreed == first} ${s.core().agreed & 15}" == "$again ${!again} ${if again { 2u64 } else { 1 }}"
+    }
+}
+
 // Two, and the line between them breaks. B reads that it is down. In the picture after the first new tick its player presses "Play on without them".
 test "stuck: a press that comes after the line is back does nothing" (seed: u64) {
     let l = started(2, Line { way: 1 + seed % 4, more: 1 }, seed)
@@ -1420,6 +1439,32 @@ fn Scene.knocks(mut s: Scene, from: net.Peer, house: bool) {
     net.Knock { shape: s.core().shape(), house, visit: 1 }.write(mut w)
     s.lab.machines[s.me].news.push(.Packet { from, bytes: w.finish() })
 }
+// A holds the room, and its player has asked for another place. Somebody knocks here whom A has asked as well, because they play elsewhere: they may be the one to let A in, so A does not answer them for a while
+// (case 1). But if they name this match they want back into it and nowhere else, and have their chair at once. A's own way goes on (case 0), unless it was to them (case 2). When A has a chair elsewhere already it
+// answers nobody any more (case 3), and when it is stuck it leaves the answer to whoever goes on, as always (case 4).
+test "door: whoever names the match has their chair at once, also while the holder's player is on the way to another place" {
+    for case in 0..5 {
+        let s = scene(3, 0)
+        let (peer, m) = (net.Peer { id: 1_020 }, s.num())
+        if case == 4 { s.steps(net.TOLD + 5) }
+        s.lab.machines[0].core.join(true)
+        s.lab.machines[0].news.push(.Came { peer, who: net.Who { there: case == 2, ..who(20, 99) } })
+        for k in 0..30 {
+            if case < 4 { for p in [1u64, 2] { s.says(p, voice(m, m, s.first())) } }
+            if k == 10 && case == 3 { s.lab.machines[0].core.visit.game = 77 }
+            if k == 10 {
+                assert s.core().visit.on && s.core().peers.any({ x => x.peer == peer && x.knocks == 1 })
+                let w = net.Bits.new()
+                net.Head { kind: net.KNOCK, why: 0, game: if case == 1 { 0 } else { s.core().game } }.write(mut w)
+                net.Knock { shape: s.core().shape(), house: false, visit: 1 }.write(mut w)
+                s.lab.machines[0].news.push(.Packet { from: peer, bytes: w.finish() })
+            }
+            s.steps(1)
+        }
+        assert "$case ${s.taken()} ${s.core().visit.on}" == "$case ${if case == 0 || case == 2 { 4u64 } else { 3 }} ${case != 2}"
+    }
+}
+
 // A, C and D of six have crashed, and their players knock here again. B has the word of F, sees that the old match is over, and opens a new one. E may still have a yes of D from before. With
 // B's word it could go on alone with that. So B gives its word to D, whose old program can never use it. If D had left before that, somebody else would take what is for D: then C gets it.
 test "again: the word of whoever opens a new match is for somebody who has started the game again" {
@@ -1435,6 +1480,23 @@ test "again: the word of whoever opens a new match is for somebody who has start
             s.steps(1)
         }
         assert s.core().game != game && heir_of(s.said(4)?) == .Some(if left { 2 } else { 3 })
+    }
+}
+// C, D and E load their page anew in the same moment, and A, who holds the room, gives them their chairs at once. So nobody knocks, and A and B alone are too few for ever. A opens a new match. B may still
+// have a yes of C from before. With the word of A it could begin a room in the old match with that. So A gives its word to the old program of E, or to that of D if E had left before that.
+test "again: the word of whoever opens a new match is for somebody who has started again, also when they sit here already" {
+    for left in [false, true] {
+        let s = scene(5, 0)
+        let (m, t, game, d, e) = (s.num(), s.first(), s.core().game, s.life(3), s.life(4))
+        for k: u64 in 0..3 { s.lab.machines[0].news.push(.Came { peer: net.Peer { id: 1_010 + k }, who: who(2 + k, 77 + k) }) }
+        for k in 0..300 {
+            if left && k < 3 { s.says(4, net.Said { heir: .Some(d << 4 | 3), ..farewell(m, m, t) }) }
+            if k == 5 { for i: u64 in 0..3 { s.knocks(net.Peer { id: 1_010 + i }, false) } }
+            if s.core().game == game { s.says(1, if k < 60 { voice(m, m, t) } else { lost(m, m, t) }) }
+            s.steps(1)
+            if k == 20 { assert s.core().trail.ended.len() == 3 && s.core().game == game }
+        }
+        assert s.core().game != game && s.said(1)?.heir == .Some(if left { d << 4 | 3 } else { e << 4 | 4 })
     }
 }
 // A holds the room and has crashed, and B alone is too few. Then A's player starts the game again and knocks here, once in 20 steps. After a second of that
@@ -2030,6 +2092,34 @@ test "again: a server starts again and knows nothing of its match, and its only 
         if what == 3 { assert l.machines[1].core.opened == 2 && l.machines[1].core.world.count > 400 && l.plays(2, l.machines[1].core.game) && l.taken(0) == 1; continue }
         if what > 0 { assert l.machines[1].core.status is .Retrying && l.taken(0) == 1; continue }
         assert l.plays(1, l.machines[0].core.game) && l.taken(0) == 2 && l.machines[0].core.room && l.machines[0].core.opened == 1
+    }
+}
+// The server falls over, and B plays on without it. It is started again, comes back to B and falls over once more. The line to its first program is still open, but nobody speaks there any more:
+// that is no server that stands there again, and on the way to it B's player could not even press. In the second round the server is started a third time, and B goes over to that one.
+test "again: the line of a program that is gone is no server that stands there again" {
+    for third in [false, true] {
+        let l = served(2, Line {}, 1)
+        l.join(1, 0)
+        l.play(300)
+        l.crash(0)
+        l.play(100)
+        l.machines[1].core.play_on()
+        l.play(100)
+        let game = l.at_place(1).game
+        assert l.at_place(1).room && l.taken(1) == 2 && l.at_place(1).opened == 2
+        l.setup.player = false
+        l.again(0)
+        l.join(0, 1)
+        l.play(600)
+        assert l.plays(1, game) && l.at_place(0).game == game && l.at_place(0).me == 8 && l.at_place(0).room
+        l.crash(0)
+        for k in 0..600 { l.play(1); assert !l.at_place(1).visit.on && (k < 100 || l.at_place(1).status is .Retrying) }
+        if !third { l.machines[1].core.play_on(); l.play(60); assert l.at_place(1).room && l.at_place(1).opened == 3; continue }
+        l.again(0)
+        l.machines[0].core.admit(.Everybody)
+        l.meet(1, 0)
+        l.play(200)
+        assert l.plays(1, l.at_place(0).game) && l.taken(0) == 2 && l.at_place(0).room && l.at_place(0).opened == 1
     }
 }
 // C has left long ago, as one should. Then A's game crashes, and A comes back. Nobody has to press anything here either.

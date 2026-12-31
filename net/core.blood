@@ -10,11 +10,11 @@ namespace net
 /// What a game sees between two steps.
 struct View<W, C> { world: W, sure: W, cues: Vec<C>, me: u64, players: Vec<Player>, status: Status, trouble: str }
 
-/// Somebody with a line, as the ways know them now. `game`: which match their newest packet was about, 0 while none has come. How often this
+/// Somebody with a line, as the ways know them now. `game`: which match their newest packet was about, 0 while none has come, and `spoke`: when it came. How often this
 /// machine has knocked there on its way to another match, when last, and the no that it got. When they knocked here last, and since when they
 /// have done so without a longer break. `house`: as a program without a player. `begun`: the highest number under which they spoke as a room of this
 /// match that is not known here, or stand in it as a player without a chair in this list. `visit` and `sat`: with which visit they last had a chair by a list here, and when.
-struct Near { peer: Peer, who: Who, game: u64 = 0, knocks: u64 = 0, knocked: u64 = 0, no: Option<Why> = .None, asked: u64 = 0, asks: u64 = 0, house: bool = false, begun: u64 = 0, visit: u64 = 0, sat: u64 = 0 }
+struct Near { peer: Peer, who: Who, game: u64 = 0, knocks: u64 = 0, knocked: u64 = 0, no: Option<Why> = .None, asked: u64 = 0, asks: u64 = 0, house: bool = false, begun: u64 = 0, visit: u64 = 0, sat: u64 = 0, spoke: u64 = 0 }
 
 /// What this machine knows of whoever has a place: what they said last, and when. Times are steps of `clock`, 0 is long ago.
 struct Other<P> {
@@ -631,6 +631,11 @@ fn Core.hear_word<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default
     c.top = std.num.max(c.top, x.num)
     c.trail.begun = std.num.max(c.trail.begun, x.num)
     let theirs = x.num & WHO == (c.others[p].life << 4 | p)
+    // The newest one of each step is heard first. When for so many steps even that one ends before the newest of all, they cannot all be late: that one was spoiled.
+    if theirs && c.others[p].grew < c.clock {
+        c.others[p].doubt = if x.num == c.newest.0 && x.first + x.rows.len() < c.newest.1 { c.others[p].doubt + 1 } else { 0 }
+        if c.others[p].doubt >= DOUBT { c.newest = (x.num, 0) }
+    }
     // Who was the room before this one says nothing new with a word from then.
     if theirs && x.num >= c.term.num { c.others[p].grew = c.clock }
     if theirs && x.term is .Some(t) && t.num == x.num && (c.trail.term is .None || c.trail.term is .Some(old) && old.num < t.num) { c.trail.term = .Some(t) }
@@ -698,10 +703,10 @@ fn Core.goes_over<W, P, C>(mut c: Core<W, P, C>, line: u64) {
 /// Up to where the ticks go that somebody has of this history, by what they said last. Of another one only what was there before
 /// the two parted (rule 6). Their rows begin here.
 fn Core.has<W, P, C>(c: Core<W, P, C>, p: u64) -> u64 {
-    let o = c.others[p]
-    let same = o.said.state & WHO == c.term.num & WHO && o.said.state >= c.term.line
-    std.num.min(o.said.first, if same { c.confirmed } else { std.num.min(c.confirmed, c.term.cut) })
+    std.num.min(c.others[p].said.first, if c.is_along(p) { c.confirmed } else { std.num.min(c.confirmed, c.term.cut) })
 }
+/// Whether they stand in the history of the present number.
+fn Core.is_along<W, P, C>(c: Core<W, P, C>, p: u64) -> bool { let state = c.others[p].said.state; state & WHO == c.term.num & WHO && state >= c.term.line }
 /// Whether they cannot go on from what they have, and need a whole world.
 fn Core.far<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
     let (state, has) = (c.others[p].said.state, c.has(p))
@@ -828,7 +833,7 @@ fn Core.misses_world<W, P, C>(c: Core<W, P, C>) -> bool {
 /// How well this machine can hold the room: as in `Said.fit`.
 fn Core.fit<W, P, C>(c: Core<W, P, C>) -> u64 {
     // Whoever differs may be the one whose world is right. But a machine that was wrong twice computes wrongly (part 5.6).
-    if c.misses_world() || c.strange || c.leaving.0 > 0 { 0 } else if c.hidden || c.wrongs.len() > 1 { 1 } else if c.page { 2 } else { 3 }
+    if c.misses_world() || (c.strange && !c.has_enough()) || c.leaving.0 > 0 { 0 } else if c.hidden || c.wrongs.len() > 1 { 1 } else if c.page { 2 } else { 3 }
 }
 
 fn Core.head<W, P, C>(c: Core<W, P, C>, kind: u64) -> Bits {

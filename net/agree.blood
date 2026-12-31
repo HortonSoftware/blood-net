@@ -67,8 +67,6 @@ fn Core.hear_said<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.trail.begun = std.num.max(c.trail.begun, x.state)
     // It has more of this term than was ever closed.
     if c.room && x.state == c.term.num && x.first > c.confirmed { return () }
-    if !x.adrift { c.others[p].lost = 0 } else if c.others[p].lost == 0 { c.others[p].lost = now }
-    c.others[p].adrift = x.adrift
     c.others[p].want = x.want
     for i in 0..x.pads.len() {
         let t = x.first + i
@@ -84,6 +82,8 @@ fn Core.hear_said<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
         if c.others[p].doubt < DOUBT || left { return () }
     }
     c.others[p].doubt = 0
+    if !x.adrift { c.others[p].lost = 0 } else if c.others[p].lost == 0 { c.others[p].lost = now }
+    c.others[p].adrift = x.adrift
     c.others[p].parted = if x.heir is .None { 0 } else if new == old && x.heir == c.others[p].said.heir { c.others[p].parted + 1 } else { 1 }
     if (x.state, x.first) > (old.1, old.2) { c.others[p].grew = now }
     x.pads = []
@@ -125,12 +125,14 @@ fn Core.hear_former<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: 
 }
 /// Or they were out before this machine came, so that it never had them on a list. Then their own word is among those that they have. In one number the same place and life is the same person for
 /// everybody who stands in it (part 5.8), so that says which place they had, as soon as this machine stands in that number as well, or in another one of which it knows that the same people are in it.
+/// It matters if they have a say here, or if the word of somebody who has left as well was meant for them.
 fn Core.makes_out<W, P: Copy, C>(mut c: Core<W, P, C>) {
     for i in 0..c.unknown.len() {
         let (place, start, x) = (c.unknown[i].place, c.unknown[i].start, c.unknown[i].said.clone())
         if c.unknown[i].by == 0 && c.same_people(x.state) && !c.former.any({ f => f.said.life == x.life && f.start == start }) {
             for k in if place < PLACES { place..place + 1 } else { 0..PLACES } {
-                if life_of(x.speaks, k) != x.life || x.less >> k & 1 == 1 || !c.counts(one(k, x.life)) || c.others[k].life == x.life { continue }
+                if life_of(x.speaks, k) != x.life || x.less >> k & 1 == 1 || c.others[k].life == x.life { continue }
+                if !c.counts(one(k, x.life)) && !c.leavers().any({ l => l.2.heir == .Some(x.life << 4 | k) }) { continue }
                 c.former.push(Former { place: k, ..c.unknown[i].clone() })
                 break
             }
@@ -315,10 +317,12 @@ fn Core.trusts<W, P, C>(c: Core<W, P, C>, start: u64, ids: Vec<str>) -> bool {
 }
 /// Whether it knows who this is in the number in which they stood. With the list of another history it does not (part 5.8), except in the newer number under which that list came. A word
 /// from there is only lent: nobody can count it who stands where this machine stands. And except in the numbers that it remembers, if it knew them by its own list and they are the same in this one. And
-/// except when they stood in a number that has the same people as this one, and their own word is among those that they have: that says which place they had.
+/// except when they stood in a number that has the same people as this one, and their own word is among those that they have: that says which place they had. In a newer number of any line it is certain as well,
+/// because they say it only with the right list of that number, and whoever knows as much stands there or came out of it.
 fn Core.knows_who<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> bool {
     !c.strange || (x.state > c.term.num && x.state == c.source) || (life_of(c.trail.same, p) == x.life && c.remembers(x.state) is .Some(_))
         || (c.same_people(x.state) && life_of(x.speaks, p) == x.life && x.less >> p & 1 == 0)
+        || (x.state > c.term.num && x.less >> p & 1 == 0 && life_of(x.speaks, p) == x.life)
 }
 /// Whether this life was heard just now, also when somebody else has the chair by now.
 fn Core.hears_life<W, P, C>(c: Core<W, P, C>, p: u64, life: u64) -> bool {
@@ -429,8 +433,24 @@ fn Core.having<W, P, C>(c: Core<W, P, C>, t: u64) -> Vec<u64> {
     out
 }
 
+/// Which of the words that somebody has only lent count for certain, also when this machine knows nobody of its number: each of them says how much its owner knew, and so under which number they stood. If that is of this
+/// line or of the one right before, the same place and life is the same person here. Of a word that is not lent nobody says that: it does not count, also in the first room of a match, where the number of the line before is 0.
+fn Core.certain<W, P, C>(c: Core<W, P, C>, x: Said<P>) -> u64 {
+    let out: u64 = 0
+    for p in 0..PLACES { if x.less >> p & 1 == 1 && x.need[p] <= c.knows() && c.same_people(x.need[p] >> 32) { out |= one(p, life_of(x.speaks, p)) } }
+    out
+}
+/// Whether a machine that is stuck and knows nobody of its number could begin all the same, with the words that it has and those of whoever is here. Then it can be named, although its list is an old one.
+fn Core.has_enough<W, P, C>(c: Core<W, P, C>) -> bool {
+    if !c.stuck() { return false }
+    let yes: Vec<u64> = [c.self_only()]
+    yes.append_move([g for g in c.given if !c.only_lent(g)])
+    for o in c.others { if o.life > 0 && o.said.heir is .None && o.heard + LATELY >= c.clock { yes.push(c.certain(o.said)) } }
+    c.term.rule.have(yes) && (c.settled > c.term.start || c.term.before.have(yes))
+}
 /// Rule 5: a machine that waits for its own number becomes the room as soon as enough have said yes, and nobody among them knows more.
-/// Without the list of this history it does not know whose yes it is (part 5.8).
+/// Without the list of this history it does not know whose yes it is (part 5.8). Once it is stuck it begins all the same if the words that it has are enough, or those that somebody who says yes has only lent,
+/// and gives nobody else a say.
 fn Core.begin<W, P: Copy, C>(mut c: Core<W, P, C>) {
     if c.agreed <= c.term.num || !c.named(c.agreed) || (c.strange && !c.stuck()) { return () }
     let (old, mine, me) = (c.term, c.knows(), c.self_only())
@@ -442,7 +462,8 @@ fn Core.begin<W, P: Copy, C>(mut c: Core<W, P, C>) {
     let (stay, lists) = (me, false)
     for p in 0..PLACES {
         let o = c.others[p]
-        if o.life == 0 || c.strange { continue }
+        if o.life == 0 { continue }
+        if c.strange { if o.said.num == c.agreed { yes.push(c.certain(o.said)) }; continue }
         if o.said.state == old.num && o.said.first > old.start { had.push(one(p, o.life)); if o.said.num == o.said.state { had.push(o.said.speaks) } }
         if o.said.num != c.agreed { continue }
         // They see it in the packets of this machine, and send it what it lacks. Whoever is heard no more cannot: then it does without

@@ -168,6 +168,8 @@ pub struct Sign {
     /// What friends read in Steam under "View game info", such as "Round 3 of 5".
     pub words: str = ""
 }
+/// Whether whoever has proven this id belongs to this match: they have a seat, or are its program without a player.
+pub fn Sign.includes(s: Sign, id: str) -> bool { s.seated.contains(id) || s.house.contains(id) }
 
 /// What comes in.
 @derive(Copy, Eq, Show)
@@ -422,7 +424,7 @@ The same file has `net.draw(n)`, random bytes, and the code that people read alo
 | Entry | Bytes | What |
 |---|---|---|
 | `net-key` | 32 | proves who this player is. The upper half of `Who.start` comes from it, over every way |
-| `net-ticket` | 10 + 32, or one more | the code of the match's room on the meeting server and the ticket for it, so that a page that was loaded again gets back in. After a `dial` the new one is written only once it has led in. One byte more: others had a seat in that match, so its room is not that of this player alone |
+| `net-ticket` | 10 + 32, or one more | the code of the match's room on the meeting server and the ticket for it, so that a page that was loaded again gets back in. After a `dial` the new one is written only once it has led in. It is written, too, while nobody holds the way's lock, and before the call that changed it is over: the page may be gone in the next moment. One byte more: others had a seat in that match, so its room is not that of this player alone |
 | `net-last` | text | `1767052800 steam:109775241000000001 web:ABCDEFGHJK 203.0.113.7:4433`: when it was written, in seconds since 1970, and where the match can be found |
 | `net-secret` | 32 | only of the meeting server |
 
