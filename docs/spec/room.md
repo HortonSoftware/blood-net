@@ -291,9 +291,9 @@ pub layer Net.Alone: Net needs { std.sys.Clock } {
 
 # 1. The interface
 
-This part is for whoever writes a game. The rest of the document is not needed for that.
+This part is all that whoever writes a game needs. [first-game.md](../first-game.md) walks through a first one.
 
-Everybody in a match runs the same world. Only what the players hold down travels. Each machine runs the same rules on the same presses, 60 ticks a second, and gets the same world to the last bit. A player is always in a room. A game for one is a room with one player, so there is one loop for playing alone, for having guests and for being one.
+Everybody in a match runs the same world. Only what the players hold down travels. Each machine runs the same rules on the same presses, 60 ticks a second, and gets the same world to the last bit. A player is always in a room: a game for one is a room with one player. So there is one loop for playing alone, for having guests and for being one.
 
 ## 1.1 The smallest game
 
@@ -325,7 +325,7 @@ pub fn play() needs { net.Net, screen.Screen, std.tasks.Tasks } {
 }
 ```
 
-This is a whole game for one, and with ways to other players it is the same game for several (checked). A game may paint with something else than `screen`; the room does not know it. A game writes three types and one function:
+This is a whole game for one, and with ways to other players under it the same game for several (checked). It may paint with something else than `screen`; the room does not know. A game writes three types and one function:
 
 - `World`: everything that the rules read and change. Part 9 says what may be in it.
 - `Pad`: what one player holds down in one tick, at most 128 bits. Settings of the lobby belong into it too, so that a lost packet cannot lose one.
@@ -347,7 +347,7 @@ pub trait Rules<P, C> {
 }
 ```
 
-Why: the rules are the only thing that the library cannot know. They get everything as arguments, so that Blood itself refuses a clock, a file or the network in them. `seats` is the same list on every machine, and a player who is not there is told apart from one who touches nothing. `cues` is a list and not a function to call, because a tick runs several times and only the room knows which cue is a new one.
+The rules get everything as arguments, so that Blood itself refuses a clock, a file or the network in them. `seats` is the same list on every machine. `cues` is a list and not a function to call, because a tick runs several times and only the room knows which cue is a new one.
 
 ```blood
 /// One place at the table, as the rules see it in one tick: `Empty`, nobody's; `Away`, its player's line has been down,
@@ -357,7 +357,7 @@ Why: the rules are the only thing that the library cannot know. They get everyth
 pub enum Seat<P> { Empty, Away, Here(P) }
 ```
 
-Why: a match goes on when somebody loses their line. The rules decide what that means for their figure: `Away` can slide on, `Empty` takes it off the ice.
+A match goes on when somebody loses their line. The rules decide what that means for their figure: `Away` can slide on, `Empty` takes it off the ice.
 
 ```blood
 /// What everything in a world has: whole numbers, `f32`, `f64`, `bool`, `str`, `Vec`, `Option`, `std.rand.Rng`, `net.Mark`,
@@ -379,7 +379,7 @@ pub struct Mark { priv here: std.cell.Cell<()> }
 pub fn Mark.new() -> Mark
 ```
 
-Why: the room saves a world 60 times a second, compares it with the others, sends it to newcomers and draws it between two ticks. The derive writes all of that. `Mark` closes a trap that no test of the network can see: a change to a copy is lost on every machine alike (part 9).
+The room saves a world 60 times a second, compares it with the others, sends it to newcomers and draws it between two ticks. The derive writes all of that. `Mark` closes a trap that no test of the network can see: a change to a copy is lost on every machine alike (9.5).
 
 ```blood
 /// `@derive(Copy, Default, net.Pad)` above the struct that says what one player holds down in one tick. It has whole numbers
@@ -394,7 +394,7 @@ pub trait Pad { ... }
 pub trait Cue {}
 ```
 
-Why: the derives refuse what would go wrong on the way, in words that say what to do instead.
+The derives refuse what would go wrong on the way, in words that say what to do instead.
 
 ## 1.3 Start and end
 
@@ -420,7 +420,7 @@ pub struct Setup {
 }
 ```
 
-Why `play`: one call does all that is easy to forget: the goodbye at the end, and the second thread for a busy game. `Setup` holds what cannot change later. There is no setting for ticks a second, for how far players play ahead or for the size of a packet: a game cannot choose them better, and two games with different ones could not meet.
+`play` does all that is easy to forget: the goodbye at the end, and the second thread for a busy game. `Setup` holds what cannot change later. There is no setting for ticks a second, for how far players play ahead or for the size of a packet: a game cannot choose them better, and two games with different ones could not meet.
 
 ```blood
 /// A room for one, for a program that is called once per picture instead of having a loop: a page in a browser. Everywhere
@@ -431,7 +431,7 @@ pub fn open‹A›(move world: W, setup: Setup = Setup {}) -> Room<W, P, C> need
 pub fn Room.close<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: Copy + std.Portable + std.Storable>(move r: Room<W, P, C>) needs { Net }
 ```
 
-Why: a page has no loop of its own. The browser calls it.
+`Room` is `linear`: Blood refuses a program that forgets `close` after `open`.
 
 ## 1.4 Once a picture
 
@@ -477,9 +477,7 @@ pub fn load() -> World needs { net.Shelf } {
 }
 ```
 
-Why `step`: it is the only thing that a game must do. It may be called at any pace; the room runs 60 ticks a second by its own clock. Why three ways to look: a picture may be corrected, a sound cannot be taken back, and a score must not be wrong. Each has its own answer, and none of them needs a second thought from the author.
-
-`Room` is `linear`: Blood refuses a program that forgets `close` after `open`.
+`step` is the only thing that a game must do. It may be called at any pace; the room runs 60 ticks a second by its own clock. There are three ways to look, because a picture may be corrected, a sound cannot be taken back, and a score must not be wrong.
 
 ## 1.5 Who is here
 
@@ -524,7 +522,7 @@ pub fn Room.trouble<W, P, C>(r: Room<W, P, C>) -> view str from { r }
 
 **If one person decides** (when to begin, how long a match is), let the pad say who: `host: [p.seat for p in room.players() if p.host].contains(room.me())` (checked). A newcomer gets the lowest free seat, and whoever leaves a match keeps the number of theirs, so the lowest seat is not the one who opened the match. If nobody who is here says `host`, as on a server, take the lowest seat that is here.
 
-Why: names and "is their line down" belong on the screen and not into the world. `status` is one value, so that a game shows one line of text and has shown everything. The states are in part 2. `trouble` is for the author alone.
+Names and "is their line down" belong on the screen and not into the world. A game that shows `status` as one line of text has shown everything. When each value stands is in 2.1.
 
 ## 1.6 Other people
 
@@ -561,8 +559,9 @@ pub fn Room.seek‹B›(mut r: Room<W, P, C>) needs { Net }
 /// tells. For the match they are already in, nothing happens.
 pub fn Room.join‹B›(mut r: Room<W, P, C>, place: str) needs { Net }
 /// Out of the match and alone, on the same seat, with the world as it stands and all other seats empty. The others go on, and
-/// nobody comes along, also while the line is down. During a search, or on the way to another match, it ends only that, and
-/// this player stays where they are.
+/// nobody comes along, also while the line is down. With three or more it takes a moment, a tenth of a second or two, and at
+/// most a second and a half. During a search, or on the way to another match, it ends only that, and this player stays where
+/// they are.
 pub fn Room.leave‹B›(mut r: Room<W, P, C>) needs { Net }
 /// "Play on without them", while the status is `Retrying`: the same world goes on here, whoever is cut off as well comes along
 /// by themselves, and those who are missing keep their seats. At any other time it does nothing, so a press that comes a moment
@@ -575,11 +574,11 @@ pub fn Room.kick‹B›(mut r: Room<W, P, C>, seat: u64) needs { Net }
 pub fn Room.ban‹B›(mut r: Room<W, P, C>, seat: u64) needs { Net }
 ```
 
-Why each: `admit` is the door. `invite` asks somebody in. `seek` is quick match. `join` goes to a place that was typed or clicked. `kick` and `ban` are for the host.
+None of them fails or waits. What comes of it is in `status`.
 
-"Leave the match" and "Play on without them" are two entries of a menu and two functions. No room plays on by itself as long as the others might still be playing (part 6.8). So a game has to offer `play_on` while `status()` is `Retrying`, or its players stand on the ice until the line is back.
+**A game has to offer `play_on` while `status()` is `Retrying`**, beside "Leave the match". No room plays on by itself as long as the others might still be playing (6.8), so without it the players stand on the ice until the line is back.
 
-None of them fails or waits. What comes of it is in `status`. The ways never carry a wish against the player's will: an accepted invitation, "Join Game" and an opened link are the player's own acts, and the empty wish opens only a door that this player had opened before their page was loaded anew, or the one at the place of a link that they have opened, when nobody is there. Whoever shuts their door has it shut.
+**No door opens and nobody moves against the player's will.** An accepted invitation, "Join Game" and an opened link are the player's own acts. By itself a door opens only if this player had opened it before their page was loaded anew, or if they have opened a link and nobody is there. Whoever shuts their door has it shut.
 
 ## 1.7 Lists for a menu
 
@@ -620,11 +619,11 @@ pub struct Friend {
 pub struct Found { pub place: str, pub name: str, pub seats: u64, pub taken: u64 }
 ```
 
-Why: Steam brings its own window for friends, a browser does not, and a game may want its own list. A game that shows none of these still works with invitations and links.
+Steam brings its own window for friends, a browser does not, and a game may want its own list. A game that shows none of these still works with invitations and links.
 
 ## 1.8 Three programs
 
-They are built and tested, so they stand in the repository and not here once more: in a window `games/stars` with `games/stars_pc` (`docs/first-game.md`), in a page `games/stars_page/exports.blood` (`docs/going-on.md`), on a server, without a player of its own, `floe/house` (`ways.md`, part 7). One world, one tick, one `frame`; only what stands under `provide` is another. A page has no loop: `page/page.js` calls it (7.3).
+In a window: `games/stars` with `games/stars_pc` ([first-game.md](../first-game.md)). In a page: `games/stars_page/exports.blood` ([going-on.md](../going-on.md)). On a server, without a player of its own: `floe/house` ([ways.md](ways.md), part 7). World, tick and `frame` are the same in a window and in a page; only what stands under `provide` is another. A page has no loop: `page/page.js` calls it (7.3).
 
 ## 1.9 What surprises in a tick
 
@@ -634,7 +633,7 @@ They are built and tested, so they stand in the repository and not here once mor
 4. **A number below zero in a `u32`, or an index beyond the end, ends the program**, and because all machines run the same tick, it ends everybody's. Use `saturating_sub` and `min`.
 5. **What a pad holds is anything that its type can hold.** Somebody can tamper with their game. A stick of two `i8` can say (127, 127), which is longer than 1: cut it to length in the rules.
 6. **`std.num.clamp` lets a not-a-number through.** For a fraction write `if x >= low && x <= high { x } else if x > high { high } else { low }`, or one bad number spoils everything that is computed with it, on all machines alike.
-7. **A world can hold anything too.** Whoever holds the room may have a changed game and send a world with a right sum and wild numbers in it. So a tick begins by bringing every number into its bounds that something is added to, or that is used as an index: `World.tidy` in `floe/rules/tick.blood`. Without it one such number ends this player's program. The test "rules: no world and no press ends a tick" in `games/stars` throws random worlds at a tick; copy it.
+7. **A world can hold anything too.** Whoever holds the room may have a changed game and send a world with a right sum and wild numbers in it. So a tick begins by bringing every number into its bounds that something is added to, or that is used as an index: `World.tidy` in `floe/rules/tick.blood`. Without it one such number ends this player's program. The test "rules: no world and no press ends a tick" in `games/stars/stars_tests.blood` throws random worlds at a tick; copy it.
 8. **Between two people a seat is `Empty` for at least one tick.** That is the moment to clear away what belonged to whoever left. Otherwise the next one goes on with their points.
 9. **Each rule needs its own small test.** All machines run the same rules, so no test of the network finds a wrong rule.
 
@@ -644,7 +643,7 @@ They are built and tested, so they stand in the repository and not here once mor
 |---|---|
 | "Am I the host machine?" | It may change in the middle of a match, and nothing in a game depends on it. `Player.host` tells who opened the match |
 | Events for "somebody came" and "somebody left" | The rules see it in `seats`, and can put it into `cues` |
-| Messages and chat | Nothing in the game needs them (decision 29). What belongs to the match belongs into the pad |
+| Messages and chat | The library holds what a game here uses, and no game needs them. What belongs to the match belongs into the pad |
 | Changing the number of seats | `Setup.seats` is the size of the match. A smaller one is a rule of the game |
 | Round trip times | `trouble` tells the author when a match falls behind. Players see `Player.here` |
 | Secrets | Every machine knows the whole world (`DECISIONS.md`, "What it is for") |
