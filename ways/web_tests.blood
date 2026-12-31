@@ -13,14 +13,15 @@ struct Pal {
     /// Which match it is in and since when, what its sign says of it now, and the last sign that came from whoever holds it.
     round: u64 = 0, joined: u64 = 0, sign: str = "", last: net.Sign = net.Sign {}
     /// When its player set out for another one, 0: they did not. When it says goodbye to its last one, 0: it has, and how many ms that takes after the new sign. `late`: so many ms
-    /// after it was let in the world of that match is there, and its own sign says so.
-    out: u64 = 0, old: u64 = 0, goodbye: u64 = 0, lingers: u64 = 200, late: u64 = 0
+    /// after it was let in the world of that match is there, and its own sign says so. `waits`: nobody there has said yes or no, and its player has not tried anything else since.
+    out: u64 = 0, old: u64 = 0, goodbye: u64 = 0, lingers: u64 = 200, late: u64 = 0, waits: bool = false
     /// Whom it knows, everything that its room was told ("2 came", "2 lost", "2 left: Goodbye", "refused: Full", "hidden"), what somebody has said in words, and everything that must
     /// not happen.
     met: Vec<Mate> = [], news: Vec<str> = [], words: Vec<str> = [], wrong: Vec<str> = []
 }
 /// Everybody sends their number and their count of turns to all that they know, in every turn. `last` is the highest count that came, and `holes` are those below it that did not.
-struct Mate { peer: net.Peer, pal: u64, there: bool = false, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0 }
+/// `knocked`: for how many ms this player has knocked at them since they set out.
+struct Mate { peer: net.Peer, pal: u64, there: bool = false, stands: bool = true, since: u64, last: u64 = 0, holes: Vec<u64> = [], got: u64 = 0, knocked: u64 = 0 }
 /// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested. `house`: a program without a player has opened it, whoever holds it now.
 struct Round { host: u64 = 0, house: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [] }
 enum Does { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut, Door, Me, Renew, Strays(str), Returns(str), Say(str), Forge(Vec<u8>), Tell(web.Ask) }
@@ -155,7 +156,7 @@ fn Pal.hears(mut p: Pal, news: net.News, bytes: [u8], who: u64, now: u64) {
         }
         .Lost(peer) => { let they = p.whose(peer); p.news.push("$they lost"); for m in mut p.met { if m.peer == peer { m.stands = false } } }
         .Left(peer, why) => { let they = p.whose(peer); p.news.push("$they left: ${why_of(why)}"); p.met.retain({ m => m.peer != peer }) }
-        .Refused(why) => { p.must(p.out != 0, "refused, but nobody had asked"); p.news.push("refused: ${why_of(why)}"); p.out = 0; p.sign = "" }
+        .Refused(why) => { p.must(p.out != 0, "refused, but nobody had asked"); p.news.push("refused: ${why_of(why)}"); p.out = 0; p.sign = ""; p.waits = why is .NoAnswer }
         .Hidden(on) => p.news.push(if on { "hidden" } else { "shown" })
     }
 }
@@ -214,6 +215,7 @@ fn Cafe.hands_on(mut c: Cafe, round: u64, me: u64) {
 fn Cafe.is_alone(mut c: Cafe, me: u64, guests: net.Guests) {
     c.rounds.push(Round { host: me, seated: [me], guests })
     c.pals[me].round = c.rounds.len() - 1
+    c.pals[me].waits = false
 }
 /// Starts, and lets others in.
 fn Cafe.hosts(mut c: Cafe, me: u64) needs { Offline } {
@@ -221,9 +223,9 @@ fn Cafe.hosts(mut c: Cafe, me: u64) needs { Offline } {
     c.door(me, .Invited)
 }
 /// Who may come into the match of `me` from now on.
-fn Cafe.door(mut c: Cafe, me: u64, guests: net.Guests) { c.tells("the door of $me: $guests"); c.rounds[c.pals[me].round].guests = guests }
-/// The empty wish. It opens only a door that is shut.
-fn Cafe.opens_again(mut c: Cafe, me: u64) { if c.rounds[c.pals[me].round].guests is .Nobody { c.door(me, .Invited) } }
+fn Cafe.door(mut c: Cafe, me: u64, guests: net.Guests) { c.tells("the door of $me: $guests"); c.rounds[c.pals[me].round].guests = guests; c.pals[me].waits = false }
+/// The empty wish. It opens only a door that is shut, and its player has pressed nothing.
+fn Cafe.opens_again(mut c: Cafe, me: u64) { let waits = c.pals[me].waits; if c.rounds[c.pals[me].round].guests is .Nobody { c.door(me, .Invited) }; c.pals[me].waits = waits }
 /// What the door says to the player of `me`, and the link of their room there.
 fn Cafe.state_of(mut c: Cafe, me: u64) -> str needs { Offline } { c.does(me, .Door)[0].clone() }
 fn Cafe.link(mut c: Cafe, me: u64) -> str needs { Offline } { c.does(me, .Door)[1].clone() }
@@ -237,7 +239,16 @@ fn Cafe.dials(mut c: Cafe, me: u64, place: str) needs { Offline } {
     if c.pals[me].goodbye != 0 { c.says_goodbye(me) }
     c.tells("$me dials '$place'")
     c.pals[me].out = c.now()
+    c.pals[me].waits = false
+    for m in mut c.pals[me].met { m.knocked = 0 }
     if c.does(me, .Dial(place.clone())).is_empty() { c.pals[me].news.push("no place"); c.pals[me].out = 0 }
+}
+/// "Stop", on the way to another match.
+fn Cafe.stops(mut c: Cafe, me: u64) needs { Offline } {
+    c.tells("$me stops")
+    for m in c.pals[me].met.clone() { if m.knocked != 0 { let _ = c.does(me, .Part(m.peer, .Goodbye)) } }
+    c.pals[me].out = 0
+    c.pals[me].sign = ""
 }
 /// Loads the pages of all of these with the link of `host`, one after the other, and waits until they are in.
 fn Cafe.joins(mut c: Cafe, all: Vec<u64>, host: u64) needs { Offline } {
@@ -259,20 +270,27 @@ fn Cafe.sign_of(mut c: Cafe, me: u64) -> Option<net.Sign> {
     let seated: Vec<str> = []
     for x in c.rounds[r].seated { for id in c.pals[x].ids { seated.push(id.clone()) } }
     let house: Vec<str> = if c.rounds[r].house == 0 { [] } else { c.pals[c.rounds[r].house].ids.clone() }
-    c.pals[me].last = net.Sign { guests: c.rounds[r].guests, seats: c.rounds[r].seats, taken: c.rounds[r].seated.len(), seated, house, banned: c.rounds[r].banned.clone(), host }
+    c.pals[me].last = net.Sign { guests: c.rounds[r].guests, seats: c.rounds[r].seats, taken: c.rounds[r].seated.len(), seated, house, banned: c.rounds[r].banned.clone(), host, waits: c.pals[me].waits }
     .Some(c.pals[me].last.clone())
 }
 /// After every turn: a goodbye that is due, the answer of the match for which this player has set out, and the sign, if it has to say something new.
 fn Cafe.plays(mut c: Cafe, me: u64) needs { Offline } {
     if c.pals[me].goodbye != 0 && c.pals[me].goodbye <= c.now() { c.says_goodbye(me) }
     if c.pals[me].out != 0 { c.knocks(me) }
-    if c.pals[me].out != 0 && c.now() > c.pals[me].out + 37_000_000_000 { c.pals[me].news.push("nobody answered"); c.pals[me].out = 0; c.pals[me].sign = "" }
+    if c.pals[me].out != 0 && c.gives_up(me) { c.tells("  nobody has answered $me"); c.pals[me].news.push("nobody answered"); c.pals[me].out = 0; c.pals[me].sign = ""; c.pals[me].waits = true }
     if c.pals[me].out == 0 && c.now() >= c.pals[me].joined + c.pals[me].late * 1_000_000 { c.puts_up_sign(me) }
 }
 fn Cafe.puts_up_sign(mut c: Cafe, me: u64) needs { Offline } {
     let .Some(sign) = c.sign_of(me) else { return }
-    let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.house} ${sign.banned} ${sign.host}"
+    let text = "${sign.guests} ${sign.seats} ${sign.taken} ${sign.seated} ${sign.house} ${sign.banned} ${sign.host} ${sign.waits}"
     if text != c.pals[me].sign { let _ = c.does(me, .Open(sign)); c.pals[me].sign = text }
+}
+/// Another turn of `me` on the way. Whoever has knocked at everybody for ten seconds of their own time gives up, if one of them is where they want to go. If nobody there has come, 40 s after they have set out.
+fn Cafe.gives_up(mut c: Cafe, me: u64) -> bool {
+    let (own, rounds, ms) = (c.pals[me].round, [p.round for p in c.pals], c.step)
+    for m in mut c.pals[me].met { if rounds[m.pal] != own { m.knocked += ms } }
+    let doors = [(m.there, m.knocked >= 10_000) for m in c.pals[me].met if rounds[m.pal] != own]
+    doors.any({ d => d.0 }) && doors.all({ d => d.1 }) || c.now() > c.pals[me].out + 40_000_000_000
 }
 /// Whether `q` answers `me`, who knocks. Whoever is on the way themselves does so only to somebody who knocks at them as well, after a second: the one of all those whose program has
 /// the lowest number, when nobody else is there who could let them in.
@@ -1159,6 +1177,174 @@ test "whoever opens a link and finds only a page that stands still does not take
             c.wakes(1)
             c.wait(if how == "held" { 8_000 } else { 40_000 }) // so long it takes until that page knows that its socket is dead
             assert c.heard(2, ["1 came"]) && c.together([1, 2]) && c.sure(c.rounds[c.pals[1].round].host == 1, "1 left their match")
+            (move c).end()
+        }
+    }
+}
+
+/// 1 lets others in, and 2 has just opened their link and stands at the door. Nobody answers them before `answers` is something else.
+fn Cafe.of_one_at_the_door() -> Cafe needs { Offline } {
+    let c = Cafe.new(3)
+    c.hosts(1)
+    c.wait(1_000)
+    c.answers = 1_000_000
+    c.opens(2, c.link(1))
+    for _ in 0..200 { if c.knows(2) != [1] { c.wait(17) } }
+    c.wait(200)
+    assert c.sure(c.knows(2) == [1] && c.pals[2].out != 0, "2 is not at the door of 1")
+    c
+}
+/// Whether 2 is led in within twelve seconds.
+fn Cafe.leads_in(mut c: Cafe, all: Vec<u64>) -> bool needs { Offline } {
+    c.answers = 100
+    c.wait(12_000)
+    c.counts_anew()
+    c.wait(2_000)
+    c.together(all)
+}
+
+test "whoever loses their network while they are let in is led in when it is back" {
+    provide { Offline } {
+        for ms in [12_000u64, 30_000, 300_000] {
+            let c = Cafe.of_one_at_the_door()
+            c.cuts(2, true)
+            c.parts(1, 2, true)
+            c.wait(ms)
+            assert c.sure(c.pals[2].news.contains("nobody answered") && c.pals[2].out == 0, "$ms ms: the room of 2 has not given up")
+            c.cuts(2, false)
+            c.parts(1, 2, false)
+            assert c.leads_in([1, 2])
+            (move c).end()
+        }
+        // They were there before, and since a ban the room has another code. Their ticket lets them in by the old one.
+        let c = Cafe.of_two(false)
+        c.joins([3], 1)
+        c.wait(3_000)
+        let old = c.link(1)
+        c.closes(2)
+        c.bans(1, 3)
+        c.wait(6_000)
+        c.answers = 1_000_000
+        c.opens(2, old)
+        for _ in 0..500 { if c.knows(2) != [1] { c.wait(17) } }
+        c.cuts(2, true)
+        c.parts(1, 2, true)
+        c.wait(12_000)
+        assert c.sure(c.link(1) != old && c.pals[2].news.contains("nobody answered"), "the link is ${c.link(1)}, and 2 was told ${c.pals[2].news}")
+        c.cuts(2, false)
+        c.parts(1, 2, false)
+        assert c.leads_in([1, 2])
+        (move c).end()
+    }
+}
+
+test "whoever falls asleep while they are let in is led in once they are awake" {
+    provide { Offline } {
+        for how in ["held", "ended", "dead"] {
+            let c = Cafe.of_one_at_the_door()
+            c.nods_off(2, how)
+            c.wait(18_000)
+            c.wakes(2)
+            // The room of 1 has given their chair away, and takes what still comes for old. So the room of 2 gives up, and the next time they are somebody new.
+            for _ in 0..200 { if c.pals[2].out != 0 { c.wait(100) } }
+            assert c.sure(c.pals[2].out == 0, "$how: 2 is still on the way")
+            assert c.leads_in([1, 2])
+            (move c).end()
+        }
+    }
+}
+
+test "whoever comes while a match of two stands still is led in as soon as it goes on" {
+    provide { Offline } {
+        for ms in [30_000u64, 180_000] {
+            let c = Cafe.of_two(false)
+            let link = c.link(1)
+            // 1 holds the match and has no network. 2 is there, and cannot let anybody in.
+            c.cuts(1, true)
+            for other: u64 in 2..4 { c.parts(1, other, true) }
+            c.wait(3_000)
+            c.opens(3, link)
+            c.wait(ms)
+            assert c.sure(c.pals[3].round != c.pals[2].round && c.pals[3].news.contains("nobody answered"), "$ms ms: 3 was told ${c.pals[3].news}")
+            c.cuts(1, false)
+            for other: u64 in 2..4 { c.parts(1, other, false) }
+            assert c.leads_in([1, 2, 3])
+            (move c).end()
+        }
+    }
+}
+
+test "whoever has never reached the meeting server is led in as soon as they do" {
+    provide { Offline } {
+        let c = Cafe.new(2)
+        c.hosts(1)
+        c.wait(1_000)
+        c.cuts(2, true)
+        c.opens(2, c.link(1))
+        c.wait(20_000)
+        assert c.heard(2, ["refused: WayDown"])
+        c.wait(60_000)
+        c.cuts(2, false)
+        assert c.leads_in([1, 2])
+        (move c).end()
+    }
+}
+
+test "nobody is led to a match that has said no, or once they have pressed Stop" {
+    provide { Offline } {
+        for what in ["Stop", "Full", "Closed", "Banned"] {
+            let c = Cafe.of_one_at_the_door()
+            let (one, link) = (c.pals[1].round, c.link(1))
+            if what == "Stop" { c.stops(2) }
+            if what == "Full" { c.rounds[one].seats = 1 }
+            if what == "Closed" { c.door(1, .Nobody) }
+            if what == "Banned" { c.rounds[one].banned = c.pals[2].ids.clone() }
+            c.answers = 100
+            c.wait(1_000)
+            assert c.heard(2, if what == "Stop" { ["1 came"] } else { ["1 came", "no: $what"] })
+            // A moment later they could come in.
+            c.rounds[one].seats = 4
+            c.rounds[one].banned = []
+            c.door(1, .Invited)
+            c.wait(30_000)
+            assert c.sure(c.pals[2].round != one && c.pals[2].out == 0 && c.sockets(2) == 0, "$what: 2 is on the way to 1 again")
+            // The link still leads there.
+            c.dials(2, link)
+            assert c.leads_in([1, 2])
+            (move c).end()
+        }
+        // Nobody has answered 2, and they try the link of somebody whose version is newer. As long as the room has said nothing new, its last sign still waits.
+        let c = Cafe.of_one_at_the_door()
+        c.pals[3].rules = 4
+        c.hosts(3)
+        for _ in 0..200 { if !c.pals[2].news.contains("nobody answered") { c.wait(100) } }
+        c.nods_off(1, "held")
+        c.wait(20_000)
+        assert c.sure(c.pals[2].waits && c.pals[2].out == 0, "2 has not given up")
+        c.dials(2, c.link(3))
+        c.wait(20_000)
+        assert c.sure(c.pals[2].news.contains("refused: OlderGame") && c.sockets(2) == 0, "2 waits at the link of 3")
+        (move c).end()
+    }
+}
+
+// Its ticket lies in the folder of its room. Only the ways without a meeting server give it another link.
+test "a server without a player that is started afresh has its old link again" {
+    provide { Offline } {
+        for dies in [true, false] {
+            let (c, link) = (Cafe.new(3), "")
+            for start in 0..2u64 {
+                if start == 1 { if dies { c.dies(1) } else { c.closes(1) }; c.wait(3_000); c.starts(1) } else { c.hosts(1) }
+                let round = c.pals[1].round
+                c.rounds[round].house = 1
+                c.rounds[round].seated = []
+                c.door(1, .Everybody)
+                c.wait(2_000)
+                if start == 0 { c.joins([2], 1); link = c.link(1); c.wait(5_000); c.closes(2) }
+            }
+            assert c.sure(c.link(1) == link, "$dies: it has another link, ${c.link(1)}")
+            c.opens(3, link)
+            assert c.leads_in([1, 3])
             (move c).end()
         }
     }
