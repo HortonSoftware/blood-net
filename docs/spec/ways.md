@@ -634,7 +634,10 @@ All of these end in one text that `Net.wish` hands out once. The room then calls
 *(read: steam-facts 7, steam-map)*. `Client.launch_text()` gives both command lines with a space between the first time, later only Steam's.
 
 - `wish_in` splits at spaces. `+connect_lobby 109775241000000001` becomes `steam:109775241000000001`, `+join web:ABCDEFGHJK` becomes `web:ABCDEFGHJK`. The first that fits counts. **Anybody can make a link that starts a friend's game with any text** *(read)*. So nothing else in it is looked at, and an address never comes out of it.
-- The same wish within 5 s is dropped: Steam may tell of one click in two ways. If the first one has led nowhere by then, or this player has left again, only within 1 s. The lobby in which this machine is already is no wish.
+- The same wish within 5 s is dropped: Steam may tell of one click in two ways. If the first one has led nowhere by then, or this player has left again, only within 1 s.
+- **A click on somebody who is where this machine is already is a wish too** (new). After "Play on without them" the two halves of a match are in one lobby again, and "Join Game" on the other one is the way back. The way cannot tell the halves apart. The room can, and does nothing if there is only one match, or if this player plays with somebody there (part 5.1 of `docs/spec/room.md`): then the click may have meant them.
+- Steam keeps the text of the start, and it is told of more than once. So for the place where this machine is already it is no wish, nor is what the search has found.
+- A third friend who comes by an invitation while both halves are in the lobby is let in by whichever answers first. "Join Game" on the other one then leads there only once they are alone.
 - **A wish from the start waits for Steam.** `dial` keeps it until the session stands, Steam is signed in and the relay is ready, all within its 35 s. In an earlier project the invitation that had started the game was lost here *(theirs: steam-own)*.
 - "Join Game" with the game closed needs a game number of one's own. With 480 Steam starts Valve's example *(read, partly inferred)*.
 
@@ -1829,7 +1832,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | without Steam's window the friends list invites | Bug: the window is asked for once and never again |
 | Join Game brings a friend in while their game runs | with a lobby (333) and with a text (337) |
 | Join Game starts the game and brings a friend in | both command lines, and Steam ready only 5 s later. **Bug: the wish is dialled once and lost** |
-| one click is one wish | Steam tells of it in two ways |
+| one click is one wish | Steam tells of it in two ways. A click on the place where somebody is already counts, the text of the start does not (new) |
 | a lobby that does not let us in says why | all answers from 2 to 15, each with its sentence |
 | a lobby that is left by its last member is no match | also when two accept each other at the same moment |
 | a lobby that names the others a moment after its yes is a match | 0.3 and 0.9 s. Bug: nobody waits for the names |
