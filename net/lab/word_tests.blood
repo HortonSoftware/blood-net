@@ -192,8 +192,9 @@ test "goodbye: the last words of whoever had the chair before still count" {
 // D has a word of C, who had the same life (how 12). C's player has no chair by B's list, so what C hands on counts for nothing (how 13).
 // In the line of the next room the same people have a say as in the one before it. So D's word counts there too, when D stood in a number in which B was as well (how 14), or in the one under which that line
 // began (how 15); not when B cannot tell of which line the number is (how 16), nor two lines further (how 19). The same holds in one line, when the room has asked again (how 17 and 18).
+// B may never have stood in the number that they name. If it is one of its room's own, of this line (how 20), it is the same all the same: not if it is somebody else's (how 21), or a later one, which may be of another line (how 22).
 test "goodbye: whoever was out before this machine came says which place they had" {
-    for how in 0..20 {
+    for how in 0..23 {
         let s = scene(4, 1)
         let (m, t, mine, c) = (s.num(), s.first(), s.life(3), s.life(2))
         for p in [2u64, 3] {
@@ -212,24 +213,30 @@ test "goodbye: whoever was out before this machine came says which place they ha
         let next = net.number_above(m, 0, s.life(0))
         let (base, after) = (s.core().term, net.number_above(next, 0, s.life(0)))
         let new = net.Term { num: after, line: after, from: base.line, cut: t, start: t, before: base.rule, ..base }
-        let terms: Vec<net.Term> = if how == 14 || how == 15 || how == 16 { [new] } else if how == 17 { [net.Term { num: after, start: t, before: base.rule, ..base }] } else if how == 19 { [net.Term { num: next, line: next, ..new }, net.Term { from: next, cut: t + 1, start: t + 1, ..new }] } else { [] }
+        let far = net.number_above(net.number_above(after, 0, s.life(0)), 0, s.life(0))
+        let terms: Vec<net.Term> = if how == 14 || how == 15 || how == 16 { [new] } else if how >= 20 { [net.Term { num: far, line: next, ..new }] } else if how == 17 { [net.Term { num: after, start: t, before: base.rule, ..base }] } else if how == 19 { [net.Term { num: next, line: next, ..new }, net.Term { from: next, cut: t + 1, start: t + 1, ..new }] } else { [] }
         for y in terms { s.rules(0, net.Word { term: .Some(y), list: s.core().listed, ..s.word(y.num, y.start, 1) }); s.steps(1); assert s.num() == y.num && !s.core().strange }
         if how == 15 || how == 18 { s.lab.machines[1].core.trail.terms.retain { y => y.num != base.line } }
+        // Whoever hears a room says yes to nobody else, and does not look at those words at all.
+        if how == 22 { s.steps(LONG) }
         let own = net.Said { life, speaks: net.one(place, life), heir: .Some(1), ..farewell(m, m, t) }
         let x = match how {
-            15 | 18 => net.Said { state: base.line, ..own }, 16 => net.Said { state: next, ..own },
+            15 | 18 => net.Said { state: base.line, ..own }, 16 => net.Said { num: next, state: next, ..own }, 20 => net.Said { num: after, state: after, ..own },
+            21 => net.Said { num: net.number_above(next, 2, c), state: net.number_above(next, 2, c), ..own }, 22 => net.Said { num: net.number_above(far, 0, s.life(0)), state: net.number_above(far, 0, s.life(0)), ..own },
             1 => net.Said { state: net.number_above(0, 2, c), ..own }, 3 | 8 => net.Said { speaks: 0, ..own }, 4 => net.Said { speaks: net.one(4, mine), ..own },
             5 => net.Said { life: c, speaks: net.one(2, c) | net.one(4, c), less: 4, need: [net.rank(m, t + 9); 9], ..own }, 10 => net.Said { num: next, state: next, ..own },
             12 => net.Said { speaks: net.one(2, mine) | net.one(3, mine), ..own }, _ => own,
         }
         for _ in 0..(if how == 2 || how == 11 { 1u64 } else { 3 }) { if how == 13 { for _ in 0..2 { s.hands_on(2, place, s.lab.machines[3].start, x) } } else if how >= 7 && how != 10 && how < 14 { s.hands_on(0, place, s.lab.machines[3].start, x) } else { s.says(3, x) }; s.steps(1) }
+        // Whoever knows more is taken at their word only once they are not heard any more.
+        if how == 22 { s.steps(net.LATELY + 2); assert s.core().adrift }
         if how == 10 {
             assert s.core().given.len() == 0
             s.rules(0, net.Word { term: .Some(net.Term { num: next, line: s.core().term.line, from: s.core().term.from, cut: s.core().term.cut, start: t, rule: s.core().term.rule, before: s.core().term.rule }), ..s.word(next, t, 1) })
             s.steps(1)
             assert s.num() == next
         }
-        let heard = how == 0 || how == 14 || how == 15 || how == 17 || how == 18
+        let heard = how == 0 || how == 14 || how == 15 || how == 17 || how == 18 || how == 20
         let word: Vec<u64> = if heard || how == 7 || how == 9 || how == 10 { [net.one(place, life)] } else if how == 12 { [net.one(3, mine), net.one(2, mine)] } else { [] }
         assert "$how ${s.core().given}" == "$how $word" && (s.sent(net.NO) > 0) == heard && s.core().former.len() < 2
     }
@@ -1234,6 +1241,38 @@ test "goodbye: last words count from another program of somebody who has a chair
             s.steps(1)
         }
         assert "$case ${s.core().given == [s.group([2])]} ${s.core().given.len()}" == (if case == 0 || case == 5 { "$case true 1" } else { "$case false 0" })
+    }
+}
+
+// A's room gave D a chair while B heard nothing, and C's new one began with the list from before that. A left with a word for B, and only D has heard it. C is gone as well, so nobody lets D in. But D shows B the
+// last list of A's room, on which both of them sit: B does not go on with that list, but what D hands on counts from then on (case 0), and so do the words that D itself brings when it leaves (1). Not when the list
+// is another room's (2) or from before A held the room (3), when B is not on it with this life (4), when that line is somebody else's (5), when somebody shows it who does not sit there (6), or when B's own list
+// says that D was sent out (7) or banned (8).
+test "goodbye: last words count also when only the room before this one let in whoever hands them on" {
+    for case in 0..9 {
+        let s = scene(4, 1)
+        let (m, a, d, l) = (s.num(), s.lab.machines[0].start, s.lab.machines[3].start, s.missed_d())
+        let (mine, life) = (s.core().listed, l.chairs[3].life.to_u64() % 127 + 1)
+        l.chairs[3].life = life.to_u8()
+        let n = s.follows(2, mine)
+        let t = s.first()
+        assert s.num() == n && s.core().term.from & net.WHO == m & net.WHO && !s.core().strange
+        if case == 3 { s.lab.machines[1].core.term.from = m }
+        if case == 4 { l.chairs[1].life += 1 }
+        if case == 6 { s.lab.machines[1].news.push(.Came { peer: net.Peer { id: 2_000 }, who: who(9_000, 9_000) }) }
+        if case == 7 { s.lab.machines[1].core.list.sent_out = [d] }
+        if case == 8 { s.lab.machines[1].core.list.banned = ["key:3"] }
+        let from = if case == 2 { net.number_above(0, 3, life) } else if case == 3 { net.number_above(0, 0, s.life(0)) } else { m }
+        for k in 0..net.TOLD + 10 {
+            if case == 5 { for y in mut s.lab.machines[1].core.peers { if y.who.start == d { y.who.ids = ["key:77"] } } }
+            if case == 1 { s.says(3, net.Said { life, speaks: s.group([0]), ..farewell(n, m, t) }) } else { s.hands_on(3, 0, a, farewell(n, n, t)) }
+            s.lists(if case == 6 { net.Peer { id: 2_000 } } else { s.peer(3) }, from, l.mark(), l)
+            s.steps(1)
+            assert k + 4 > net.TOLD || s.core().given.len() == 0
+        }
+        assert "$case ${s.core().given == [s.group([0])]} ${s.core().given.len()}" == (if case < 2 { "$case true 1" } else { "$case false 0" })
+        // With that word B goes on, as the room.
+        assert "$case ${s.core().room}" == "$case ${case < 2}" && !s.core().list.chairs[3].taken && !s.core().strange && (case < 2 || s.core().listed == mine) && s.core().trail.beside.len() < 2
     }
 }
 

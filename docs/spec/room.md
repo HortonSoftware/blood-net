@@ -778,11 +778,11 @@ Under one number only its room changes the list, one change after the other. So 
 |---|---|
 | the newest that I have heard of | says `listed: false`, or stands in an older number and may not know that they miss anything |
 | the same, and I am stuck | also does not hear me; or is adrift and has not said yes to my number 30 steps after I did, so that they hear somebody else at that place; or says `fit` 0, if I know everybody: they may have this very list from another room and learn by mine that it counts here too |
-| not the newest, and I am stuck and know everybody | is any of these, but for the older number: theirs may be older still |
+| not the newest, and I am stuck and know everybody | is any of these: theirs may be older still, and then they do not know everybody whose word they have |
 
 A stuck guest with the newest list, who knows everybody in it, also shows it once in 20 steps to two kinds of people who are adrift in an older number with a life that it does not know. Nobody else tells them, because only a room says `STRANGER`:
 
-- those who have a word that counts here, and whose player has or had a chair in it and is neither sent out nor banned: the old room gave them a chair, and then its word, because they were the only one whom it heard;
+- those who have a word that counts here, and whose player has or had a chair in it, or beside me in the room before (6.6, point 4), and is neither sent out nor banned: the old room gave them a chair, and then its word, because they were the only one whom it heard;
 - those who have a chair in it under a later life and say no word of others: they may have heard last words that nobody else knows.
 
 **Whoever sees that they are out**, stuck, by a list from somebody who has a chair in it:
@@ -932,7 +932,7 @@ It is refused if the sum is wrong, a value is impossible, a byte is left over, `
 
 `NO` and `STRANGER` are only the head; one byte more and they are dropped.
 
-**A `NO`** is said once for each packet of theirs, at most once in 20 steps and for 120 steps from the first; then the room calls `part(peer, why)`. So a lost `NO` does no harm. The line stays longer:
+**A `NO`** is said once for each packet of theirs, at most once in 20 steps and for 120 steps from the first; then the room calls `part(peer, why)`. So a lost `NO` does no harm. Whoever had a chair here gets it every 20 steps also when nothing is heard of them, for 960 steps or until they close the line: they may be asleep or hear nothing for a while, and once this room is gone nobody else can tell them. The line stays longer:
 
 - as long as their word may be needed and is not here: the rule counts it, or the rule before does and nothing is settled under this number, and their last words did not come twice. A closed line would be the first that they learn of it, and their last words would find no way back;
 - while this machine is on the way into another match, or is in there by now: they may be on the way to the same place, and the two need their line there.
@@ -1016,7 +1016,7 @@ Reading comes before deciding and closing, so that a machine that slept decides 
 | whoever has heard last words | the one who has to take that word and does not say that it has it; if that one is silent or unknown and this machine is stuck, everybody (6.6, point 2) | `PASSED` | every 8 steps, as long as the leaver has a say in the rule or the rule before, or left out of a number above its own |
 | stuck, and keeps last words of somebody whom only a newer list knows | whoever sent that list (3.3) | `PASSED` | once each time that it comes |
 | whoever has the word of somebody who left | them | `NO` with `Goodbye` | for each of their packets, once in a step |
-| the holder | whoever is not let in, was sent out, or speaks as a member without a chair | `NO`; or, unless the holder is stuck, `STRANGER` if they only have to knock | when they speak, at most every 20 steps (5.7) |
+| the holder | whoever is not let in, was sent out, or speaks as a member without a chair | `NO`; or, unless the holder is stuck, `STRANGER` if they only have to knock | when they speak, at most every 20 steps (5.7); whoever had a chair gets a `NO` as often without speaking (3.8) |
 | the holder | whoever speaks with another life than their place has | its list (3.1) | at most every 20 steps |
 | GUEST, with the present list | whoever is out by it and adrift (3.3) | `NO`; its list if they stand in the same number and do not hear it | when they speak, at most every 30 steps; the list in every 20th step |
 
@@ -1174,7 +1174,7 @@ A machine that is more than 250 ms behind does not make up for it: the next tick
 | `NOBODY_THERE` | 2,400 steps | Only a net under the ways: they tell within 35 s (`ways.md`) |
 | `STRANGERS` | 64 | So many are remembered, so that each gets an answer only once in 20 steps. Assumed |
 | `COME` | 1,200 steps | The largest world takes 3 s, and a chair for a knock that arrived late must not stand in the list for ever (5.2, 5.8) |
-| `REFUSE` | 120 steps | 6 times `NO`, so that one arrives. A machine that knocks at its own match by itself gives up after as many, and tries again after as many (3.3) |
+| `REFUSE` | 120 steps | 6 times `NO`, so that one arrives; eight times as long for whoever had a chair (3.8). A machine that knocks at its own match by itself gives up after as many, and tries again after as many (3.3) |
 | `NEWER` | 4 steps | So late at most a list goes out that has changed |
 | `PIECE_AGAIN`, `PIECES`, `PIECES_ALL` | 20 steps, 3, 6 | Pieces in one step to one, and to all: 400 KB/s at the most, for a third of a second |
 | `PACK_OLD` | 480 ticks | A little less than `KEPT` |
@@ -1308,7 +1308,7 @@ If the holder does not have that tick any more, it sends its newest world, and `
 
 **Sent out** (`kick`). Only the host can. If they are a guest, the wish goes in their packets (`order`) until the list shows it, so a crash of the holder does not lose it. The holder frees the chair, takes the life out of the rule with the next number, and sends `NO` with `Removed`: "You were removed from this match." The seat is `Empty` from the next tick on. They play on alone and may come back.
 
-- The `NO` is said for 120 steps, then the line is closed with the same reason, which counts like the `NO`. It stays open for longer while this machine is on its way itself, and as long as the match may need the word of whoever is out: their last words would find no way back.
+- The `NO` is said every 20 steps for 960 steps (3.8), then the line is closed with the same reason, which counts like the `NO`. It stays open for longer while this machine is on its way itself, and as long as the match may need the word of whoever is out: their last words would find no way back.
 - **Whoever was sent out while their line was down** reads the same when it is back, whoever holds the room by then, and has no seat until their player asks for one. So the list keeps the starts of the last eight who were sent out (`sent_out`), each until they sit down here again, and the holder answers them with `Removed` instead of `STRANGER`. A machine that finds back by itself (3.3) names the match in its knock, and a player who asks for a place does not. Without this they stood still for good *(measured)*.
 - A program without a player begins again as soon as the last one is out, and its new match has a new list. So it keeps the last list of the match before, with its number, and by that it tells whoever still speaks of that match why they are out.
 
@@ -1626,7 +1626,7 @@ As a rule that is a round trip, and after a crash it lasts until there is anothe
 - *A world is on its way to it*, sent by this machine as the room, and newer than what the heir has said that it has. Then the ticks go out twice, from what it has and from that world on: from before a world that it takes it can read nothing. If it has nothing yet or has asked for a world, they go out only from that world on, and not at all if none was sent. A world from ticks that this machine has taken back since counts no more, and nobody gets it.
 - *It stands in an older number, and one packet does not hold all rows up to the first tick of the present one.* If this machine made the present number it sends a world of up to 15 pieces and the rows after it. Not if it has gone back behind that first tick: nobody can come into a number with less. If it sends no world, the rows begin at most 127 ticks before that first tick, because the heir may have more by now than was heard.
 
-*How often.* The first time twice, because nobody believes one packet alone (point 4), and in the next step this machine may be asleep or its program gone. Then once in every step, until the heir answers `NO` with `Goodbye`, "I have your word", but for 30 steps at most. They count from the first time: whoever falls asleep right after leaving says it when they wake up. `play` waits for that at its end, at most half a second by the clock. A page says it three times at once, with the newest three packets of ticks, and is gone. Whoever leaves two matches in one step says its last words to the first one twice before its lines there end. Whoever is out by a list that somebody has shown it says them only to that one, and sends no ticks.
+*How often.* The first time twice, because nobody believes one packet alone (point 4), and in the next step this machine may be asleep or its program gone. Then once in every step, until the heir answers `NO` with `Goodbye`, "I have your word", but for 30 steps at most. They count from the first time: whoever falls asleep right after leaving says it when they wake up. `play` waits for that at its end, at most half a second by the clock. A page says it three times at once, with the newest three packets of ticks, and is gone. Whoever leaves two matches in one step says its last words to the first one twice before its lines there end. Whoever is out by a list that somebody has shown it says them to everybody too, because the line to that one may be cut just then, but sends no ticks.
 
 *Then the lines end.* The room calls `part(peer, .Goodbye)` for everybody to whom it said it; of those who were not on its list, only for whoever has spoken of that match. These lines stay:
 
@@ -1679,10 +1679,10 @@ With the word it takes all that the leaver had from others (point 6). From then 
 *When the list here does not have whoever leaves*, their word may still be needed. In the first three cases it counts as long as the old life has a say in the rule or the rule before:
 
 - **Their chair has somebody else by now, or they have it again with another life.** Their last words count from their `start` and one of their ids. The same goes for whoever was named and for the others in line 2 above: whether they had the word say their own last words, whoever has their chair by now.
-- **They were out before this machine came.** Their own word in `speaks`, if it is not lent, says which place they had. That counts when they stood in a number in which the same place and life is the same person as here: the one in which this machine stands or comes to stand, the first number of its line or of the line right before, or one that it remembers of either (`same_people`). Not if it knows somebody with that life there. It counts also without a say here if somebody who has left named them as the heir: by it that heir is gone, and the word goes to the next in line.
+- **They were out before this machine came.** Their own word in `speaks`, if it is not lent, says which place they had. That counts when they stood in a number in which the same place and life is the same person as here: the one in which this machine stands or comes to stand, any older one of its line (all of them are its room's, and a number says whose it is), the first number of the line right before, or one that it remembers of that line (`same_people`). Not if it knows somebody with that life there. It counts also without a say here if somebody who has left named them as the heir: by it that heir is gone, and the word goes to the next in line.
 - **Somebody else says which place they had:** whoever hands the words on stands in this machine's own number and has the newest list. They know who had which place there, wherever the leaver stood. Again not if it knows somebody with that life there.
 - **It cannot tell yet.** It keeps the newest words of up to eight such people, for this match only, with how often they came and which ids were proven on that line. When a list comes that has that `start` with that life, and one of those ids or the place that a `PASSED` names, they count as often as they came. By then nobody may say them any more. By that list this machine may have no chair, or another life. Then it cannot go on with it, and hands the words to whoever showed it the list (3.3). A machine on its way back into its own match hears nothing else of that match, but last words it hears all the same: it may be the only one.
-- **The one who hands them on is not on the list.** The words are kept as well, and count as soon as one of the ids proven on *that* line has a chair here, also the chair of another start or another machine of theirs. The chair may be free by now, but then only if they were neither sent out nor banned (`trusts`).
+- **The one who hands them on is not on the list.** The words are kept as well, and count as soon as one of the ids proven on *that* line has a chair here, also the chair of another start or another machine of theirs. The chair may be free by now, but then only if they were neither sent out nor banned (`trusts`). A chair beside mine on a list of the room right before mine does as well: my room may have begun with an older one and never have heard of them, and while it is stuck it lets nobody in. They show it to me themselves (3.3), and nothing else counts by it.
 
 *A stranger may bring the words of others* (`brings_words`). A room gave them a chair, and crashed before anybody here had that list. Their own word is worth nothing here, because nobody gave them a say, but the words that they had count as from anybody else who leaves, with `less` and `need`, and the heir says yes to their number as well. All of this has to be true:
 
