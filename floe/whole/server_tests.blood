@@ -1,0 +1,245 @@
+/// A server without a player and those who are on it, with the real room, on made-up time: its network is away for a while, or it goes for good.
+namespace floe.whole
+
+/// The link at this door, "" as long as there is none.
+fn Place.link_at(p: Place, way: str) -> str { p.seen.with_mutex { mut s => std.text.join([d.link.clone() for d in s.doors if d.way == way], "") } }
+/// How many each of them sees in their match, the server first.
+fn seen_by(at: [Place]) -> str { std.text.join(["${p.people()}" for p in at], " ") }
+
+/// Kim is on a server, and Robin too if `two`. For half a minute nothing gets through to it or from it, and if it `renumbers` Steam gives it another number afterwards. Then Sam presses
+/// "Join Game" on Kim. Who has whom in their match in the end.
+fn away_over_steam(renumbers: bool, two: bool) -> str needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let (town, valve): (pretend.Town, Shared<Mutex<pretend.Valve>>) = (pretend.Town.new(4), Shared.new_mutex(pretend.Valve.new(["", "", "Kim", "Robin", "Sam"])))
+    valve.with_mutex { mut v => v.habits.renumbers = renumbers }
+    let at = [Place.new() for _ in 0..4]
+    defer { (move town).end(); Shared.release_mutex(move valve); for p in move at { (move p).end() } }
+    let (all, end): (u64, str) = (if two { 2 } else { 1 }, "")
+    scope {
+        let one = fork { without_a_player(town, valve, 1, at[0]) }
+        town.enter(1)
+        let second = fork { with_steam(town, valve, 2, at[1]) }
+        town.enter(2)
+        let three = fork { with_steam(town, valve, 3, at[2]) }
+        town.enter(3)
+        let four = fork { with_steam(town, valve, 4, at[3]) }
+        town.enter(4)
+        assert until(town, 10_000) { => at[0].steam_link() != "" }
+        for i in 1..=all { at[i].does(screen.Hands { text: at[0].steam_link() }); assert until(town, 10_000) { => at[i].now().on_a_server() && at[0].people() == i } }
+        town.wait(1_000)
+        valve.with_mutex { mut v => v.cut.push(1); v.offline.push(1) }
+        town.wait(30_000)
+        valve.with_mutex { mut v => v.cut = []; v.offline = [] }
+        let _ = until(town, 60_000) { => at[0].people() == all && at[1].now().on_a_server() && at[all].now().on_a_server() }
+        town.wait(3_000)
+        valve.with_mutex { mut v => v.accept(4, 2) }
+        let _ = until(town, 45_000) { => at[3].people() == all + 1 && at[1].people() == all + 1 }
+        end = seen_by(at)
+        for who: u64 in 1..=4 { town.close(who) }
+        (move one).join_ok()
+        (move second).join_ok()
+        (move three).join_ok()
+        (move four).join_ok()
+    }
+    end
+}
+@timeout(ms: 300_000)
+test "a server on Steam whose network was away for half a minute has its guests again, and a friend finds them" {
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(Shared.new_mutex(pretend.Valve.new(["", "Nobody"])), 0) } {
+        assert [away_over_steam(renumbers, two) for (renumbers, two) in [(false, true), (true, false), (true, true)]] == ["3 3 3 3", "2 2 1 2", "3 3 3 3"]
+    }
+}
+
+/// The server is stopped, or its PC loses its power, or a guest's cable is out for two minutes, or the server's.
+@derive(Copy, Eq) enum Trouble { Stopped, Fell, GuestAway, ServerAway }
+/// Kim and Robin are on a server over Steam, and it has one of these. Two minutes later Sam presses "Join Game" on `whom`. How many the server, Kim, Robin and Sam see in the end, and whether Kim is
+/// on a server then.
+fn two_minutes_after(what: Trouble, whom: u64) -> str needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let (town, valve): (pretend.Town, Shared<Mutex<pretend.Valve>>) = (pretend.Town.new(4), Shared.new_mutex(pretend.Valve.new(["", "", "Kim", "Robin", "Sam"])))
+    let at = [Place.new() for _ in 0..4]
+    defer { (move town).end(); Shared.release_mutex(move valve); for p in move at { (move p).end() } }
+    let end = ""
+    scope {
+        let one = fork { without_a_player(town, valve, 1, at[0]) }
+        town.enter(1)
+        let two = fork { with_steam(town, valve, 2, at[1]) }
+        town.enter(2)
+        let three = fork { with_steam(town, valve, 3, at[2]) }
+        town.enter(3)
+        let four = fork { with_steam(town, valve, 4, at[3]) }
+        town.enter(4)
+        assert until(town, 10_000) { => at[0].steam_link() != "" }
+        for i: u64 in 1..=2 { at[i].does(screen.Hands { text: at[0].steam_link() }); assert until(town, 10_000) { => at[i].now().on_a_server() && at[0].people() == i } }
+        town.wait(1_000)
+        match what {
+            .Stopped => town.close(1),
+            .Fell => { valve.with_mutex { mut v => v.cut.push(1) }; town.close(1) }
+            _ => { let who = if what is .GuestAway { 2u64 } else { 1 }; valve.with_mutex { mut v => v.cut.push(who); v.offline.push(who) } }
+        }
+        town.wait(120_000)
+        valve.with_mutex { mut v => if v.offline.len() > 0 { v.cut = []; v.offline = [] } }
+        town.wait(15_000)
+        assert at[1].people() == 2 && at[2].people() == 2
+        valve.with_mutex { mut v => v.accept(4, whom) }
+        assert until(town, 10_000) { => at[1].people() == 3 && at[2].people() == 3 && at[3].people() == 3 }
+        end = "${seen_by(at)}${if at[1].now().on_a_server() { ", on a server" } else { "" }}"
+        for who: u64 in 1..=4 { town.close(who) }
+        (move one).join_ok()
+        (move two).join_ok()
+        (move three).join_ok()
+        (move four).join_ok()
+    }
+    end
+}
+@timeout(ms: 300_000)
+test "a friend finds the match whose server has gone, over Steam" {
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(Shared.new_mutex(pretend.Valve.new(["", "Nobody"])), 0) } {
+        assert two_minutes_after(.Stopped, 2) == "2 3 3 3"
+        assert two_minutes_after(.Fell, 3) == "2 3 3 3"
+        // The server is back at its old place, but too late. It keeps the seats of the old match until somebody new asks.
+        assert two_minutes_after(.ServerAway, 2) == "2 3 3 3"
+    }
+}
+@timeout(ms: 300_000)
+test "a guest whose own network was away for two minutes gets back on their server, over Steam" {
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(Shared.new_mutex(pretend.Valve.new(["", "Nobody"])), 0) } {
+        assert two_minutes_after(.GuestAway, 2) == "3 3 3 3, on a server"
+    }
+}
+
+/// Floe as a server for browsers runs it.
+fn serves_pages(town: pretend.Town, internet: view Shared<Mutex<pretend.Web>>, who: u64, at: Place) needs { web.Pipes, net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random } {
+    provide { pretend.Clock(town.clock()), pretend.Dice(who), net.Shelf.Forget, net.Ways.None, pretend.Browser(internet.share(), who), web.Live(web.at("https://play.example.org")), net.Lines(net.game("floe", floe.RULES)) } { serve(town, who, who, at.seen) }
+}
+/// The pages from number `who` on, side by side, each started once the one before stands before its first picture. `full` says when they all sit there.
+fn pages(town: pretend.Town, internet: view Shared<Mutex<pretend.Web>>, at: [Place], who: u64, full: view Shared<std.sync.Channel<u64>>) needs { web.Pipes, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    if who > at.len() { let _ = full.with { c => c.send(who) }; return }
+    scope {
+        let one = fork { with_link(town, internet, who, at[who - 1]) }
+        town.enter(who)
+        pages(town, internet, at, who + 1, full)
+        (move one).join_ok()
+    }
+}
+/// `count` pages are on a server. Its cable is out for half a minute, or if `lost` all of them lose their power. Then one more page opens the link that stands at Kim's door, or at the server's. How many
+/// it and the server see in the end, and what the door of the server said meanwhile.
+fn away_over_the_web(count: u64, lost: bool) -> str needs { web.Pipes, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let (town, internet) = (pretend.Town.new(count + 2), Shared.new_mutex(pretend.Web.new([7; 32])))
+    let (at, full, sam): (Vec<Place>, Shared<std.sync.Channel<u64>>, u64) = ([Place.new() for _ in 0..count + 2], Shared.new(std.sync.Channel.new<u64>(1)), count + 1)
+    defer { (move town).end(); Shared.release_mutex(move internet); for p in move at { (move p).end() }; Shared.release_with(move full) { move c => let _ = std.sync.Channel.into_vec(move c) } }
+    let end = ""
+    scope {
+        let one = fork { serves_pages(town, internet, 1, at[0]) }
+        town.enter(1)
+        let others = fork { pages(town, internet, at, 2, full) }
+        let _ = full.with { c => (try c.recv()).ok() }
+        assert until(town, 10_000) { => at[0].link_at("Link") != "" }
+        for i in 1..=count { at[i].does(screen.Hands { text: at[0].link_at("Link") }); assert until(town, 20_000) { => at[i].now().on_a_server() && at[0].people() == i } }
+        town.wait(1_000)
+        internet.with_mutex { mut w => w.cut = if lost { [who for who in 2..count + 2] } else { [1] }; w.dead = [(1, who) for who in 2..count + 2] }
+        if lost { for who in 2..count + 2 { town.close(who) } }
+        town.wait(30_000)
+        let door = at[0].door("Link")
+        if !lost {
+            internet.with_mutex { mut w => w.cut = []; w.dead = [] }
+            let _ = until(town, 90_000) { => at[0].people() == count && at[1].now().on_a_server() }
+            town.wait(3_000)
+        }
+        let all = if lost { 1u64 } else { count + 1 }
+        at[sam].does(screen.Hands { text: at[if lost { 0u64 } else { 1 }].link_at("Link") })
+        let _ = until(town, 60_000) { => at[sam].status() is .Joined && at[sam].people() == all && at[0].people() == all }
+        end = "${at[0].people()} ${at[sam].people()}: $door"
+        for who in 1..count + 3 { town.close(who) }
+        (move one).join_ok()
+        (move others).join_ok()
+    }
+    end
+}
+@timeout(ms: 300_000)
+test "a server for browsers whose network was away for half a minute has its guests again, and a friend finds them" {
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Browser(Shared.new_mutex(pretend.Web.new([7; 32])), 0) } { assert away_over_the_web(2, false) == "3 3: The meeting server cannot be reached. The game keeps trying." }
+}
+// Its seats are kept, but nobody reads that it is full.
+@timeout(ms: 300_000)
+test "a full server whose guests have all lost their power lets somebody else in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Browser(Shared.new_mutex(pretend.Web.new([7; 32])), 0) } { assert away_over_the_web(4, true) == "1 1: Whoever has the link can join." }
+}
+
+struct Letter { from: std.sys.SocketAddr, bytes: Vec<u8> }
+/// A made-up internet for the way over plain UDP. Everybody has a router of their own: 203.0.113.1 for the first, and so on. The first one lets everybody through to its program, the others only
+/// those to whom their program has sent something. `out`: whose cable is out.
+struct Post { ports: Vec<u16>, met: Vec<(u64, str)> = [], came: Vec<Vec<Letter>>, out: Vec<u64> = [] }
+fn Post.at(p: Post, who: u64) -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 0xCB00_7100 + who.to_u32() }, p.ports[who]) }
+fn Post.sends(mut p: Post, me: u64, to: str, bytes: [u8]) {
+    let from = p.at(me)
+    if !p.met.contains((me, to.clone())) { p.met.push((me, to.clone())) }
+    for i in 1..p.ports.len() {
+        if p.ports[i] == 0 || p.at(i).text() != to || p.out.contains(me) || p.out.contains(i) || (i > 1 && !p.met.contains((i, from.text()))) { continue }
+        p.came[i].push(Letter { from, bytes: bytes.to_vec() })
+    }
+}
+/// The socket of one program there. It is one for both kinds of addresses, so each comes and goes as an IPv6 one.
+layer Cable(me: u64, move post: Shared<Mutex<Post>>): std.sys.Net needs { std.sys.Net } {
+    fn socket(_family: std.sys.IpFamily, _kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } { std.os.from_raw(6) }
+    fn set_v6_only(_fd: std.os.Fd, _on: bool) fails { std.sys.IoError } {}
+    fn set_nonblocking(_fd: std.os.Fd, _on: bool) fails { std.sys.IoError } {}
+    fn bind(_fd: std.os.Fd, addr: std.sys.SocketAddr) fails { std.sys.IoError } { post.with_mutex { mut p => p.ports[me] = if addr.port() == 0 { 50_000 } else { addr.port() } } }
+    fn local_port(_fd: std.os.Fd) -> u16 fails { std.sys.IoError } { post.with_mutex { mut p => p.ports[me] } }
+    fn local_addrs() -> Vec<std.sys.Ipv4Addr> fails { std.sys.IoError } { [std.sys.Ipv4Addr { addr: 0xC0A8_0002 + (me.to_u32() << 8) }] }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd) }
+    fn send_to(_fd: std.os.Fd, addr: std.sys.SocketAddr, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        let to = match addr.ip() { .V6(ip) if ip.hi == 0 && ip.lo >> 32 == 0xFFFF => std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: (ip.lo & 0xFFFF_FFFF).to_u32() }, addr.port()), _ => addr }
+        post.with_mutex { mut p => p.sends(me, to.text(), bytes) }
+        bytes.len()
+    }
+    fn recv_from(_fd: std.os.Fd, mut into: std.bytes.Bytes, _max: u64) -> std.sys.DatagramInfo fails { std.sys.IoError } {
+        let .Some(letter) = post.with_mutex({ mut p => p.came[me].try_remove(0) }) else { fail std.sys.io_of(std.os.EAGAIN, "") }
+        into.push_bytes(letter.bytes)
+        let from = match letter.from.ip() { .V4(ip) => std.sys.SocketAddr.v6(std.sys.Ipv6Addr { hi: 0, lo: 0xFFFF_0000_0000 | ip.addr.to_u64() }, letter.from.port()), _ => letter.from }
+        std.sys.DatagramInfo { addr: from, len: letter.bytes.len() }
+    }
+    ..
+}
+/// Floe on a PC without Steam, where nobody can come in by address.
+fn by_cable(town: pretend.Town, post: view Shared<Mutex<Post>>, who: u64, at: Place) needs { net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.sys.Net } {
+    provide {
+        pretend.Clock(town.clock()), pretend.Dice(who), pretend.Drawer(at.kept.share()), net.Ways.None, Cable(who, post.share()), udp.Live(0, ""), net.Lines(net.game("floe", floe.RULES))
+        screen.Acted(at.stage.share()), Medals(at.won.share())
+    } { sit(town, who, who, at.seen) }
+}
+fn serves_by_cable(town: pretend.Town, post: view Shared<Mutex<Post>>, at: Place) needs { net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random, std.sys.Net } {
+    provide { pretend.Clock(town.clock()), pretend.Dice(1), net.Shelf.Forget, net.Ways.None, Cable(1, post.share()), udp.Live(4433, "203.0.113.1"), net.Lines(net.game("floe", floe.RULES)) } { serve(town, 1, 1, at.seen) }
+}
+// Sam types the address in the moment in which the network is back, so the server hears him before the two who have a seat there.
+@timeout(ms: 300_000)
+test "a server that is found by its address has its guests again after half a minute, also if somebody else is there before them" {
+    let (town, post): (pretend.Town, Shared<Mutex<Post>>) = (pretend.Town.new(4), Shared.new_mutex(Post { ports: Vec.filled(5, 0), came: [[] for _ in 0..5] }))
+    let at = [Place.new() for _ in 0..4]
+    defer { (move town).end(); Shared.release_mutex(move post); for p in move at { (move p).end() } }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None } {
+        scope {
+            let one = fork { serves_by_cable(town, post, at[0]) }
+            town.enter(1)
+            let two = fork { by_cable(town, post, 2, at[1]) }
+            town.enter(2)
+            let three = fork { by_cable(town, post, 3, at[2]) }
+            town.enter(3)
+            let four = fork { by_cable(town, post, 4, at[3]) }
+            town.enter(4)
+            assert until(town, 10_000) { => at[0].link_at("Address") != "" }
+            let link = at[0].link_at("Address")
+            for i: u64 in 1..=2 { at[i].does(screen.Hands { text: link.clone() }); assert until(town, 20_000) { => at[i].now().on_a_server() && at[0].people() == i } }
+            town.wait(1_000)
+            post.with_mutex { mut p => p.out = [1] }
+            town.wait(30_000)
+            post.with_mutex { mut p => p.out = [] }
+            at[3].does(screen.Hands { text: link.clone() })
+            let _ = until(town, 30_000) { => seen_by(at) == "3 3 3 3" }
+            assert seen_by(at) == "3 3 3 3" && at[1].now().on_a_server()
+            for who: u64 in 1..=4 { town.close(who) }
+            (move one).join_ok()
+            (move two).join_ok()
+            (move three).join_ok()
+            (move four).join_ok()
+        }
+    }
+}
