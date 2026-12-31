@@ -467,6 +467,31 @@ test "goodbye: whoever cannot wait gives its word to somebody who is there" {
     }
 }
 
+// A holds the room and has just sent C out, who has not heard it yet and speaks on. The line to B was dead for a while. When A leaves now its word is for B: C goes as well, and may take it along
+// where nobody finds it. The same when A crashes right after that, and B looks for somebody who can hold the room: C has the newest tick, but it has no chair any more.
+test "goodbye: nobody who was sent out gets the word or the room" {
+    let s = scene(3, 0)
+    let m = s.num()
+    for _ in 0..40 { s.says(2, voice(m, m, s.first())); s.steps(1) }
+    s.lab.machines[0].core.kick(2, false)
+    s.steps(1)
+    s.says(2, voice(m, m, s.first()))
+    s.steps(1)
+    assert !s.core().list.chairs[2].taken
+    s.lab.machines[0].core.leave()
+    for _ in 0..60 { if s.core().parting.len() == 0 { s.says(2, voice(m, m, s.first())); s.steps(1) } }
+    s.steps(1)
+    assert heir_of(s.said(1)?) == .Some(1)
+    let g = scene(4, 1)
+    let (num, t, list) = (g.num(), g.first(), g.core().list.clone())
+    list.chairs[2].taken = false
+    g.rules(0, net.Word { list: list.mark(), ..g.word(num, t, 1) })
+    g.steps(1)
+    g.lists(g.peer(0), num, list.mark(), list)
+    for _ in 0..LONG + 1 { g.says(2, lost(num, num, t + 2)); g.says(3, lost(num, num, t + 1)); g.steps(1) }
+    assert !g.core().list.chairs[2].taken && g.core().agreed > num && net.owner(g.core().agreed) != 2
+}
+
 // This player has sat down at another PC, and A speaks to that one now, not to B any more. C is lost and speaks in every step. When A says that B is out it is there
 // itself, so it gets B's word: it may need it, and C could not use it before it has come over.
 test "goodbye: whoever hears that they are out gives their word to the one who says so" {
@@ -537,6 +562,43 @@ test "goodbye: nobody tells ticks that they have no more" {
     s.steps(1)
     assert s.core().turns.len() > 0 && heir_of(s.said(2)?) == .Some(2)
     for bytes in s.core().turns { let (_, first, count) = net.reach(bytes)?; assert first + count == t - 1 }
+}
+
+// B holds the room and packs its world for C, who is far behind. Then D holds it from an earlier tick on, and by D's sum B's own world is wrong. So B takes back what it closed after that
+// tick, but stays in its number, and waits for D's world. D is gone before it comes, and now B leaves. In the second round D goes on from before the first tick of B's number: with what B
+// has left nobody can come into that number.
+test "goodbye: nobody sends on a world from ticks that they took back" {
+    for early in [false, true] {
+        let s = scene(4, 1)
+        let (m, t) = (s.num(), s.first())
+        let (mine, far) = (s.names(m, 1), t - 130)
+        s.steps(LONG)
+        for _ in 0..3 { s.says(2, lost(mine, m, far)); s.says(3, lost(mine, m, t)); s.steps(1) }
+        assert s.core().room && s.num() == mine
+        // In the first round C asks for a newer world later.
+        for _ in 0..40 {
+            let want: Option<net.Want> = if early || s.first() < t + 20 { .None } else { .Some(net.Want { at: t + 20, tick: 0, below: 0, have: 0 }) }
+            s.says(2, net.Said { want, ..voice(mine, m, far) })
+            s.says(3, voice(mine, mine, s.first()))
+            s.steps(1)
+        }
+        let back = s.core().packs[0].tick - 10
+        assert (back < s.core().term.start) == early && s.first() > back + 10
+        let (now, rule) = (s.names(mine, 3), s.rule([1, 2, 3], 3))
+        s.rules(3, net.Word { term: .Some(net.Term { num: now, line: now, from: s.core().term.line, cut: back, start: back, rule, before: rule }), sum: 1, ..s.word(now, back, 1) })
+        s.steps(1)
+        assert s.core().wrong is .Some(_) && s.num() == mine && s.first() == back && !s.core().room
+        for _ in 0..12 { s.says(2, lost(now, m, far)); s.steps(1) }
+        s.lab.machines[1].core.leave()
+        for _ in 0..60 { if s.core().parting.len() == 0 { s.says(2, lost(now, m, far)); s.steps(1) } }
+        assert heir_of(s.said(2)?) == .Some(2) && s.said(2)?.first == back
+        let worlds: Vec<u64> = []
+        for bytes in s.core().turns {
+            let at: u64 = 0
+            if net.Head.read(bytes, mut at)? is .Some(h) && h.kind == net.PIECE { worlds.push(net.Piece.read(bytes, mut at)?.mark) } else { let (_, first, count) = net.reach(bytes)?; assert first + count <= back }
+        }
+        assert worlds.all({ x => x == back }) && (worlds.len() == 0) == early
+    }
 }
 
 // B has just come over, and in that moment A closes its page. All that B ever hears of A in this match are three packets, and all are last words.
