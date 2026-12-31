@@ -83,6 +83,55 @@ test "whoever leaves while the line is down is alone in the lobby" {
     }
 }
 
+/// Kim and Robin play over Steam, with Sam if they are `count` 3. Robin's network is away for a minute, and he plays on without them. Then all are in one lobby again, he in a match of his own, and
+/// he presses "Join Game" on Kim. How many each of them sees before that and after it, and once Steam has told all of it once more.
+fn back_after_playing_on(count: u64) -> str needs { steam.Client, net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let (town, valve): (pretend.Town, Shared<Mutex<pretend.Valve>>) = (pretend.Town.new(count), Shared.new_mutex(pretend.Valve.new(["", "Kim", "Robin", "Sam"])))
+    let at = [Place.new() for _ in 0..count]
+    defer { (move town).end(); Shared.release_mutex(move valve); for p in move at { (move p).end() } }
+    let told = ""
+    scope {
+        let games = [fork { with_steam(town, valve, i + 1, at[i]) } for i in 0..count]
+        for who in 1..count + 1 { town.enter(who) }
+        at[0].keys(OPEN_THE_DOOR)
+        town.wait(3_000)
+        for who in 2..count + 1 { valve.with_mutex { mut v => v.accept(who, 1) }; assert until(town, 10_000) { => at.all({ p => p.people() == who || p.people() == 1 }) && at[0].people() == who } }
+        at[0].keys("y")
+        town.wait(4_000)
+        valve.with_mutex { mut v => v.cut = [2]; v.offline = [2] }
+        town.wait(7_000)
+        at[1].keys("dy")
+        if count == 2 { at[0].keys("dy") } // with Sam she is not stuck
+        town.wait(53_000)
+        valve.with_mutex { mut v => v.cut = []; v.offline = [] }
+        town.wait(20_000)
+        let lobby = valve.with_mutex { mut v => v.lobbies(1)[0] }
+        assert valve.with_mutex { mut v => v.lobbies(2) } == [lobby]
+        // Steam still has the text with which the game was started once, and tells of it. Nobody has pressed anything.
+        valve.with_mutex { mut v => v.launch(1, "+connect_lobby $lobby") }
+        town.wait(10_000)
+        // Nor does it lead Kim away from Sam that she takes an invitation of his.
+        if count == 3 { valve.with_mutex { mut v => v.accept(1, 3) }; town.wait(10_000) }
+        told = seen_by(at)
+        valve.with_mutex { mut v => v.accept(2, 1) }
+        assert until(town, 10_000) { => at.all({ p => p.people() == count }) }
+        town.wait(6_000)
+        for who in 1..count + 1 { valve.with_mutex { mut v => v.accept(who, if who == 1 { 2 } else { 1 }); v.launch(who, "+connect_lobby $lobby") } }
+        for _ in 0..100 { town.wait(100); assert at.all({ p => p.people() == count && p.status() is .Joined }) }
+        told = "$told, then ${seen_by(at)}"
+        for who in 1..count + 1 { town.close(who) }
+        for g in move games { (move g).join_ok() }
+    }
+    told
+}
+@timeout(ms: 300_000)
+test "whoever has played on without the others gets back to them with Join Game" {
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None, pretend.Turns.Uncounted, pretend.Steam(Shared.new_mutex(pretend.Valve.new(["", "Nobody"])), 0) } {
+        assert back_after_playing_on(2) == "1 1, then 2 2"
+        assert back_after_playing_on(3) == "2 1 2, then 3 3 3"
+    }
+}
+
 // Kim made the lobby, so Steam takes what Kim's machine writes there until it is out of it. Robin's hears three seconds later that the lobby is Robin's now.
 @timeout(ms: 120_000)
 test "whoever leaves does not shut the door of those who stay" {

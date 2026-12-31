@@ -711,7 +711,7 @@ fn house_is_new(c: net.Core<Toy, Press, Heard>, count: u64) -> bool {
         && c.eye.fresh && c.trouble == ""
 }
 // At first nobody comes for a while. Then B and C are there, C is banned, and B leaves: C may come in again. While both of them play on the server
-// sleeps for twelve seconds. At last both crash.
+// sleeps for twelve seconds. At last both crash, and nobody comes.
 test "house: a program without a player begins again" {
     let l = served(3, Line {}, 1)
     l.play(700)
@@ -736,8 +736,9 @@ test "house: a program without a player begins again" {
     assert l.whole() && l.machines[0].core.opened == 2 && l.machines[0].core.room
     l.crash(1)
     l.crash(2)
-    l.play(590)
-    assert l.machines[0].core.opened == 2
+    // Their seats are kept for five minutes, as in every match.
+    l.play(17_990)
+    assert l.machines[0].core.opened == 2 && l.taken(0) == 3
     l.play(60)
     assert house_is_new(l.machines[0].core, 3)
     for i in 1..3 { l.again(i); l.join(i, 0); l.play(100) }
@@ -757,17 +758,66 @@ test "house: the last player reads that they were sent out, although the server 
         assert "$good $read" == (if good { "true Why.Banned" } else { "false Why.Removed" })
     }
 }
-// B hears the server no more, and the server begins again meanwhile. B's number is not its number any more.
+// B hears the server no more. In the second round C comes meanwhile, and the server begins again for them: B's number is not its number any more.
 test "house: a player who was away for half a minute is back in a seat" {
-    let l = served(2, Line {}, 1)
-    l.join(1, 0)
-    l.play(200)
-    for k in 1..3 { l.lines[k].dead = l.step + 1_800 }
-    l.play(1_800)
-    assert l.machines[0].core.opened == 2 && l.machines[1].core.status is .Retrying
+    for comes in [false, true] {
+        let l = served(3, Line {}, 1)
+        l.join(1, 0)
+        l.play(200)
+        for k in [1u64, 3] { l.lines[k].dead = l.step + 1_800 }
+        l.play(1_000)
+        if comes { l.join(2, 0) }
+        l.play(800)
+        assert l.machines[0].core.opened == (if comes { 2 } else { 1 }) && l.machines[1].core.status is .Retrying
+        let game = l.machines[0].core.game
+        l.play(100)
+        assert l.plays(1, game) && l.machines[1].core.me == (if comes { 1 } else { 0 }) && l.taken(0) == (if comes { 3 } else { 2 })
+        if comes { assert l.whole() } else { l.crash(2); assert l.whole() }
+    }
+}
+// Nothing gets through to the server and from it for half a minute, and B and C play on without it. In the moment in which the lines are back D asks to come in. There are never two
+// matches: the server waits for those who have a seat, and nobody new sits down beside them before they are back. But whoever searches does not read that it is full.
+test "house: a server whose network was away for half a minute has its guests again" {
+    let l = served(4, Line {}, 1)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    l.play(300)
     let game = l.machines[0].core.game
-    l.play(100)
-    assert l.machines[1].core.game == game && l.machines[1].core.status is .Joined && l.machines[1].core.me == 0 && l.whole()
+    assert l.machines[0].sign.taken == 2
+    for k in 1..4 { l.lines[k].dead = l.step + 1_800; l.lines[k * 4].dead = l.step + 1_800 }
+    l.play(590)
+    assert l.machines[0].sign.taken == 2
+    l.play(1_210)
+    assert l.machines[0].core.stuck() && l.machines[1].core.status is .Joined && l.machines[2].core.status is .Joined
+    let sign = l.machines[0].sign.clone()
+    assert "${sign.taken} ${sign.seated} ${sign.host}" == "0 [key:1, key:2] Option.None" && !sign.is_alone()
+    // The ways of B and C call again within five seconds. Until then it hears D alone, and D hears nobody else.
+    for k in 1..3 { for x in [k, k * 4, k * 4 + 3, 12 + k] { l.lines[x].dead = l.step + 290 } }
+    l.join(3, 0)
+    l.play(290)
+    assert l.machines[0].core.opened == 1 && l.taken(0) == 3
+    l.play(200)
+    assert l.machines[0].core.opened == 1 && l.taken(0) == 4 && l.whole()
+    for i in 1..4 { assert l.plays(i, game) }
+    assert l.machines[0].sign.taken == 3
+}
+// B and C have lost their power, and the server cannot go on without them. D, or B whose game has started again, gets in as soon as it is certain that nobody else calls. B alone on a
+// server is back at once, and nothing is lost: there it goes on without them.
+test "house: a server whose guests are all gone lets in whoever comes" {
+    for (alone, i) in [(false, 3u64), (false, 1), (true, 1)] {
+        let l = served(4, Line {}, 1)
+        for k in 1..(if alone { 2u64 } else { 3 }) { l.join(k, 0); l.play(100) }
+        l.play(300)
+        for k in 1..3 { l.crash(k) }
+        l.play(1_500)
+        assert l.machines[0].core.opened == 1 && l.machines[0].sign.taken == 0
+        if i == 1 { l.again(1) }
+        l.join(i, 0)
+        l.play(340)
+        assert l.plays(i, l.machines[0].core.game) == alone && l.machines[0].core.opened == 1
+        l.play(100)
+        assert l.plays(i, l.machines[0].core.game) && l.machines[0].core.opened == (if alone { 1 } else { 2 }) && l.taken(0) == 2 && l.machines[0].sign.taken == 1
+        assert l.still(100) <= 2
+    }
 }
 
 /// Somebody with a seat says to machine `to` that it was sent out, with a changed program.

@@ -176,10 +176,13 @@ fn Core.knocked<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     if !c.followed() { return () }
     // They would need the world.
     if c.clock < c.porter.heavy && !c.list.seats(who.start) { c.answer(from, .Some(.Closed)); return () }
-    if c.list.chair_of(who, k.house) is .Some(i) { c.comes_back(i, who, k.visit, from); return () }
+    // Without those who are missing it stands still. Then whoever has started their game again has to wait like somebody new, or they would sit there and wait for good.
+    if c.list.chair_of(who, k.house) is .Some(i) { if !c.hears_none() || !c.stuck() { c.comes_back(i, who, k.visit, from) }; return () }
     // The last chair is no seat. It belongs to the program without a player that opened the match, and nobody can check whether somebody is one.
     // Nor does anybody new come in when no number is left: they could never get a say.
     if c.list.guests == 0 || k.house || !is_number(number_above(c.top, c.place(), c.life)) { c.answer(from, .Some(.Closed)); return () }
+    // Nobody new sits down beside those who are all missing: either one of them calls again, or it begins again for whoever asks (part 6.8).
+    if c.hears_none() { return () }
     let free = c.list.chairs.find_index({ x => !x.taken }) ?? seats
     if free < seats { c.sit(free, who, k.visit, from) }
     else if c.longest_away() is .Some(i) { c.sit(i, who, k.visit, from) }
@@ -1081,8 +1084,11 @@ fn Core.hand_over<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
 /// A program without a player, a program, a page, and last whatever may be stopped at any moment.
 fn Voice.home(v: Voice) -> u64 { if v.place == HOUSE && v.fit > 1 { 4 } else { v.fit } }
 
-/// A program without a player begins again with the first world when the last seat is free, or when nobody with a seat was heard for ten seconds (part
-/// 6.8). Whoever comes back after that is a stranger, and comes in like anybody else.
+/// Whether this is a program without a player that has heard nobody with a seat for ten seconds. Its own network may be away while the others play on.
+fn Core.hears_none<W, P, C>(c: Core<W, P, C>) -> bool { !c.setup.player && c.porter.quiet > GIVE_UP }
+/// A program without a player begins again with the first world when the last seat is free. If nobody with a seat is heard it waits for them as long as a seat is kept, or until somebody
+/// else has asked to come in for six seconds: whoever has a seat calls again every five, and is heard before that when the lines are back (part 6.8). Whoever comes back after it has
+/// begun again is a stranger, and comes in like anybody else.
 fn Core.begins_again<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) -> bool {
     if c.setup.player { return false }
     let (used, taken, heard) = (false, false, false)
@@ -1090,8 +1096,9 @@ fn Core.begins_again<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>)
         if c.list.chairs[i].life > 0 { used = true }
         if c.list.chairs[i].taken { taken = true; if c.others[i].heard + LATELY >= c.clock { heard = true } }
     }
-    c.porter.quiet = if heard { 0 } else { c.porter.quiet + 1 }
-    if !used || (taken && c.porter.quiet <= GIVE_UP) { return false }
+    c.porter.quiet = if heard || !taken { 0 } else { c.porter.quiet + 1 }
+    let asked = c.hears_none() && c.peers.any({ x => c.clock <= x.asked + 2 * KNOCK_AGAIN && c.clock >= x.asks + 6 * TOLD && (c.stuck() || c.list.chair_of(x.who, x.house) is .None) })
+    if !used || (taken && c.porter.quiet <= KEEP_SEAT && !asked) { return false }
     c.first_again()
     true
 }
@@ -1116,6 +1123,8 @@ fn Core.sign<W, P, C>(c: Core<W, P, C>) -> Sign {
     let (taken, host): (u64, u64) = (0, l.host.to_u64())
     for i in 0..c.setup.seats { if l.chairs[i].taken { taken += 1; for id in l.chairs[i].ids { seated.push(id.clone()) } } }
     let name = if host < c.setup.seats { l.chairs[host].name.clone() } else { c.mine.name.clone() }
+    // They are kept for those who are missing, but whoever searches shall not read that it is full: it begins again for whoever asks.
+    if c.room && l.guests > 0 && c.hears_none() { taken = 0 }
     let house: Vec<str> = if l.chairs[c.setup.seats].taken { l.chairs[c.setup.seats].ids.clone() } else { [] }
     Sign { guests, seats: c.setup.seats, taken, seated, house, banned: l.banned.clone(), host: c.holder(), seek: c.seek, name }
 }
@@ -1123,7 +1132,7 @@ fn Core.sign<W, P, C>(c: Core<W, P, C>) -> Sign {
 fn Core.holder<W, P, C>(c: Core<W, P, C>) -> Option<Peer> { if !c.room && c.chair(owner(c.term.num)) is .Some(i) { c.line(i) } else { .None } }
 /// Puts the sign up again when something on it has changed.
 fn Core.show<W, P, C>(mut c: Core<W, P, C>) {
-    let now = (c.listed, if c.holder() is .Some(peer) { peer.id } else { 0 }, c.seek)
+    let now = (c.listed, if c.holder() is .Some(peer) { peer.id } else { 0 }, c.seek || c.hears_none())
     if c.travels() || now == c.shown { return () }
     c.shown = now
     c.errands.push(.Open)
