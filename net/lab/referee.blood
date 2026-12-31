@@ -75,6 +75,8 @@ struct Referee {
     ears: Vec<Hearing>
     /// The last words of each machine: the match, the number, the term, and the first tick that they lack. Match 0 for none.
     last: Vec<(u64, u64, u64, u64)>
+    /// The match in which each machine says its last words, the line of the ticks that it stood in there, and its name.
+    from: Vec<(u64, u64, u64)>
     /// The match that each machine was in when its step began.
     was: Vec<u64>
     /// Its program ends: there may be no other step, so it says them three times more.
@@ -126,7 +128,7 @@ fn Referee.new(n: u64, seats: u64) -> Referee {
     let nothing = InTime { tick: 0, start: 0, life: 0, press: Press { x: 0, push: false }, sure: false }
     Referee {
         step: 0, seats, histories: [], matches: [], seen: Vec.filled(n, Seen { start: 0, game: 0, word: 0, at: 0, line: 0, num: 0, floor: 0, confirmed: 0, settled: 0, odd: 0, rule: net.Rule { members: 0, chief: 0 } }),
-        in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], mail: [], pressed: [Vec.filled(128, nothing) for _ in 0..n], ran: Vec.filled(n, (0, 0, false)), ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
+        in_time: [Vec.filled(seats * 128, nothing) for _ in 0..n], mail: [], pressed: [Vec.filled(128, nothing) for _ in 0..n], ran: Vec.filled(n, (0, 0, false)), ears: [Hearing { could: [], heard: 0, done: 0, mute: true } for _ in 0..n], last: Vec.filled(n, (0, 0, 0, 0)), from: Vec.filled(n, (0, 0, 0)), was: Vec.filled(n, 0), closes: Vec.filled(n, false),
         height: Vec.filled(n, (0, 0, 0)), late: Vec.filled(n, (0, 0)), gone: [], wants: Vec.filled(n, false), restarts: 0, lost: [], orders: [], wishes: [], came: Vec.filled(n, (0, 0)), open: Vec.filled(n, (0, 0, 0)), ways: Vec.filled(n * n, 0), lags: Vec.filled(n, Lag { game: 0, room: 0, ticks: 0, step: 0, owed: 0 }), quiet: false, asked: [], spoiled: false, worlds: 0, bytes: [], counts: [],
     }
 }
@@ -199,7 +201,12 @@ fn Referee.look(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong
     let stays = old.start == l.machines[i].start && old.game == l.machines[i].core.game && old.word == word_of(l.machines[i].core)
     r.was[i] = if old.start == l.machines[i].start { old.game } else { 0 }
     if !stays {
-        if r.was[i] != 0 { r.told(l, i)? }
+        if r.was[i] != 0 {
+            let place = old.word.trailing_zeros() / 7
+            let from = (old.game, old.line, old.word >> place * 7 << 4 | place)
+            if l.machines[i].core.left.0 == old.game { r.from[i] = from }
+            r.told(l, i, from)?
+        }
         r.moved(l, i)
     }
     r.reads(l, i)
@@ -379,16 +386,15 @@ fn Referee.opens(mut r: Referee, game: u64, t: net.Term, up: Option<u64>, move w
 }
 /// Machine `i` has left its match in this step. If it held the room, it may have closed ticks there first, or even have begun it: whoever makes no step for a
 /// while has several turns at once. The core does not know that any more, but whoever was told of those ticks has them rightly. So they are read
-/// from what it told. What it told nobody, nobody can have.
-fn Referee.told(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong } {
-    let (old, seats) = (r.seen[i], r.seats)
-    let place = old.word.trailing_zeros() / 7
-    let name = old.word >> place * 7 << 4 | place
+/// from what it told, tick by tick or as a world. What it told nobody, nobody can have. It may have had a line to nobody when it left, and one stands again while it still says its
+/// last words.
+fn Referee.told(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, left: (u64, u64, u64)) fails { Wrong } {
+    let ((from, last, name), seats) = (left, r.seats)
     for f in l.flying {
         if f.over is .Some(_) { continue }
         let .Ok((game, line, term, first)) = (try news(f.bytes)) else { continue }
-        if line == 0 { line = old.line }
-        if game != old.game || line & NAME_BITS != name { continue }
+        if line == 0 { line = last }
+        if game != from || line & NAME_BITS != name { continue }
         let known = r.find(game, line)
         if known is .None && term is .Some(t) && t.from != 0 {
             let up = r.grown(i, game, t)?
@@ -398,12 +404,33 @@ fn Referee.told(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails { Wrong
         let .Some(at) = known else { continue }
         if first > r.histories[at].end() { continue }
         let before = [if first == 0 { net.Seat<Press>.Empty } else { r.did(at, first - 1, s) } for s: u64 in 0..seats]
-        let from: u64 = 0
-        let _ = try net.Head.read(f.bytes, mut from)
-        let read: Result<net.Word<Press>, std.Malformed> = try net.Word.read(f.bytes, mut from, { _ => .Some(before.clone()) })
+        let at_bit: u64 = 0
+        let _ = try net.Head.read(f.bytes, mut at_bit)
+        let read: Result<net.Word<Press>, std.Malformed> = try net.Word.read(f.bytes, mut at_bit, { _ => .Some(before.clone()) })
         let .Ok(word) = read else { continue }
         for k in 0..word.rows.len() { if first + k == r.histories[at].end() { r.histories[at].add(word.rows[k].clone(), mut r.bytes) } }
     }
+    for f in l.flying {
+        if f.over is .Some(_) { continue }
+        let read: Result<net.Parcel<Toy, Press>, std.Malformed> = try parcel(f.bytes, from, seats)
+        let .Ok(x) = read else { continue }
+        let (t, known) = (x.term, r.find(from, x.term.line))
+        if known is .None && t.from != 0 {
+            let up = r.grown(i, from, t)?
+            let world = r.histories[up].before(t.cut, seats)
+            known = .Some(r.opens(from, t, .Some(up), world))
+        }
+        if known is .Some(at) && x.tick == r.histories[at].end() + 1 { r.histories[at].add(x.last, mut r.bytes) }
+    }
+}
+/// A world of this match, which comes in one piece, as these do, with what everybody did in the tick before it.
+fn parcel(bytes: [u8], game: u64, seats: u64) -> net.Parcel<Toy, Press> fails { std.Malformed } {
+    let at: u64 = 0
+    let .Some(head) = net.Head.read(bytes, mut at)? else { fail std.Malformed { at: 0 } }
+    if head.kind != 4 || head.game != game { fail std.Malformed { at: 0 } }
+    let piece = net.Piece.read(bytes, mut at)?
+    if piece.what != 0 || piece.total > 1 { fail std.Malformed { at: 0 } }
+    net.unpack(bytes[(at + 7) / 8..bytes.len()], seats)?
 }
 /// What a packet of the room says first: the match, the line of ticks if it brings the term, else 0, the term, and the first tick.
 fn news(bytes: [u8]) -> (u64, u64, Option<net.Term>, u64) fails { std.Malformed } {
@@ -665,6 +692,8 @@ fn Referee.last_words(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails {
             if head.kind != kind || (head.game == l.machines[i].core.game && !stay) { continue }
             if kind == 3 {
                 let .Ok((num, first, count)) = (try net.reach(f.bytes)) else { continue }
+                // Before it left, in a wake with several turns. A server that nobody plays on any more begins again without a word.
+                if r.last[i].0 != head.game && r.was[i] == head.game { continue }
                 if r.last[i].0 != head.game || num != r.last[i].2 || first + count > r.last[i].3 { fail r.wrong(i, "went on after a goodbye: in ${head.game % 1_000} it told ticks ${first} to ${first + count} of ${numbered(num)}, and its last words ${r.last_ones(i)}") }
                 continue
             }
@@ -678,6 +707,7 @@ fn Referee.last_words(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails {
             r.last[i] = words
         }
     }
+    if r.last[i].0 == r.from[i].0 { r.told(l, i, r.from[i])? }
 }
 
 fn Referee.last_ones(r: Referee, i: u64) -> str { if r.last[i].0 == 0 { "were none" } else { "in ${r.last[i].0 % 1_000} were yes to ${numbered(r.last[i].1)} with ${r.last[i].3} of ${numbered(r.last[i].2)}" } }
