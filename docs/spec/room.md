@@ -1631,8 +1631,8 @@ As a rule that is a round trip, and after a crash it lasts until there is anothe
 *Then the lines end.* The room calls `part(peer, .Goodbye)` for everybody to whom it said it; of those who were not on its list, only for whoever has spoken of that match. These lines stay:
 
 - to whoever has a chair in its new match, or in the one into which it is moving: the goodbye would count for the new stay, and only the holder would have a line to it;
-- all of them, if it is on its way back into the match that it left, or if its new match came out of that one (6.8);
-- to whoever speaks of the match for which it has set out by itself since.
+- all of them, if its new match came out of the one that it left (6.8);
+- to whoever speaks of the match for which it has set out by itself since, also when that is the one that it left.
 
 Over a line on which it still says goodbye it neither knocks nor asks for a world. A knock would come before the last words, and they would count for the next stay.
 
