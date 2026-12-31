@@ -607,7 +607,7 @@ test "referee: whoever came back with the tick where the next room begins has pr
         if drops { s.r.histories[s.r.seen[0].at].since[2] += 5 }
         let what = ""
         for _ in 0..60 {
-            if wrong == "a press went on for too long" { s.l.machines[1].core.others[2].sat = .None }
+            if wrong == "a press went on for too long" { s.l.machines[1].core.list.chairs[2].since = 0 }
             if drops { s.l.machines[1].core.others[2].inbox[(cut + 1) % 128].0 = 0 }
             if what == "" { what = s.until(1) }
         }
@@ -772,6 +772,25 @@ test "referee: what was run in the step in which a world came may be heard as we
         assert "$case $heard $later: $what" == "$case $heard $later: $says"
     }
 }
+// The worlds of B and C are wrong, each gets one of another tick from A, and both crash before they have it. Then D needs one of a third tick. There is room for two, and for a second after
+// the last word of B its one may still be on its way there. After that nobody takes it any more.
+test "joiner: whoever is gone takes no world any more" {
+    for (silent, from, to) in [(70u64, 0u64, 20u64), (10, 20, 60)] {
+        let s = calm(4)
+        for i in [1u64, 2] {
+            s.spoil(i, 0)
+            while s.l.machines[0].core.packs.len() < i { assert s.until(1) == "" }
+            s.crash(i)
+            assert s.until(i * 5) == ""
+        }
+        assert s.until(silent) == "" && s.l.machines[0].core.packs.len() == 2
+        s.spoil(3, 0)
+        while s.l.machines[3].core.wrong is .None { assert s.until(1) == "" }
+        let steps: u64 = 0
+        while s.l.machines[3].core.wrong is .Some(_) && steps < 600 { assert s.until(1) == ""; steps += 1 }
+        assert "$silent: ${steps >= from} ${steps < to} $steps" == "$silent: true true $steps"
+    }
+}
 // Else those two would agree about it, and nobody could tell that anything is wrong.
 test "referee: no two worlds are spoiled in the same way" {
     let s = calm(3)
@@ -910,7 +929,7 @@ test "referee: whoever leaves says it twice in that step, and once in every othe
 // B is in a match of its own and has set out for A's. It sleeps while the world comes, and the word that it is out as well. So it comes in and leaves again in one step, and says that twice. What it says
 // in a third match goes out once in that step.
 test "referee: what somebody says last in a match is known also when they have left the next one in the same step" {
-    for case in ["it goes on into the next one", "it has left both", "no line of it works", "it was there before"] {
+    for case in ["it goes on into the next one", "it has left both", "no line of it works", "it was there before", "the next one gave it the same life"] {
         let s = calm(4)
         let both = case == "it has left both"
         s.leave(3)
@@ -924,12 +943,13 @@ test "referee: what somebody says last in a match is known also when they have l
         if both { s.kick(3, 1, "the host bans somebody") }
         assert s.until(18) == "" && s.r.gone.len() == old
         if case == "no line of it works" { for k in [0u64, 2, 3] { s.cut(1, k, 3) } }
-        // It has not yet said the last words of an earlier stay in that match, so they go out in the same step. Only to D a line works, who was in it then.
-        if case == "it was there before" {
+        // It has not yet said the last words of an earlier stay in that match, so they go out in the same step. Only to D a line works, who was in it then. Or they are those of the next one, where it had the
+        // same life.
+        if case == "it was there before" || case == "the next one gave it the same life" {
             for k in [0u64, 2] { s.cut(1, k, 3) }
-            let (w, num) = (net.Bits.new(), net.number_above(0, 0, 1))
-            net.Head { kind: net.PLAYER, why: 0, game }.write(mut w)
-            net.Said { life: 77, heir: .Some(1 << 4 | 5), ..farewell(num, num, 3) }.write(mut w)
+            let (w, num, before) = (net.Bits.new(), net.number_above(0, 0, 1), case == "it was there before")
+            net.Head { kind: net.PLAYER, why: 0, game: if before { game } else { game + 1 } }.write(mut w)
+            net.Said { life: if before { 77 } else { s.l.machines[1].core.life }, heir: .Some(1 << 4 | 5), ..farewell(num, num, 3) }.write(mut w)
             s.l.machines[1].core.parting = [(net.Peer { id: s.l.machines[1].known[3].1 }, w.finish())]
             s.l.machines[1].core.parted = 0
         }
