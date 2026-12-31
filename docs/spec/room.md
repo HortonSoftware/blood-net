@@ -2195,7 +2195,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | a page is hidden and shown again | |
 | a game is busy | 1 to 300 steps without a pad |
 | a machine is slow | it leaves out every 2nd to 13th step |
-| a world is spoiled | one number in the world and all worlds of the ring of a guest, and the sums that it has taken of them are forgotten (new: else it could, as the next room, name the sum of a world that it has no more; random matches, seed 563800). If this guest is named before the next sum, the referee takes its world for the truth, from the `start` of its number on. Not for whoever has no tick of that number yet: they still have the right world, and when the next room begins with them at the same tick, that one is the truth again (new; random matches, seeds 89985, 93024) |
+| a world is spoiled | one number in the world and all worlds of the ring of a guest, and the sums that it has taken of them are forgotten (new: else it could, as the next room, name the sum of a world that it has no more; random matches, seed 563800). Each one in another way than those before it: else the two agree about it, and nobody can tell (new: seeds 62283, 632822, 653414). If this guest is named before the next sum, the referee takes its world for the truth, from the `start` of its number on. Not for whoever has no tick of that number yet: they still have the right world, and when the next room begins with them at the same tick, that one is the truth again (new; random matches, seeds 89985, 93024) |
 | "Play on without them" (`play_on`) | whoever has been `Retrying` for 60 to 600 steps |
 | a far player | see above |
 
