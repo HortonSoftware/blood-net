@@ -119,11 +119,13 @@ test "picture: after another world came nothing is carried over" {
     }
 }
 
+/// The room's word goes up to tick `t`, and nobody takes back any of that.
+fn Core.final(mut c: Core<net.lab.Toy, net.lab.Press, net.lab.Heard>, t: u64) { c.confirmed = t; c.settled = t }
 /// A machine that has run 40 ticks and has the room's word for the first 30.
 fn guessing() -> Core<net.lab.Toy, net.lab.Press, net.lab.Heard> {
     let c = alone()
     c.steps(40, STILL)
-    c.confirmed = 30
+    c.final(30)
     let _ = c.look(0.0)
     c
 }
@@ -137,7 +139,7 @@ test "cue: a tick that runs again is heard once" {
     c.heard[33] = []
     c.heard[36] = [.Push(1)]
     assert c.look(0.0).cues.is_empty()
-    c.confirmed = 40
+    c.final(40)
     assert c.look(0.0).cues.is_empty()
     // Long after, the same thing happens again.
     c.steps(20, STILL)
@@ -158,7 +160,7 @@ test "cue: two equal ones stay two" {
 test "cue: half a second late is too late" {
     let c = guessing()
     c.steps(40, STILL)
-    c.confirmed = 30
+    c.final(30)
     c.heard[45] = [.Push(1)]
     c.heard[55] = [.Push(2)]
     assert c.look(0.0).cues == [.Push(2)]
@@ -181,13 +183,37 @@ test "cue: what was heard stays heard when a new room takes ticks back" {
     c.confirmed = 31
     assert c.look(0.0).cues.is_empty() && c.look(0.0).cues.is_empty()
 }
+/// The old room closed tick 33 without this player's press, and so its sound went to the one of tick 34. The next room takes both ticks back. In its rows both
+/// count, and somebody else does something in tick 32 that the old room never had.
+test "cue: what a new room puts into a tick that it has taken back is heard" {
+    let c = guessing()
+    c.heard[33] = [.Push(1)]
+    assert c.look(0.0).cues == [.Push(1)]
+    c.heard[33] = []
+    c.heard[34] = [.Push(1)]
+    c.confirmed = 38
+    assert c.look(0.0).cues.is_empty()
+    // Tick 32 is confirmed by the new one already.
+    c.confirmed = 33
+    c.heard[32] = [.Push(2)]
+    c.heard[33] = [.Push(1)]
+    assert c.look(0.0).cues == [.Push(2), .Push(1)] && c.look(0.0).cues.is_empty()
+}
+/// It has just got the world before tick 40 there, where nobody is sure yet of more than the first 30. Tick 33 was in the match that it left.
+test "cue: whoever comes into another match hears nothing of the one before" {
+    let c = guessing()
+    c.heard[33] = [.Push(1)]
+    c.confirmed = 40
+    c.ear = Ear { told: [], done: 40 }
+    assert c.look(0.0).cues.is_empty() && c.look(0.0).cues.is_empty()
+}
 test "cue: another match begins again with its first tick" {
     let c = guessing()
     c.heard[33] = [.Push(1)]
     let _ = c.look(0.0)
     // Its first ten ticks, and the word of the room for the first five of them.
     c.tick = 10
-    c.confirmed = 5
+    c.final(5)
     c.heard[8] = [.Push(1)]
     assert c.look(0.0).cues == [.Push(1)] && c.look(0.0).cues.is_empty()
 }
@@ -212,7 +238,7 @@ test "cue: 12 ticks away it is the same one, 13 away another" {
     for (tick, news) in [(21u64, 1u64), (22, 0), (34, 0), (46, 0), (47, 1)] {
         let c = alone()
         c.steps(50, STILL)
-        c.confirmed = 20
+        c.final(20)
         let _ = c.look(0.0)
         c.heard[34] = [.Push(1)]
         assert c.look(0.0).cues == [.Push(1)]
@@ -224,12 +250,12 @@ test "cue: 12 ticks away it is the same one, 13 away another" {
 test "cue: what never came true is forgotten 12 ticks after the word has passed it" {
     let c = guessing()
     c.steps(20, STILL)
-    c.confirmed = 30
+    c.final(30)
     c.heard[34] = [.Push(1)]
     assert c.look(0.0).cues == [.Push(1)]
     c.heard[34] = []
     for (word, kept) in [(45u64, 1u64), (46, 1), (47, 0)] {
-        c.confirmed = word
+        c.final(word)
         assert c.look(0.0).cues.is_empty() && c.ear.told.len() == kept
     }
 }
@@ -237,7 +263,7 @@ test "cue: 30 ticks old it is still heard, 31 are too many" {
     for (age, news) in [(1u64, 1u64), (30, 1), (31, 0)] {
         let c = alone()
         c.steps(50, STILL)
-        c.confirmed = 0
+        c.final(0)
         c.heard[50 - age] = [.Push(1)]
         assert c.look(0.0).cues.len() == news
     }
@@ -245,7 +271,7 @@ test "cue: 30 ticks old it is still heard, 31 are too many" {
 /// Eight players, each with something to be heard in every tick, and no word of the room for two seconds.
 test "cue: eight who press in every tick are heard once for each" {
     let c = alone()
-    c.confirmed = 1
+    c.final(1)
     let all: Vec<net.lab.Heard> = [.Push(i.to_u8()) for i: u64 in 0..8]
     let heard: u64 = 0
     for t in 1..121u64 {
@@ -263,7 +289,7 @@ test "cue: eight who press in every tick are heard once for each" {
 /// 256 different things to be heard in each of 120 ticks. Compared each with each, this would take minutes.
 @timeout(ms: 20_000) test "cue: very many take no time" {
     let c = alone()
-    c.confirmed = 1
+    c.final(1)
     c.tick = 121
     let all: Vec<net.lab.Heard> = [.Push(i.to_u8()) for i: u64 in 0..256]
     c.ear = Ear { told: [], done: 1 }

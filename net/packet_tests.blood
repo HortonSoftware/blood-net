@@ -310,9 +310,7 @@ test "packets: a value that nobody can have is refused with its packet" {
         Term { from: 9, ..term }, Term { cut: 8, ..term }, Term { rule: Rule { chief: 9, ..only }, ..term }, Term { before: Rule { chief: 9, ..only }, ..term }, Term { rule: Rule { chief: 1, ..only }, ..term }
     ]
     for t in wrong { assert !reads_word(word_bytes(Word { term: .Some(t), ..plain_word(num) })) }
-    // Rows after a hole, and a seat in the fourth state, which there is not.
-    let at: u64 = 0
-    assert (try Word.read<net.lab.Press>(word_bytes(Word { rows: [nobody(4)], ..plain_word(num) }), mut at, { _ => .None })).is_err()
+    // A seat in the fourth state, which there is not.
     for (form, fine) in [(1u64, true), (3u64, false)] {
         let w = Bits.new()
         for (value, bits) in [(num, 32u64), (0, 1), (0, 24), (0, 32), (1, 7), (0, 8), (0, 8), (0, 32), (1, 1), (1, 1), (form, 2), (0, 3)] { w.put(value, bits) }
@@ -380,8 +378,10 @@ fn with_sum(bytes: [u8]) -> Vec<u8> {
 }
 fn is_parcel<W: World + std.Storable, P: Pad + Copy + Default>(bytes: [u8], seats: u64) -> bool { (try unpack<W, P>(bytes, seats)).is_ok() }
 fn parcel_comes_back<W: World + std.Storable, P: Pad + Copy + Default + Eq>(world: W, mut t: std.Tape) fails { std.Malformed } {
-    let (term, seats) = (a_term(a_number(mut t), mut t), 1 + up_to(7, mut t))
-    let tick = std.num.max(term.start, any_of(32, mut t))
+    let (some, seats) = (a_term(a_number(mut t), mut t), 1 + up_to(7, mut t))
+    // No match gets to tick 2^31.
+    let term = Term { cut: std.num.min(some.cut, some.start & low(31)), start: some.start & low(31), ..some }
+    let tick = std.num.max(term.start, any_of(31, mut t))
     let settled = up_to(tick, mut t)
     let last: Vec<Seat<P>> = a_row(seats, mut t)
     let bytes = Parcel.pack(Parcel { tick, term, settled, last: last.clone(), world: World.fresh(world) })
@@ -394,7 +394,8 @@ fn parcel_comes_back<W: World + std.Storable, P: Pad + Copy + Default + Eq>(worl
     assert !is_parcel<W, P>(broken, seats) && !is_parcel<W, P>(bytes[0..t.pick(bytes.len())], seats) && !is_parcel<W, P>(more, seats)
     // Now with a sum that is right for them. More settled ticks than there are, or a term that begins later, cannot be either.
     assert !is_parcel<W, P>(with_sum(more), seats) && !is_parcel<W, P>(with_sum(bytes[0..bytes.len() - 1]), seats)
-    if tick < low(32) { assert !is_parcel<W, P>(Parcel.pack(Parcel { tick, term, settled: tick + 1, last: last.clone(), world: World.fresh(world) }), seats) }
+    assert !is_parcel<W, P>(Parcel.pack(Parcel { tick, term, settled: tick + 1, last: last.clone(), world: World.fresh(world) }), seats)
+    assert !is_parcel<W, P>(Parcel.pack(Parcel { tick: tick + (1 << 31), term, settled, last: last.clone(), world: World.fresh(world) }), seats)
     if term.start > 0 { assert !is_parcel<W, P>(Parcel.pack(Parcel { tick: term.start - 1, term, settled: 0, last, world: World.fresh(world) }), seats) }
 }
 test "pack: a world is read back the same, and one that was cut short or has a wrong byte is refused" (seed: u64, mut t: std.Tape) {

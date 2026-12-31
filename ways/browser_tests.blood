@@ -28,9 +28,36 @@ priv const ALONE: str = r#"<!doctype html>
 </script>
 "#
 
-/// A host for WebTransport on a real UDP socket, and the page above, which only a server on this machine may hand out. One thread does all of it in turn: so
-/// a test lets it work for a moment and asks the page again.
-priv linear struct Desk { host: webtransport.Host, socket: std.os.Fd, door: std.os.Fd, callers: Vec<std.os.Fd>, link: str, story: Vec<str> = [], has_script: bool = false }
+/// `page.js` and `web.js` as they are, around a module that has all that `page.js` calls (`memory`, `start`, `frame`, `leave`, `tell` and `known`) and does nothing.
+/// The first of these stands before `page.js`, the second behind it. `back()`: the game shows a picture, then the player goes back; what `web.js` tells then, and where the page is.
+priv const WHOLE_HEAD: str = r#"<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>page.js and web.js</title>
+<main><canvas></canvas></main><input>
+<script type="module">
+  import { lines } from './web.js'
+"#
+priv const WHOLE_TAIL: str = r#"
+  let memory
+  await play('data:application/wasm;base64,AGFzbQEAAAABFARgAAF+YAF+AGACfn8BfmABfwF+AwYFAAEBAgMFAwEAAQcxBgZtZW1vcnkCAAVzdGFydAAABWZyYW1lAAEFbGVhdmUAAgR0ZWxsAAMFa25vd24ABAoWBQQAQgELAgALAgALBABCAAsEAEIACw==',
+    page => { memory = page.memory; return globalThis.web = lines(page) })
+  const wait = ms => new Promise(done => setTimeout(done, ms))
+  globalThis.at = text => { const data = new TextEncoder().encode(text); new Uint8Array(memory()).set(data, 32768); return [32768, data.length] }
+  globalThis.told = () => { let all = ''; for (let long; (long = web.web_next(0, 16384));) all += String.fromCharCode(...new Uint8Array(memory(), 5, long - 5)) + ' '; return all }
+  globalThis.back = async () => {
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+    history.back()
+    await wait(500)
+    return told() + location.hash + ' ' + history.state
+  }
+  globalThis.look = told
+</script>
+"#
+
+/// A host for WebTransport on a real UDP socket, and one of the pages above, which only a server on this machine may hand out. One thread does all of it in turn: so
+/// a test lets it work for a moment and asks the page again. `whole`: the second page, opened with this code.
+priv linear struct Desk { host: webtransport.Host, socket: std.os.Fd, door: std.os.Fd, callers: Vec<std.os.Fd>, link: str, story: Vec<str> = [], has_script: bool = false, whole: str = "" }
 
 priv fn new_desk() -> Desk needs { std.sys.Clock, std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno, webtransport.BadHost } {
     let socket = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
@@ -55,6 +82,7 @@ priv fn Desk.close(move d: Desk) needs { std.sys.Net } {
 }
 /// Hands out the page and `web.js`. A browser also opens lines on which it asks for nothing.
 priv fn Desk.serve(mut d: Desk) needs { std.sys.Fs, std.sys.Net } {
+    let whole = if d.whole == "" { "" } else { "$WHOLE_HEAD${std.sys.Fs.read_text("page/page.js") ?? ""}$WHOLE_TAIL" }
     loop {
         let caller: Option<std.os.Fd> = try std.sys.Net.accept_nonblocking(d.door)
         if move caller is .Some(c) { d.callers.push_linear(move c) } else { break }
@@ -66,7 +94,7 @@ priv fn Desk.serve(mut d: Desk) needs { std.sys.Fs, std.sys.Net } {
             let asked = std.bytes.Bytes.with_capacity(4096)
             let _ = try std.sys.Net.recv_upto(caller, mut asked, 4096)
             let script = std.text.from_utf8_lossy(asked.view_of()).starts_with("GET /web.js ")
-            let text = if script { std.sys.Fs.read_text("web/page/web.js") ?? "" } else { ALONE.clone() }
+            let text = if script { std.sys.Fs.read_text("web/page/web.js") ?? "" } else if whole != "" { whole.clone() } else { ALONE.clone() }
             let head = "HTTP/1.1 200 OK\r\nContent-Type: ${if script { "text/javascript" } else { "text/html" }}\r\nContent-Length: ${text.len()}\r\nConnection: close\r\n\r\n"
             let _ = try std.sys.Net.send(caller, std.bytes.of_str("$head$text"))
             d.has_script = script
@@ -97,7 +125,7 @@ priv fn Desk.work(mut d: Desk) needs { std.sys.Clock, std.sys.Net } {
 priv fn Desk.page(mut d: Desk) -> browser.Page needs { browser.Browser, std.sys.Clock, std.sys.Fs, std.sys.Net } fails { browser.Trouble } {
     let page = browser.open("about:blank", "")?
     // While a page is on its way the browser answers nothing, and it is this thread that hands the page out. So first that, then ask.
-    let home = "http://127.0.0.1:${std.sys.Net.local_port(d.door) ?? 0}/"
+    let home = "http://127.0.0.1:${std.sys.Net.local_port(d.door) ?? 0}/${if d.whole == "" { "" } else { "#${d.whole}" }}"
     page.run("setTimeout(() => { location.href = '$home' }, 0), 0")?
     let late = std.sys.Clock.now() + 20_000 * MILLIS
     while !d.has_script && std.sys.Clock.now() < late { d.serve(); std.time.sleep(std.time.millis(5)) }
@@ -345,6 +373,31 @@ priv const TO_MYSELF: str = r#"(async () => {
             assert page.run("look().map(([kind, , ...text]) => kind + String.fromCharCode(...text)).join() + ' ' + location.href")? == "8MNPQRSTVWX $home#K7QM2X4P9T"
             // Nobody is in a match any more.
             assert page.run("web.web_show(0, 0), look().length + ' ' + location.href")? == "0 $home"
+            assert browser.Browser.complaints() == []
+        }) == ""
+    }
+}
+
+/// With the first press `page.js` puts two entries of its own into the history, and the lower one keeps the code that stood in the address then.
+@timeout(ms: 90_000) @tag("browser") test "whoever goes back is not led to the link that they once came by in Chrome" {
+    provide { Real, browser.Browser.Live(.Chrome) } {
+        let d = new_desk()?
+        defer (move d).close()
+        d.whole = "ABCDEFGHJK"
+        assert why(try {
+            let page = d.page()?
+            // They came by a link, were let in, and press something.
+            assert page.run("told()")? == "ABCDEFGHJK "
+            page.run("web.web_show(...at('ABCDEFGHJK')), 0")?
+            page.key("KeyW", "w", true)?
+            page.key("KeyW", "w", false)?
+            assert page.run("back()")? == "#ABCDEFGHJK here"
+            // They have left that match, and then they are in another one.
+            assert page.run("web.web_show(0, 0), back()")? == " here"
+            assert page.run("web.web_show(...at('K7QM2X4P9T')), back()")? == "#K7QM2X4P9T here"
+            // A link that they open themselves is one, also after all of that.
+            page.run("location.hash = '#MNPQRSTVWX', 0")?
+            page.until("(globalThis.all = (globalThis.all ?? '') + told()) === 'MNPQRSTVWX '", 10_000)?
             assert browser.Browser.complaints() == []
         }) == ""
     }

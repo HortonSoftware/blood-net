@@ -68,7 +68,7 @@ fn List.speaks_for(l: List, num: u64, start: u64) -> bool { l.has(owner(num), ow
 /// While this machine is stuck nobody whom it knows may be left to name the room. Then somebody who came, or came back, while it heard nothing shows
 /// it by speaking as the room, under a number that is no older than where this machine stands. It asks there for the list, by a knock with the visit
 /// that it is on, and takes the one that has them both. `true`: this came from such a machine. While all is well it only notes that there is such a room.
-fn Core.hear_unknown<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer, start: u64, kind: u64, bytes: [u8], at: u64) -> bool fails { std.Malformed } {
+fn Core.hear_unknown<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer, start: u64, kind: u64, bytes: [u8], at: u64) -> bool fails { std.Malformed } {
     if kind != ROOM && kind != PIECE { return false }
     let on = at
     let x = if kind == PIECE { Piece.read(bytes, mut on)? } else { Piece { what: 1, num: take(bytes, mut on, 32)?, mark: 0, index: 0, total: 0 } }
@@ -100,6 +100,11 @@ fn Core.hear_unknown<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>,
     // this machine has heard: nobody may have that any more. And whoever knows nobody of this number takes any of it.
     let newer = x.num == known && (c.strange || is_newer(x.mark, c.listed))
     if !holds && !(l.seats(start) && (named || newer || x.num > known)) { return true }
+    // Under one number only its room changes the list, and this one is newer. So this machine is out for certain, although nobody is left who knew it.
+    if x.num == c.term.num && !c.strange && l.puts_out(c.mine) is .Some(why) && l.chairs.find_index({ s => s.taken && s.start == start }) is .Some(i) {
+        c.gives_way(from, l.chairs[i].life.to_u64() << 4 | l.place(i), why)
+        return true
+    }
     if (holds && c.sits_anew(l)) || !l.has(c.place(), c.life, c.mine.start) { return true }
     // This machine may not stand in the history of that room yet, unless that is the one that it knows. But the list that the newest word named, if that was one of its own number,
     // is its own, whoever hands it on and wherever they stand by now.
@@ -113,13 +118,14 @@ fn Core.hear_unknown<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>,
 /// Whether the list with this mark has changed more often than another one of the same history. After 255 changes the count begins again.
 fn is_newer(mark: u64, than: u64) -> bool { let more = ((mark >> 16) + 256 - (than >> 16)) % 256; more > 0 && more < 128 }
 /// Whether somebody misses the list, while nobody holds the room who could send it: they say so, or stand in an older number and may not know it. Or they do
-/// not hear this machine, although it hears them: by the list that they have it may be somebody else. Whoever is to hold the room next needs it before they begin.
+/// not hear this machine, although it hears them: by the list that they have it may be somebody else. That is so as well when they are adrift and still, after half a second, have not said yes
+/// to the number that this machine has said yes to: whom they hear at this place is somebody else. Whoever is to hold the room next needs it before they begin.
 /// Nobody may have the last one any more. Then this one is the best that there is for whoever does not hear this machine, or cannot be named: they may know nobody.
 fn Core.misses_list<W, P, C>(c: Core<W, P, C>, p: u64) -> bool {
     let o = c.others[p]
     let next = c.agreed > c.term.num && c.agreed & WHO == (o.life << 4 | p)
     if !(c.adrift || next) || o.heard + LATELY < c.clock || o.told + PIECE_AGAIN > c.clock { return false }
-    let deaf = c.stuck() && o.said.hears >> c.place() & 1 == 0
+    let deaf = c.stuck() && (o.said.hears >> c.place() & 1 == 0 || (o.said.adrift && o.said.num < c.agreed && c.said + GREET < c.clock))
     if c.outdated() { !c.strange && (deaf || (c.stuck() && o.said.fit == 0)) } else { !o.said.listed || (o.said.state > 0 && o.said.state < c.term.num) || deaf }
 }
 /// Whether a list of this match has this player in another chair, or in theirs with another life: the answer to a knock that this machine had given up.
@@ -190,7 +196,7 @@ fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
     for i in 0..c.list.chairs.len() {
         let p = c.list.place(i)
         let it = one(p, c.list.chairs[i].life.to_u64())
-        if life_of(over, p) == 0 { there.push(it) }
+        if life_of(over, p) == 0 && !c.has_left(p) { there.push(it) }
         if i == c.me { known.push(it) } else if c.stuck_too(p) { known.push(it); known.push(countable(c.others[p].said.speaks, c.others[p].said.less, c.others[p].said.need, c.knows())) }
     }
     // Whoever stands in an older number may go on there, with every word that they have or may still get. Only what is given to this machine nobody else takes.
@@ -208,8 +214,7 @@ fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
     if stands is .Some(game) && !waited_for { if now >= c.trail.again { c.go_back(game, true) } } else { c.open_anew() }
 }
 /// The words that somebody may still use although it is not their own: what this machine has, what the others say that they have, and what was given away with last
-/// words. Whoever started their game again may have said goodbye before. Then their word is gone only if whoever they named has started again as well, and
-/// did not leave before that. `over`: whose start is over.
+/// words. The word of whoever has left is gone only if whoever they named has started their game again, and did not leave before that. `over`: whose start is over.
 fn Core.words_left<W, P: Copy, C>(c: Core<W, P, C>, over: u64) -> Vec<u64> {
     let (out, left): (Vec<u64>, Vec<(u64, Said<P>)>) = (c.given.clone(), [(f.place, f.said.clone()) for f in c.former if f.said.heir is .Some(_)])
     for p in 0..PLACES {

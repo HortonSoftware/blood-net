@@ -27,12 +27,13 @@ fn Core.accept<W, P, C>(mut c: Core<W, P, C>, num: u64) {
 /// Somebody else is to hold the room. What this player wanted at the door while it was cut off is over then.
 fn Core.gives_up<W, P, C>(mut c: Core<W, P, C>) {
     if c.room && c.adrift { c.porter.wants = [] }
-    c.room = false
+    // A room counts what is settled, and a guest what it has. That this machine counts otherwise from now on is no sign of life (part 4.6).
+    if c.room { c.room = false; c.mark = c.forward() }
 }
 /// From now on it is another machine that says what is right. What the last one said of the world here is void, and so is the wish for its world
 /// (part 5.6). Nor does this one show anybody the door any more: it may be the one who holds the room now.
 fn Core.turn_to<W, P, C>(mut c: Core<W, P, C>, num: u64) {
-    if num & WHO != c.agreed & WHO { c.wrong = .None; c.parts = Parts.none(); c.porter.answers = [] }
+    if num & WHO != c.agreed & WHO { c.wrong = .None; c.lacks = false; c.parts = Parts.none(); c.porter.answers = [] }
     c.agreed = num
 }
 
@@ -55,7 +56,7 @@ fn Core.promise<W, P, C>(mut c: Core<W, P, C>, num: u64) {
 /// So long it waits for the one that it said yes to, before it names another. With each yes that led to nothing it waits longer: a
 /// round trip may be longer than the first patience (part 4.6).
 fn Core.patience<W, P, C>(c: Core<W, P, C>) -> u64 { std.num.min(PATIENCE << std.num.min(c.tries.saturating_sub(1), 3), PATIENCE_MOST) }
-fn Core.gone_after<W, P, C>(c: Core<W, P, C>) -> u64 { if c.tries == 0 { GONE } else { std.num.min(2 * c.patience(), PATIENCE_MOST) } }
+fn Core.gone_after<W, P, C>(c: Core<W, P, C>) -> u64 { std.num.max(c.pause.long, if c.tries == 0 { GONE } else { std.num.min(2 * c.patience(), PATIENCE_MOST) }) }
 
 /// What somebody of this match says. All of it is measured by the most that they ever said, so that a late packet changes nothing.
 fn Core.hear_said<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, from: Option<Peer>, move x: Said<P>) {
@@ -113,6 +114,15 @@ fn Core.hear_former<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: 
     // In a newer number than this one the match may have gone on, or may still do so with them (part 6.8).
     for y in mut c.peers { if y.peer == from { y.begun = std.num.max(y.begun, x.state) } }
     if c.room && p < PLACES && x.heir is .None && c.others[p].told + PIECE_AGAIN <= c.clock { c.send_list(p, from) }
+    // Or they were out before this machine came, and give it their word by the list that it has shown them. Then their own word is among those that they have. In one number the same place and life is
+    // the same person for everybody who stands in it (part 5.8), so that says whose it is.
+    if x.heir is .Some(_) && x.state == c.term.num && !c.former.any({ f => f.said.life == x.life && f.start == start }) {
+        for k in 0..PLACES {
+            if life_of(x.speaks, k) != x.life || x.less >> k & 1 == 1 || !c.counts(one(k, x.life)) || c.others[k].life == x.life { continue }
+            c.former.push(Former { place: k, start, ids: c.who_of(from).ids.clone(), said: x.clone(), parted: 0, heard: 0 })
+            break
+        }
+    }
     let .Some(k) = c.former.find_index({ f => f.said.life == x.life && f.start == start && c.machine_of(start, f.ids) == .Some(from) }) else { c.keeps(from, start, x); return () }
     c.hear_late(k, .Some(from), x)
 }
@@ -180,10 +190,11 @@ fn Core.pass_on<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     }
 }
 /// Rule 3: whose numbers it may say yes to. A machine that hears its room does not help to replace it, unless the room itself asks for
-/// that, or whoever has the room's word.
+/// that, or whoever has the room's word. And a room under whose number nothing is settled takes a higher one that names it: whoever said yes to that takes no word
+/// under this one any more.
 fn Core.follows<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> bool {
     let boss = c.term.num
-    c.adrift || boss & WHO == (x.life << 4 | p) || life_of(x.speaks, owner(boss)) == owner_life(boss)
+    c.adrift || boss & WHO == (x.life << 4 | p) || life_of(x.speaks, owner(boss)) == owner_life(boss) || (c.room && c.named(x.num) && c.settled <= c.term.start)
 }
 fn Core.knows<W, P, C>(c: Core<W, P, C>) -> u64 { rank(c.term.num, c.confirmed) }
 /// Whether whoever says this knows more than this machine.
@@ -353,6 +364,8 @@ fn Core.begin<W, P: Copy, C>(mut c: Core<W, P, C>) {
         o.pressed = c.confirmed
         // Whoever got a chair here the time before has played at somebody else's since then.
         o.anew = false
+        // The press of whoever had the chair before is not repeated for them (part 4.3).
+        if o.sat is .Some((t, another)) && t == c.confirmed { o.pressed = 0; o.anew = another }
         // Whoever is still loading has as long as with the room before.
         o.seated = c.clock
     }

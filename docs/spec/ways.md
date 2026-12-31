@@ -218,7 +218,8 @@ pub shareable service Net default Net.Alone {
     /// `Refused`. The lines of the present match stand until the room calls `part`. `false`: this is no place at all.
     fn dial(place: str) -> bool;
     /// Where this player wants to go: an accepted invitation, "Join Game", or what the program was started with. Once each.
-    /// "": nowhere. Their own door was open when their page was loaded anew, and has to open again.
+    /// "": nowhere. Their own door has to open: it was open when their page was loaded anew, or nobody is at home where their link
+    /// leads, and now they are.
     fn wish() -> Option<str>;
     /// Says goodbye to everybody and closes every door and line. Harmless twice.
     fn shut(why: Why);
@@ -263,7 +264,7 @@ What the comments do not say:
 - **`open`**: every machine of a match calls it, with the same sign, whenever the sign has changed. A way compares it with the last one and does only what is new. So whoever becomes the host changes nothing about the doors. `Sign.host` is `.None` on the machine that holds the room.
 - **`dial`** closes nothing. The present match runs on beside it, and nobody there notices. **The next `open` ends it**: with the sign of the new match once this player is in it, or with the old one again after a refusal. So a room puts up no sign in between ([Where a match can be found](#where-a-match-can-be-found)).
 - **Places.** The three kinds look different, so at most one way knows a text: `steam:...` ([Steam](#2-steam)), `web:CODE`, the full link or a typed code ([Browsers](#4-browsers)), an address with a port ([Plain UDP](#5-plain-udp)).
-- **After `dial`** comes either `Came` from somebody there, or `Refused` once. At the latest after 35 s over Steam, 15 s over the meeting server, 5 s over UDP. Somebody there who has a line to this machine already does not come again: so a room knocks at everybody who does not sit in its match. A new `dial` ends the one before without a word. A `dial` to the place where this machine is already, also to the address that led into this match, gives `Refused(.NoAnswer)` at once. A real silence takes 2 s at least, so a room can tell the two apart.
+- **After `dial`** comes either `Came` from somebody there, or `Refused` once. At the latest after 35 s over Steam, 20 s over the meeting server, or 35 s if the page stood still meanwhile, 5 s over UDP. Somebody there who has a line to this machine already does not come again: so a room knocks at everybody who does not sit in its match. A new `dial` ends the one before without a word. A `dial` to the place where this machine is already, also to the address that led into this match, gives `Refused(.NoAnswer)` at once. A real silence takes 2 s at least, so a room can tell the two apart.
 - **`Refused`** is only told for the place of the last `dial`. Refusals at places that `net.Lines` tried by itself stay inside.
 - **`next`** gives one thing at a time. The caller asks until `.None`. In one call at most 1,024 tidings are looked at; the rest waits for the next call.
 - **`send`** makes no queue anywhere. A packet that a line cannot take now is left out, and the room says everything again.
@@ -360,7 +361,7 @@ A machine may get another id while it runs: a player whose Steam is signed in to
 
 When the new line is greeted, the old one is closed after 10 more seconds of silence. The room looks for a new host after 0.4 s by its own counting and does not wait for any of this.
 
-**Goodbye.** `part` and `shut` say BYE three times at once on every line and then close it. Whoever takes a BYE closes every line to that peer, and tells `Left(peer, why)` if the room knows them. A way that tells `Shut(line, why)` is taken for the same. Only `Silent`, `WayDown` and `Busy` say nothing about the person: they end this one line. So a line that is dead or one too many is closed with `Silent`.
+**Goodbye.** `part` and `shut` say BYE three times at once on every line and then close it. Whoever takes a BYE closes every line to that peer, and tells `Left(peer, why)` if the room knows them. A way that tells `Shut(line, why)` is taken for the same. Only `Silent`, `WayDown` and `Busy` say nothing about the person: they end this one line. So a line that is dead or one too many is closed with `Silent`. The way on whose line a BYE came hears its reason with `close`, or `Goodbye` for one of these three: over the meeting server it asks on after somebody who has left, and not after somebody who does not let this player in.
 
 **Limits.** At most 16 lines that have not greeted yet, 5 s for each. The oldest goes for a new one, with `Busy`. Lines whose proven id stands in `Sign.seated` or `Sign.house` do not count among the 16 and are never the one that goes, so a flood of new lines does not keep out a player who is just coming back. At most 128 lines in all. Of one line 1,000 packets a second are taken, twice as many at once; the rest is dropped. A room sends 240 at most: three pieces of a world and a packet in each step.
 
@@ -397,6 +398,8 @@ While a `dial` is under way:
 
 **Whoever belongs nowhere is let go.** A peer that does not sit in this match and names none of these places for 30 s gets BYE with `NotInvited`, and the room hears `Left(peer, .NotInvited)`. Not while a `dial` is under way. That is for people who were refused and stay at the line.
 
+Silence does not count for these 30 s, they begin anew afterwards: the page of whoever has just set out for this match may stand still before the room has answered. With `NotInvited` they would stay outside when it wakes up. Whoever has not been heard for 60 s has left, `Silent`.
+
 **Back after a crash.** While somebody else has a seat, `net.Lines` writes the time, the places and an address into `net-last` on the shelf: at every change, and once a minute. The address is the one that led into this match, as long as whoever let this player in there has a line. Else it is the one to which a line of plain UDP goes: that of whoever holds the match, and on the machine that holds it that of the first in `Sign.seated`, who is the next to hold it. Without a line it stays as it was. So a player who hosts by address and has dialled nobody is back after a crash as well: they need no word there, because they have a seat, and the calls of the others to them keep the way through their routers open. It does so after it has given back its lock, so that no packet waits for a slow disk. `shut`, leaving, and a match in which nobody else has a seat any more empty it. So a program that finds something there, at most 5 minutes old, was ended without a goodbye the last time, and its seat is still kept. Three seconds after the start it calls `Ways.dial` for the first of them by itself, and tells nobody. When a greeting of somebody there is taken, it gives that place as a wish, and the room's `dial` finds the way made already. `Refused`, or nobody within the 35 s: `Ways.leave`, and the next one. So whoever only started the game never reads a refusal. It tries none if by then the ways had a wish of their own, the player has dialled or opened the door, or `Sign.seated` does not name this player: a server stays where it is.
 
 ### What is kept on a machine
@@ -408,7 +411,7 @@ The same file has `net.draw(n)`, random bytes, and the code that people read alo
 | Entry | Bytes | What |
 |---|---|---|
 | `net-key` | 32 | proves who this player is. The upper half of `Who.start` comes from it, over every way |
-| `net-ticket` | 10 + 32 | the code of the match's room on the meeting server and the ticket for it, so that a page that was loaded again gets back in. After a `dial` the new one is written only once it has led in |
+| `net-ticket` | 10 + 32, or one more | the code of the match's room on the meeting server and the ticket for it, so that a page that was loaded again gets back in. After a `dial` the new one is written only once it has led in. One byte more: others had a seat in that match, so its room is not that of this player alone |
 | `net-last` | text | `1767052800 steam:109775241000000001 web:ABCDEFGHJK 203.0.113.7:4433`: when it was written, in seconds since 1970, and where the match can be found |
 | `net-secret` | 32 | only of the meeting server |
 
@@ -1021,10 +1024,11 @@ A page gives `web.at` the address from which it was loaded (`location.origin`) a
 | Text | Meaning |
 |---|---|
 | `https://play.example.org/#ABCDEFGHJK` | the link of a room: the door's `link`, what players send each other |
+| `https://play.example.org/?utm_source=chat#ABCDEFGHJK` | the same, after a chat has put something of its own into it |
 | `web:ABCDEFGHJK` | the same as a place, in greetings and in Steam's status |
 | `abcde-fghjk`, `ABCDE FGHJK` | the code as somebody types it |
 
-A link to another server is no place: `dial` says `false`. The code is what follows `#`, so the browser never sends it to anybody as part of an address.
+A link to another server is no place: `dial` says `false`. Nor is one to another page of this server. The code is what follows `#`, so the browser never sends it to anybody as part of an address. A page that was opened with something else behind the `#`, a link that has lost a letter for example, gives it as a wish all the same: `dial` says `false`, and the player reads that the code is wrong instead of standing in the lobby without a word.
 
 ### The meeting server's messages
 
@@ -1138,10 +1142,20 @@ One program, one port, on 127.0.0.1 only. Whatever gives it an address for other
 - **Thrown out there although it holds the match**, by somebody with a seat who means harm, or by a stranger while nobody with a seat was there: it opens a new room, and the others follow its greeting.
 - **After NO `Elsewhere`** the way leaves that room and forgets its ticket. It comes back only by the player's next `dial`. Else two tabs with one key would throw each other out for ever.
 - ENTER goes out as soon as the socket stands. No answer after 5 s: the socket is closed and called again. In a crowd it may take 3 s.
-- `dial`: NO is told at once as `Refused` with its reason. If nobody has greeted after 15 s: `Refused(.NoAnswer)`.
-- **After `NoSuchRoom` the way goes on asking for this room by itself**, also after `leave`: every 5 s for 10 minutes, until the next `dial`, or until the sign names somebody else. For a phone loses its room while its player looks into the chat *(read: WebKit 247943)*. When the server lets this machine in, `wish` gives `web:CODE`, once. A mistyped code is asked for 120 times for nothing, and that costs nobody else anything.
-- **When the door of a match without others opens and `net-last` is empty, the way shows the `net-ticket` that is kept.** So the old link is good again, also after the phone has thrown the page away and loaded it anew. Leaving a match that has others in it empties `net-ticket`.
+- `dial`: NO is told at once as `Refused` with its reason. `Refused(.NoAnswer)` comes 3 s after this machine is in the room if nobody is there (below), after 15 s if somebody is there and none of them has greeted from home, 6 s after the last word of whoever has, and 1.5 s after their goodbye. Whoever has another version of the game or is banned hears that from the lines, after 3 s, and the way does not ask on. A page may stand still on the way. It says so 35 s after its `dial` by the clock, because after 40 s the room gives up by itself, and then nobody would ask on. `Refused(.WayDown)`: the server was never reached.
+- **The way goes on asking by itself for a room to which its player wanted**, also after `leave`, as long as they play alone: after `NoSuchRoom`, when somebody is there who says nothing, and when its socket was down or its page stood still. Every 5 s for 10 minutes, until the next `dial`, or until the sign names somebody else. For a phone loses its room, or stands still, while its player looks into the chat *(read: WebKit 247943)*. As soon as somebody greets from home, `wish` gives `web:CODE`, once, and the player has half a minute for it. A mistyped code is asked for 120 times for nothing, and that costs nobody else anything.
+- **A guest with a seat asks on as long as the match lasts**, every 5 s, also after `Closed` and `Full`. They came over another way or the match has moved, and have no ticket yet. The door of the server stays open until everybody with a seat has been in the room once, also when nobody may come in. The room itself lets in nobody else. A new code after a ban begins that anew: whoever could not reach the server just then has heard of it from the host at most, and has no ticket for it. So only whoever is heard in the room a second later has been there.
+- **When the door of a match without others opens, the way shows the `net-ticket` that is kept**, if nobody else ever had a seat in the match that it is from. So the old link is good again, also after the phone has thrown the page away and loaded it anew. After a match with others a door that opens gets a new room. The way never throws a ticket away, only another one takes its place: a page says goodbye also when it is only loaded anew, and whether the browser has still sent that nobody knows. Whoever has no seat any more hears it from the room.
 - **A page that is loaded anew while its player waits alone opens the door by itself.** Nobody presses Invite once more: they have sent the link, and take it for good. The address still has the code of this player's own room. That is no way to anybody, so the way gives the empty wish, and the room does what a press on Invite does. Whoever shuts their door has the code taken out of the address, and theirs stays shut.
+- **By an old link old friends meet, whoever comes first.** Everybody who was there has a ticket, so the server makes the room anew for the first of them. Whoever has been there for 3 s and has heard nobody who is at home is at home there themselves. Their player reads "Nobody answered.", and the way gives the empty wish. As soon as the door is open this is the room of their match, with this code, and the others set out for them. If several are on the way at once it is the one with the smallest number in the room.
+  - That holds only for the last link that this player has opened or typed, only while they play alone, and not once they have shut their door.
+  - Somebody who is there and has said nothing for 3 s is not nobody. Their page may stand still, and this may be their room. Then nobody takes their place, and the way asks on.
+  - Whoever has an open door elsewhere keeps that room, because somebody may have its link. They give it up as soon as somebody is there with whom they can be at home in the other one.
+- **Two can be at home in one room and not play together.** Ann's page stood still until the server had let go of her. Meanwhile Ben has opened the link and waits there, and now Ann comes back with her ticket. Whoever plays alone goes to whoever does not, and of two who play alone the one with the larger number goes to the other. If both have others in their match, nothing moves. A server without a player is somebody else in the match too. A seat here does not count if its player is at home in another match in this room. If those to whom somebody was sent are gone, or have said nothing for 6 s, the way ends with `NoAnswer`: else nobody would get in by the link meanwhile.
+  - Nobody goes who has shut their door, nobody goes to a door that is shut or to somebody whom their own match has banned, and nobody more than once in 10 s.
+  - A word counts only if it came a second after this machine's last sign or later. Whoever says goodbye may have said just before that others play with them.
+  - Nobody goes to somebody who came less than 3 s ago. Whoever has slept while their match went on with others knows nothing of that when they come back. They hear it first, and with their next sign everybody in the room hears from them what holds now.
+  - The way gives `web:CODE` as a wish. `net.Lines` would answer a `dial` to a place where this player is already with `NoAnswer`, so for one second `places` does not name it. The room stays that of their match until they have a seat in the other one, also after a `leave`. So if nothing comes of it, everything is as before.
 - **Only a page needs that.** Phones throw one away without asking. Nobody ends a program without knowing it, and at its next start nothing says that its door was open: to open it all the same would call the meeting server at every start. The next press on Invite gives the same link again. Steam and plain UDP never give an empty wish.
 - With others in the room something comes at least once a second. If nothing comes for 5 s, the socket is called anew, because a dead one often says nothing.
 - **Whoever is alone in the room of their match** sends PASS with one byte to their own number every 10 s, and the server gives it back as FROM like any other. If nothing at all has come for 15 s, the socket is called anew. Else a line that died without a word would stay "open" for the one who waits for friends, and every friend would be told that there is no such match.
@@ -1151,10 +1165,12 @@ One program, one port, on 127.0.0.1 only. Whatever gives it an address for other
 | State | `open` | Sentence |
 |---|---|---|
 | `computes_right()` is false | no | This page was built wrongly and cannot play with others. Its maker has to build it with BLOOD_CPU=-mno-simd128. |
-| the server said NO to a new room | no | the sentence of that reason |
-| nobody may come in | no | Nobody can join just now. |
+| no address of a meeting server was given | no | The game was started without a meeting server. |
+| everybody on the way there could read along | no | The address of the meeting server is not safe. |
+| the server said NO to a new room. It is asked again after 60 s | no | the sentence of that reason |
+| nobody may come in, or a guest is not in the room of their match | no | Nobody can join just now. |
+| no room yet: the first call is under way, or the server has not answered | no | The meeting server is opening the room. |
 | the socket does not stand | no | The meeting server cannot be reached. The game keeps trying. |
-| no room yet | no | The meeting server is opening the room. |
 | `taken` is not below `seats` | no | The match is full. |
 | otherwise | yes | Whoever has the link can join. |
 
@@ -1166,10 +1182,12 @@ Everything in PASS is sealed with [the keys of the two](#keys): 1,101 bytes of a
 
 | First byte | Bytes | What |
 |---|---|---|
-| 16 HERE | 1 if something of theirs has opened here, and 2 if this room is that of the sender's match, together (1), the sender's number in the room (2) | sent when MEMBER comes, then every 100 ms for 2 s and once a second, until one with the 1 or something else has come |
+| 16 HERE | what holds here, added up (1), the sender's number in the room (2) | sent when MEMBER comes, then every 100 ms for 2 s and once a second, until one with the 1 or something else has come. Whoever is at home there says it to everybody there with each new sign, and goes on once a second with everybody who has no seat in their match, or in whose match they have none |
 | 17 AGAIN | | please try a direct line anew |
 | 18 CARD | number of the try (4), card | for WebRTC |
 | 19 REACH | link | for WebTransport, from a program with a public address |
+
+**What holds**, in HERE: 1, something of the other one's has opened here. 2, this room is that of the sender's match. 4, the sender is on the way there, plays alone, and will be at home if nobody else is. Together with the 2 also 8, the sender's match lets the other one in; 16, the sender does not play alone; 32, the other one has no seat in the sender's match.
 
 `Open` is told when a HERE with the 1 or anything else of theirs has opened. GONE or the end of our own socket: `Shut` with `Silent` or `WayDown`. If the same badge comes again, that is a new line.
 
@@ -1179,16 +1197,18 @@ Everything in PASS is sealed with [the keys of the two](#keys): 1,101 bytes of a
 
 `send` is `false` if the socket is down or more than 16 KB wait in front of it.
 
-After `close` of the relayed line nothing more is taken from that member, and no direct line to them is tried, until they come into a room of ours anew. Only OUT keeps somebody away for good.
+After `close` of the relayed line nothing more is taken from that member, and no direct line to them is tried, until they come into a room of ours anew or get a seat. With `Silent`, `WayDown` and `Busy`, which say something of the line and nothing of the person, it is only 5 s. Only OUT keeps somebody away for good.
 
 ### Direct lines over WebRTC
 
 The relayed line stands first and never goes for a direct one. Both carry everything. So when one of them stands still, the other has brought the packet already: with WebRTC alone 15,080 of 93,600 ticks stood still during a cut of 10 s, with both none *(measured: sceptic)*. That holds for two people in one home as well.
 
-1. Of two, the one with the smaller key offers. It begins at once when the relayed line is open: `Pipes.begin(n, true, stun)`.
+**Only for whoever plays along**: their key stands in `Sign.seated` or in `Sign.house`, and the room is that of this machine's own match. A direct line tells both ends where the other one is, and each try costs a page a moment of its time. So whoever has only opened the link gets no offer, no card and no link of a server, and none of theirs is answered, looked at before a turn is counted. Whoever is on the way themselves offers and answers nothing until they are in. Everybody has the relayed line meanwhile. In the moment in which somebody gets their seat the one of the two hears of it a little earlier than the other. A card that comes too early is passed over, because it comes again a second later; a link of a server is kept, because the next one comes only after 100 s.
+
+1. Of two, the one with the smaller key offers. It begins at once when the relayed line stands and both play along: `Pipes.begin(n, true, stun)`.
 2. The browser gathers its addresses for at most a second. `Heard.Card(n)` brings them as a card.
 3. CARD goes over the relayed line, again every second, five times at most, until an answer with the same number comes.
-4. The other side: `begin(m, false, stun)`, `meet(m, card)`, and its own card as CARD with the same number. An old number is ignored, the same one gets the same answer again.
+4. The other side: `begin(m, false, stun)`, `meet(m, card)`, and its own card as CARD with the same number. An old number is ignored, the same one gets the same answer again. From one member it takes one new number in 10 s, and nine at once, because each takes a line of the 500 that Chrome allows a page. AGAIN counts the same.
 5. `meet(n, card)`. `Heard.Open` on both sides: `Open(line)`.
 6. Not open after 8 s, or `Heard.Shut`: `drop`, and the next try with the next number after 1, 2, 4, 8, 15, 30, 60 and then every 120 s. A new try has new keys and a new card. AGAIN or `renew` begins one at once, but only if none is under way and the last one came to a line. After a try that failed the pause holds, however often `renew` is asked.
 
@@ -1242,14 +1262,14 @@ https://203.0.113.7:4434/ABCDEFGHJK?ABCDEFGHJKMNPQRS#FINGERPRINT
 
 **The program:**
 
-1. It says REACH with such a link as soon as a relayed line opens, and again 100 s after the last one, as long as no line of this kind stands to them. When `reachable()` gives another link, or the first one, at once. It looks once a second. It cannot know who is a page, so everybody hears it. AGAIN and `renew` change nothing here.
+1. It says REACH with such a link to everybody who plays along, as soon as their relayed line stands, and again 100 s after the last one, as long as no line of this kind stands to them. When `reachable()` gives another link, or the first one, at once. It looks once a second. It cannot know who is a page, so all of them hear it. AGAIN and `renew` change nothing here.
 2. Each link has a new pass: 16 letters, for this member alone, good for 3 minutes.
 3. When a page comes in, `Heard.Guest(n)` brings its pass. One that is good names the member, and the line is theirs. **An older line of this kind to them is dropped at once**: a page notices a break after 6 s, the program after 8 to 10 *(theirs: webtransport-review)*, so for a moment there are two. With any other pass: `drop(n)`.
 
 **The page:**
 
 1. It looks at the link first. One that leads to a name, into a home or nowhere is thrown away. Otherwise any member could make a browser ask its player for permission, or knock at the router beside them. `web.may_reach(own, link)`, in `web/words.blood`, wants an address and no name, and 64 hex digits behind the `#`. Only a page that came from this PC, as in tests, may call this PC.
-2. Each link is good for one try, `Pipes.reach(n, link)`. One that comes while a line of this kind stands or a try is under way waits until that has ended. Only the newest waits, and after a goodbye none.
+2. Each link is good for one try, `Pipes.reach(n, link)`. One that comes while a line of this kind stands or a try is under way waits until that has ended, and one from somebody who does not play along until they do. Only the newest waits, and after a goodbye none.
 3. Not open after **100 s**, or `Heard.Shut`: `drop`. The next try comes with the next link.
 
 **Why 100 s.** Chrome holds a try back when others have failed, and tells nobody: with n failed ones in the last five minutes for 10 ms · 2^(n-1), at most 60 s, times 0.5 to 1.5 *(read: Chromium, and measured: webtransport-review)*. That can be 90 s. Whoever gives each try up after 10 s and begins the next one makes it longer and longer: a server was away for 200 s, and the page was back 47 s after it. With one try in 100 s there are three in five minutes, and Chrome waits for less than a tenth of a second. Meanwhile the other lines carry the match.
@@ -1275,7 +1295,7 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 |---|---|---|---|
 | 1 | socket n stands | 6 | a packet on line n |
 | 2 | socket n is gone | 7 | line n is gone |
-| 3 | a message of the meeting server on socket n | 8 | the page was opened with a link, or its address changed |
+| 3 | a message of the meeting server on socket n | 8 | the page was opened with a link, or another one was opened in it |
 | 4 | the browser's description for line n | 9 | the page is hidden |
 | 5 | line n is open | 10 | the page is seen again |
 
@@ -1284,8 +1304,9 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 - **The list** keeps 1,024 packets. When one more comes, the oldest is gone, so a page that did not look for a while finds the newest. After 8,192 lost ones without one look the game behind the list is dead, and everything is closed. Nothing but packets is ever left out.
 - **Two tabs are two players**, with a mouse. The first tab takes a lock of the browser (`navigator.locks`, name `blood-net`) and uses `localStorage`. A tab that does not get it within 1 s uses `sessionStorage`: a key of its own, which survives loading the page again. Such a tab takes a lock of its own too, whose name stands in its `sessionStorage`: a tab that somebody copies finds it taken and begins as somebody new. A browser that keeps nothing plays with a key for this one time. All names on both shelves begin with `blood-net `.
 - **A page that the browser loads in secret** (`document.prerendering`) takes no lock and calls nobody until somebody looks at it.
-- **With fingers the newest tab is the player.** A link that is tapped in a chat opens a new tab, and the old one stays behind it with the lock: the same person would take a second seat, or find their match full. If `matchMedia('(pointer: coarse)').matches`, the tab asks for the lock with `{ steal: true }` and without `signal`. The older one, whose request then ends with `AbortError`, says so to `page.js` with `dispatchEvent(new Event('elsewhere'))`, once the game has looked for the first time. That one does what it does on `pagehide`, shows "This game goes on in another tab. Tap to play it here.", and asks for the lock no more until somebody taps it: then it is loaded anew, and takes the lock back.
+- **With fingers the newest tab is the player.** A link that is tapped in a chat opens a new tab, and the old one stays behind it with the lock: the same person would take a second seat, or find their match full. If `matchMedia('(pointer: coarse)').matches`, the tab asks for the lock with `{ steal: true }` and without `signal`. The older one, whose request then ends with `AbortError`, says so to `page.js` with `dispatchEvent(new Event('elsewhere'))`, once the game has looked for the first time. That one does what it does on `pagehide`, shows "Another tab has the game now. Tap to go on here.", and asks for the lock no more until somebody taps it: then it is loaded anew, and takes the lock back.
 - **The address** of the page shows the code of the match's room, after a `dial` only once it has led in (`history.replaceState`), so that loading it again leads back. That is told as a link and becomes a wish, an empty one if this player was alone there. When the door shuts and nobody else is there, the address loses the code.
+- **Another link in the same tab** changes only what stands behind the `#`. It counts if it is not the page's own code, and if the entry of the history bears no mark (`history.state` is `null`). `page.js` marks its two entries, and the lower one keeps the code that stood there at the first press: Back would lead a guest who has left into that match again, and a host away from their own guests.
 - **Clock and chance** are `performance.now()`, `Date.now()` and `crypto.getRandomValues`. The clocks of `std` ask for functions that no browser has; the test "the page's module asks for nothing that the two scripts do not offer" finds that before a player does.
 - **No timer for a line.** How long a try may take is decided in Blood, which then calls `web_drop`. That ends a try as well as a line: a page that leaves while Chrome still holds a try back does not come in afterwards.
 - **`web_reach`** takes only a link with 64 hex digits behind the `#`. Any other is a line that is gone. **`web_meet`** gets the description twice, as an offer and as an answer, and takes the one that fits.
@@ -1565,7 +1586,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept. Newcomers wait in a queue, 16 badges a round. In a full room somebody without a seat goes for the next one | "a connection that sends too much loses only its own messages", "nobody goes because others stand before them in the queue", "sixteen strangers at the door keep no friend out" |
 | UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share. For new lines the same holds once more | "ten thousand first words leave nothing behind", "whoever has a seat gets in while strangers knock without end" |
 | WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Whoever has eight addresses can still keep newcomers out for as long as they go on, with seven they cannot; five are enough for somebody who can also write the addresses of others on packets *(measured: build-webtransport)*. Newcomers play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
-| WebRTC, from somebody with the link | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. Many small pieces of data in one packet still cost one look each for every piece *(before the mend one packet of 1,156 bytes held a program for 65 to 143 ms: look1-harm)* | "one packet about what was given up has every waiting piece looked at a few times, not a hundred", "one packet of news has every chunk under way looked at once, however much news is in it" |
+| WebRTC, from somebody with a seat; nobody else gets such a line | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. Many small pieces of data in one packet still cost one look each for every piece *(before the mend one packet of 1,156 bytes held a program for 65 to 143 ms: look1-harm)* | "one packet about what was given up has every waiting piece looked at a few times, not a hundred", "one packet of news has every chunk under way looked at once, however much news is in it" |
 | Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second, from all strangers together 120. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at | "sixteen silent lines at the door, and the next one still gets in", "a crowd at the door takes nothing from those who play", "a way that floods does not starve the others" |
 | The way to another match | Only whoever is `there` has a say: the `NO`, the list and the places of anybody else count for nothing. Whoever names the place that this player asks for, and so knows the link, can still say no in the name of that match | "somebody is where this player wants to go when they name that place, or when their line leads to that address", "door: whoever only stands at the door neither ends the way to somebody else nor leads it to themselves" |
 
@@ -1601,7 +1622,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 |---|---|---|
 | UDP, before the address is proven | 1,200 bytes | 170 |
 | WebTransport | as QUIC prescribes, at most three times as much. A megabyte of rubbish drew less than 50 KB *(measured)*. Neither a first packet nor a forged address nor any of 12,000 pieces of rubbish drew more than three times its size *(theirs: webtransport-review)* | |
-| A card for WebRTC, from somebody in the room of the meeting server | up to 12 places, and we knock at each | about 10 small packets for each place within the 8 s of a try *(calculated from the package's pace)*. The next try waits longer each time |
+| A card for WebRTC, from somebody with a seat in the match | up to 12 places, and we knock at each | about 10 small packets for each place within the 8 s of a try *(calculated from the package's pace)*. The next try waits longer each time |
 | MEET, over UDP, from somebody in the match | one address, or two | 4 packets of 1,200 bytes to each. At most nine such calls at once for each who tells |
 | The meeting server | everything there is TCP and TLS: nobody can write another address on it | |
 
@@ -1626,10 +1647,10 @@ Two things that nothing prevents and that a game should show plainly: a changed 
 
 ### Somebody in the match
 
-- **A member of the meeting room who changed their program** can send others nonsense on their own line, and say that this room is that of their match. Then whoever is on the way asks them for a seat as well, and the first answer counts; but those whom the server has named are asked [a second earlier](#the-relayed-line). That is all: while somebody with a seat or whoever has made the room is there, nobody else becomes the keeper, who can shut the door or throw others out of that room. Direct lines and Steam go on. If they throw out the machine that holds the match, that one makes a new room by itself, and the others follow its greeting there.
+- **A member of the meeting room who changed their program** can send others nonsense on their own line, and say that this room is that of their match. Then whoever is on the way asks them for a seat as well, and the first answer counts; but those whom the server has named are asked [a second earlier](#the-relayed-line). And whoever waits there alone goes over to them, if they say that they play with others: they could have come in as a guest just as well, only now the match is theirs. Nobody who plays with somebody else goes. That is all: while somebody with a seat or whoever has made the room is there, nobody else becomes the keeper, who can shut the door or throw others out of that room. Direct lines and Steam go on. If they throw out the machine that holds the match, that one makes a new room by itself, and the others follow its greeting there.
 - **A link for WebTransport** is called only if it leads to an address of the internet (`may_reach`). So no member can make a browser ask its player for permission, or knock at the router in their home.
 - **Whoever runs the meeting server** sees which keys play together and when, how much they send, and can cut the relayed line. They cannot read, change or repeat a packet.
-- **Addresses.** Players with a direct line over WebRTC or UDP can find out each other's address. Over Steam only if both have allowed it there. Over the relayed line nobody can.
+- **Addresses.** Players with a direct line over WebRTC or UDP can find out each other's address. Over Steam only if both have allowed it there. Over the relayed line nobody can. A direct line over WebRTC or WebTransport is laid only between two who play in one match, so whoever has nothing but the link learns nobody's address by it.
 - **A dishonest host** can send a world whose sum is right and whose values make the rules of the game overflow. In Blood that ends the guest's program *(seen in the trial of the room with one wrong byte)*, and no way can tell. So this is a rule for every game: a tick begins by bringing every number of its world into its bounds. Floe does it, and its test feeds it random worlds (`game.md`).
 - **A guest who claims to be the host** gets nothing: places and the sign are taken only from the machine that the room has named, and MEET leads only to people whom the room's own list names. Whoever is on the way into a match does take a place from anybody they meet there, but they go nowhere until a room has given them a seat.
 
@@ -1774,6 +1795,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a server whose match a player holds is still in it | a player's machine holds the room for 40 s, and all three hear each other all the time. **Bug: only whoever has a seat belongs to the match** |
 | whoever leaves and can tell nobody leaves the lobby and the room as well | also if it held the room, if somebody else had left before, and if only the server was there. Bugs: whoever left before still counts; the server does not |
 | whoever was refused and stays at the line is let go after 30 s | |
+| whoever stands still on the way into a match is not sent away for it | for 33 s, between their `dial` and the answer. **Bug: silence counts as standing there** |
 | somebody is where this player wants to go when they name that place, or when their line leads to that address | `who(peer).there`: before a `dial`, during it, after whoever is there has set out themselves, and after the next `open`. Bugs: what the way has proven is not looked at; it is forgotten when they name nothing any more; it stays after the `open` |
 | whoever only calls somebody who is on the way leads them to no other place | an old mate calls a player who asks for an address. Bug: every greeting counts |
 | whoever this player has asked for before does not answer for the next place | first an address, then a lobby; and somebody who was turned away here stands at the door |
@@ -1851,6 +1873,8 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | two pages meet by a link | and a third that typed the code |
 | the relayed line carries on when there is no direct one | |
 | the relayed line carries on when the direct one dies without a word | not one packet more than usual is missing. **Bug: the relayed line rests while a direct one stands** |
+| nobody gets a direct line before they have a seat | at the door of a full match, also with a changed program that sends cards and links and asks for them. **Bug: whoever is in the room gets one**, and so learns where everybody is. Bug: what they sent before counts against them once they have a seat |
+| whoever has got a seat has direct lines a few seconds later, also to a server without a player | the world of the match is there at once, after 3 s and after 9 s. Bug: a server without a seat is taken for a stranger. Bug: a link that comes a moment too early is thrown away |
 | a direct line is tried again until it stands, and not too often | at most 40 tries of each kind in an hour, although `renew` is asked every 5 s. Bug: every `renew` begins one |
 | a page is back on its way to a server soon after the road is | over WebTransport, away for half a minute, 2, 8 and 15 minutes: back within 110 s, and within 10 s if the relayed line was away as well. **Bug: a try ends after 10 s and the next one follows at once**, and Chrome's rule keeps the page out |
 | whoever comes back has one line to a server, not two | the page is back before the program has noticed that it was gone. **Bug: the older line stays** |
@@ -1859,21 +1883,41 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | whoever has a link that is still good comes in by it, however many have come and gone since then | twenty others who also went without a goodbye, and three minutes later their places are free. Bug: a link keeps no place. Bug: it keeps it for good |
 | however many have a link that is still good, there is a place for the next one | 1,100 of them. Bug: `None` for the 1,025th |
 | a server whose link changed is found again | the old one leads nowhere any more, and the new one came at once |
-| nobody is called any more after a goodbye | while the pause before the next try ran, and while a link was waiting. Bug: the try comes all the same |
+| nobody is called any more after a goodbye | while the pause before the next try ran, and while a link was waiting; nor does the server take the pass in it any more. Bug: the try comes all the same |
 | a try that comes to nothing leaves nothing behind | the numbers of all old lines are dropped |
 | the meeting server stops for half a minute and nobody loses their place | restarted with the same secret. **Bug: the ticket is not shown** |
 | the meeting server reads nothing | none of the names, ids and packets stands in `Web.seen` |
 | a ban over the meeting server makes the old link useless | everybody else has the new code |
+| whoever cannot reach the server while a ban gives the room another code gets into it again, also through a shut door | they hear of it over their direct line only, and then that one goes as well. **Bug: whoever was in the room once has a ticket for good.** Bug: whoever still stands in the room counts, although they can hear nothing |
 | a page that was loaded again is back in its place, also through a shut door | |
 | whoever leaves a room says goodbye there first | to a player who can be reached over the meeting server only: they hear `Goodbye`, not silence. **Bug: the old socket ends at `leave`** |
 | a page behind another tab says so | |
 | a link that is opened while its sender is away leads in when they are back | the sender's socket has gone, and their room with it. **Bug: the way asks once** |
+| a link that was damaged on its way says so | the page is loaded with it, or has a match already: that goes on, and its code stands in the address again |
 | a door that opens again has its old link, also after the page was loaded anew | after that it opens by itself, and one that was shut stays shut. Bug: a new room each time. **Bug: the page that was loaded anew sets out for its own room**, and finds nobody. Bug: the code stays in the address when the door is shut |
 | whoever waits alone is back in their room 30 s after their line has died without a word | **Bug: only a room with others asks** |
+| old friends who open their link again meet, whoever comes first | all of them were there yesterday. Half a second and eight seconds apart, and for one of them it may be their own room. Whoever waits there has an open door. **Bug: whoever finds nobody goes home** |
+| whoever finds nobody at their link is at home there also when their page falls asleep in that moment | its socket has gone when it wakes. Bug: the door gets a new room, and the old link leads to nobody |
+| of three old friends who are on the way at once the first one stays, and the others are let in | one after the other and all in the same moment, and also if the first one goes before the three seconds are over. Bug: the number does not count, and all three read that nobody is there |
+| whoever opens a link and finds only a page that stands still does not take its place | also when its socket is dead and the server does not know it yet. **Bug: whoever says nothing is nobody** |
+| whoever is on the way asks on when the one who is at home there goes or falls asleep, or their own page has slept | right after the greeting, before the room has answered. **Bug: a greeting counts for good.** Bug: time in which the own page stood still does not count |
+| whoever is on the way asks on also when the one who is at home there goes before their first word | while somebody else is at home there whose page has just fallen asleep. Bug: what that one said before the goodbye counts |
+| two who are at home in one room and do not play together meet there | the page of one stood still while the other one opened the link. Both alone, or one of them with somebody else, or one of them a server without a player. **Bug: nobody goes.** Bugs: the lines hear that they are there already; an empty server is a player who is alone |
+| whoever gives up the way to somebody in the room of their own match is still at home there | also when the others have gone, with a goodbye or without one: then the next one gets in 3 s later. Bugs: the room is left with the way; the way goes on to nobody |
+| whoever slept while others came into their match and went is in it again, and nobody there sets out for them | the one who has slept still names somebody who has gone, and does not know the one who is there. **Bug: whoever has just come back is taken at their first word.** Bug: they do not say it when that has changed |
+| what somebody has said before their goodbye sends nobody after them | they are let in at once or after a while at the door, and go again, up to a quarter of a second later. Bug: their last word counts |
+| nobody leaves somebody they play with for others in their room | two and two in one room for a minute. Then one is alone, first with a shut door on one of the two sides. And one who holds the match of a server without a player. **Bugs:** somebody with others goes; somebody with a shut door goes; a shut door is said to be open; the server is nobody |
+| nobody goes to somebody whom they have banned | who has got the new link and is at home there while the page of the other one stands still. They say nothing until that one has been back for a while. Bug: only the other one's list counts |
+| only the link that a player has opened can open their door | the way looks for the last match after a crash. Then somebody shuts their door again, at home there and while the way asks on. **Bugs:** any room will do; the link counts on when the door is shut |
+| whoever lets others in keeps their room when they open another link and nobody is there | they move as soon as somebody comes there. Bug: they move at once |
+| whoever has another version of the game, or is banned, reads that and does not wait at the link | an older one and a newer one. **Bug: a no counts as a goodbye, and the player reads that nobody answered.** The lines tell the way nothing of it, or the way does not look at it |
+| whoever was banned meets nobody of that match at the old link | on the next day too |
 | a ban reaches the meeting server although the machine that held the match is gone | its PC loses its power a second after the ban, and ten seconds later the old link is dead |
 | what a new host says of a ban and of the door counts at the meeting server within ten seconds, although the page of the old one sleeps there | **Bug: DOOR and OUT are said only when something has changed** |
 | whoever has no seat and says that a room is that of their match is heard a second later than whoever has one | a stranger with a changed program is there before the newcomer. **Bug: everybody is believed at once** |
 | whoever holds a match is found although the meeting server does not name them | a server without a player whose guest was back before it, and a host who finds two friends in the room that they have made again. Bug: only those are heard whom the server names |
+| whoever shares a match over the meeting server finds everybody there, whatever happened before | random: three or four play for one to five minutes, and lines, sockets, pages, programs and the server fail |
+| old friends who open a link from yesterday are in one match half a minute later, whatever they do on the way | random: two or three of them, whose pages stand still, are loaded anew, crash or are closed on the way, ten times in all at the most. A minute if a socket has died without a word |
 
 ### Sockets
 
@@ -1961,6 +2005,7 @@ Tests that need more than one way live in a package `ways`, which holds nothing 
 | a page that does not look for a while finds the newest packets in Chrome | for this row and the next two the test calls `web.js` itself, with a memory of its own, and holds a `webtransport.Host` in its own program. 3,000 packets come and nobody looks: then there are the newest 1,024. Bug: the list keeps everything |
 | a page that leaves while a try waits does not come in afterwards in Chrome | the `Host` hears nothing until the page has left. Bug: the try is forgotten, but not closed |
 | a link without a fingerprint is a line that is gone in Chrome | 63 digits, letters that are none, nothing behind the `#`. Bug: what is no digit counts as 0 |
+| whoever goes back is not led to the link that they once came by in Chrome | `page.js` and `web.js` together, around a module that does nothing: in the match of that link, after leaving it, and in another one. A link that is opened later counts. **Bug: every change of the address is a link** |
 
 ### The tour
 

@@ -694,13 +694,17 @@ test "home: a program without a player gets the room back" {
     l.play(150)
     assert !l.machines[0].core.room
     assert l.still(150) <= 2 && l.whole() && l.machines[0].core.room
+    // It has no seat, and the ways know it all the same: a page has a direct line only to whoever belongs to its match.
+    for i in 0..3 { let sign = l.machines[i].sign.clone(); assert "${sign.house} ${sign.seated}" == "[key:0] [key:1, key:2]" }
 }
 
 // ---- a program without a player
 
-/// Whether this program has just begun again: the first world, no chair was ever anybody's, nobody is banned, and the door is as it was.
+/// Whether this program has just begun again: the first world, no chair was ever anybody's, nobody is banned, the door is as it was, and nothing that was
+/// heard, shown or wrong in the match before is left.
 fn house_is_new(c: net.Core<Toy, Press, Heard>, count: u64) -> bool {
     c.opened == count && c.tick < 100 && c.world.count == c.tick && c.list.guests == 3 && c.list.banned.len() == 0 && c.list.chairs.count({ x => x.life > 0 }) == 1
+        && c.eye.fresh && c.trouble == ""
 }
 // At first nobody comes for a while. Then B and C are there, C is banned, and B leaves: C may come in again. While both of them play on the server
 // sleeps for twelve seconds. At last both crash.
@@ -713,6 +717,8 @@ test "house: a program without a player begins again" {
     l.play(100)
     assert l.machines[2].core.status is .Out(.Banned) && l.machines[0].core.opened == 1
     l.machines[1].core.leave()
+    // As if its window had drawn a picture.
+    l.machines[0].core.eye.fresh = false
     l.play(60)
     assert house_is_new(l.machines[0].core, 2)
     for i in 1..3 { l.join(i, 0); l.play(100) }
@@ -732,6 +738,20 @@ test "house: a program without a player begins again" {
     assert house_is_new(l.machines[0].core, 3)
     for i in 1..3 { l.again(i); l.join(i, 0); l.play(100) }
     assert l.taken(0) == 3 && l.whole()
+}
+// B is the only player on a server, which sends it out and begins again in the same step. The first no is lost on the way. The next ones are still about the match that B is in.
+test "house: the last player reads that they were sent out, although the server has begun again" {
+    for good in [false, true] {
+        let (l, read) = (served(2, Line {}, 1), "")
+        l.join(1, 0)
+        l.play(200)
+        assert l.machines[1].core.status is .Joined
+        l.lines[1].dead = l.step + 10
+        l.machines[0].core.kick(0, good)
+        for _ in 0..60 { l.play(1); if l.machines[1].core.status is .Out(why) { read = "$why" } }
+        assert l.machines[0].core.opened == 2
+        assert "$good $read" == (if good { "true Why.Banned" } else { "false Why.Removed" })
+    }
 }
 // B hears the server no more, and the server begins again meanwhile. B's number is not its number any more.
 test "house: a player who was away for half a minute is back in a seat" {
@@ -965,6 +985,20 @@ test "host: a guest who is the host gives three orders in one moment" {
     l.machines[0].core.admit(.Nobody)
     l.play(200)
     assert l.machines[3].core.status is .Out(.Removed) && l.machines[4].core.status is .Out(.Banned) && l.taken(1) == 3 && l.machines[1].core.list.guests == 0
+}
+// A is the host and B holds the room. A shuts the door, and B has done it. That list is not with A yet when A opens the door again and sends E out: in A's list the door was never shut,
+// so it looks as if nothing were left to do there.
+test "host: the last wish for the door stays until there is another one, whatever the list here shows" {
+    let l = started(5, Line { way: 3 }, 1)
+    l.machines[0].core.hidden = true
+    l.play(100)
+    l.machines[0].core.admit(.Nobody)
+    while l.machines[1].core.list.guests == 3 { l.play(1) }
+    assert l.machines[1].core.room && l.machines[0].core.list.guests == 3
+    l.machines[0].core.admit(.Everybody)
+    l.machines[0].core.kick(4, false)
+    l.play(200)
+    assert l.machines[1].core.room && l.machines[1].core.list.guests == 3 && l.machines[0].core.list.guests == 3 && l.machines[4].core.status is .Out(.Removed)
 }
 test "host: whoever is banned while their line is down stays out and reads it" {
     let l = started(3, Line {}, 1)
@@ -1307,7 +1341,8 @@ fn Lab.hold(mut l: Lab<Bag, Wide, Heard>, steps: u64, a: u32) { for _ in 0..step
 
 // A and B play when the world grows. C is not let in and gets no chair when it asks again, and B sleeps until it would need a world. Then the world is small
 // again. After that eight play. Their pads change in every tick, all of them or 48 bits, and the way is short or a tenth of a second. Only when all changes
-// for longer than a moment do the rows not fit any more.
+// for longer than a moment do the rows not fit any more. At last somebody asks for a world for more than five seconds, and nothing reaches them: that the rows after it get too many is
+// nobody else's trouble.
 test "trouble: a world that is too large, and pads that are too large" {
     let l = bags(3, 2)
     l.join(1, 0)
@@ -1336,9 +1371,10 @@ test "trouble: a world that is too large, and pads that are too large" {
     l.hold(100, 0)
     assert l.machines[1].core.status is .Joined && l.machines[1].core.life == life && l.machines[2].core.status is .Joined && l.whole()
 
-    for kind in 0..4 {
-        let (l, moves): (Lab<Bag, Wide, Heard>, u32) = (bags(8, if kind == 0 { 1 } else { 6 }), if kind == 1 { 0 } else if kind == 2 { 40 } else { 225 })
+    for kind in 0..5 {
+        let (l, moves): (Lab<Bag, Wide, Heard>, u32) = (bags(8, if kind == 0 { 1 } else { 6 }), if kind == 1 || kind == 4 { 0 } else if kind == 2 { 40 } else { 225 })
         for i in 1..8 { l.join(i, 0); l.hold(60, 0) }
+        if kind == 4 { l.machines[7].core.lacks = true; l.lines[7].dead = l.step + 440 }
         for k in 0..900u32 {
             let much: u32 = if k % 225 < moves { k } else { 0 }
             l.turn([Wide { a: k * 7 + 3, b: k.to_u16() + i, c: much.to_u16(), d: much * 3, e: much + i.to_u32() } for i: u16 in 0..8])
