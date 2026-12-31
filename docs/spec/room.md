@@ -949,7 +949,7 @@ At 120 ms round trip a guest is 7 ticks for the way and 2 to 5 for the margin ah
 
 The `min` stands inside of the shift, because `<<` loses bits without a word and a shift by 64 ends the program (read, `traps.md` of Blood's guide): with it outside, 65 yes in a row would end it.
 
-`gone` is larger after a yes because a new number settles its first tick only when the farthest one it needs has answered. `tries` goes back to 0 when `settled` goes forward in the present term. At 120 ms nothing changes: the first patience is still 24. With five players all 500 ms apart 12 of 12 matches went on after a crash, and 0 of 12 when the patience stayed 24 (measured, core).
+`gone` is larger after a yes because a new number settles its first tick only when the farthest one it needs has answered. `tries` goes back to 0 when `settled` goes forward in the present term. At 120 ms nothing changes: the first patience is still 24. With five players all 500 ms apart 12 of 12 matches went on after a crash, and 0 of 12 when the patience stayed 24 (measured, core). Thirty crashes at different steps with five players 400 ms apart took 308 steps in the middle, and 371 when `gone` stayed 24; at 300 ms it made no difference (measured after the join).
 
 **A pause that the room made lately does not say that it is gone** (new). The holder closes at most 32 ticks beyond those that enough others have (4.5). When the way there and back takes longer than that, it closes them and waits, in every round trip: about 10 steps if each way takes 20. When it closes many ticks at once, because it has just begun or because it heard nobody for a third of a second, their answers come all at once too. From then on it waits longer than 24 steps in every round trip. Everybody took it for gone each time and asked for the same machine again under a new number, for as long as they played *(measured: random matches, seeds 5459 and 12642; in the scene of the test six times in ten seconds)*. So each machine remembers how long the room paused when it was more than 24 steps and the same holder then went on; a longer pause than 60 counts as 60, because no wait of that kind takes longer. It forgets that when there was no such pause for 240 steps, and at once when somebody else holds the room. The time in which its own program stood still is no pause of the room. When such a holder crashes that is known up to 44 steps later than with near ones.
 
@@ -1714,6 +1714,8 @@ These have to be there at the end. The files have more small ones beside them, f
 | rule: when no number is left the match goes on as it is | rule 1: it begins with the count 2,096,990. Nothing ends |
 | patience: a hundred attempts in vain end nothing | 4.6: the shift stops at 3 |
 | patience: nobody asks the same one again under a new number, unless somebody spoke of a higher one | 4.6: their first word may be on its way |
+| patience: a room that has just begun may stand still for longer than one whose ticks settle | 4.6, `gone` |
+| patience: a higher number that somebody spoke of before counts too when the same one is asked again | 4.6, 6.2, `top` |
 | yes: binds although the answer is lost | rule 2, second line |
 | yes: between two numbers only the one it said yes to counts | rule 4 |
 | yes: whoever names itself afterwards is still bound | rule 2, first line |
@@ -1872,7 +1874,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | pace: a room waits for the silent only in its first steps | 4.7, `low` |
 | pace: after a crash the new room catches up, and its own player waits for it | 4.7, 4.4 |
 | lease: nobody runs more than 127 ticks beyond the last settled one, however many numbers there are | 4.5 |
-| patience: after a yes everybody waits longer, so five far players go on sooner | 4.6, `gone` |
+| patience: after a yes everybody waits longer, so five far players go on sooner | 4.6, `gone`. Five crashes at different steps, the middle one counts |
 | begin: the holder crashes before it knows that the third one has its say | 6.3, rule 5: the machine that made the number has its ticks |
 | rule: whoever is heard but takes no tick loses their say; rule: two guests crash one after the other, and the holder goes on | 6.4 |
 
@@ -1943,6 +1945,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | list: whoever does not hear this machine gets it, once nothing has come forward for a second | 3.3. Every 20 steps, and never whoever hears it and can be named. The same when nobody has the last one any more |
 | list: whoever missed somebody's coming goes on with them when the holder crashes | 3.3. `(seed: u64)`, three players. No list reaches B after C has come, and the holder crashes: both go on, and nobody ever reads `Retrying` |
 | list: whoever slept while somebody came goes on with them when the holder has crashed | 3.3. `(seed: u64)`, the same, but B heard nothing at all |
+| list: whoever stands in an older number gets the list as soon as nobody holds the room | 3.3. `(seed: u64)`, the same, but B's lines are back when the holder has crashed |
 | begin: a new room waits for the list that it knows to miss, when somebody who said yes has it | 6.3, rule 5. The list comes after six steps; it never comes, and the room begins after twelve; nobody has it, or nothing is missing: at once |
 | list: whoever says yes to somebody who misses the list sends it along | 6.3, rule 5: also when it went out a moment before |
 | list: a newer one goes out soon, however lately the last one did | 5.8: the door is shut and opened again within six steps |

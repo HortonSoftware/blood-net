@@ -225,6 +225,21 @@ test "list: whoever slept while somebody came goes on with them when the holder 
     assert l.whole() && l.all_in(game)
 }
 
+// The same, but A crashes just before B's lines are back. C hears B, so it need not wait until it is stuck itself: B says in which number it stands.
+test "list: whoever stands in an older number gets the list as soon as nobody holds the room" (seed: u64) {
+    let l = apart(3, Line { way: 1 + seed % 4, more: 1 }, seed)
+    l.join(1, 0)
+    l.play(200)
+    for k in [0u64, 2] { l.cut(1, k, 300) }
+    l.join(2, 0)
+    l.play(290)
+    assert l.at_place(2).game == l.at_place(1).game && l.at_place(1).listed != l.at_place(2).listed && l.at_place(1).spoken == l.at_place(1).listed
+    l.crash(0)
+    let steps: u64 = 0
+    while l.at_place(1).listed != l.at_place(2).listed && steps < 200 { l.play(1); steps += 1 }
+    assert steps >= net.GONE && steps < net.GONE + 20
+}
+
 /// Whether this packet is a piece of a world.
 fn of_a_world(bytes: [u8]) -> bool {
     let at: u64 = 0
@@ -763,6 +778,40 @@ test "patience: nobody asks the same one again under a new number, unless somebo
         s.steps(1)
         assert s.num() == first && s.first() == t + 2
     }
+}
+// B is the new room and has begun. It closes no more than 32 ticks before the farthest one has answered, and stands still until then. So C takes it for gone only after twice the
+// patience. Once a tick of that number has settled 24 steps are enough again.
+test "patience: a room that has just begun may stand still for longer than one whose ticks settle" {
+    for (settles, most) in [(false, 2 * net.PATIENCE), (true, net.GONE)] {
+        let s = scene(3, 2)
+        let (m, t, k) = (s.num(), s.first(), 0u64)
+        let first = s.names(m, 1)
+        while s.said(1)?.num != first { s.says(1, lost(m, m, t + 1)); s.steps(1); k += 1; assert k < 2 * LONG }
+        let term = net.Term { num: first, line: first, from: s.core().term.line, cut: t + 1, start: t + 1, rule: s.rule([1, 2], 1), before: s.core().term.rule }
+        s.rules(1, net.Word { term: .Some(term), lag: if settles { 0 } else { 255 }, ..s.word(first, t, 2) })
+        s.steps(1)
+        assert s.num() == first && s.first() == t + 2 && !s.core().adrift
+        let steps: u64 = 0
+        while !s.core().adrift && steps < 200 { s.rules(1, s.word(first, t + 2, 0)); s.steps(1); steps += 1 }
+        assert "$settles $steps" == "$settles ${most + 1}"
+    }
+}
+// Four. A leaves, B has its word, and C says yes to B at once. D has lost everybody and names A. C still hears that all is well, so it does not say yes to that, but B may have.
+test "patience: a higher number that somebody spoke of before counts too when the same one is asked again" {
+    let s = scene(4, 2)
+    let (m, t, word) = (s.num(), s.first(), s.group([0]))
+    let first = s.names(m, 1)
+    let other = s.names(first, 0)
+    for k in 0u64..6 {
+        if k < 2 { s.says(0, net.Said { heir: .Some(1), ..voice(m, m, t) }) }
+        s.says(1, net.Said { speaks: word, ..lost(first, m, t + 1) })
+        if k == 3 || k == 4 { s.says(3, lost(other, m, t)) }
+        s.steps(1)
+    }
+    assert s.said(1)?.num == first && s.core().top == other && !s.core().adrift
+    let steps: u64 = 0
+    while s.said(1)?.num == first && steps < 200 { s.says(1, net.Said { speaks: word, ..lost(first, m, t + 1) }); s.steps(1); steps += 1 }
+    assert steps < 200 && s.said(1)?.num == s.names(other, 1)
 }
 
 // Two, and the line between them breaks. B reads that it is down. In the picture after the first new tick its player presses "Play on without them".
