@@ -725,6 +725,22 @@ test "referee: a holder that asks again and again" {
     }
     assert what == "asks without end"
 }
+// D comes into the match in the quiet end and goes again. Both are reasons for A to ask everybody again, and after that it is with the rule from before. So the count begins anew with D, but only when
+// it comes for the first time: whoever comes and goes without end is found.
+test "referee: whoever comes for the first time is a reason to ask everybody again" {
+    let s = calm(4)
+    s.leave(3)
+    assert s.until(150) == ""
+    s.r.quiet = true
+    let said: Vec<str> = []
+    // A asks with this rule because somebody has used a higher number, or because D is there or gone.
+    for what in ["asks", "asks", "asks", "D comes", "D goes", "asks", "asks", "D comes", "D goes"] {
+        match what { "asks" => { s.l.machines[0].core.top += 1 << 11 }, "D comes" => s.join(3, 0), _ => s.leave(3) }
+        said.push(s.until(150))
+        assert said.len() > 8 || s.l.machines[0].core.list.chairs.count({ c => c.taken }) == (if what == "D comes" { 4 } else { 3 })
+    }
+    assert said == ["", "", "", "", "", "", "", "", "asks without end"]
+}
 /// What the referee says about the end of a match that went well, when somebody is changed at the last moment.
 fn end(change: |mut Storm| -> ()) -> str {
     let s = calm(3)
@@ -996,13 +1012,13 @@ test "referee: whoever lost their chair with the room that gave it stays out onl
         assert s.late() == ""
         if !taken { continue }
         // Only a few of the quiet steps had a seat for it. Each of them counts, but not for whoever has a chair.
-        let (settled, was) = (s.l.machines[4].core.settled, s.r.came[4])
-        assert was.0 >= settled && was.1 < 60
+        let was = s.r.came[4]
+        assert was.0 == s.l.machines[4].core.term.line && was.1 < 60
         for (quiet, free) in [(true, 8u64), (true, 0), (false, 8)] { s.r.quiet = quiet; s.r.open[h].1 = free; s.r.counts_seats(s.l) }
         assert s.r.came[4].1 == was.1 + 1 && s.r.came[1].1 == 0
-        // With one more of them it had the time to get in. And as soon as something was settled after it had come, enough of the others know its chair.
-        for (far, free, wrong) in [(settled, 239u64, false), (settled, 240, true), (settled - 1, 0, true)] {
-            s.r.came[4] = (far, free)
+        // With one more of them it had the time to get in. And as soon as another room has had it on its list, its chair cannot be lost like this any more.
+        for (line, free, wrong) in [(was.0, 239u64, false), (was.0, 240, true), (0, 0, true)] {
+            s.r.came[4] = (line, free)
             assert (s.late() == "goes on too late") == wrong
         }
         s.r.came[4] = was
@@ -1015,5 +1031,63 @@ test "referee: whoever lost their chair with the room that gave it stays out onl
         assert s.late() == "goes on too late"
         s.l.machines[h].core.list.chairs[3] = chair
         assert s.late() == ""
+    }
+}
+// A gives E a chair and crashes a few steps later. Ticks were settled meanwhile, but each piece of the list with that chair was lost on its way to B and C. So the next room does not know E, and somebody else gets
+// the seat. That is the price of part 5.8. It is none when C has that list and B begins although it knows that, when another room has had E on its list, or when the one that gave it the chair has taken it back.
+test "referee: a chair is lost with the room that gave it although ticks were settled after that" {
+    for hasty in [true, false] {
+        let s = calm(4)
+        s.leave(3)
+        assert s.until(60) == "" && !s.r.seen[1].misses
+        for k in 1..4 { s.cut(4, k, 1_000); s.cut(k, 4, 1_000) }
+        s.begins(4, 4)
+        s.l.join(4, 0)
+        let (had, start): (u64, u64) = (0, s.l.machines[4].start)
+        while had == 0 || s.l.machines[4].core.settled < had + 3 {
+            for w in mut s.wheel { w.retain { x => x.flight.from != 0 || x.flight.to == 4 || (hasty && x.flight.to == 2) || x.flight.bytes[1] & 7 != net.PIECE } }
+            assert s.until(1) == "" && s.l.step < 400
+            if had == 0 && s.l.machines[4].core.me == 3 { had = s.l.machines[4].core.confirmed }
+        }
+        assert s.r.seen[1].misses
+        s.crash(0)
+        for _ in 0..120 {
+            if hasty { s.l.machines[1].core.spoken = s.l.machines[1].core.listed; s.r.seen[1].misses = true }
+            assert s.until(1) == ""
+        }
+        let (h, m): (u64, u64) = if s.l.machines[1].core.room { (1, 2) } else { (2, 1) }
+        s.begins(5, 5)
+        s.l.join(5, h)
+        s.calms()
+        assert s.until(600) == "" && s.l.machines[h].core.room && s.l.machines[4].core.me == 3 && s.l.machines[4].core.status is .Retrying
+        assert s.late() == (if hasty { "goes on too late" } else { "" })
+        if hasty { continue }
+        let (was, line, list) = (s.r.came[4], s.l.machines[h].core.term.line, s.l.machines[h].core.list.clone())
+        assert was.0 != 0 && was.0 != line
+        // Another room knows it. Or this one gave it the chair, and has it on its list or not.
+        for (gave, seats, lost) in [(was.0, true, false), (was.0, false, true), (line, true, true), (line, false, false)] {
+            s.r.came[4] = (gave, 0)
+            if seats { s.l.machines[h].core.list.chairs[3].start = start }
+            assert (try s.r.of_room(s.l, h)) is .Ok(_) && (s.r.came[4].0 != 0) == lost
+            s.l.machines[h].core.list = list.clone()
+        }
+        // The other one has that list and has said yes. The room knew that it misses it, and has not waited for as long as it has to.
+        let (num, now, place, life, game) = (s.l.machines[h].core.term.num, s.l.machines[h].core.clock, s.l.machines[m].core.place(), s.l.machines[m].core.life, s.l.machines[4].core.game)
+        for case in 0..11 {
+            s.r.came[4] = was
+            s.r.seen[h].misses = case != 1
+            s.l.machines[h].core.tries = 1
+            s.l.machines[h].core.said = now - (if case == 2 { 12 } else { 11 })
+            s.l.machines[h].core.others[place].said.num = if case == 3 { num - 1 } else { num }
+            s.l.machines[h].core.others[place].said.listed = case != 4
+            s.l.machines[h].core.others[place].heard = now - (if case == 5 { 9 } else { 8 })
+            s.l.machines[m].core.list.chairs[3].start = if case == 6 { start + 1 } else { start }
+            s.l.machines[m].core.life = if case == 7 { life % 127 + 1 } else { life }
+            s.l.machines[4].core.game = if case == 8 { game + 1 } else { game }
+            s.l.machines[m].core.game = if case == 9 { game + 1 } else { game }
+            s.l.machines[m].on = case != 10
+            s.r.waited(s.l, h)
+            assert "$case ${s.r.came[4].0 != 0}" == "$case ${case > 0}"
+        }
     }
 }
