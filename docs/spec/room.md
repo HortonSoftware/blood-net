@@ -1421,7 +1421,7 @@ The price of (a): when more than half are gone at once, nobody goes on by itself
 | `others`, for each place | `life`; when it was last heard; since when it says `adrift`; its newest statement by (num, state, first); when (state, first) last grew; how many last words in a row | |
 | `given`, `lent` | The words of machines that gave it theirs. Of those that it has only lent, how much their owner knew (6.6) | nothing |
 | `former`, `unknown` | Last words of those whose chair has somebody else by now, and of those who are not on its list (6.6, point 4) | nothing |
-| `trail` | The last eight terms in which it stood, the newest one that a room told it, and the highest number in which anybody said that they stand | nothing |
+| `trail` | The last eight terms in which it stood or of which it was told, the newest one that a room told it, and the highest number in which anybody said that they stand | nothing |
 
 A term has these fields. `num`: its number. `line`: the number under which this room began; it names the history. `from`: the line it grew out of, and `cut`: up to which tick it kept that one. `start`: its first tick. `rule`: who has a say, and `before`: who had one in the term before.
 
@@ -1657,7 +1657,7 @@ For whoever gets them they count like the leaver's own packet, but they are no s
 1. The one who was named, as long as I know that very life there and they have not left. Also if I know somebody else there: then I cannot tell, but whoever finds themselves named may take it.
 2. If that one has left *without the word*: whoever has the lowest place with a say in the `rule` of the leaver's number, leaving out the leaver and each who has left without the word as well. If the next in line has left *with* it, or perhaps with it, it is lost: the word is for them, and they are gone.
 
-Who has a say in a number never changes, so it does not matter where the next one stands by now. For this each machine remembers the last eight terms in which it stood, until it goes over into one where it knows nobody (5.8), and the newest one that a room told it, if that is of its own history or grew right out of it. Of any other number, or when it stands in another history without its list, it cannot tell whose word it is, unless it is named itself.
+Who has a say in a number never changes, so it does not matter where the next one stands by now. For this each machine remembers the last eight terms in which it stood, until it goes over into one where it knows nobody (5.8). Also those that it was only told, by a room or by whoever gives it ticks, if they are of its own history or grew right out of it: it may miss the ticks of such a number and stand in a later one when somebody leaves out of it *(measured)*. Of any other number, or when it stands in another history without its list, it cannot tell whose word it is, unless it is named itself.
 
 *Left without the word* is seen in somebody's own last words, and all three must be true: their `speaks` has nobody at the leaver's place; their `state` is the leaver's number or an older one; and the leaver had a say in that number or the one before. Everybody else may have had it: whoever left out of a newer number may have used the word and forgotten it, a word without a say may be forgotten at once (point 6), and of two lives of one place `speaks` shows only one.
 
