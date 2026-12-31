@@ -131,14 +131,18 @@ test "lent: nobody goes over into another history and forgets a word that they h
         assert s.core().agreed == now && s.said(1)?.speaks == s.group([4]) && s.said(1)?.less == 16
         for num in [late, now] {
             let term = net.Term { num, line: num, from: s.core().term.line, cut: t, start: t, rule: s.rule([0, 1, 2, 3], 0), before: s.core().term.rule }
+            let other = s.core().list.mark() ^ 1
             if world {
+                // Its last word lacks what C has, and says that there is another list.
+                s.rules(0, net.Word { term: .Some(term), list: other, ..s.word(num, t + 1, 0) })
+                s.steps(1)
                 let bytes = net.Parcel { tick: t + 2, term, settled: t, last: s.row(t + 2), world: s.core().before(t + 2) }.pack()
                 let w = s.head(net.PIECE)
                 net.Piece { what: 0, num, mark: t + 2, index: 0, total: 1 }.write(mut w)
                 let all = w.finish()
                 all.append_copy(bytes)
                 s.hand(0, all)
-            } else { s.rules(0, net.Word { term: .Some(term), list: s.core().list.mark() ^ 1, ..s.word(num, t, 0) }) }
+            } else { s.rules(0, net.Word { term: .Some(term), list: other, ..s.word(num, t, 0) }) }
             s.steps(1)
             assert s.num() == if num == late { m } else { now }
             assert num == now || s.said(1)?.speaks == s.group([4])
@@ -157,6 +161,69 @@ test "lent: a word that no rule here counts stays for as long as its owner knew 
         s.steps(1)
         assert s.first() == t + has && s.core().given.contains(word) == (has < 2) && s.core().lent.is_empty() == (has == 2)
     }
+}
+
+// C has said yes to D and may take no more ticks of A's number. Then B leaves and names C. It knew three ticks more, and had the word of A for certain.
+test "lent: a word that comes along is lent when whoever brings it knew more" {
+    let s = scene(5, 2)
+    let (m, t) = (s.num(), s.first())
+    let theirs = s.names(m, 3)
+    s.steps(LONG)
+    s.says(3, lost(theirs, m, t))
+    s.steps(1)
+    assert s.said(3)?.num == theirs
+    for _ in 0..3 { s.says(1, net.Said { heir: .Some(2), speaks: s.group([0]), ..farewell(m, m, t + 3) }); s.steps(1) }
+    let x = s.said(3)?
+    assert x.speaks == s.group([0, 1]) && x.less == 3 && x.need == net.rank(m, t + 3)
+}
+
+// The same, and A and B leave one after the other. A knew more than B.
+test "lent: of several words it says how much the one knew who knew most" {
+    let s = scene(5, 2)
+    let (m, t) = (s.num(), s.first())
+    let theirs = s.names(m, 3)
+    s.steps(LONG)
+    s.says(3, lost(theirs, m, t))
+    s.steps(1)
+    for p: u64 in 0..2 { for _ in 0..3 { s.says(p, net.Said { heir: .Some(2), ..farewell(m, m, if p == 0 { t + 5 } else { t + 2 }) }); s.steps(1) } }
+    let x = s.said(3)?
+    assert x.speaks == s.group([0, 1]) && x.less == 3 && x.need == net.rank(m, t + 5)
+}
+
+// The same, and then C leaves itself.
+test "lent: last words say what was only lent" {
+    let s = scene(5, 2)
+    let (m, t) = (s.num(), s.first())
+    let (theirs, word) = (s.names(m, 3), s.group([1]))
+    s.steps(LONG)
+    s.says(3, lost(theirs, m, t))
+    s.steps(1)
+    for _ in 0..3 { s.says(3, lost(theirs, m, t)); s.says(1, net.Said { heir: .Some(2), ..farewell(m, m, t + 3) }); s.steps(1) }
+    s.lab.machines[2].core.go()
+    s.steps(1)
+    let x = s.said(3)?
+    assert x.heir is .Some(_) && x.speaks == word && x.less == 2 && x.need == net.rank(m, t + 3)
+}
+
+// D left out of a newer number than that of B's room and named C, which has named itself since. Then C hears B's room and goes over to it.
+test "lent: a word stays lent when its machine goes over to a room that is older than whoever gave it" {
+    let s = scene(4, 2)
+    let (m, t) = (s.num(), s.first())
+    let (n, word) = (s.names(m, 1), s.group([3]))
+    let later = s.names(n, 0)
+    for _ in 0..200 {
+        for p: u64 in 0..2 { s.says(p, lost(m, m, t - 1)) }
+        s.says(3, net.Said { heir: .Some(2), ..farewell(s.names(later, 2), later, t + 3) })
+        s.steps(1)
+        if s.core().given.len() > 0 { break }
+    }
+    assert s.num() == m && s.core().given == [word] && s.core().only_lent(word)
+    let term = net.Term { num: n, line: n, from: s.core().term.line, cut: t, start: t, rule: s.rule([0, 1, 2, 3], 1), before: s.core().term.rule }
+    s.rules(1, net.Word { term: .Some(term), list: s.core().listed, ..s.word(n, t, 1) })
+    s.steps(1)
+    assert s.num() == n && s.core().given == [word]
+    let x = s.said(1)?
+    assert x.speaks == word && x.less == 8 && x.need == net.rank(later, t + 3)
 }
 
 // The story of the seeds 1608 and 1793 (S22). Five, and A holds the room. B hears nothing more of it and says yes to D, so it may take no tick of A's number

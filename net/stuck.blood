@@ -5,9 +5,16 @@ namespace net
 /// What it keeps for that: when it came into its match, and when it may knock by itself again. `ended`: lives of this match that are over
 /// for good, one each: their player started the game again on the same PC and sits here once more.
 /// `begun`: the highest number under which anybody here ever stood, by what they said. `term`: the newest one that a room told, also when
-/// this machine could not follow it there.
-struct Trail { entered: u64, again: u64, ended: Vec<u64>, begun: u64, term: Option<Term> }
-fn Trail.new(now: u64) -> Trail { Trail { entered: now, again: 0, ended: [], begun: 0, term: .None } }
+/// this machine could not follow it there. `terms`: the last eight in which it stood, one after the other, with the list of each (part 6.6).
+/// `named`: the number of the newest word of a room, and the mark of the list in it.
+struct Trail { entered: u64, again: u64, ended: Vec<u64>, begun: u64, term: Option<Term>, terms: Vec<Term>, named: (u64, u64) }
+fn Trail.new(now: u64) -> Trail { Trail { entered: now, again: 0, ended: [], begun: 0, term: .None, terms: [], named: (0, 0) } }
+const TERMS: u64 = 8
+fn Trail.notes(mut t: Trail, x: Term) {
+    if t.terms.any({ y => y.num == x.num }) { return () }
+    if t.terms.len() == TERMS { let _ = try t.terms.remove(0) }
+    t.terms.push(x)
+}
 /// Once each, however often somebody starts anew.
 fn Trail.ends(mut t: Trail, it: u64) { if !t.ended.contains(it) { t.ended.push(it) } }
 
@@ -65,6 +72,7 @@ fn Core.hear_unknown<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c:
     if kind != ROOM && kind != PIECE { return false }
     let on = at
     let x = if kind == PIECE { Piece.read(bytes, mut on)? } else { Piece { what: 1, num: take(bytes, mut on, 32)?, mark: 0, index: 0, total: 0 } }
+    if kind == PIECE && x.what == 1 && x.mark == c.listed { c.source = std.num.max(c.source, x.num) }
     // A holder that it knows counts in any case, but not under a number between two that this machine has said yes to (rule 4). Then its list is the only thing
     // that can tell whoever is stuck that somebody else has their chair, or they themselves with another life.
     let beside = kind == PIECE && !c.takes(x.num)
@@ -98,11 +106,13 @@ fn Core.hear_unknown<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c:
         return true
     }
     if (holds && c.sits_anew(l)) || !l.has(c.place(), c.life, c.mine.start) { return true }
-    // This machine may not stand in the history of that room yet, unless that is the one that it knows.
-    let far = x.num > c.term.num && (x.num & WHO != c.term.num & WHO || c.is_from_another(l))
+    // This machine may not stand in the history of that room yet, unless that is the one that it knows. But the list that the newest word named, if that was one of its own number,
+    // is its own, whoever hands it on and wherever they stand by now.
+    let own = c.trail.named == (c.term.num, x.mark)
+    let far = x.num > c.term.num && ((x.num & WHO != c.term.num & WHO && !own) || c.is_from_another(l))
     if x.num > known || is_newer(x.mark, c.spoken) { c.spoken = x.mark }
     c.list = l
-    c.take_list(x.num, far)
+    c.take_list(if own && !far { c.term.num } else { x.num }, far)
     true
 }
 /// Whether the list with this mark has changed more often than another one of the same history. After 255 changes the count begins again.
@@ -186,7 +196,7 @@ fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
     for i in 0..c.list.chairs.len() {
         let p = c.list.place(i)
         let it = one(p, c.list.chairs[i].life.to_u64())
-        if life_of(over, p) == 0 { there.push(it) }
+        if life_of(over, p) == 0 && !c.has_left(p) { there.push(it) }
         if i == c.me { known.push(it) } else if c.stuck_too(p) { known.push(it); known.push(countable(c.others[p].said.speaks, c.others[p].said.less, c.others[p].said.need, c.knows())) }
     }
     // Whoever stands in an older number may go on there, with every word that they have or may still get. Only what is given to this machine nobody else takes.
@@ -204,8 +214,7 @@ fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
     if stands is .Some(game) && !waited_for { if now >= c.trail.again { c.go_back(game, true) } } else { c.open_anew() }
 }
 /// The words that somebody may still use although it is not their own: what this machine has, what the others say that they have, and what was given away with last
-/// words. Whoever started their game again may have said goodbye before. Then their word is gone only if whoever they named has started again as well, and
-/// did not leave before that. `over`: whose start is over.
+/// words. The word of whoever has left is gone only if whoever they named has started their game again, and did not leave before that. `over`: whose start is over.
 fn Core.words_left<W, P: Copy, C>(c: Core<W, P, C>, over: u64) -> Vec<u64> {
     let (out, left): (Vec<u64>, Vec<(u64, Said<P>)>) = (c.given.clone(), [(f.place, f.said.clone()) for f in c.former if f.said.heir is .Some(_)])
     for p in 0..PLACES {

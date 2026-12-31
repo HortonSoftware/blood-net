@@ -1,0 +1,87 @@
+/// Sharper stories, for five players: some miss a room, and then one leaves after the other, so that a word goes through several hands. Among the ordinary ones
+/// that hardly ever happens.
+namespace agree
+
+fn Story.chance(mut t: Story, of: u64, all: u64) -> bool { t.r.below(all) < of }
+/// The next number that `who` can name, if one is left.
+fn Story.next_number(t: Story, who: u8) -> Option<u8> {
+    let term = t.s.who[who.to_u64()].agreed + 1
+    while term <= t.m.numbers && t.s.terms[term.to_u64()].phase != 0 { term += 1 }
+    if term > t.m.numbers { .None } else { .Some(term) }
+}
+/// Whoever holds the newest room, and now and then anybody.
+fn Story.holder(mut t: Story) -> u8 {
+    if t.chance(1, 6) { return t.anybody() }
+    for k in 0..6u64 { if t.s.terms[5 - k].phase == 2 { return t.s.terms[5 - k].owner } }
+    0
+}
+/// Some take the words that are for them.
+fn Story.takes_some(mut t: Story, of: u64, all: u64) fails { Wrong } {
+    let first = t.anybody()
+    for a: u8 in 0..t.m.players { for q: u8 in 0..t.m.players { if t.chance(of, all) { t.does(.Take { who: (a + first) % t.m.players, of: q })? } } }
+}
+/// Mostly `who` hears of the room twice. Now and then it goes over into it without the list.
+fn Story.hears(mut t: Story, who: u8, term: u8) fails { Wrong } {
+    if t.s.who[who.to_u64()].held != 0 && t.chance(1, 4) { t.does(.Stray { who, term })? }
+    t.does(.Hear { who, term })?
+    if t.chance(7, 8) { t.does(.Hear { who, term })? }
+}
+/// `who` asks for the room under the next number, and begins it. Of eight `yes` answer. `wide`: everybody is to have a say.
+fn Story.moves(mut t: Story, who: u8, yes: u64, wide: bool) fails { Wrong } {
+    let .Some(term) = t.next_number(who) else { return () }
+    let every: u64 = 1 << t.m.players.to_u64()
+    t.does(.Name { who, owner: who, term })?
+    for p: u8 in 0..t.m.players { if t.chance(yes, 8) { t.does(.Yes { who: p, term })? } }
+    if t.chance(1, 2) { t.takes_some(2, 3)? }
+    if t.chance(1, 4) { for p: u8 in 0..t.m.players { if t.chance(1, 2) { t.does(.Say { who: p })? } } }
+    let some = if wide { (every - 1).to_u8() } else if t.chance(1, 2) { t.s.terms[term.to_u64()].yes } else if t.chance(1, 2) { 0 } else { t.r.below(every).to_u8() }
+    if t.chance(9, 10) { t.does(.Begin { term, rule: some | bit(who) })? }
+    t.does(.Begin { term, rule: 0 })?
+    let deaf = (t.r.below(every) & t.r.below(every)).to_u8()
+    for _ in 0..1 + t.r.below(2) {
+        t.does(.Close { term })?
+        for p: u8 in 0..t.m.players { if deaf & bit(p) == 0 && t.chance(7, 8) { t.hears(p, term)? } }
+    }
+}
+/// A match in which the room asks again a few times, then up to `leaves` leave, and then whoever is still there tries to go on.
+fn Story.parts(mut t: Story) fails { Wrong } {
+    if t.chance(7, 8) {
+        t.does(.Close { term: 0 })?
+        for who: u8 in 1..t.m.players { if t.chance(9, 10) { t.does(.Hear { who, term: 0 })? } }
+    }
+    for _ in 0..[0u64, 1, 1, 2][t.r.below(4)] { let (who, wide) = (t.holder(), t.chance(3, 4)); t.moves(who, 7, wide)? }
+    // As a rule the next one to leave is the one who has just got a word, and often the next heir is the one who knows least.
+    let last: Option<u8> = .None
+    for _ in 0..t.m.leaves {
+        let (who, heir) = (if last is .Some(k) && t.chance(3, 4) { k } else if t.chance(1, 2) { t.holder() } else { t.anybody() }, t.anybody())
+        if heir == who || !t.s.here(heir) { heir = t.anybody() }
+        if t.chance(1, 2) { for q: u8 in 0..t.m.players { if q != who && t.s.here(q) && (heir == who || t.s.who[q.to_u64()].knows() < t.s.who[heir.to_u64()].knows()) { heir = q } } }
+        if heir == who || !t.s.here(who) { continue }
+        // Some name their heir first. That takes a number, and there are only a few.
+        if t.chance(1, 4) && t.next_number(who) is .Some(term) {
+            t.does(.Name { who, owner: heir, term })?
+            t.does(.Give { who, to: heir })?
+            for p: u8 in 0..t.m.players { if t.chance(1, 4) || (p == heir && t.chance(3, 4)) { t.does(.Yes { who: p, term })? } }
+        }
+        t.does(.Give { who, to: heir })?
+        last = .Some(heir)
+        let one = t.anybody()
+        if t.chance(1, 4) && t.next_number(one) is .Some(term) {
+            t.does(.Name { who: one, owner: one, term })?
+            for p: u8 in 0..t.m.players { if t.chance(1, 4) { t.does(.Yes { who: p, term })? } }
+        }
+        if t.chance(3, 4) { t.takes_some(1, 2)? }
+        if t.chance(1, 6) { let another = t.anybody(); t.moves(another, 2, false)? }
+        for _ in 0..t.r.below(3) { t.dice()? }
+        t.restarts()?
+    }
+    let first = t.anybody()
+    for a: u8 in 0..2 * t.m.players {
+        let who = (a + first) % t.m.players
+        t.follows()?
+        if !t.s.here(who) || t.chance(1, 4) { continue }
+        if t.chance(3, 4) { t.takes_some(1, 2)? }
+        let yes = t.r.below(4)
+        t.moves(who, yes, false)?
+    }
+}

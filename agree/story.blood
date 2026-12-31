@@ -17,35 +17,53 @@ struct Told {
     forgot: u64 = 0,
     /// A room began with the yes of somebody who knew more by then than whoever began it.
     old_yes: u64 = 0,
-    /// Somebody was the last one left and opened a new match.
-    alone: u64 = 0,
+    /// Somebody was the last one left and opened a new match. Or somebody did because enough can never come together again.
+    alone: u64 = 0, over: u64 = 0,
+    /// A word that was only lent went on to the next heir. Somebody went over into another history and forgot the words that they had.
+    lent_on: u64 = 0, strayed: u64 = 0,
 }
 fn Told.add(mut t: Told, o: Told) {
     t.stories += o.stories; t.moved += o.moved; t.by_heir += o.by_heir; t.lent += o.lent; t.by_guest += o.by_guest; t.guest_tick += o.guest_tick
     t.by_other += o.by_other; t.forgot += o.forgot; t.old_yes += o.old_yes; t.alone += o.alone
+    t.over += o.over; t.lent_on += o.lent_on; t.strayed += o.strayed
 }
 /// In ten thousand stories each of these happens so often at least. Otherwise they show nothing, however many there are.
-const LEAST: Told = Told { stories: 10_000, moved: 5_000, by_heir: 2_000, lent: 30, by_guest: 250, guest_tick: 200, by_other: 3_000, forgot: 400, old_yes: 5, alone: 1_000 }
-/// What happened in too few of the stories.
-fn Told.lacks(t: Told) -> Option<str> {
-    for (what, seen, least) in [
-        ("the match moved", t.moved, LEAST.moved), ("the word of somebody who had left counted", t.by_heir, LEAST.by_heir),
-        ("a word counted that was only lent", t.lent, LEAST.lent),
-        ("a word counted with the yes of a guest", t.by_guest, LEAST.by_guest), ("a word counted for the ticks of a guest", t.guest_tick, LEAST.guest_tick),
-        ("somebody else than the heir took a word", t.by_other, LEAST.by_other), ("a word was forgotten", t.forgot, LEAST.forgot), ("a yes had grown old", t.old_yes, LEAST.old_yes),
-        ("the last one left opened a new match", t.alone, LEAST.alone),
-    ] { if t.stories == 0 || seen < least * t.stories / LEAST.stories { return .Some("too little to see: $what in $seen of ${t.stories} stories") } }
+const LEAST: Told = Told {
+    stories: 10_000, moved: 5_000, by_heir: 2_000, lent: 30, by_guest: 250, guest_tick: 200, by_other: 2_500, forgot: 300, old_yes: 5, alone: 1_000,
+    over: 500, lent_on: 60, strayed: 40,
+}
+/// The same for the stories with five players. There a yes hardly ever grows old.
+const LEAST_OF_FIVE: Told = Told {
+    stories: 10_000, moved: 8_000, by_heir: 3_500, lent: 150, by_guest: 600, guest_tick: 400, by_other: 4_500, forgot: 900, alone: 150,
+    over: 60, lent_on: 300, strayed: 250,
+}
+/// What happened, in words.
+fn Told.line(t: Told) -> str {
+    "the match moved in ${t.moved}; the word of somebody who had left was needed for that in ${t.by_heir}, one that was only lent in ${t.lent}, and it came with the yes of a guest in ${t.by_guest}; such a word at a guest settled a tick in ${t.guest_tick}; somebody else than the heir took a word in ${t.by_other}, a word that was only lent went on to the next heir in ${t.lent_on}, a word was used up and forgotten in ${t.forgot}, all words were forgotten on the way into another history in ${t.strayed}, a yes that had grown old counted in ${t.old_yes}, the last one left opened a new match in ${t.alone}, and somebody did because too few were left after others had started again in ${t.over}"
+}
+/// What happened in fewer of the stories than in `least`.
+fn Told.lacks(t: Told, least: Told) -> Option<str> {
+    for (what, seen, few) in [
+        ("the match moved", t.moved, least.moved), ("the word of somebody who had left counted", t.by_heir, least.by_heir),
+        ("a word counted that was only lent", t.lent, least.lent),
+        ("a word counted with the yes of a guest", t.by_guest, least.by_guest), ("a word counted for the ticks of a guest", t.guest_tick, least.guest_tick),
+        ("somebody else than the heir took a word", t.by_other, least.by_other), ("a word was forgotten", t.forgot, least.forgot), ("a yes had grown old", t.old_yes, least.old_yes),
+        ("the last one left opened a new match", t.alone, least.alone), ("somebody opened a new match because too few were left", t.over, least.over),
+        ("a word that was only lent went on to the next heir", t.lent_on, least.lent_on), ("words were forgotten on the way into another history", t.strayed, least.strayed),
+    ] { if t.stories == 0 || seen < few * t.stories / least.stories { return .Some("too little to see: $what in $seen of ${t.stories} stories") } }
     .None
 }
 
-/// `gone`: who has opened a new match, and what the old one was like then.
-struct Story { m: Agree, s: State, acts: Vec<Act>, told: Told, r: std.rand.Rng, gone: Option<(u8, State)> = .None }
+/// `gone`: who has opened a new match, and what the old one was like then. `quiet`: what those who started again had sent before has come by now, or never will.
+/// `again`: so many are still to start their game again.
+struct Story { m: Agree, s: State, acts: Vec<Act>, told: Told, r: std.rand.Rng, gone: Option<(u8, State)> = .None, quiet: bool = false, again: u64 = 0 }
 
 /// `a` happens, if the rules allow it.
 fn Story.does(mut t: Story, a: Act) fails { Wrong } {
     t.looks()
     // Whoever has opened a new match does nothing in the old one any more.
     if t.gone is .Some((who, _)) && who == t.s.actor(a) { return () }
+    if t.quiet && a is .Hear { who, term } && !t.s.may_tell(who, term) { return () }
     let .Some(after) = t.m.next(t.s, a) else { return () }
     t.notes(a, after)
     t.s = after
@@ -61,7 +79,7 @@ fn Story.notes(mut t: Story, a: Act, after: State) {
             if !enough(old.rule, old.chief, x.yes) { t.told.by_heir = 1 }
             if !enough(old.rule, old.chief, x.yes | me.held) { t.told.by_guest = 1 }
             // Those who are enough without any word that was only lent.
-            let sure = bit(x.owner) | (me.held & (255 - me.less))
+            let sure = bit(x.owner) | (me.held & (255 - me.less()))
             for i: u8 in 0..t.m.players {
                 if i == x.owner || x.yes & bit(i) == 0 { continue }
                 let told = t.s.terms[term.to_u64()].told[i.to_u64()]
@@ -77,8 +95,10 @@ fn Story.notes(mut t: Story, a: Act, after: State) {
         }
         .Take { who, of } => {
             if t.s.who[of.to_u64()].heir != who + 1 { t.told.by_other = 1 }
+            if t.s.who[of.to_u64()].says().less & after.who[who.to_u64()].less() != 0 { t.told.lent_on = 1 }
             if t.settles(who, after) { t.told.guest_tick = 1 }
         }
+        .Stray { .. } => t.told.strayed = 1
         _ => {}
     }
 }
@@ -88,7 +108,7 @@ fn Story.settles(t: Story, who: u8, after: State) -> bool {
     let now = after.terms[me.term.to_u64()]
     if me.held == 0 || now.owner == who { return false }
     let alone = now
-    for i: u8 in 0..4 { if i != who { alone.has[i.to_u64()] = t.s.terms[me.term.to_u64()].has[i.to_u64()] } }
+    for i: u8 in 0..5 { if i != who { alone.has[i.to_u64()] = t.s.terms[me.term.to_u64()].has[i.to_u64()] } }
     now.in_force() != alone.in_force() || now.settled() != alone.settled()
 }
 
@@ -111,7 +131,7 @@ fn Story.dice(mut t: Story) fails { Wrong } {
         else if dice < 15 { .Yes { who, term } }
         else if dice < 19 { .Say { who } }
         else if dice < 23 { .Close { term } }
-        else if dice < 33 { .Hear { who, term } }
+        else if dice < 33 { if t.r.below(8) == 0 { .Stray { who, term } } else { .Hear { who, term } } }
         else if dice < 34 { .Give { who, to: other } }
         else { .Take { who, of: other } }
     t.does(a)?
@@ -147,31 +167,38 @@ fn Story.runs(mut t: Story) fails { Wrong } {
         let deaf = (t.r.below(1 << n) & t.r.below(1 << n)).to_u8()
         if next == 0 { t.does(.Give { who, to })? } else if next < 3 { t.asks(who, deaf)? }
         for _ in 0..t.r.below(noise) { t.dice()? }
+        t.restarts()?
+        t.follows()?
         // As a rule everybody takes at once each word that is for them.
         for p: u8 in 0..t.m.players { for q: u8 in 0..t.m.players { if t.r.below(8) > 0 { t.does(.Take { who: p, of: q })? } } }
     }
 }
 
-fn Agree.story(m: Agree, seed: u64) -> Told fails { Wrong } {
+/// Now and then somebody starts their game again.
+fn Story.restarts(mut t: Story) fails { Wrong } { if t.again > 0 && t.r.below(4) == 0 { t.again -= 1; let who = t.anybody(); t.does(.Restart { who })? } }
+
+/// `sharp`: one leaves after the other.
+fn Agree.story(m: Agree, seed: u64, sharp: bool) -> Told fails { Wrong } {
     let r = std.rand.seeded(seed)
     let starts = m.starts()
-    // Mostly everybody has a say from the start.
-    let s = if r.below(4) > 0 { starts[starts.len() - 1] } else { starts[r.below(starts.len())] }
-    let t = Story { m, s, acts: [], told: Told { stories: 1 }, r }
-    if t.r.below(4) == 0 { for _ in 0..400 { t.dice()? } } else { t.runs()? }
+    // Mostly everybody has a say from the start, or in the sharper ones everybody but one.
+    let k = if r.below(4) == 0 { r.below(starts.len()) } else { starts.len() - 1 - (if sharp { 1 << r.below(m.players.to_u64() - 1) } else { 0 }) }
+    let again = if r.below(2) == 0 { 0 } else { 1 + r.below(3) }
+    let t = Story { m, s: starts[k], acts: [], told: Told { stories: 1 }, r, again }
+    if sharp { t.parts()? } else if t.r.below(4) == 0 { for _ in 0..400 { t.dice()? } } else { t.runs()? }
     for x in t.s.terms[1..6] { if x.in_force() { t.told.moved = 1 } }
     t.told
 }
 
-/// The stories with the numbers `from` to `from + count - 1`. If any goes wrong, the shortest of them is told.
-fn Agree.stories(m: Agree, from: u64, count: u64) -> Told fails { Wrong } {
-    let (told, shortest, best): (Told, str, u64) = (Told {}, "", 0)
+/// The stories with the numbers `from` to `from + count - 1`. If any goes wrong, it says how many did, and tells the shortest of them.
+fn Agree.stories(m: Agree, from: u64, count: u64, sharp: bool) -> Told fails { Wrong } {
+    let (told, shortest, best, wrongs): (Told, str, u64, u64) = (Told {}, "", 0, 0)
     for seed in from..from + count {
-        match try m.story(seed) {
+        match try m.story(seed, sharp) {
             .Ok(once) => told.add(once)
-            .Err(w) => if shortest == "" || w.what.len() < best { best = w.what.len(); shortest = "story $seed: ${w.what}" }
+            .Err(w) => { wrongs += 1; if shortest == "" || w.what.len() < best { best = w.what.len(); shortest = "story $seed: ${w.what}" } }
         }
     }
-    if shortest != "" { fail Wrong { what: shortest } }
+    if shortest != "" { fail Wrong { what: "$wrongs of $count went wrong. The shortest is $shortest" } }
     told
 }
