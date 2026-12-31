@@ -1362,7 +1362,7 @@ In every other case **it knows nobody** (`strange` in the code), also when someb
 
 **What it may still do while it knows nobody.** Each of these was the only way on for some match *(measured)*:
 
-1. It takes the word of somebody who stood in the newer number under which its list came, but only lent (6.6, point 4): it counts for nobody in this machine's number, and is right for whoever knows as much as its owner did.
+1. It takes the word of somebody who stood in the newer number under which its list came, but only lent (6.6, point 4): it counts for nobody in this machine's number, and is right for whoever knows as much as its owner did. The same goes for whoever stood in any other number that is newer than its own, if their last words say which place and which life they had there: they say that only with the right list of that number.
 2. It takes the last words of whoever stood in a number of its line or of the line right before, if they say which place and which life they had: there that is the same person without any list. If nothing has come forward for 60 steps and these words are enough, it begins with the list that it has, for there may be nobody left who has the right one. The yes of somebody whom it does not know does not count for that, and nobody else gets a say in its first rule. The price is that of every list that is lost.
    - **A word that somebody else has only lent counts in the same way, with their yes.** It says how much its owner knew, and so in which number they stood. If that is a number of these two lines and this machine knows as much, it is certain whose word that is, though not who has it. As soon as such words and its own are enough, after the same 60 steps, it no longer says `fit` 0, so that it can be named. Without this one machine had every tick and knew nobody, and the only other one had every word that was needed but had slept through two rooms: both stood still for good *(measured)*.
    - A word that nobody calls lent does not count here. It may be from a room of which this machine knows nothing, and with it two halves went on *(measured)*.
@@ -1548,6 +1548,8 @@ Each machine chooses for itself. If two choose differently, the higher number wi
 
 To name simply whoever has the newest tick is not enough: when a line between two survivors is dead, also in one direction only, hardly any match goes on then *(measured)*. By point 2 the one who reaches both is named, and gets the tick sent.
 
+**A holder that goes looks at the lines first.** Of those who have a say and may not be stopped at any moment it names whoever reaches the most of all whom it still hears, in both directions. Whoever has just come and waits for the world counts among those too. Only then come the better home, the list and the knowledge: a list and ticks it can send along (6.6, point 2), a line it cannot. A room that went to the first one with the newest list left somebody behind who had no line to that one, although a third one reached both *(measured)*. After a crash it stays as in point 3: nobody is there who could send along what is missing.
+
 A guest that loses every line to the holder, but not to the others, stands still until one is back: the room does not move for it. So the ways keep more than one way open for each pair.
 
 **The room moves by itself**, and the holder stays in the match as a guest:
@@ -1585,13 +1587,13 @@ When a condition in points 3 to 6 is missing, the model finds two halves that go
 |---|---|
 | Whoever opens a new match by itself, because the old one is over | somebody who has started their game again (6.8, point 2) |
 | Whoever is out by a newer list that somebody has shown it (3.3) | whoever has shown it that list, under the place and life that they have in it |
-| The holder, and a guest whose last yes was for itself | whomever `pick` finds as in 6.5 when the room moves, with its own `fit` as 0; if that is nobody, by the order below. It names that one under a new number and says yes to it itself |
+| The holder, and a guest whose last yes was for itself | whomever `pick` finds as in 6.5 when the room moves, with its own `fit` as 0 and the lines first; if that is nobody, by the order below. It names that one under a new number and says yes to it itself |
 | A guest who has heard the one it last said yes to in the last 8 steps, unless that one says goodbye too | that one, as a rule the holder |
 | Any other guest | by the order below |
 
 *The order* (`nearest`) goes through everybody who has a chair and has not said goodbye. The first group in which there is anybody decides:
 
-1. Heard in the last 8 steps, `fit` above 0, and in this history or a newer number: whoever knows most.
+1. Heard in the last 8 steps, `fit` above 0, and in this history or a newer number: whoever knows most. Whoever stands in this history and says `fit` 0 only because they lack the list counts here too: the list goes along with the last words (point 2).
 2. The same, but heard in the last 60 steps, and not the one that this machine last said yes to: whoever was heard last. Guests speak to each other only every half second. The one that it last said yes to speaks in every step, so its silence says that it is gone.
 3. Heard in the last 8 steps, `fit` above 0, in an older number: whoever knows most. They can use the word only when they have come over.
 4. Heard in the last 8 steps, `fit` 0: whoever was heard last.
