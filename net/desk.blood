@@ -61,13 +61,15 @@ struct Porter {
     changed: u64
     /// The door that this program itself asked for last, whoever has had the say since.
     door: u8 = 0
+    /// Of a program without a player that has begun again: its match before that, and the last list there.
+    before: (u64, List)
     /// Until this step the world counts as too large to be sent.
     heavy: u64 = 0
     /// In this step the rows for somebody did not fit into one packet. And how many steps with that there were more than steps without.
     cut: bool = false
     cuts: u64 = 0
 }
-fn Porter.new(chairs: u64) -> Porter { Porter { answers: [], chairs: Vec.filled(chairs, (0, 0)), wants: [], open: false, gaps: Vec.filled(PLACES, 0), quiet: 0, changed: 0 } }
+fn Porter.new(chairs: u64) -> Porter { Porter { answers: [], chairs: Vec.filled(chairs, (0, 0)), wants: [], open: false, gaps: Vec.filled(PLACES, 0), quiet: 0, changed: 0, before: (0, List.new(1)) } }
 
 // Who has a line.
 
@@ -294,6 +296,8 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
     // The match was full, or closed. That may be over by now, so they knock again, and their line stays.
     if why is .Some(x) && !(x is .Removed | .Banned | .Elsewhere) { why = .None }
     if why is .None { why = if c.list.sent_out.contains(start) { .Some(.Removed) } else { c.plays_elsewhere(c.who_of(from)) } }
+    // Its new match knows nothing of whoever was sent out of the one before and has not heard it yet.
+    if why is .None && head.game == c.porter.before.0 { why = c.porter.before.1.puts_out(c.who_of(from)); about = head.game }
     // A room that is stuck may be the one that knows too little: this may be somebody who came after it was cut off.
     // A program without a player begins again as soon as it has sent out the last one. They read a no only about the match that they are in.
     if why is .Some(_) || !c.stuck() { c.tells(from, why, if why is .Some(_) && about == head.game { about } else { c.game }) }
@@ -388,6 +392,7 @@ fn Core.changed<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
 fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, num: u64, far: bool) {
     let strange = c.strange
     c.notes_words()
+    if !strange { c.trail.same = 0; for p in 0..PLACES { c.trail.same |= one(p, c.others[p].life) } }
     c.listed = c.list.mark()
     if c.room { c.spoken = c.listed }
     c.strange = far
@@ -398,6 +403,7 @@ fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, num: u64, far: 
         let (p, life, start) = (c.list.place(i), c.list.chairs[i].life.to_u64(), c.list.chairs[i].start)
         if i == c.me { continue }
         if c.others[p].life != life || c.others[p].start != start {
+            c.trail.same ^= one(p, life_of(c.trail.same, p))
             // Whoever had the chair may still say their last words, and the rule may need them (part 6.6). But a list out of another history says
             // nothing of whom the rule there means by this life.
             let old = c.others[p].life
@@ -405,8 +411,9 @@ fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, num: u64, far: 
             let back = c.others[p].start == start || by_now(c.list.chairs[i].ids).any({ id => by_now(c.others[p].ids).contains(id) })
             // The room before may have given the chair away, and the next one knows nothing of that. Then it is the same stay as before.
             let known = if c.was[p].life == life && c.was[p].start == start { c.was[p].clone() } else { Other.new(life) }
-            // And if nobody has been there since they lost it, the newest row here shows what they pressed themselves.
-            let theirs = known.start == start && c.others[p].sat is .Some((t, _)) && c.stayed(i, t)
+            // And if nobody has been there since they lost it, the newest row here shows what they pressed themselves. So does each tick of the room that has this list: it has never
+            // known of anybody else there.
+            let theirs = known.start == start && ((num & WHO == c.term.num & WHO && c.confirmed > c.term.cut) || (c.others[p].sat is .Some((t, _)) && c.stayed(i, t)))
             c.was[p] = c.others[p].clone()
             c.others[p] = known
             c.others[p].start = start
@@ -603,11 +610,13 @@ fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
         if x.mark == c.listed { c.names_list(x); return () }
         let .Some(l) = c.read_list(x, bytes) else { return () }
         if c.sits_anew(l) { return () }
-        // Then this machine may not stand in the history of that room yet.
-        let far = newer && x.num > c.term.num && (x.num & WHO != c.term.num & WHO || c.is_from_another(l))
+        // Then this machine may not stand in the history of that room yet. But a new room begins with the list of the one before, and the last word from there may have named it: then it is
+        // the one of this machine's own number.
+        let own = c.trail.named == (c.term.num, x.mark)
+        let far = newer && x.num > c.term.num && ((x.num & WHO != c.term.num & WHO && !own) || c.is_from_another(l))
         if newer { c.names_list(x) }
         c.list = l
-        c.take_list(x.num, far)
+        c.take_list(if own && !far { c.term.num } else { x.num }, far)
         return ()
     }
     // In its own number nobody goes back behind what they have said that they have (rule 7): such a world is an old one that comes once more.
@@ -884,6 +893,7 @@ fn Core.begin_anew<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, game: u6
     c.adrift = false
     c.leaving = (0, 0)
     c.trail = Trail.new(c.clock)
+    for p in 0..PLACES { c.trail.met |= one(p, c.others[p].life) }
     c.ear.from = at
     for x in mut c.peers { x.begun = 0 }
 }
@@ -1140,6 +1150,7 @@ fn Core.begins_again<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>)
 /// A program without a player with the first world, an empty list and the door that it asked for itself. A guest may have had the say meanwhile.
 fn Core.first_again<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     c.visit.on = false
+    c.porter.before = (c.game, World.fresh(c.list))
     c.begin_alone(c.porter.door, 0)
     World.become(mut c.world, c.first[0])
     World.become(mut c.sure, c.world)
