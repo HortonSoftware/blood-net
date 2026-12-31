@@ -1349,14 +1349,14 @@ Blood's usual build for browsers computes some loops wrongly, because LLVM's vec
 
 ## 5 Plain UDP
 
-For a server with a public address, and for people in one house. The caller types or gets an address. Nobody in between knows of it. `rtc`, `webtransport` and TLS are not used here: one small handshake out of `std.crypto` is enough, because both ends are ours.
+For a server with a public address, and for people in one house. The caller types or gets an address. Nobody in between knows of it. One small handshake out of `std.crypto` is enough, because both ends run this library.
 
-`udp.Live(port, shown)` is the way. `port` is where others reach this program, 0 for nobody: then it only goes to others. `shown` is the address under which others know this machine, such as `203.0.113.7`, or "" for those that it has in its own network. `udp.asked_port()` gives the number behind `--port` on the command line, or 0, wherever it stands there: `std.sys.Env.arg(0)` is the first word, not the name of the program *(measured)*. The socket is in `udp/socket.blood`: `open_socket`, `receive`, `send`, none of which waits.
+`udp.Live(port, shown)` is the way. `port` is where others reach this program, 0 for nobody: then it only goes to others. `shown` is the address under which others know this machine, such as `203.0.113.7`, or "" for those that it has in its own network. `udp.asked_port()` gives the number behind `--port` on the command line, or 0, wherever it stands there. The socket is in `udp/socket.blood`: `open_socket`, `receive`, `send`, none of which waits.
 
 ### Who can be reached
 
 - **`--port 4433`** on the command line: this program listens there on all addresses of the machine, over IPv4 and IPv6 with one socket (an IPv6 socket that hears IPv4 as well *(measured)*; without IPv6 on the machine an IPv4 one). Only then can others come in. A port that another program has for IPv6 only counts as taken.
-- **Without it** the socket opens with the first call to somebody else, on any free port. So an ordinary game listens nowhere, and Windows has no reason to ask about a firewall *(assumed; open)*.
+- **Without it** the socket opens with the first call to somebody else, on any free port. So an ordinary game listens nowhere, and Windows has no reason to ask about a firewall *(assumed)*.
 - **`shown`** `127.0.0.1` or `::1`: bound to that address alone. That is how every test opens sockets.
 - A place is `203.0.113.7:4433/ABCDEFGHJK` or `[2001:db8::7]:4433/ABCDEFGHJK`. The word behind the address is a code from `net.new_code`, drawn at each start. No names, only addresses: looking up a name would wait.
 
@@ -1397,12 +1397,12 @@ Version is 1, numbers are little-endian. **The cookie** is HMAC-SHA-256 with a s
 After 5 s and four packets in a row without an answer: `Refused(.NoAnswer)`. That is after 6.8 s at the latest, and a program that stood still for a while does not say it without having asked. `leave` with the address ends the calls; a line that stands stays.
 
 - **Proof of address.** A cookie is good only from the address and port, for the session and the start key that it was made for, and for 30 to 60 s: its secret changes every 30 s and the one before still counts. Before it came back, nobody gets more than 170 bytes for 1,200.
-- **Proof of who they are.** A sealed word opens only if the caller has the secret behind the badge. OK opens only if the other one has theirs. So nobody can stand between two who know each other's keys. At the very first call to an address the caller knows no key: somebody on the way can answer in the other one's place, with a true badge of their own. That is a false match, and they do not learn the word. But they have 10 bytes with which they can try all words at home, 820 million million of them: too many for the length of a match, not for a server that runs on and on. Only the key in the address would end that; it stays as it is.
+- **Proof of who they are.** A sealed word opens only if the caller has the secret behind the badge. OK opens only if the other one has theirs. So nobody can stand between two who know each other's keys. At the very first call to an address the caller knows no key: somebody on the way can answer in the other one's place, with a true badge of their own. That is a false match, and they do not learn the word. But they have 10 bytes with which they can try all words at home, 820 million million of them: too many for the length of a match, not for a server that runs on and on. Only the key in the address would end that, and nobody could type such an address.
 - **The word** is not asked of people in `Sign.seated`, and of anybody when `guests` is `Everybody`. Otherwise a wrong one gets `NotInvited`, somebody in `Sign.banned` `Banned`, and `Nobody` gives `Closed`.
 - **A server without a player stands in `Sign.house`** and belongs here like whoever has a seat: it is called again for as long as the match has it, and the machine that holds the room introduces it to the guests (MEET). Before the first sign of that match has come nobody knows that. So whoever is at a place that this player dialled belongs here too, until `leave`, a goodbye, or five minutes without a line. Only the goodbye of the start that is there now counts: a server that fell over and stands again has the same key, and the line to its old start ends later *(measured)*.
 - **A session** is 8 random bytes of each side. A BOX carries the session of the one who receives it, so a line is found without trying keys.
 - **A line belongs to one address.** Whoever moves to another network calls again.
-- **Quiet** is a line on which nothing has come for 2.5 s, by the clock at the moment of the question. `net.Lines` calls `renew` after 3 s, and before it calls `next`: with the time of the turn before, the way found the line good and was asked again only 5 s later. So every change of network cost 8 s of silence, and costs 3.2 now *(measured)*.
+- **Quiet** is a line on which nothing has come for 2.5 s, by the clock at the moment of the question. `net.Lines` calls `renew` after 3 s, and before it calls `next`: with the time of the turn before, the way would find the line good and be asked again only 5 s later. A change of network costs 3.2 s of silence *(measured)*.
 - **Again.** When a line to somebody with a seat is quiet or gone, both sides call at the address where the other one was last, after 1, 2, 4 and then every 5 s, as long as they have the seat. Neither needs the word. Both have to call, because a router lets in only answers.
 - **A no to such a call** ends nothing: the other one may not have heard yet who belongs there. But if for ten seconds every answer of somebody in `Sign.seated` or `Sign.house` was a no, the way says so (`Tiding.Barred`), and once more after every ten seconds. `net.Lines` hands it up as `Left` of nobody, unless a `dial` is under way. The room believes it only while nothing comes forward, and only `Banned`, `Removed` and `Elsewhere`. So whoever was banned while their network was away reads "You cannot join this match.", and not for ever that the line is down.
 - **The way's own words on a line**, sealed like everything: 16 MEET and 18 INSIDE (below), and 17 CLOSE with one byte, a `Why`: this line ends now.
@@ -1414,7 +1414,7 @@ Sizes: 1,101 bytes of a line become 1,125 sealed and 1,134 as a BOX. With 28 or 
 
 **Limits.** A SHOW costs us an X25519, 0.065 ms, and with the right word a check of a signature as well, 0.07 to 0.09 ms *(measured)*. From one address 4 a second are looked at; of an IPv6 address the first 48 bits count, because a home gets up to 65,536 of the smaller blocks. From people whom nobody knows 256 a second in all, 17 ms of work; those in `Sign.seated` have 32 a second for themselves. The key of this program itself does not count as one of them, because everybody gets it with the COOKIE. A start whose seal is still kept needs no share. More are dropped; the caller sends again. **New lines have the same limits once more**, counted when the seal has opened, also for a start that was let in before. Else one person with the link could have the host open and close lines until everybody's picture stutters: 5,300 SHOW a second cost it 16 ms in each turn *(measured)*.
 
-**The first byte** of all these packets is 128 to 132. WebRTC begins with 0 to 63, QUIC with 64 to 127 and 192 to 255 *(read: RFC 9443)*. This way has a socket of its own today, and could share theirs.
+**The first byte** of all these packets is 128 to 132. WebRTC begins with 0 to 63, QUIC with 64 to 127 and 192 to 255 *(read: RFC 9443)*. This way has a socket of its own, and could share theirs.
 
 ### Guests find each other
 
@@ -1435,31 +1435,24 @@ The address is the one from which the host hears them. Both call it at the same 
 
 `std.sys.Net` has sockets for IPv4 and IPv6, `recv_from` and `send_to` that do not wait, and `local_addrs`. Sending costs about 10 microseconds, receiving 1.2 *(measured)*. When the other end has vanished, Windows gives an error for each packet that was sent there. `Socket.receive` skips up to 64 of them, because good packets may wait behind; then it gives `.None`, and the next round asks again.
 
-A socket's buffer holds 64 KB: of 20,000 packets at one blow 656 were kept *(measured)*. The room's threads empty it 60 times a second or more, and eight players send far less than 64 KB in that time. A larger one needs `std.os.set_option`, which every package above would have to allow. It stays as it is until a test loses packets here.
+A socket's buffer holds 64 KB: of 20,000 packets at one blow 656 were kept *(measured)*. The room's threads empty it 60 times a second or more, and eight players send far less than 64 KB in that time. A larger one needs `std.os.set_option`, which every package above would have to allow. No test has lost packets here.
 
 ## 6 WebTransport
 
-**It works.** A page in the real Chrome 159 and in Edge 159 joins a program written in Blood over WebTransport and plays *(measured)*. Somebody then tried to break it *(measured)*. What they found is worked in here.
-
-`webtransport` is the pure `Host`, `webtransport/visits` has its tests with real browsers on a real socket. This part says how `web.wires` uses it, and what to do when browsers change. What a page and a program do with it stands in [Direct lines over WebTransport](#direct-lines-over-webtransport).
+A page in Chrome 159 and in Edge 159 joins a program written in Blood over WebTransport and plays *(measured)*. This part says how the program's end works, how `web.wires` uses it, and what to do when browsers change. What a page and a program do with such a line stands in [Direct lines over WebTransport](#direct-lines-over-webtransport).
 
 ### What there is
 
 - **Blood itself** has no road to it on Windows: its package `quic` calls a C file that has no branch for Windows (issue 3970 of Blood), and `http.h3` knows neither the settings nor the streams of WebTransport *(read)*. Neither is used.
-- **`bquic` 0.4.0**, MIT, is QUIC, HTTP/3 and WebTransport written in Blood alone. It is taken as published, unchanged, from Git by its tag:
-
-```blood
-.Git { url: "https://github.com/deepso7/bquic", tag: "v0.4.0", path: "pkg/bquic" }      // and "pkg/bquic/h3", "pkg/bquic/wt"
-```
-
+- **`bquic` 0.4.0**, MIT, is QUIC, HTTP/3 and WebTransport written in Blood alone. It is taken as published, unchanged, from Git by its tag (`webtransport/package.blood`).
 - **`webtransport`**, ours, holds many pages on one UDP socket. It has no socket, no clock and no chance of its own.
 
 Nobody from outside has looked through `bquic` or Blood's TLS yet *(read: their own words)*.
 
-`webtransport/host.blood`: `Host.new(entropy, wall, word, most)` makes one, `Host.link(place)` is all that a page needs to come in. `take` gets what came from the socket (`is_ours` says which packets), `flush` gives what is to be sent, in every step and after every `send`. `mail` tells who came with which pass (`Came`), their packets, and who left. `drop` ends a line without a word, `wipe` ends all.
+`webtransport/host.blood`: `Host.new(entropy, wall, word, most)` makes one, `Host.link(place)` is all that a page needs to come in. `take` gets what came from the socket (`is_ours` says which packets), `flush` gives what is to be sent, in every step and after every `send`. `mail` tells who came with which pass (`Came`), their packets, and who left. `drop` ends a line without a word, and that goes out with the next `flush`; `wipe` ends all. The numbers that `mail` gives to guests have gaps: every connection has one, also one that was refused, and such a one stays for up to 5 s.
 
-- **`most` is no number of players.** Chrome gives a line up a second or more before the `Host` does. So whoever comes back is there while their old line still counts. When the `Host` counted players, a full match turned them away for good *(measured)*. That a match is full says the room alone.
-- **`send` keeps little.** What waits goes out before what is fresh. With room for 8 KB 86 old packets came first after 3 s without a road, up to 1.8 s old; with 1,500 bytes it was 14 *(measured)*. More of them is not worth it: the relayed line carries the same ones. And once nothing has come from a player for 40 ms although something is on its way to them, at most 800 bytes are on their way, and `send` says `false`. Else what a broken road has swallowed holds back every fresh packet, for up to 2.5 s after the road is whole again *(measured)*. And everybody is asked once a second whether they are there, because a page that says nothing by itself waits for that. With both a fresh packet is there 69 to 113 ms after a break with 25 ms each way, 218 to 238 ms with 60, and no old one before it. If the road also loses 5 of 100 packets it takes up to 0.9 s, far away 1.35 s *(measured)*. Only the engine could mend that rest.
+- **`most` is no number of players.** Chrome gives a line up a second or more before the `Host` does. So whoever comes back is there while their old line still counts. If the `Host` counted players, a full match would turn them away for good *(measured)*. That a match is full says the room alone.
+- **`send` keeps little.** What waits goes out before what is fresh. With room for 8 KB 86 old packets came first after 3 s without a road, up to 1.8 s old; with 1,500 bytes, as it is, 14 *(measured)*. More of them is not worth it: the relayed line carries the same ones. And once nothing has come from a player for 40 ms although something is on its way to them, at most 800 bytes are on their way, and `send` says `false`. Else what a broken road has swallowed holds back every fresh packet, for up to 2.5 s after the road is whole again *(measured)*. And everybody is asked once a second whether they are there, because a page that says nothing by itself waits for that. So a fresh packet is there 69 to 113 ms after a break with 25 ms each way, 218 to 238 ms with 60, and no old one before it. If the road also loses 5 of 100 packets it takes up to 0.9 s, far away 1.35 s *(measured)*. Only the engine could mend that rest.
 - **No word travels at the end of a line.** Why somebody has to go, the room has said before.
 - **`Origin` is not looked at**, although draft 02 asks for it. It is meant to keep a foreign page from using what a player is logged in with. Here nobody is logged in: the pass in the link is the key, and it came over the sealed line.
 
@@ -1473,8 +1466,6 @@ From nothing to a page in Chrome on 127.0.0.1:
 4. The server tells its settings (`0x2b603742 = 1` and `H3_DATAGRAM = 1`), Chrome asks with `CONNECT` and `:protocol webtransport`, draft 02, and any 2xx lets it in.
 5. A packet is one DATAGRAM frame: a zero byte, then the bytes.
 6. `close()` in the page ends the session, but Chrome leaves QUIC without a word. The server ends the connection itself.
-
-The finished trial had all this in one file of 88 lines *(measured)*.
 
 ### How `web.wires` uses it
 
@@ -1497,7 +1488,7 @@ A page with a content policy has to name the address under `connect-src` *(read)
 ### What was measured
 
 - A minute with 60 packets a second each way of 20 to 1,100 bytes: 3,600 of 3,600 came and came back, in five runs. 2 ms there and back in the middle.
-- 1,100 bytes fit from the first moment. Chrome itself takes 1,211 and drops longer ones without a word.
+- 1,100 bytes fit from the first moment. Chrome itself takes 1,211 and drops longer ones without a word. The other way it is 1,177 at first and 1,429 a moment later.
 - With 5 of 100 packets lost each way 514 to 528 of 600 came back, with 10 430 to 466, with 20 only 178 to 341 *(measured)*, because the engine holds packets back and `send` says `false`. So this line never stands alone: the relayed one and WebRTC carry the same packets beside it.
 - Chrome gives up a cut line after 7 s and is in again at once; the program notices after 8 s that a browser was killed *(measured)*.
 - Eight players cost 28 ms of one core a second and 2.9 MB, 32 players 89 ms and 4.1 MB. A handshake takes 0.4 ms. The program grows by 1.9 MB.
@@ -1506,9 +1497,9 @@ A page with a content policy has to name the address under `connect-src` *(read)
 
 ### Other browsers, and what would end it
 
-Firefox should work *(assumed: it speaks draft 02 and knows fingerprints since 125)*. Safari 26.4 has WebTransport but not draft 02 *(read)*; there `web_reach` fails at once and the page plays over its other lines. Whether our server's second setting is enough for Safari can only be seen on a Mac.
+Firefox should work: it speaks draft 02 and knows fingerprints since 125 *(assumed)*. Safari 26.4 has WebTransport but not draft 02 *(read)*; there `web_reach` fails at once and the page plays over its other lines. Whether the server's second setting is enough for Safari can only be seen on a Mac.
 
-When Chrome drops draft 02, `bquic` has to follow. The proof that it cannot be done *then* would be the shortest path above failing with the page's own error, and Chrome's network log (`--log-net-log`) showing which setting it misses. These two are "the smallest failing case with its cause" that the plan asks for. No other way depends on this one.
+When Chrome drops draft 02, `bquic` has to follow. If it does not, the shortest path above fails with the page's own error, and Chrome's network log (`--log-net-log`) shows which setting it misses: these two are the smallest failing case. No other way depends on this one.
 
 ## 7 The server program
 
@@ -1524,22 +1515,36 @@ floe-server [--rooms 4] [--port 4433] [--address 203.0.113.7] [--meeting https:/
 |---|---|
 | `house.plan(std.os.args())` | reads the command line into a `Plan`, or says in a sentence what is wrong with it |
 | `plan.own_folder()`, `own_port()`, `page_port()` | what belongs to one room |
-| `house.keep(plan, 480)` | the parent: it starts and restarts the rooms. `app` is the number of the game on Steam, given without its name: Blood refuses `app: 480` there |
+| `house.keep(plan, 480)` | the parent: it starts and restarts the rooms. 480 is the number of the game on Steam, given without its name: Blood refuses `app: 480` there |
 | `house.hold(plan) { mut life => play(mut life) }` | what a child does: it holds one room as long as it lives. `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold`. It needs `std.sys.Threads` and `std.sys.Process` as well, for the thread that finds a room standing still |
+| `house.Console.Live`, `house.Windows` | what a server has from the system: Ctrl+C, the lines that it writes, how much memory it holds. In the outer `provide` of `main`. A package that uses `house` says `Dep { name: "house", allow_ffi: true }` |
 | `life.goes_on(players)` | waits until the next tick is due. `false`: Ctrl+C was pressed, or nobody is here and this process holds more than 512 MB |
-| `life.tell(room.doors())` | writes down how others get in, whenever that has changed |
+| `life.tell(room.doors())` | writes down how others get in, only the lines that have changed |
+
+A match in a server is one `net.play`, and a room plays one after the other (`floe/house/main.blood`):
+
+```blood
+fn play(mut life: house.Life) needs { house.Console, net.Net, std.sys.Clock, std.tasks.Tasks } {
+    net.play(floe.rules.World.new(net.Net.now()), seats: floe.SEATS, player: false) { mut room =>
+        room.admit(.Everybody)
+        while life.goes_on(room.players().len()) { life.tell(room.doors()); room.step(floe.rules.Pad.default()) }
+    }
+}
+```
+
+**The console never holds a room up.** While somebody marks text in the old console window of Windows 10 no program gets a word out there. So a thread of its own writes, and up to 1,024 lines wait for it; what comes after them is lost.
 
 ### One process, one room
 
-In Blood a trap, such as a sum that overflows, ends the whole process. So a room is a process of its own: whatever goes wrong in it takes no other match along, and each has its own memory, sockets and threads. A process with all ways takes some 5 to 10 MB *(assumed; WebTransport with 8 players took 2.9 MB)*.
+In Blood a trap, such as a sum that overflows, ends the whole process. So a room is a process of its own: whatever goes wrong in it takes no other match along, and each has its own memory, sockets and threads. A process with all ways takes some 5 to 10 MB *(assumed)*.
 
-- **The parent** holds no room. It starts itself once for each room with `--room N` behind its arguments, all children in one job, so that Windows ends them with it. With `--steam` it puts `SteamAppId` and `SteamGameId` around each room, both the number of the game that `keep` was given.
-- **A child that ends** is started again: after 1 s, then 2, 4 and so on up to 60, and after 1 s again once a room has stood for 10 minutes. The parent writes `room 2 ended with 101, again in 4 s`.
+- **The parent** holds no room. It starts itself once for each room with `--room N` behind its arguments, each in a job of its own, so that Windows ends them with it. On other systems nobody does if the parent is killed. With `--steam` it puts `SteamAppId` and `SteamGameId` around each room, both the number of the game that `keep` was given.
+- **A child that ends** is started again: after 1 s, then 2, 4 and so on up to 60, and after 1 s again once a room has stood for 10 minutes. The parent writes `room 2 ended with 101, again in 4 s`; in place of the first half also `ended with signal 9` or `could not be started`.
 - **A room that stands still ends itself** (`house/still.blood`). To its parent it looks well. So `hold` starts a second thread, which looks once a second whether `goes_on` was called since its last look. After ten looks in a row without it, it writes `room 2 stands still, so a fresh one takes its place` and ends the process with 102, and the parent does the rest. It counts looks and not the time, so a PC that slept loses no room, and it begins with the first `goes_on`, so a room may start as slowly as it likes. A room that stands still is gone for its players as after a crash of a host: they play on without it.
-- **Ctrl+C** reaches the parent and the rooms. A room says goodbye, the match goes on among its players, and the process ends. The parent waits 5 s for all. The rooms start with `stdout: .Inherit, stderr: .Inherit, own_group: true` and never `detached`: so they are in the parent's console, and Ctrl+C gets there. A child that inherits none of its three streams gets a hidden console of its own *(read: `std/sys/win_process/spawn.blood`)*.
+- **Ctrl+C** reaches the parent and the rooms. A room says goodbye, the match goes on among its players, and the process ends. The parent waits 5 s for all. Pressing again or closing the window does not cut the goodbyes short: Windows waits until the ways have ended, after a closed window for 3.5 s. The rooms start with `stdout: .Inherit, stderr: .Inherit, own_group: true` and never `detached`: so they are in the parent's console, and Ctrl+C gets there. A child that inherits none of its three streams gets a hidden console of its own *(read)*.
 - **A room lives as long as its process.** One match follows the other in it, and its links stay the same. Two things change one: somebody is banned, and the meeting server gives the room a new code; or Steam gives the server another number after a break ([A server with tickets](#a-server-with-tickets)). Then the terminal shows the new link. A new process has a new word, a new code and a new Steam number, and prints them.
 - **The match of a room that fell over** goes on among its players as after any crash of a host. The new process does not go back into it: it opens a new room.
-- **Two folders cannot be one**: each room keeps its key in `FOLDER/room-N`.
+- **Each room has a folder of its own**, `FOLDER/room-N`, and keeps its key there.
 
 | `--port 4433` | for people by address (UDP) | for pages directly (WebTransport) |
 |---|---|---|
@@ -1547,7 +1552,15 @@ In Blood a trap, such as a sum that overflows, ends the whole process. So a room
 | room 2 | 4435 | 4436 |
 | room N | 4433 + 2 (N - 1) | one more |
 
-What is wrong with the command line is said in one sentence, exit code 2: `--rooms takes a number from 1 to 64.`, `--port takes a number from 1 to 65535.` (and 2 x rooms ports have to fit above it), `--address takes an address such as 203.0.113.7.`, `--meeting takes an address such as https://play.example.org.`, `There is no "--foo" here.`
+What is wrong with the command line is said in one sentence, exit code 2:
+
+- `--rooms takes a number from 1 to 64.`
+- `--port takes a number from 1 to 65535.`, and if the two ports of each room do not fit above it, with four rooms: `--port takes a number from 1 to 65528, because each room needs two ports.`
+- `--address takes an address such as 203.0.113.7.` It has to be a number, because nobody looks up names, and not `0.0.0.0` or `::`.
+- `--meeting takes an address such as https://play.example.org.`
+- `--folder takes the name of a folder.`
+- `--room takes the number of one of the rooms.`
+- `There is no "--foo" here.`
 
 ### How players get there
 
@@ -1558,31 +1571,31 @@ What is wrong with the command line is said in one sentence, exit code 2: `--roo
 | Address | `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK` | every PC |
 | WebTransport | nothing: pages get the link over the relayed line | pages, if `--address` is a public one |
 
-A way that is not open prints its sentence instead. A server stands in no list of open matches and is not found by quick match: its links are what you give to people. The word behind the address is only needed as long as the game does not let everybody in.
+A way that is not open prints its sentence instead. A server stands in no list of open matches and is not found by quick match: its links are what its owner gives to people. The word behind the address is only needed as long as the game does not let everybody in.
 
-Steam players are checked by ticket ([A server with tickets](#a-server-with-tickets)). For a real one `--steam` asks a person once for a `yes`.
+Steam players are checked by ticket ([A server with tickets](#a-server-with-tickets)). `--steam` asks a person once for a `yes`, and keeps it in `FOLDER/steam-yes` ([No test and no agent opens Steam](#no-test-and-no-agent-opens-steam)).
 
 ### Memory
 
 - Nothing below the room keeps anything of somebody who has left: lines, peers, members, tickets and calls go with them. What stays, so that a packet from before opens nothing: over plain UDP and on the web way the last sixteen seals, about 500 bytes each, and 40 bytes for each of up to 1,024 starts before them *(measured)*. And the bans of the match.
 - Blood's own server and the package `rtc` hold still: 3,156 KB after 400 visitors and 3,288 KB after 4,000; 4,028 KB after 100 WebRTC players and 4,112 KB after 500 *(measured)*.
-- An empty room whose process holds more than 512 MB ends, and a fresh one takes over. That is a net under a mistake, not a way to hide one: the acceptance run reads from outside how much eight rooms hold after every 100 of 1,000 players, of whom one half comes by address and the other half over the meeting server, and how much one process holds after every 100 of 1,000 matches. The last number may be at most 256 KB above the one after 200. If it is more, the last look is repeated for up to 150 s: every five minutes Windows wakes threads of its own in each program, 30 to 70 KB for each room, and lets them go again *(measured)*.
+- An empty room whose process holds more than 512 MB writes `room 2 holds more than 512 MB with nobody in it, so a fresh one takes its place` and ends, and a fresh one takes over. What counts is all that the process has taken for itself (`PrivateUsage`), also what Windows has put aside: memory that was lost and is never touched again would not be seen otherwise. That is a net under a mistake, not a way to hide one: the acceptance run measures how much eight rooms hold over 1,000 players, and how much one process holds over 1,000 matches ([checks.md](checks.md)). Every five minutes Windows wakes threads of its own in each program, 30 to 70 KB for each room, and lets them go again *(measured)*: whoever measures has to wait for that.
 
 ## 8 Strangers
 
-Whoever is not in the match, and whoever is and means harm. Everything here is a rule from the parts above, put together by what somebody might try. "Tested by" names the test in [part 9](#9-tests).
+Whoever is not in the match, and whoever is and means harm. Everything here is a rule from the parts above, put together by what somebody might try. The tests that send it stand beside those of each way ([part 9](#9-tests)).
 
 ### Floods
 
-| Over | What it costs them, and what holds it | Tested by |
-|---|---|---|
-| Steam | Valve's relay takes the packets. A call from a stranger waits 5 s and is closed; 16 at most, on a server 32, and for one more the oldest goes | "a stranger's call is not answered, and seventeen of them do not keep a friend out" |
-| The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept. Newcomers wait in a queue, 16 badges a round. In a full room somebody without a seat goes for the next one | "a connection that sends too much loses only its own messages", "nobody goes because others stand before them in the queue", "sixteen strangers at the door keep no friend out" |
-| UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share. For new lines the same holds once more | "ten thousand first words leave nothing behind", "whoever has a seat gets in while strangers knock without end" |
-| WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Whoever has eight addresses can still keep newcomers out for as long as they go on, with seven they cannot; five are enough for somebody who can also write the addresses of others on packets *(measured)*. Newcomers play over the relayed line meanwhile. 32 lines at once | the tests of `webtransport` |
-| WebRTC, from somebody with a seat; nobody else gets such a line | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. Many small pieces of data in one packet still cost one look each for every piece *(before the mend one packet of 1,156 bytes held a program for 65 to 143 ms: look1-harm)* | "one packet about what was given up has every waiting piece looked at a few times, not a hundred", "one packet of news has every chunk under way looked at once, however much news is in it" |
-| Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second, from all strangers together 120. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at | "sixteen silent lines at the door, and the next one still gets in", "a crowd at the door takes nothing from those who play", "a way that floods does not starve the others" |
-| The way to another match | Only whoever is `there` has a say: the `NO`, the list and the places of anybody else count for nothing. Whoever names the place that this player asks for, and so knows the link, can still say no in the name of that match | "somebody is where this player wants to go when they name that place, or when their line leads to that address", "door: whoever only stands at the door neither ends the way to somebody else nor leads it to themselves" |
+| Over | What it costs them, and what holds it |
+|---|---|
+| Steam | Valve's relay takes the packets. A call from a stranger waits 5 s and is closed; 16 at most, on a server 32, and for one more the oldest goes |
+| The meeting server | 1,500 messages and 512 KB a second for each connection, 4,096 connections, one room for each. What goes to a slow one is left out, never kept. Newcomers wait in a queue, 16 badges a round. In a full room somebody without a seat goes for the next one |
+| UDP | HI costs us one HMAC and 170 bytes and leaves nothing behind. Of SHOW 4 a second from one address and 256 from all strangers are looked at. People with a seat have their own share. For new lines the same holds once more |
+| WebTransport | 64 handshakes at once, 8 from one address, 3 s each; from half of them on newcomers have to prove their address first. Whoever has eight addresses can still keep newcomers out for as long as they go on, with seven they cannot; five are enough for somebody who can also write the addresses of others on packets *(measured)*. Newcomers play over the relayed line meanwhile. 32 lines at once |
+| WebRTC, from somebody with a seat; nobody else gets such a line | `rtc` keeps at most 128 KB of unfinished messages for a line, and each piece counts 256 bytes more than it has: some 510 pieces. One packet has each of them looked at a few times, however often it says the same: one FORWARD-TSN and one SACK of a packet count. Many small pieces of data in one packet still cost one look each for every piece. That is a change of this repository's in `vendor/rtc`: without it one packet of 1,156 bytes holds a program for 65 to 143 ms *(measured)* |
+| Any line | 16 that have not greeted, 5 s each. From one line 1,000 packets a second, from all strangers together 120. A way that has much to tell takes turns with those below it, and in one call of `next` at most 1,024 things are looked at |
+| The way to another match | Only whoever is `there` has a say: the `NO`, the list and the places of anybody else count for nothing. Whoever names the place that this player asks for, and so knows the link, can still say no in the name of that match |
 
 **What nothing here helps against:**
 
@@ -1617,7 +1630,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | UDP, before the address is proven | 1,200 bytes | 170 |
 | WebTransport | as QUIC prescribes, at most three times as much. A megabyte of rubbish drew less than 50 KB *(measured)*. Neither a first packet nor a forged address nor any of 12,000 pieces of rubbish drew more than three times its size *(measured)* | |
 | A card for WebRTC, from somebody with a seat in the match | up to 12 places, and we knock at each | about 10 small packets for each place within the 8 s of a try *(calculated from the package's pace)*. The next try waits longer each time |
-| MEET, over UDP, from somebody in the match | one address, or two | 4 packets of 1,200 bytes to each. At most nine such calls at once for each who tells |
+| MEET, over UDP, from somebody in the match | one address, or two | 4 packets of 1,200 bytes to each. At most nine such calls at once for each teller |
 | The meeting server | everything there is TCP and TLS: nobody can write another address on it | |
 
 ### Somebody takes another's place
@@ -1632,7 +1645,7 @@ Whoever is not in the match, and whoever is and means harm. Everything here is a
 | to use a Steam ticket that they got from somebody | it is made for the one who asked, good once |
 | to come in the place of a server or a player who may have got another number | they would have to say the 16 bytes that this one has said to each of the others and to nobody else |
 | to answer in the place of a server by address | whoever has met that server knows its key, and OK has to open with the secret behind it. At the very first call nobody knows a key: somebody on the way can then answer with a badge of their own. The caller sits in a false match, and the word is not given away |
-| to sign somebody else's start with a key of their own, on the way between two | the secret of the two is made of both whole badges, so nothing opens. "nobody on the way puts their own name on somebody else's line" |
+| to sign somebody else's start with a key of their own, on the way between two | the secret of the two is made of both whole badges, so nothing opens |
 | to repeat a SHOW or a whole match that they recorded | the seal of that start is still known, and its counts are used up |
 | to come back after a ban with another account and the same copy of the game | the owner of the copy is banned as well: the room sends the borrower out as soon as Steam has named them |
 | to come back after a ban with a new browser key | the code is a new one. Whoever gets the new link from a friend is a new person to us |
@@ -1645,7 +1658,7 @@ Two things that nothing prevents and that a game should show plainly: a changed 
 - **A link for WebTransport** is called only if it leads to an address of the internet (`may_reach`). So no member can make a browser ask its player for permission, or knock at the router in their home.
 - **Whoever runs the meeting server** sees which keys play together and when, how much they send, and can cut the relayed line. They cannot read, change or repeat a packet.
 - **Addresses.** Players with a direct line over WebRTC or UDP can find out each other's address. Over Steam only if both have allowed it there. Over the relayed line nobody can. A direct line over WebRTC or WebTransport is laid only between two who play in one match, so whoever has nothing but the link learns nobody's address by it.
-- **A dishonest host** can send a world whose sum is right and whose values make the rules of the game overflow. In Blood that ends the guest's program *(seen in the trial of the room with one wrong byte)*, and no way can tell. So this is a rule for every game: a tick begins by bringing every number of its world into its bounds. Floe does it, and its test feeds it random worlds (`game.md`).
+- **A dishonest host** can send a world whose sum is right and whose values make the rules of the game overflow. In Blood that ends the guest's program *(measured)*, and no way can tell. So this is a rule for every game: a tick begins by bringing every number of its world into its bounds. Floe does it, and its test feeds it random worlds ([game.md](game.md)).
 - **A guest who claims to be the host** gets nothing: places and the sign are taken only from the machine that the room has named, and MEET leads only to people whom the room's own list names. Whoever is on the way into a match does take a place from anybody they meet there, but they go nowhere until a room has given them a seat.
 
 ## 9 Tests
