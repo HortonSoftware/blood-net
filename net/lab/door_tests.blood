@@ -303,6 +303,56 @@ test "door: the same person at a second machine gets the chair, and the first on
     assert l.machines[2].core.status is .Out(.Elsewhere) && l.taken(0) == 1
 }
 
+// B sits there, and its first knock comes late, when C, a second machine of B's player, has that chair, or has had it. B hears nobody, so its line stays. A gave both of them the chair, and
+// whoever holds the room after A knows B only by an older list. The late knock changes nothing.
+test "door: a knock from before does not take the chair back from another machine of the same player" {
+    for (moves, leaves, long) in [(false, false, false), (true, false, false), (false, true, false), (true, true, false), (false, false, true)] {
+        let l = apart(4, Line {}, 1)
+        l.join(3, 0)
+        l.play(100)
+        l.join(1, 0)
+        let knock: Vec<u8> = []
+        while knock.len() == 0 { l.play(1); for f in l.flying { if f.from == 1 && f.to == 0 && f.bytes.len() > 1 && f.bytes[1].to_u64() & 7 == net.KNOCK { knock = f.bytes.clone() } } }
+        l.play(200)
+        assert l.taken(0) == 3
+        let seat = l.machines[1].core.me
+        l.sits_down(2, 1)
+        l.join(2, 0)
+        while l.machines[0].core.list.chairs[seat].start != l.machines[2].start { l.play(1) }
+        for k in [0u64, 2, 3] { l.lines[k * 4 + 1].dead = l.step + 2_000 }
+        while l.machines[2].core.game != l.machines[3].core.game { l.play(1) }
+        l.play(20)
+        assert l.machines[2].core.me == seat && l.taken(3) == 3
+        if moves { l.machines[0].core.leave() }
+        if leaves { l.machines[2].core.leave() }
+        l.play(30)
+        let holds = l.machines[3].core.game
+        let (h, taken, start) = ([i for i: u64 in 0..4 if l.machines[i].core.room && l.machines[i].core.game == holds][0], l.taken(3), l.machines[1].start)
+        assert l.machines[h].core.peers.any({ x => x.who.start == start })
+        if long { for x in mut l.machines[h].core.peers { x.sat -= net.COME } }
+        l.flying.push(Flight { from: 1, to: h, start: l.machines[h].start, due: l.step + 1, bytes: knock.clone() })
+        l.play(100)
+        let still = [i for i: u64 in 0..4 if l.machines[i].core.room && l.machines[i].core.game == holds][0]
+        // No knock is that late. After twenty seconds B may have been in many other matches, and its visits have begun again.
+        assert "$moves $leaves $long: ${l.taken(3)} chairs, ${still == h}, ${l.machines[3].core.list.chairs[seat].start == l.machines[2].start}" == "$moves $leaves $long: $taken chairs, true, ${!long}"
+    }
+}
+// B is still on its way and hears nothing of the chair that it has got, when C sits down on it. B's next knock has the same visit. It is told where its player is, and C stays.
+test "door: whoever is on the way learns that their player has come in at another machine" {
+    let l = apart(3, Line {}, 1)
+    l.join(1, 0)
+    for k in [0u64, 2] { l.lines[k * 3 + 1].dead = l.step + 130 }
+    l.play(40)
+    let seat = l.machines[0].core.list.chairs.find_index({ x => x.taken && x.start == l.machines[1].start }) ?? 99
+    assert seat == 1 && l.machines[1].core.visit.game == 0
+    l.sits_down(2, 1)
+    l.join(2, 0)
+    l.play(80)
+    assert l.machines[2].core.me == seat && l.taken(2) == 2 && l.machines[1].core.status is .Joining
+    l.play(130)
+    assert l.machines[1].core.status is .Out(.Elsewhere) && l.machines[2].core.me == seat && l.taken(2) == 2 && l.taken(0) == 2
+}
+
 // B's page is hidden, so B gives the room back as soon as it has it. C, a second machine of A's player, gets the chair in the steps between, as long as
 // B does not take the time since it took over for the time since it gave A's chair to somebody.
 test "door: the holder's player gets their chair at a second machine also from a page that gives the room back at once" {

@@ -742,7 +742,7 @@ The price: whoever has a line to somebody who is stuck can draw them into a matc
 |---|---|---|---|
 | shape | 32 | `World.shape`, `Pad.shape` and the number of seats mixed: the names, kinds and widths of all fields, also of those in the forms of an enum, and whether a number of a pad has a sign. How shapes and sums are computed belongs to format 1: whoever changes that gives `FORMAT` the next number | Another one: `NO` with `Differs`. A liar gets in and finds out by the sums (part 5.6) |
 | house | 1 | A program without a player | It gets no chair, unless it comes back to its own (5.1) |
-| visit | 8 | Which visit of this start it is: one more for each match that this program goes to | The same as at their chair: the list again. A later one: they left, forgot what they promised, and come anew (part 5.3), but only if nobody has sat down on that chair in the last 20 steps (new). An earlier one, or the one that has ended: a late knock, no answer. After 255 comes 0; later means 1 to 127 further on. A free chair forgets start and visit after 1,200 steps: no knock is that late, and whoever went to 128 other matches meanwhile would look earlier |
+| visit | 8 | Which visit of this start it is: one more for each match that this program goes to | The same as at their chair: the list again. A later one: they left, forgot what they promised, and come anew (part 5.3), but only if nobody has sat down on that chair in the last 20 steps (new). An earlier one, or the one that has ended: a late knock, no answer; the same when somebody else has that chair by now (5.1, new). After 255 comes 0; later means 1 to 127 further on. A free chair forgets start and visit after 1,200 steps: no knock is that late, and whoever went to 128 other matches meanwhile would look earlier |
 
 Without the visit a machine that left and came back at once would get its old life back, while somebody else still holds the word it gave away: one machine with two votes. And a knock that arrives late would give a chair to nobody (new; `steam-judge.md` met the second fault in its own version).
 
@@ -954,6 +954,8 @@ At 120 ms round trip a guest is 7 ticks for the way and 2 to 5 for the margin ah
 
 **Gone after 24 steps**, 0.4 s, in which nothing came forward (2.1). The same piece of a world once more is no sign of life. A silence of 300 ms never replaced a room in 1,200 tries, one of 500 ms did in 118 of 120 (measured, moves). It is shorter than the 60 ticks ahead, so there is time to change the room before anybody stands still.
 
+**Gone at once** (new): whoever this machine said yes to has left as well, in the same moment as the room. It does not wait for them, and takes the yes of whoever is still there.
+
 **Patience** (new). The proven code waits 24 steps for the one it said yes to, then names another. A new room needs three ways: the naming, the yes to it, its first word. When they take longer than the 24 steps, the names overtake each other. After a crash of the holder, with four players 400 ms apart, 30 of 30 matches stood still for good (measured, breaker, `p-distance`). With one of four that far away it was 23 of 40, at 500 ms all 40 (`p-onefar`). So:
 
     tries      how often this machine has said yes since a tick was last settled
@@ -1050,6 +1052,7 @@ Only the holder answers a knock; the others keep silent, because the ways connec
 | 3 | One of `ids`, or `owner`, is on the list of bans | `NO` `Banned`: "You cannot join this match." |
 | - | They were sent out, and the knock carries the number of this match: their machine came by itself (5.7, new) | `NO` `Removed` |
 | 4 | They are the machine of a chair (3.1), and the visit is the one of that chair | The list again. If that visit has ended: no answer |
+| - | They had a chair with that visit or with a later one, less than 1,200 steps ago, and by now somebody else has it (new) | `NO` `Elsewhere` if that is another machine of theirs, else no answer. Mostly it is a knock from before, and it would throw their player out at the other machine. Or they are still on the way: then they hear where their player is |
 | 5 | They are the machine of a chair with a later visit, or have proven one of the ids of a chair | They come back (5.3), but only when this room has given that chair to nobody in the last 20 steps: an honest program waits that long before it knocks again, and each chair costs every machine a new list (new). No answer from a program without a player that has heard nobody with a seat for 600 steps and is stuck: they would sit there and wait for the others (6.8, point 4, new) |
 | - | Somebody else has that `start` for their own | No answer (3.1) |
 | 6 | The door is `Nobody` | `NO` `Closed`: "This match lets nobody in." |
@@ -1098,7 +1101,7 @@ Its match is gone from its memory. It opens a room for one. The place to go back
 
 ## 5.6 A world that differs
 
-After each word a guest compares the sum of its world with the room's. The room is right by definition.
+After each word a guest compares the sum of its world with the room's. The room is right by definition. It takes the sum of its own world anew each time, also for a tick that it closed itself before, as the room (new): a sum from then says nothing of the world that it has now, and it would see only later that something is wrong.
 
 1. **The first time.** The guest keeps a copy of its world for that tick, takes back the ticks of that word, and asks for the room's world of exactly that tick (`want.at`). Meanwhile it plays on, and its `fit` stays what it was: if the holder's world is the odd one, everybody else differs, and somebody must be able to take over. If the room changes before the world is there, the copy and the wish for it are dropped, and the sums of the new room decide (new). It is the same with whoever missed that room's whole world: the first word of the new room shows whether this one is needed as well (new). When the world is there it finds the first field that is not the same, notes it, takes the world over, and runs to the present. The player sees a correction. Nothing is said: one bit that fell over in the memory of one machine is no news.
 2. **The second time** in the same match `trouble()` says it: "tick 4012: animals[3].x is 12.5 here and 12.25 in the room". It stays until this player goes to another match. (`World.differs` gives ".animals[3].x is 12.5 here and 12.25 in the room"; the core leaves out the first dot.) From now on its `fit` is 1 at most: a machine that computes wrongly gets the room only if there is nobody better (new). Not after the first time, because one fault of the holder makes everybody else wrong once.
@@ -1847,6 +1850,10 @@ These have to be there at the end. The files have more small ones beside them, f
 | goodbye: whoever leaves has said it often enough after one step | 6.6, point 2. The holder or its guest crashes or falls asleep in the step after, and the other one goes on |
 | goodbye: whoever leaves two matches in one step says its last words in both | 6.6, point 2. The world of the other match and the word that it is out there come while it sleeps |
 | goodbye: last words count also when the list that says whose they are comes later | 6.6, point 4: for the heir, and for whoever hands them on; also when somebody else has handed them on. Not after one packet, not for another stay, not from somebody else's line; of nine the newest eight, and none in the next match |
+| goodbye: what somebody said twice before the chair was somebody else's counts without a third time | 6.6, point 4 |
+| goodbye: nobody waits for whoever left in the same moment as the room | 4.6: whoever has said yes to somebody who has left is adrift at once, and takes the yes of whoever is still there |
+| goodbye: an heir to whom a world was sent gets the ticks after it and those before it | 6.6, point 2: nobody knows whether the world has come |
+| list: whoever says that theirs is old is named after somebody whose list is new | 6.5 |
 | goodbye: whoever leaves while nobody holds the room sends its heir the list as well | 6.6, point 2. Four real machines: without it the last one stands still for good |
 | goodbye: whoever leaves sends no list to the one who made it, and none of another history | 6.6, point 2 |
 | goodbye: whoever came while this machine heard nothing hears its last words as well | 6.6, point 2: once in every step, like everybody else, also when they were last heard in another match; then the line stays |
@@ -1896,6 +1903,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | wrong: both guests differ, the holder crashes, and the match goes on | 5.6, 3.5: whoever differs keeps its `fit` |
 | wrong: whoever was wrong twice is not named while there is somebody else | 5.6 |
 | wrong: whoever gets a second world before a tick is settled shows the first one nowhere | 8.4, `sure()` |
+| wrong: a sum from before says nothing of the world that a machine has now | 5.6 |
 | wrong: a world that was packed before the room asked again sets nobody back; wrong: an old world that comes again and again keeps nobody from going on | 6.3, rule 7; 4.6: it is no sign of life |
 | rule: a slow member does not set off new numbers | 6.4: the two matches of the trial, 4 players with one at 400 ms and 6 with one at 333 ms, and 7 players with ordinary ways of 5 steps and one of 9. One goodbye, two minutes: at most 6 new numbers, and none in the second minute |
 | patience: a match over 400 ms goes on after a crash | 4.6: three and four players 400 ms apart, and four of whom one is 400 or 500 ms away |
@@ -1921,6 +1929,8 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | joiner: a large world arrives over a bad line | About 160 KB with 30% loss |
 | door: a knock said twice is one chair | 5.1 |
 | door: a knock that comes late gives no chair | 3.4: a person who comes and goes four times, 60% of the packets late. With `(seed: u64)` |
+| door: a knock from before does not take the chair back from another machine of the same player | 5.1: at the room that gave both of them the chair and at the next one, with that machine there and after it has left. After 1,200 steps the visit counts for nothing |
+| door: whoever is on the way learns that their player has come in at another machine | 5.1: `Out(Elsewhere)`, and the other machine stays |
 | door: whoever comes back gets their chair | 5.3: the same seat, another life |
 | door: somebody banned stays out, also after the room has moved | 5.7 |
 | again: three players, both guests start their games again, and the match goes on as a new one | 6.8 |
@@ -2255,6 +2265,10 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | Whoever comes into another match and is out in the same step says nothing in the one before, or only once | 6.6, point 2 | beside random matches, seeds 15705, 71154 and 86825 | goodbye: whoever leaves two matches in one step says its last words in both |
 | Whoever leaves says it only once the first time; or a program that ends says it twice more in the next step | 6.6, point 2 | random matches, seed 74505 | goodbye: whoever leaves has said it often enough after one step; referee: whoever leaves says it twice in that step, and once in every other one |
 | The heir looks whether it is adrift before it takes the word | 6.6, point 4 | - | goodbye: no press is lost |
+| What somebody said before their chair was somebody else's counts from the beginning | 6.6, point 4 | - | goodbye: what somebody said twice before the chair was somebody else's counts without a third time |
+| Whoever has said yes to somebody who left in the same moment as the room waits for them | 4.6 | - | goodbye: nobody waits for whoever left in the same moment as the room |
+| An heir to whom a world was sent gets only the ticks after it, or only those before it (two rows) | 6.6, point 2 | - | goodbye: an heir to whom a world was sent gets the ticks after it and those before it |
+| Whoever is to be named does not say that their list is old | 6.5 | - | list: whoever says that theirs is old is named after somebody whose list is new |
 | Last words of somebody who is not on the list are dropped, or only when somebody else hands them on; or they count for any stay, from any line, or after one packet; or all of them are kept, or also for the next match | 6.6, point 4 | random matches, seed 55566 | goodbye: last words count also when the list that says whose they are comes later |
 | Last words that somebody hands on who is not on the list are dropped; or they count when a list has that start, on whatever line it came; or twice, however often they came; or again and again; or without any such list; or they take the place of what the leaver said (seven rows) | 6.6, point 4 | random matches, seed 67608 | goodbye: last words count also when the list that says who hands them on comes later; goodbye: last words count also when the list that says whose they are comes later; goodbye: whoever was out before this machine came says which place they had |
 | Whoever leaves does not say which place it had; or says it also with a list of another history, or on top of the word of whoever sat there before (three rows) | 6.6, point 4 | random matches, seed 34457 | goodbye: whoever leaves says which place it had |
@@ -2335,12 +2349,14 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | The successor is not sent the ticks it lacks | 4.2 | a small test, seed 5 | begin: the others send what the successor lacks |
 | Mail that waited during a sleep is a sign of life | 4.2, point 3 | - | sleep: what waited is no sign of life |
 | The sums are not compared | 5.6 | a small test, seed 0 | wrong: a machine whose world is spoiled gets the room's, and the second time the field is named |
+| A guest compares the sum that it took of a tick when it closed that one itself | 5.6 | random matches, seed 348568 | wrong: a sum from before says nothing of the world that a machine has now |
 | Whoever differs says `fit` 0 | 5.6 | - | wrong: both guests differ, the holder crashes, and the match goes on |
 | Whoever misses a world says `fit` 0 for ever; or never; or whoever knows more is not looked at, or is waited for although they cannot hold the room; the wish for a world outlives its room (five rows) | 6.5, 5.6 | random matches, seeds 68406 and 86022 | begin: whoever misses the world of a room that is gone ...; begin: whoever misses a world lets somebody hold the room ...; agree: the wish for a world ends ... |
 | Whoever was wrong twice is as good as anybody | 5.6 | - | wrong: whoever was wrong twice is not named while there is somebody else |
 | `sure()` still shows the world that somebody took before the one that they have now | 8.4 | random matches, seed 58917 | wrong: whoever gets a second world before a tick is settled shows the first one nowhere |
 | Whoever wants a world takes one from before what they have, because its pieces have a newer number | 6.3, rule 7 | random matches, seed 74867 | wrong: a world that was packed before the room asked again sets nobody back |
 | The visit is not looked at | 5.1, line 4 | - | door: a knock that comes late gives no chair |
+| A knock from before gets a chair as soon as somebody else has the one that it was for; or a visit from before counts for good; or whoever is still on the way hears nothing (three rows) | 5.1 | random matches, seed 306880 | door: a knock from before does not take the chair back from another machine of the same player; door: whoever is on the way learns that their player has come in at another machine |
 | A later visit gets a new chair at once, whoever sat down there last | 5.1, line 5 | every knock costs every machine a new list | door: whoever knocks again and again with another visit is given a chair three times a second |
 | Whoever gave the room away as the only one with a say counts as alone and waits for good | 6.5 | seed 4576 and six more | home: whoever gave the room away as the only one with a say takes it back when nothing comes of it |
 | A room that has just begun gives its better home the room back at once, or the holder gives it away for the same knock again and again | 5.3, 6.5 | the room goes to and fro three times a second, and the newcomer never comes in | door: the holder's player gets their chair at a second machine also from a page that gives the room back at once; door: the room moves once for a machine of the holder's player that cannot reach the next one |

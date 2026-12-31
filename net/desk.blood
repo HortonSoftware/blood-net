@@ -91,6 +91,8 @@ fn Core.came<W, P: Copy + Default, C>(mut c: Core<W, P, C>, peer: Peer, move who
     }
     c.peers.push(Near { peer, who })
 }
+/// Whether a visit comes after another one. They count to 255 and begin again.
+fn is_after(visit: u64, old: u64) -> bool { let later = (visit + 256 - old) % 256; later > 0 && later < 128 }
 /// The ways know somebody better by now. An id that has come to light may be banned, and whoever is away can be known by it when they come back.
 fn Core.learn<W, P: Copy + Default, C>(mut c: Core<W, P, C>, who: Who) {
     if !c.room || !c.followed() { return () }
@@ -162,10 +164,14 @@ fn Core.knocked<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     if !c.room || (game != 0 && game != c.game) { return () }
     let (who, seats) = (c.peers[n].who.clone(), c.setup.seats)
     if c.seat_of(from) is .Some(i) {
-        let (p, later) = (c.list.place(i), (k.visit + 256 - c.list.chairs[i].visit.to_u64()) % 256)
-        if later == 0 && c.list.chairs[i].taken && c.others[p].told + KNOCK_AGAIN <= c.clock { c.send_list(p, from) }
+        let (p, visit) = (c.list.place(i), c.list.chairs[i].visit.to_u64())
+        if k.visit == visit && c.list.chairs[i].taken && c.others[p].told + KNOCK_AGAIN <= c.clock { c.send_list(p, from) }
         // The visit that has ended, or a knock from before it that comes late.
-        if later == 0 || later > 127 { return () }
+        if !is_after(k.visit, visit) { return () }
+    } else if c.clock < c.peers[n].sat + COME && !is_after(k.visit, c.peers[n].visit) {
+        // By now somebody else has the chair that they had with it. If that is their player at another machine, a knock from before must not throw them out there.
+        if c.plays_elsewhere(who) is .Some(why) { c.answer(from, .Some(why)) }
+        return ()
     }
     if c.holds_back(n) { return () }
     if k.shape != c.shape() { c.answer(from, .Some(.Differs)); return () }
@@ -463,6 +469,8 @@ fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     // What this player wanted is over once somebody else has the say, also if it comes back to them.
     if !c.hosts() { c.porter.wants.clear() }
     c.obey()
+    // Once somebody else has their chair a knock from before can still come.
+    for x in mut c.peers { for s in c.list.chairs { if s.taken && s.start == x.who.start { x.visit = s.visit.to_u64(); x.sat = now } } }
     let last = c.row(c.confirmed + KEPT - 1)
     c.watch(last)
     if c.begins_again() || !c.room || !c.followed() { return () }
