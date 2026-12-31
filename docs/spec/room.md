@@ -769,6 +769,7 @@ A **member** has a chair in my list and says the life that I know there. **The r
 | Stuck | One under a newer number than any of which I have heard a word. But if mine came under such a number too, only under a still newer one, or under the same one with more changes |
 | Stuck | One of the newest room that I know of, with more changes than mine; or, if I know nobody, any that comes under another number than mine did |
 | Stuck | The same of the room in whose number I stand, back to the first number of its line. But if I know nobody, not while I hear somebody who stands in a newer number of the room that my list is from |
+| Stuck, and not the newest | One under a number between the one under which mine came and the one in which I stand. It is no better for telling who had a say, so I count by it as by one of another history (5.8). But it has those who are here with the lives that they have now, and we can send each other what we lack |
 
 Under one number only its room changes the list, one change after the other. So there the one with more changes is newer, whoever has it; between two rooms the count says nothing. One with fewer changes than mine, under the very number under which mine came, is from before it and never counts, also when I have heard no word of that room: whoever held it may have gone back to an older one. Nobody may have the last list of a room that is gone, so an older one has to do: whoever refuses it stands still for good beside the only one who could help (measured). If the holder's list shows me with another chair or life, I come anew. What I may count by a list of another history is in 5.8.
 
@@ -788,7 +789,7 @@ A stuck guest with the newest list, who knows everybody in it, also shows it onc
 **Whoever sees that they are out**, stuck, by a list from somebody who has a chair in it:
 
 - Under the number in which I stand, and the list says why: I give my last words to whoever sent it, under the place and life that it gives them (6.6), and my player reads why.
-- Under a newer number than any that I have heard of, and I have words of others: I give all of them to whoever sent it, and go back into that match by myself. I knock on as long as anybody with a line speaks of it, because nothing else would bring me back. If it refuses, my player reads why.
+- Under a newer number than any that I have heard of, and I have words of others: I give all of them to whoever sent it, and go back into that match by myself. I knock on as long as anybody with a line speaks of it, because nothing else would bring me back. Whoever has said nothing of it since I set out may be gone, and then my player reads that nobody answers. If it refuses, my player reads why.
 - Without such words I stay where I am: nobody waits for me.
 - The last words that I keep of somebody whom the list names go on to whoever sent it as `PASSED`, once for each time that it comes.
 
