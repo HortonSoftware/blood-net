@@ -770,7 +770,7 @@ A **member** has a chair in my list and says the life that I know there. **The r
 | Stuck | One of the newest room that I know of, with more changes than mine; or, if I know nobody, any that comes under another number than mine did |
 | Stuck | The same of the room in whose number I stand, back to the first number of its line. But if I know nobody, not while I hear somebody who stands in a newer number of the room that my list is from |
 
-Under one number only its room changes the list, one change after the other. So there the one with more changes is newer, whoever has it; between two rooms the count says nothing. Nobody may have the last list of a room that is gone, so an older one has to do: whoever refuses it stands still for good beside the only one who could help (measured). If the holder's list shows me with another chair or life, I come anew. What I may count by a list of another history is in 5.8.
+Under one number only its room changes the list, one change after the other. So there the one with more changes is newer, whoever has it; between two rooms the count says nothing. One with fewer changes than mine, under the very number under which mine came, is from before it and never counts, also when I have heard no word of that room: whoever held it may have gone back to an older one. Nobody may have the last list of a room that is gone, so an older one has to do: whoever refuses it stands still for good beside the only one who could help (measured). If the holder's list shows me with another chair or life, I come anew. What I may count by a list of another history is in 5.8.
 
 **Who hands a list on.** Whoever is adrift, to each whom they heard in the last 8 steps, at most once in 20 steps. To the one that I have said yes to and that has not begun also when I am not adrift, and every 4 steps, because it does not wait for long.
 
@@ -1815,7 +1815,7 @@ A player who was away for longer hears `STRANGER` and comes in again (3.3). Whoe
 
 - a new `game`, and a first number with itself as the only one in the rule;
 - the world as it stands here, with its guesses;
-- the same list and the same door, with the old `game` as the newest of the last four numbers that it came out of. Whoever has said goodbye has no chair in it. Everybody else keeps theirs, and their seat is `Away`. As long as somebody with such a chair has never been heard in it, the holder sends them the list every 16 steps, if there is a line to them.
+- the same list and the same door, with the old `game` as the newest of the last four numbers that it came out of. Whoever has said goodbye has no chair in it. Everybody else keeps theirs, and their seat is `Away`. Whoever opens it has the chair that they have in the world, also when they were out by the last list of the old match: a room can be gone before it has said so. As long as somebody with such a chair has never been heard in it, the holder sends them the list every 16 steps, if there is a line to them.
 
 **Who follows** (`go_along`). Nobody has to press anything a second time. What counts is a complete list of another match, from the machine that holds it, with a chair for this `start`.
 
