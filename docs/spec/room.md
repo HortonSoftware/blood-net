@@ -600,27 +600,26 @@ In a window: `games/stars` with `games/stars_pc` ([first-game.md](../first-game.
 
 | Status | When | Sentence |
 |---|---|---|
-| `Out(why)` | For 300 steps after a match refused this player or sent them out. It ends earlier when they call `admit`, `invite`, `seek`, `join` or `leave`, or when somebody new sits down here. Not for a refusal while a search is on, nor for one of a way that the machine went by itself | `why.told()` |
+| `Out(why)` | For 300 steps after a match refused this player or sent them out. It ends earlier with `admit`, `invite`, `seek`, `join` or `leave`, or when somebody new sits down here. Not for a refusal during a search, nor for one that this player did not ask for | `why.told()` |
 | `Seeking` | `seek` was called and nobody else has a seat, also on the way to a match that was found | Looking for other players ... |
-| `Joining` | On the way to another match: knocking, or taking the list and the world. Not while a machine comes anew into its own match | On the way to the other match ... |
+| `Joining` | On the way into another match. Not while a machine comes anew into its own | On the way to the other match ... |
 | `Retrying` | Not alone, and nothing has come forward here for more than 60 steps | The line is down. Trying to get back in ... |
 | `Joined` | Somebody else has a seat, or another machine holds the room | You are in the match. |
-| `Open` | This machine holds the room, nobody else has a seat, the door is not `Nobody`, and at least one way in is `open`. The room asks `Net.doors()` once a second | Others can come in. |
+| `Open` | The door is not `Nobody`, and at least one way in is `open`. The room asks `Net.doors()` once a second | Others can come in. |
 | `Alone` | Otherwise | You are playing alone. |
 
-- **Alone** is a machine that is the only one in its rule, whose last yes names itself, and which has settled a tick of its number or was the only one in the rule before as well. So a player who is alone on a server is not alone: that server holds the room, and they have to read when it falls silent.
-- **"Come forward"** means: for a guest a tick is newly confirmed, or a piece of the room's world has come that was missing; for the holder a tick is newly settled. A room that begins or is given up brings no tick, so that alone is no sign of life.
+- **Not alone** is also whoever has nobody else on the list but still needs somebody: a player who is alone on a server, and a room that has sent out all others and has not settled a tick without them.
+- **"Come forward"** means: for a guest a tick is newly confirmed, or a missing piece of the room's world has come; for the holder a tick is newly settled. A room that begins or is given up brings no tick, so that alone is no sign of life.
 - A guest whose line is down does not make the holder `Retrying`: `Player.here` of that seat becomes false.
-- `Retrying` is the moment for a game to offer "Play on without them", `play_on` (6.8).
 
 ## 2.2 The states of a machine
 
 | State | What it is | What it does in every step |
 |---|---|---|
 | ROOM | Holds the room | Closes a tick, says it to every guest, takes what they say |
-| HELD | Holds the room, but has used up its lease (4.5) | Closes nothing. Its own player runs ahead like a guest, at most 60 ticks. Goes on speaking |
-| GUEST | Has a chair and hears the room | Runs ahead of the room's word, sends what its player holds down |
-| ADRIFT | Nothing came forward for 24 steps, longer on a slow line (4.6); or whoever it said yes to has left | Runs ahead until 60 ticks beyond the last word, then its world stands still. Speaks to everybody. Looks for a new holder. After 60 steps it is stuck and says so |
+| HELD | Holds the room, but has used up its lease (4.5) | Closes nothing. Its own player runs ahead like a guest |
+| GUEST | Has a chair and hears the room | Runs at most 60 ticks ahead of the room's word, says what its player holds down |
+| ADRIFT | Nothing came forward for 24 steps, longer on a slow line (4.6); or whoever it said yes to has left | Runs ahead until those 60 ticks are used up, then its world stands still. Speaks to everybody, looks for a new holder |
 | WAITING | Said yes to a number that has not begun here | Like ADRIFT, and is patient (4.6) |
 | WRONG | A guest whose sum was not the room's | Plays on, asks for the room's world |
 | KNOCKING | Wants into a match | Knocks every 20 steps |
@@ -629,75 +628,74 @@ In a window: `games/stars` with `games/stars_pc` ([first-game.md](../first-game.
 | BUSY | The game has not called `step` for 50 ms | The stand-in does all of the above, without new presses (part 7) |
 | ASLEEP | The program does not run at all | Nothing |
 
-KNOCKING, LOADING and PARTING lie beside the state in the present match, BUSY over all of them. So a player who follows an invitation keeps playing until the new world is there.
+KNOCKING, LOADING and PARTING lie beside the state in the present match, BUSY over all of them. So a player who follows an invitation keeps playing until the new world is there. A machine that is stuck is still ADRIFT, WAITING or HELD.
 
 A match for one is ROOM with one seat taken. It closes a tick with the player's own presses at the moment the tick is due, so nothing in it is ever guessed or corrected.
 
 ## 2.3 Every way from one to another
 
-**Alone, and the way into another match**
+What the player reads changes only where it is said here.
 
-| From | What triggers it | To | What the player reads |
-|---|---|---|---|
-| start | `play`, `open` | ROOM. The first step puts up a sign, also at a closed door: by it the ways know which game this is and who sits here | You are playing alone. |
-| ROOM, alone | `admit`, `invite`. Or `wish()` gives "": the page was loaded anew while its door was open, or its player has opened a link and nobody is there | ROOM with another sign | "Others can come in." as soon as a way in is open |
-| ROOM, alone | `seek` | ROOM; the sign says `Everybody` and `seek`. What a way finds comes from `wish()`: KNOCKING. If that match refuses, the search goes on (5.9) | Looking for other players ... |
-| ROOM, alone | `leave` | ROOM; the door is `Nobody`, the search has ended | You are playing alone. |
-| any | `join(place)`; or `wish()` gives a place: an accepted invitation, "Join Game", an opened link. Whoever still waits to leave (6.6) has left first, or they would knock at the match that they want to be out of | KNOCKING | On the way to the other match ... |
-| KNOCKING | `dial` gave `false` | ended | `Out(NoSuchRoom)` |
-| KNOCKING | `Refused(why)` of the way, or `NO` of the holder | ended | `Out(why)`. Nothing if they are at that place already (part 0, point 9), or if the other one has sat down here meanwhile (5.1) |
-| KNOCKING | 30 knocks at each who came, no answer; or nobody came and nothing was refused for 2,400 steps | ended | `Out(NoAnswer)` |
-| KNOCKING | The list is complete and has this start with this visit in it | LOADING | the same |
-| LOADING | Nothing from that match for 120 steps | KNOCKING with the same visit | the same |
-| LOADING | The world is complete and right | GUEST there, PARTING from the match before | The new world, at once. "You are in the match." |
-| KNOCKING, LOADING | `leave` | ended | what it was before |
+**Alone, and the way into a match**
 
-A way that a machine goes by itself (3.3, 6.8) looks the same, but it ends after 120 steps without an answer, and the player reads no refusal, except of a match into which it has given its last words.
+| From | What triggers it | To |
+|---|---|---|
+| start | `play`, `open` | ROOM. The first step puts up a sign, also at a closed door: by it the ways know which game this is and who sits here |
+| ROOM, alone | `admit`, `invite`; or `wish()` gives "": the page was loaded anew while its door was open, or its player has opened a link and nobody is there | ROOM with another sign: "Others can come in." as soon as a way in is open |
+| ROOM, alone | `seek` | ROOM; the sign says `Everybody` and `seek`. A match that a way finds comes from `wish()`; if it refuses, the search goes on (5.9) |
+| ROOM, alone | `leave` | ROOM; the door is `Nobody`, the search has ended |
+| any | `join(place)`; or `wish()` gives a place: an accepted invitation, "Join Game", an opened link. Whoever still waits to leave (6.6) has left first, or they would knock at the match that they want to be out of | KNOCKING |
+| KNOCKING | The list is complete and has this start with this visit in it | LOADING |
+| LOADING | The world is complete and right | GUEST there, with the new world at once; PARTING from the match before |
+| LOADING | Nothing from that match for 120 steps | KNOCKING with the same visit |
+| KNOCKING, LOADING | `leave` | The way has ended, the match before goes on |
+| KNOCKING | `dial` gave `false` | The same, `Out(NoSuchRoom)` |
+| KNOCKING | `Refused(why)` of the way, or `NO` of the holder | The same, `Out(why)`. Nothing is said if they are at that place already (part 0, point 9), or if the other one has sat down here meanwhile (5.1) |
+| KNOCKING | 30 knocks at each who came, no answer; or nobody came and nothing was refused for 2,400 steps | The same, `Out(NoAnswer)` |
 
-**In a match where all is well**
+A way that a machine goes by itself (3.3, 6.8) ends after 120 steps without an answer, and the player reads no refusal, except of a match into which it has given its last words.
 
-| From | What triggers it | To | What the player sees |
-|---|---|---|---|
-| ROOM | A knock that passes 5.1 | ROOM; the knocker has a chair | The name appears, `here` is false |
-| ROOM | The first press of a newcomer is in time | ROOM; asks everybody again under a new number with them in the rule | `here` is true, the seat is `Here` |
-| ROOM, not alone | `Hidden(true)` and somebody better is there; or a better home was steady for 300 steps, and this room is older than 40 | WAITING, then GUEST: it names them and stays in the match | nothing |
-| ROOM | The lease is used up | HELD | Nothing. After 60 steps "The line is down ..." |
-| HELD | Enough guests have the ticks after all | ROOM | A correction at most |
-| ROOM, HELD | A word of a newer number; or it hears of a newer number while it is adrift | GUEST or WAITING | At most 64 ticks change under its feet, faded |
-| GUEST | The sum of its world differs from the room's | WRONG | nothing |
-| WRONG | The room's world for that tick has come | GUEST | A correction that fades |
-| WRONG | Wrong again within 60 ticks after a fresh world, or for the fourth time in 36,000 steps | PARTING; ROOM of a new match, alone | `Out(Differs)`, and `trouble` keeps the field |
+**In a match**
+
+| From | What triggers it | To |
+|---|---|---|
+| ROOM | A knock that passes 5.1 | ROOM; the knocker has a chair, `here` is false |
+| ROOM | The first press of a newcomer is in time | ROOM under a new number with them in the rule; the seat is `Here` |
+| ROOM, not alone | `Hidden(true)` and somebody better is there; or a better home was steady for 300 steps, and this room is older than 40 | WAITING, then GUEST: it names them and stays in the match |
+| ROOM | The lease is used up | HELD |
+| HELD | Enough guests have the ticks after all | ROOM |
+| ROOM, HELD | A word of a newer number; or it hears of one while it is adrift | GUEST or WAITING. At most 64 ticks change under its feet, faded |
+| GUEST | The sum of its world differs from the room's | WRONG |
+| WRONG | The room's world for that tick has come | GUEST, with a correction that fades |
+| WRONG | Wrong again within 60 ticks after a fresh world, or for the fourth time in 36,000 steps | It leaves: `Out(Differs)`, and `trouble` keeps the field |
+| any | `leave`, the game returns, the page closes | It leaves. The others notice nothing |
+
+**To leave** is PARTING, with its last words to an heir (6.6), and, if the program runs on, ROOM of a new match, alone, with the world as it stands. `leave` acts only when it is clear whom the word of this machine is for: for a guest once another tick has closed, for the holder once the others have come over to its number. It waits at most 90 steps, and not at all when nothing has come forward for 60.
 
 **When nothing comes forward**
 
-| From | What triggers it | To | What the player sees |
-|---|---|---|---|
-| GUEST | Nothing came forward for 24 steps | ADRIFT | Nothing. After 60 steps "The line is down ..." |
-| ADRIFT, WAITING | A word that it takes brings a new tick | GUEST | Nothing, or a correction that fades in a fifth of a second |
-| ADRIFT | It hears enough others who are adrift too, and `pick` finds somebody (6.5) | WAITING; it has named them and said yes | nothing |
-| ADRIFT, GUEST | It hears a higher number from somebody it may say yes to (6.3) | WAITING | nothing |
-| WAITING, for itself | Enough yes, and nobody among them knows more | ROOM | nothing |
-| WAITING | Its patience is over | WAITING or ADRIFT; it names again | nothing |
-| GUEST, ADRIFT, WAITING | It is sent out: `NO` with `Removed`, `Banned` or `Elsewhere` from a machine that counts, or while stuck a newer list or a `Left` of `Peer { id: 0 }` that says so (3.3) | PARTING; ROOM of a new match, alone | `Out(why)` |
-| GUEST, ADRIFT, WAITING | Its match goes on without a chair for it, or with a holder that its list does not know (3.3) | It comes anew by itself | After 60 steps "The line is down ...", then "You are in the match." |
-| any, stuck | `play_on` | PARTING; ROOM of a new match with the same world and the same chairs. Whoever is stuck too and hears of it follows (6.8) | "You are in the match.", the missing with `here` false |
-| any, not stuck | `play_on` | the same | nothing |
-| any, stuck | Somebody who has a chair started their game again and has knocked here for 60 steps, and without their old word the match can never go on (6.8) | As with `play_on`, by itself | The same; whoever knocked is back in their seat |
-| any, stuck | The program without a player that had a chair here started again and speaks of another match, and without its old word this one can never go on; or a match shows itself that came out of this one (6.8) | KNOCKING there | "On the way ...", then "You are in the match." |
-| any, stuck | Nothing of all this | The same. Only a line that comes back, `play_on` or `leave` ends it | "The line is down ..." until the player decides |
+| From | What triggers it | To |
+|---|---|---|
+| GUEST | 24 steps | ADRIFT. After 60 steps "The line is down ..." |
+| ADRIFT, WAITING | A word that it takes brings a new tick | GUEST, with a correction at most |
+| ADRIFT | It hears enough others who are adrift too, and `pick` finds somebody (6.5) | WAITING; it has named them and said yes |
+| ADRIFT, GUEST | It hears a higher number from somebody it may say yes to (6.3) | WAITING |
+| WAITING, for itself | Enough yes, and nobody among them knows more | ROOM |
+| WAITING | Its patience is over | WAITING or ADRIFT; it names again |
+| GUEST, ADRIFT, WAITING | It is sent out: a `NO` from a machine that counts, or while stuck a newer list or a `Left` of `Peer { id: 0 }`, with `Removed`, `Banned` or `Elsewhere` (3.3) | It leaves, `Out(why)` |
+| ADRIFT, WAITING | Its match goes on without a chair for it, or with a holder that its list does not know (3.3) | It comes anew, or gets the list there, by itself |
+| stuck | `play_on`; without effect while the status is not `Retrying` | A new match with the same world and the same chairs; the missing have `here` false. Whoever is stuck too and hears of it follows (6.8) |
+| stuck | Somebody who has a chair started their game again and has knocked here for 60 steps, and without their old word the match can never go on (6.8) | The same, by itself; whoever knocked is back in their seat |
+| stuck | The program without a player that had a chair here started again and speaks of another match, and without its old word this one can never go on; or a match shows itself that came out of this one (6.8) | KNOCKING there |
+| stuck | Nothing of all this | The same. Only a line that comes back, `play_on` or `leave` ends it |
 
-**Leaving, and a program that does not run**
+**A program that does not run, and one without a player**
 
-| From | What triggers it | To | What the player sees |
-|---|---|---|---|
-| ROOM, not alone | `leave`, the game returns, the page closes | PARTING; it names an heir and gives them its word (6.6) | It is alone. The others notice nothing |
-| GUEST | the same | PARTING; its word goes to the holder, or to somebody who is still heard (6.6) | You are playing alone. |
-| ADRIFT, WAITING, HELD | the same | PARTING; its word goes to somebody who is still heard. Its new match came out of none, so nobody follows | You are playing alone. |
-| BUSY | The game calls `step` | the state below it | The present, without a jump in time |
-| ASLEEP | The program runs again | The state from before. What waited in the queue is taken in and is no sign that all is well: it is adrift until something new comes (5.4) | "The line is down ..." for a moment |
-| any, in a program without a player | The last seat is empty; nobody with a seat was heard for 600 steps and somebody has asked to come in for 360; nobody with a seat was heard for 18,000 steps (6.8); or anything above that ends in a match for one | ROOM of a new match with the first world, an empty list and the door that this program itself asked for last | nobody is there |
-
-`leave` acts only when it is clear whom the word of this machine is for (6.6): for a guest once another tick has closed, for the holder once the others have come over to its number. It waits at most 90 steps, and not at all when nothing has come forward for 60. If the program runs on it is then in ROOM of a new match, alone, with the world as it stands.
+| From | What triggers it | To |
+|---|---|---|
+| BUSY | The game calls `step` | The state below it, without a jump in time |
+| ASLEEP | The program runs again | The state from before. What waited in the queue is taken in and is no sign that all is well: it is adrift until something new comes (5.4) |
+| any, without a player | The last seat is empty; nobody with a seat was heard for 600 steps and somebody has asked to come in for 360; nobody with a seat was heard for 18,000 steps (6.8); or anything above that ends in a match for one | ROOM of a new match with the first world, an empty list and the door that this program itself asked for last |
 
 # 3. Packets
 
