@@ -317,6 +317,8 @@ fn Referee.moved(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) {
             let read: Result<net.Said<Press>, std.Malformed> = try net.Said.read(bytes, mut at)
             let .Ok(said) = read else { continue }
             let .Some(who) = said.heir else { continue }
+            // Those of an earlier stay in that match may go out in the same step.
+            if said.life != g.word >> (g.word.trailing_zeros() / 7 * 7) { continue }
             g.speaks = said.speaks
             g.had = (said.state, said.first)
             g.less = said.less
@@ -651,8 +653,9 @@ fn Referee.presses(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, at: u64, t
     }
 }
 /// The game of machine `i` has asked what is to be heard, and got `cues`. The toy gives one for each tick in which somebody pushes. Each has to be
-/// heard once if its tick was settled with it and less than half a second old, and may be if it was only a guess.
-fn Referee.listens(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, cues: [Heard]) fails { Wrong } {
+/// heard once if its tick was settled with it and less than half a second old, and may be if it was only a guess. A `busy` game has not asked: what is run meanwhile
+/// may be too old, or replaced by another world, when it does.
+fn Referee.listens(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, cues: [Heard], busy: bool = false) fails { Wrong } {
     if c.me >= r.seats { return () }
     let pushes = [t for t: u64 in std.num.max(c.floor, c.tick.saturating_sub(60))..c.tick if c.rows[t % 512 * r.seats + c.me] is .Here(p) && p.push]
     if c.tick < r.ears[i].tick { r.ears[i].mute = true; r.ears[i].until = r.ears[i].tick + 12 }
@@ -662,9 +665,9 @@ fn Referee.listens(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, cues:
         return ()
     }
     for x in cues { if x is .Push(s) && s.to_u64() == c.me { r.ears[i].heard += 1 } }
-    for t in pushes { if t >= r.ears[i].done && t + 30 >= c.tick && !r.ears[i].could.contains(t) { r.ears[i].could.push(t) } }
+    for t in pushes { if t >= r.ears[i].done && t + 30 >= c.tick && !r.ears[i].could.contains(t) { r.ears[i].could.push(t); if busy { r.ears[i].gone.push(t) } } }
     for t in r.ears[i].could {
-        if !(c.rows[t % 512 * r.seats + c.me] is .Here(p) && p.push) { r.ears[i].gone.push(t) } else if t + 30 >= c.tick { r.ears[i].gone.retain({ x => x != t }) }
+        if !(c.rows[t % 512 * r.seats + c.me] is .Here(p) && p.push) { r.ears[i].gone.push(t) } else if !busy && t + 30 >= c.tick { r.ears[i].gone.retain({ x => x != t }) }
     }
     r.ears[i].done = std.num.max(r.ears[i].done, c.settled)
     let last: u64 = 0
