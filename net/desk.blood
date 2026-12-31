@@ -105,7 +105,7 @@ fn Core.came<W, P: Copy + Default, C>(mut c: Core<W, P, C>, peer: Peer, move who
 fn is_after(visit: u64, old: u64) -> bool { let later = (visit + 255 - old) % 255; old == 0 || (later > 0 && later < 128) }
 /// The ways know somebody better by now. An id that has come to light may be banned, and whoever is away can be known by it when they come back.
 fn Core.learn<W, P: Copy + Default, C>(mut c: Core<W, P, C>, who: Who) {
-    if !c.room || !c.followed() { return () }
+    if !c.room || !c.may_change() { return () }
     let .Some(i) = c.list.chairs.find_index({ x => x.taken && x.start == who.start }) else { return () }
     let old = c.list.chairs[i].clone()
     // A start is only a number, and somebody else may give it for their own.
@@ -193,8 +193,8 @@ fn Core.knocked<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     if c.list.bars(who) { c.answer(from, .Some(.Banned)); return () }
     // They were sent out and have not heard it. Only a player who asks for this place names no match.
     if game != 0 && c.list.sent_out.contains(start) { c.answer(from, .Some(.Removed)); return () }
-    // A new room leaves its list alone until the others have come over.
-    if !c.followed() { return () }
+    // A new room leaves its list alone until the others have come over, and one that stands still that of another room.
+    if !c.may_change() { return () }
     // They would need the world.
     if c.clock < c.porter.heavy && !c.list.seats(who.start) { c.answer(from, .Some(.Closed)); return () }
     // Without those who are missing it stands still. Then whoever has started their game again has to wait like somebody new, or they would sit there and wait for good.
@@ -487,6 +487,9 @@ fn Core.read_list<W, P, C>(mut c: Core<W, P, C>, x: Piece, bytes: [u8]) -> Optio
 /// Whoever comes over while the marks differ counts nobody until the new list is there, and with this room gone by then, nobody could
 /// be named.
 fn Core.followed<W, P, C>(c: Core<W, P, C>) -> bool { c.term.num != c.term.line || c.settled > c.term.start }
+/// Whether this room changes its list: the others have come over, and it is its own. While it stands still it may have that of another room (part 5.8). With a change that one would pass for a list of this number, and there may
+/// be another one of it with as many changes.
+fn Core.may_change<W, P, C>(c: Core<W, P, C>) -> bool { !c.strange && c.followed() }
 /// What is seen to in every step. For the room that is what the host wants, the chairs of those who have left or never came, and who the host is.
 fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     let (rule, before, now) = (c.term.rule, c.term.before, c.clock)
@@ -507,7 +510,7 @@ fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     for x in mut c.peers { for s in c.list.chairs { if s.taken && s.start == x.who.start { x.visit = s.visit.to_u64(); x.sat = now } } }
     let last = c.row(c.confirmed + KEPT - 1)
     c.watch(last)
-    if c.begins_again() || !c.room || !c.followed() { return () }
+    if c.begins_again() || !c.room || !c.may_change() { return () }
     let new = false
     for i in 0..c.list.chairs.len() {
         let o = c.others[c.list.place(i)]
@@ -773,12 +776,14 @@ fn Core.travel<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     // `here`: whoever it was on the way to has sat down in this match meanwhile.
     if c.visit.no is .Some((why, _)) { c.refused(why) } else if here { c.stay() } else if end is .Some(why) { c.refused(why) }
 }
-/// Whether somebody at whom it has knocked, or who is where its player wants to go, sits in this match by now. By the list alone they may have left it long ago. So they have to say it themselves, and not with their last words:
-/// a new room leaves its list alone until the others have come over.
+/// Whether somebody at whom it has knocked, or who is where its player wants to go, sits in this match by now. By the list alone they may have left it long ago. So this machine has given them a chair since it set out,
+/// or they say it themselves, and not with their last words: a new room leaves its list alone until the others have come over.
 fn Core.is_here<W, P, C>(c: Core<W, P, C>, k: u64) -> bool {
     let x = c.peers[k]
     let .Some(i) = c.seat_of(x.peer) else { return false }
-    x.knocks > 0 && x.game == c.game && x.spoke > c.visit.since && c.others[c.list.place(i)].said.heir is .None
+    // 0: they have just sat down (`sit`) and have said nothing yet. They may never do as long as this machine is on its way: only when it is at home the ways tell them that it is where they want to go.
+    let sits = x.game == 0 || (x.game == c.game && c.others[c.list.place(i)].said.heir is .None)
+    c.travels() && x.knocks > 0 && x.spoke > c.visit.since && sits
 }
 /// Whether the way is over, because whoever its player wants to go to is here. Nobody who only stands at the door has to be asked any more. But a lobby can have two matches: whoever else is there may still open the other one.
 fn Core.has_found<W, P, C>(c: Core<W, P, C>) -> bool {

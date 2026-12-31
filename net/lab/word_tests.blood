@@ -96,6 +96,35 @@ test "goodbye: a word that an older life hides is for nobody else" {
     assert s.num() == again && s.core().given.all({ g => s.core().only_lent(g) }) && !s.core().room
 }
 
+// D left and gave B its word, and came back at once as somebody new at the same place. B lost the line, and the match went on into a newer number. Then D leaves once more, and gives B that word too. Only one of the two fits into what B says.
+// It is the newer one as long as somebody is here who knows as much as D did, because the match can go on only from there, and B cannot know who has a say there. Else it is the older one, which has a say where B stands: when C knows one tick less, or
+// says nothing, has said nothing for a second, or leaves, and when D had no more than some ticks of B's own number.
+test "goodbye: of two words for the same place the one goes out that somebody here can use" {
+    for case in ["C has it", "C has one less", "C says nothing", "C is silent", "C leaves", "it is from here"] {
+        let s = scene(4, 1)
+        let (m, t, old, start, l) = (s.num(), s.first(), s.life(3), s.core().list.chairs[3].start, net.World.fresh(s.core().list))
+        let new = old % 127 + 1
+        for _ in 0..3 { s.says(3, net.Said { heir: .Some(1), ..farewell(m, m, t) }); s.rules(0, s.word(m, t, 0)); s.steps(1) }
+        assert s.core().given == [net.one(3, old)]
+        l.sit(3, net.Who { start, ids: [], name: "" }, new, 1)
+        l.changes += 1
+        s.rules(0, net.Word { list: l.mark(), ..s.word(m, t, 1) })
+        s.steps(1)
+        s.lists(s.peer(0), m, l.mark(), l)
+        s.steps(1)
+        assert s.life(3) == new
+        // Only when its room is silent it says yes to another number.
+        s.steps(net.TOLD)
+        let next = if case == "it is from here" { m } else { s.names(m, 2) }
+        for _ in 0..3 { s.says(3, net.Said { heir: .Some(1), ..farewell(next, next, t + 50) }); s.steps(1) }
+        let said = net.Said { heir: if case == "C leaves" { .Some(0) } else { .None }, ..lost(next, next, if case == "C has one less" { t + 49 } else { t + 50 }) }
+        for _ in 0..net.LATELY { if case != "C says nothing" { s.says(2, said) }; s.steps(1) }
+        if case == "C is silent" { s.steps(net.TOLD + 4) }
+        assert s.core().given.len() == 2 && s.core().only_lent(net.one(3, new))
+        assert "$case: ${net.life_of(s.said(0)?.speaks, 3)}" == "$case: ${if case == "C has it" { new } else { old }}"
+    }
+}
+
 // B leaves, gives its word to A and is back at once, with a new life. C has not heard of that: by its list the old one still sits there. What the
 // new one says yes to is no yes of the old one, whose word A has.
 test "goodbye: whoever is back at once says yes for nobody else" {
@@ -1975,6 +2004,46 @@ test "list: whoever knows nobody of its own number lends a word out of a newer o
         let (x, takes) = (s.said(2)?, case != 1 && case < 5)
         assert s.num() == m && x.num == num && x.fit == 3
         assert "$case ${x.speaks} ${x.less} ${x.need[3]}" == "$case ${s.group([0]) | (if takes { net.one(3, life) } else { 0 })} ${if takes { 8u64 } else { 0 }} ${if takes { net.rank(num, t + 3) } else { 0 }}"
+    }
+}
+// A holds the room and stands still: nobody is heard any more, and B has said goodbye. Then C hands on the list of a room of D, in which B still sits. By that one A knows nobody of its number. It leaves that list as it is: with a change it would pass
+// for one of A's own number, and there may be another one of that with as many changes. Only when C has left as well, with its word for A, and A goes on under a new number of its own, B's chair is free. The same goes for a chair for somebody who
+// knocks (case 1), for the host who shuts the door (case 2), and for an id of D that has just come to light (case 3): that one counts when the ways tell of it again. And when nothing is to be changed that list is A's own from then on all the same
+// (case 4): by it B and D have no chair, and it is D who leaves with its word for A.
+test "list: a room that stands still leaves the list of another one alone until it has a number of its own" {
+    for case in 0..5 {
+        let s = scene(4, 0)
+        let (m, t, l, knocks) = (s.num(), s.first(), net.World.fresh(s.core().list), net.Peer { id: 1_005 })
+        let (n, who) = (s.names(s.core().top, 3), s.lab.machines[0].core.who_of(s.peer(3)).clone())
+        let leaves: u64 = if case == 4 { 3 } else { 2 }
+        let word = s.group([leaves])
+        if case == 4 { for i in [1u64, 3] { l.chairs[i].taken = false } }
+        let line = s.core().term.line
+        who.ids.push("key:9")
+        s.steps(LONG)
+        for _ in 0..2 { s.says(1, net.Said { heir: .Some(3), ..farewell(m, m, t) }); s.steps(1) }
+        s.steps(net.TOLD)
+        assert s.core().room && s.core().stuck() && !s.core().list.chairs[1].taken && s.num() == m
+        l.changes += 1
+        s.lists(s.peer(2), n, l.mark(), l)
+        s.steps(1)
+        if case == 1 { s.lab.machines[0].news.push(.Came { peer: knocks, who: net.Who { start: 77, ids: ["key:8"], name: "" } }) }
+        if case == 2 { s.lab.machines[0].core.admit(.Nobody); s.lab.machines[0].core.adrift = false }
+        if case == 3 { s.lab.machines[0].news.push(.Came { peer: s.peer(3), who: who.clone() }) }
+        let begins: u64 = 0
+        // A room that stands still answers nobody before it has waited for two seconds whether another one does.
+        for k in 0..6 * net.TOLD {
+            if case == 1 { s.knocks(knocks, false) }
+            if k > 200 && k < 220 { s.says(leaves, net.Said { heir: .Some(0), speaks: word, ..farewell(m, m, t) }) }
+            s.steps(1)
+            if s.num() != m { begins = k; break }
+            assert "$case $k ${s.core().room} ${s.core().strange} ${s.core().listed == l.mark()} ${s.core().source == n}" == "$case $k true true true true"
+        }
+        assert begins > 200 && s.core().room && net.owner(s.num()) == 0 && !s.core().strange && s.core().term.line == line
+        for _ in 0..3 * net.TOLD { if case == 1 { s.knocks(knocks, false) }; s.steps(1) }
+        if case == 3 { s.lab.machines[0].news.push(.Came { peer: s.peer(3), who: who.clone() }); s.steps(1) }
+        assert (!s.core().list.chairs[1].taken || case == 1) && (s.core().listed == l.mark()) == (case == 4) && s.core().root == line
+        assert "$case ${s.core().list.seats(77)} ${s.core().list.guests} ${s.core().list.chairs[3].ids.contains("key:9")}" == "$case ${case == 1} ${if case == 2 { 0u8 } else { l.guests }} ${case == 3}"
     }
 }
 // B is stuck and has the right list of its own number. Then D hands on that of a room of E, from another history, and by that one B knows nobody of its number. But C has the same place in both, with the

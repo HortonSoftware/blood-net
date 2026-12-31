@@ -849,7 +849,7 @@ A **number** has 32 bits: the place of the machine in the lowest 4, its life in 
 | hears | 9 | One bit for each place: a packet of theirs came in the last 90 steps or, once it has been adrift for more than 24, in the last 8 | A bit for an empty chair is ignored |
 | adrift | 1 | Nothing comes forward for it | It counts for 8 steps |
 | heir | 1 or 12 | It is gone, and its word belongs to whoever has this place, 4 bits, with this life, 7 bits | Place above 8, life 0: dropped. A life that I do not know there: ignored |
-| speaks | 1 or 64 | A group: whose words it holds besides its own. Of two lives of one place only one, first whoever has a say. In last words also its own (6.6, point 4) | Lives that have no say do not count |
+| speaks | 1 or 64 | A group: whose words it holds besides its own. Of two lives of one place only one (6.6, point 5). In last words also its own (6.6, point 4) | Lives that have no say do not count |
 | less | 1 or 10 | One bit for each place: which of those words it has only lent (6.6, point 4) | After the 1 no bit at all, or one for a place that is empty in `speaks`: dropped |
 | need | 64 for each bit in `less` | From the lowest place on: how much whoever gave the word knew, `state` in the upper 32 bits and `first` in the lower. The word counts for nobody who knows less | The upper half no possible number, or above `num`: dropped |
 | fit | 2 | How well it can hold the room. 0 not at all: it waits to leave, has no world of this match, misses one that somebody can still give it (6.5, point 2), or knows nobody. 1: it is hidden and may be stopped at any moment, or its world was wrong twice (5.6). 2 a page. 3 a program | - |
@@ -1227,7 +1227,7 @@ It knocks as well at whoever is `there` and has said nothing for 60 steps since 
 2. The first match whose list is complete is the one to go to. A chair that it was given elsewhere is free again after 1,200 steps (5.2).
 3. A `NO` is the answer of the place, unless its sender has knocked here in the last 60 steps: then it is somebody who came to this player's own door in the same moment. After the first `NO` everybody else there has 60 steps to answer, and any other reason counts more than `Closed`, which everybody says who plays alone. A `NO` of the match whose world is on its way ends the way at once.
 4. If nobody has answered by the last knock: `Out(NoAnswer)`.
-5. If somebody who is `there` and at whom it has knocked sits down in this match meanwhile, and has said something in it since this player set out, and not only their last words, the way ends without a word: the friend is here. Whoever only stands at the door is not asked any more, or a line to somebody whose program is gone would keep a guest waiting at this player's own door for ten seconds. But whoever else is `there` may still answer first, because a lobby can have two matches. When it was somebody of whom the ways do not know that they are there, everybody else may.
+5. If somebody who is `there` and at whom it has knocked sits down in this match meanwhile, the way ends without a word: the friend is here. By the list alone they may have left it long ago. So this machine has just given them a chair, or they have said something in this match since this player set out, and not only their last words. Whoever only stands at the door is not asked any more, or a line to somebody whose program is gone would keep a guest waiting at this player's own door for ten seconds. But whoever else is `there` may still answer first, because a lobby can have two matches. When it was somebody of whom the ways do not know that they are there, everybody else may.
 6. A newcomer who hears nothing more from the other match for 120 steps knocks again. If a machine there says `STRANGER`, or a later list of that room lacks this visit, the chair is gone with the room that gave it: it knocks with the next visit.
 
 **Two who are on the way.** Whoever is on the way itself does not answer a knock while one of these holds:
@@ -1253,7 +1253,7 @@ Unless this machine is stuck, none of this holds for whoever names this match in
 | 2 | Another `shape`: another world, another pad or another number of seats | `NO` `Differs`: "The two games do not compute the same. Are both up to date?" |
 | 3 | One of `ids`, or `owner`, is on the list of bans | `NO` `Banned`: "You cannot join this match." |
 | - | They were sent out, and the knock names this match: their machine came by itself (5.7) | `NO` `Removed` |
-| - | The room is new and has not settled a tick yet: until then it leaves its list alone (6.6) | No answer |
+| - | The room is new and has not settled a tick yet, or stands still with the list of another room: until then it leaves its list alone (6.6, 5.8) | No answer |
 | - | The world is too large to be sent (5.2), and they have no chair | `NO` `Closed` |
 | 5 | They are the machine of a chair with a later visit, or have proven one of the ids of a chair | They come back (5.3), but only when this room has given that chair to nobody in the last 20 steps, because each chair costs every machine a new list. No answer from a program without a player that has heard nobody with a seat for 600 steps and is stuck: they would sit there and wait for the others (6.8, point 4) |
 | 6 | The door is `Nobody`, or no number is left for a change of the room (10.1) | `NO` `Closed`: "This match lets nobody in." |
@@ -1368,12 +1368,14 @@ The same place can still give the same life in two histories that parted long ag
 | is certainly of the history right before: the new number grew right out of the line in which it was made | One change of the room lies between. A room gives only its own numbers, so nobody in the new list can have a life that this machine knows for somebody else. It says `listed: false` |
 | came under the number in which it stands now, or under an earlier one of the same room | Whoever hands on a list under a number stands there with it and knows who is who |
 | is the very one of which the room before spoke last, it knew everybody there, and the last room goes on with it | Nobody has come or gone since. It ends when that room changes the list |
+| is the one with which it has begun a number of its own, wherever that came from | Whoever comes over into this number gets it under this number |
 
 Where two of these machines each had what the other one lacked, a match without these rows stood still for good *(measured)*.
 
 In every other case **it knows nobody** (`strange` in the code), also when somebody has a life in a new list that this machine knows with another `start`: that list is from another history. But for the exceptions below:
 
 - It says `fit` 0, begins no room, counts nobody's yes and takes no word. It hands its list on under the number under which that came.
+- When it holds the room and stands still it changes nothing in that list (`may_change`): no chair gets free, and whoever knocks waits. With one change it would pass for a list of the room's own number, and there may be another one of that number with as many changes already *(measured)*. When the room goes on under a new number that list is its own.
 - When it goes over into a number of another history and knows nobody before or after, it forgets in that step every word that it was given, whose old program is gone for good (6.8), and the numbers in which it stood: in another history the same life may be somebody else's.
 - With every change of the history it forgets those who had a chair before, but for whoever has a say from before the first tick of a history that grew right out of its own (6.6, point 4).
 - If nobody who is left has the right list, they name nobody. One press helps (6.8).
@@ -1396,7 +1398,7 @@ In every other case **it knows nobody** (`strange` in the code), also when someb
 
 **A chair can come back with a list.** If the next room goes on with an older list, whoever lost their chair with the last change has it again, with the same start and life, and that is the same stay. So a machine keeps what whoever had each place right before has said, and pressed for the ticks to come. Else the next room closed ticks without presses that everybody had *(measured)*. Not in another match.
 
-**When a chair gets free.** When its owner has said their last words twice, when their line ended with `Goodbye`, when they are sent out, and when a newcomer has pressed nothing and was not heard for 1,200 steps. A free chair keeps its life, and for 1,200 steps also `start` and `visit`, so that a late knock is known for what it is. Only when nobody had said goodbye these two go at once (5.2, point 5). A new room changes none of this before it has settled its first tick (6.6).
+**When a chair gets free.** When its owner has said their last words twice, when their line ended with `Goodbye`, when they are sent out, and when a newcomer has pressed nothing and was not heard for 1,200 steps. A free chair keeps its life, and for 1,200 steps also `start` and `visit`, so that a late knock is known for what it is. Only when nobody had said goodbye these two go at once (5.2, point 5). A new room changes none of this before it has settled its first tick (6.6), and one that stands still with the list of another room none of it before it has a new number.
 
 **The host** is whoever opened the match, wherever the room is now. Only their machine's orders count. When their seat is `Empty`, or `Away` for 3,600 steps, the lowest seat that is here becomes the host's. In a match opened by a program without a player, place 8 is the host, unless it was not heard for as long; when it is back it is the host again.
 
@@ -1722,6 +1724,8 @@ Their own word may be among these, if they got a say later than in the number in
 **5. What the word is worth.** Whenever the heir says yes, the leaver has said yes. When the heir's packet has `num == state`, the leaver has the ticks that the heir has, in rule 6 and in `had` of rule 5; so it is for the words of the holder itself while its `agreed` is its `term.num`. That is so for a lent word too, because its owner knew more. While the two differ the leaver has nothing new.
 
 A group of lives goes through `Rule.of` before it is put together with another one with `|`: two lives of the same place would make a third one.
+
+**Of two words for one place only one goes out**, because a group has room for one life there (`turn_of`). First comes the word of whoever stood in a newer number than this machine, if somebody knows as much as they did, was heard in the last second and has not left: only from there the match can go on. Then comes the word of whoever has a say here, and then any other. Nobody concludes from a word that is not shown that it was not given, so this order can only help. Without it a match stood still for good: a machine had just the word that was needed, and told an older one of the same place *(measured)*.
 
 **6. How long it counts.** The heir forgets a word only when all of this is true (`drops_words`):
 
@@ -2332,7 +2336,7 @@ It asks for what this text promises, no more and no less. Each of these is compu
 
 1. **What a match has fallen behind the clock.** Each step in which its room closes no tick lets everybody else run one tick further ahead, 60 at most (4.5): nobody holds it, the lease stops it, those with a say are too far away, or ticks are lost when the room changes. A new room catches up only as far as everybody's presses are there (4.7). When the room moves nearer to a guest, their presses come earlier by as much. They give one tick back in 17 steps (4.4). The referee counts all of that for each machine; for one that comes into a match from its last room on, since it runs on like everybody else there.
 2. **A word that nobody who is there can use** (6.6). Nobody there knows as much as the one who left, or as the `need` of that word if they had it only lent. Or its heir is not there, because they crashed, came back as another life or left without it, and the lowest place with a say that has not left without it as well is not there either. Whoever leaves gives on the words that they have, but only if somebody who is there hears their goodbye.
-3. **A goodbye that hardly anybody heard**: fewer than two packets of it came to anybody who is there, from the leaver or handed on.
+3. **A goodbye that hardly anybody heard**: fewer than two packets of it came to anybody who is there, from the leaver or handed on by somebody who is believed.
    - But if a whole line led to them for 12 steps and lost nothing, the leaver said too little, and it counts. A line of which only the leaver's end stands is no whole line.
    - Lost is also what reaches somebody who sleeps and loses their mail, what finds no end of its line, and what comes after the news that the line is closed.
    - Whoever left the match and is back is somebody new: they have forgotten what they heard (5.8).
