@@ -378,21 +378,23 @@ fn Scene.no(mut s: Scene, from: u64, why: net.Why, game: u64) {
     s.hand(from, w.finish())
 }
 // B has been away for long. Its chair is somebody else's by now, and the match is full. Nothing is said to its player, who has not asked for
-// anything: they read that the line is down. It knocks again now and then, until a seat is free.
+// anything: they read that the line is down. It knocks again now and then, until a seat is free. The same when nobody answers its knocking.
 test "stranger: whoever is not let in again is not told so, and tries it again" {
-    let s = scene(3, 1)
-    s.steps(net.TOLD + 2)
-    let tries: Vec<u64> = []
-    for _ in 0..700 {
-        let had = s.core().visits
-        s.stranger(0)
-        for p in [0u64, 2] { s.full(p) }
-        s.steps(1)
-        assert s.core().status is .Retrying
-        if s.core().visits != had { tries.push(s.core().clock) }
+    for silent in [false, true] {
+        let s = scene(3, 1)
+        s.steps(net.TOLD + 2)
+        let tries: Vec<u64> = []
+        for _ in 0..700 {
+            let had = s.core().visits
+            s.stranger(0)
+            if !silent { for p in [0u64, 2] { s.full(p) } }
+            s.steps(1)
+            assert s.core().status is .Retrying
+            if s.core().visits != had { tries.push(s.core().clock) }
+        }
+        assert tries.len() >= 3
+        for k in 1..tries.len() { assert tries[k] >= tries[k - 1] + (if silent { 2 * net.REFUSE } else { net.REFUSE }) }
     }
-    assert tries.len() >= 3
-    for k in 1..tries.len() { assert tries[k] >= tries[k - 1] + net.REFUSE }
 }
 // A late one comes while all is well: it is about a chair that B had before.
 test "stranger: a late one takes nobody's chair" {
@@ -777,6 +779,36 @@ test "list: whoever is out sees it by the list of somebody who came later, and g
         assert "$case $read ${l.plays(3, game)} ${l.at_place(3).room}" == "$case true true true"
     }
 }
+// F has left and comes back. A holds the room, hears none of the others any more, and gives F a chair. Meanwhile B begins the next number and crashes, before one tick of it is settled: E hears nobody and has no
+// say any more, but its presses are missing. Then A leaves, and F is the only one whom it hears. C and D need its word, and by their list F has no chair. C shows F that list. F is out there, gives C the word and
+// comes anew. In the second case C and D sleep then until F's knocking is over. It knocks on, because they still speak of that match.
+test "list: whoever is out in a newer number gives the words that they have to those who need them, and comes back" {
+    for case in 0..2 {
+        let l = started(6, Line {}, 1)
+        l.machines[5].core.leave()
+        l.play(200)
+        let (game, num) = (l.at_place(0).game, l.at_place(0).term.num)
+        for i in 0..6 { l.lines[i * 6 + 4].dead = FOR_GOOD }
+        l.play(112)
+        for i in 1..5 { l.cut(0, i, 160); l.cut(5, i, 160) }
+        l.play(20)
+        l.join(5, 0)
+        while l.at_place(2).term.num == num || l.at_place(3).term.num == num { l.play(1) }
+        assert l.plays(5, game) && l.at_place(1).room && l.at_place(1).term.num == l.at_place(2).term.num
+        for i in 1..4 { assert l.at_place(i).confirmed == l.at_place(i).term.start && !l.at_place(i).list.seats(l.machines[5].start) }
+        l.crash(1)
+        l.crash(4)
+        l.play(40)
+        l.machines[0].core.leave()
+        l.play(10)
+        assert l.plays(5, game) && l.at_place(5).given.contains(net.one(0, l.at_place(5).list.chairs[0].life.to_u64()))
+        for _ in 0..200 { if l.at_place(5).game == game { l.play(1) } }
+        assert l.at_place(5).visit.goal == game && !(l.at_place(5).status is .Out(_))
+        if case == 1 { l.play(2); for i in 2..4 { l.machines[i].asleep = l.step + 150 }; l.play(150) }
+        l.play(100)
+        for i in [2u64, 3, 5] { assert "$case $i ${l.plays(i, game)} ${l.at_place(i).term.num == l.at_place(2).term.num}" == "$case $i true true" }
+    }
+}
 // B is the guest whose list says that D is banned. If D hears B it knows B and gets the reason. If not it may never have known B, and gets the list: once in 20 steps, whether B is adrift or not,
 // and whether B has known D or not. But the list proves nothing when D stands in another number, or when it is not the newest or not of this history. When B has slept all packets of D are here
 // at once, and they get one answer.
@@ -798,6 +830,40 @@ test "stranger: whoever is out and does not hear a guest of the same number gets
         }
         assert s.core().adrift == (how != 7) && s.core().list.mark() == l.mark() && s.core().outdated() == (how == 6)
         assert "$how ${s.sent(net.PIECE) - before} ${s.sent(net.NO)}" == match how { 0 | 4 | 7 | 8 => "$how 4 0", 5 => "$how 0 0", _ => "$how 0 3" }
+    }
+}
+// D has left and got its chair back in the room of an older number than the one in which B stands. A has left there and given D its word, and B cannot go on without that. By B's list the chair of D is free. B shows it to
+// D once in 20 steps, but not when D does not say that it has that word (how 1), or has it only lent and B knows less than was needed (how 2). Nor when B would not believe it: whoever was sent out or is banned gets a no
+// (how 3 and 4), and somebody who never had a chair here gets nothing (how 5). Nor when the list proves nothing (how 6 and 7), when D stands in a newer number itself (how 8), when it still goes on for B (how 9) or for D
+// (how 10), or in D's last words (how 11). B may hold the room itself, stuck as it is (how 12).
+test "stranger: whoever has a word that is needed here gets the list, also from an older number" {
+    for how in 0..13 {
+        let me: u64 = if how == 12 { 0 } else { 1 }
+        let s = scene(4, me)
+        let (m, t, start, new) = (s.num(), s.first(), s.lab.machines[3].start, s.life(3) % 127 + 1)
+        let next = if how == 12 { m } else { s.names(m, 2) }
+        if how != 12 { s.lab.machines[1].core.list.chairs[3].taken = false }
+        if how == 3 { s.lab.machines[1].core.list.sent_out = [start] }
+        if how == 4 { for id in s.core().list.chairs[3].ids.clone() { s.lab.machines[1].core.list.ban(id) } }
+        s.lab.machines[me].core.listed = s.core().list.mark()
+        s.lab.machines[me].core.spoken = s.core().listed
+        s.steps(LONG)
+        if how != 12 {
+            s.rules(2, net.Word { term: .Some(net.Term { num: next, line: s.core().term.line, from: s.core().term.from, cut: s.core().term.cut, start: t, rule: s.core().term.rule, before: s.core().term.rule }), ..s.word(next, t, 1) })
+            s.steps(1)
+        }
+        assert s.num() == next && s.core().room == (how == 12)
+        if how == 5 { s.lab.machines[3].who.ids = ["key:77"]; for y in mut s.lab.machines[1].core.peers { if y.who.start == start { y.who.ids = ["key:77"] } } }
+        let (pieces, noes) = (s.sent(net.PIECE), s.sent(net.NO))
+        for _ in 0..140 {
+            if how == 9 { s.rules(2, s.word(next, s.first(), 1)) }
+            s.lab.machines[me].core.strange = how == 6
+            if how == 7 { s.lab.machines[1].core.spoken = s.core().listed ^ 1 }
+            let x = net.Said { life: new, hears: 0, speaks: if how == 1 { 0 } else { s.group([1 - me]) }, ..lost(m, if how == 12 { net.number_above(0, 2, s.life(2)) } else { m }, t) }
+            s.says(3, match how { 2 => net.Said { num: next, less: 1, need: [net.rank(next, t + 90); 9], ..x }, 8 => net.Said { num: next, state: next, ..x }, 10 => net.Said { adrift: false, ..x }, 11 => net.Said { heir: .Some(0), ..x }, _ => x })
+            s.steps(1)
+        }
+        assert "$how ${s.sent(net.PIECE) - pieces} ${s.sent(net.NO) - noes}" == match how { 0 => "$how 4 0", 3 | 4 => "$how 0 1", 12 => "$how 7 0", _ => "$how 0 0" }
     }
 }
 // B is stuck, and D shows it a list in which B has no chair. B has never heard of D. It believes that only when the list is from its own number, when it has changed more often than its own or its own is
@@ -823,6 +889,44 @@ test "list: whoever is stuck sees by a newer list of their own number that they 
         assert x.life == life && x.heir == .Some(l.chairs[3].life.to_u64() << 4 | 3) && x.state == m && x.first == t && net.life_of(x.speaks, 1) == if how == 6 { 0 } else { life }
         // Twice the first time, like everybody's, and nobody hears any others from it.
         assert s.farewells(3) == 2 && s.farewells(0) + s.farewells(2) == 0
+    }
+}
+
+// The same with the list of a newer number, of which B has heard nothing, if B has the word of somebody. C has left and given B its word, and D stands in that newer number. B gives D both words, C's and its own, and comes
+// anew: its player reads nothing of it, and their lines stay. When nobody answers it knocks on, as long as anybody speaks of that match (how 0), and not any more when all of them are gone (how 1). What D answers is read (how 2),
+// and so is the reason if the list says one (how 3). But without a word of somebody (how 4), with a chair in that list (how 5), when B has heard of a newer number than that one (how 6), or while its room is there (how 7) B stays.
+test "list: whoever has the word of somebody and no chair by the list of a newer number gives it away and comes anew" {
+    for how in 0..8 {
+        let s = scene(4, 1)
+        let (m, t, game, life, word) = (s.num(), s.first(), s.core().game, s.core().life, s.group([2]))
+        let l = net.World.fresh(s.core().list)
+        for _ in 0..3 { if how != 4 { s.says(2, farewell(m, m, t)) }; s.steps(1) }
+        l.chairs[1].taken = how == 5
+        if how == 3 { l.ban("key:1") }
+        l.changes += 1
+        let num = s.names(m, 0)
+        for k in 0..net.TOLD + 2 {
+            if how == 7 { s.rules(0, s.word(m, s.first(), 1)) }
+            // It lacks a tick of that number.
+            if how == 6 && k > 50 { let n = s.names(num, 0); s.rules(0, net.Word { term: .Some(net.Term { num: n, line: s.core().term.line, from: s.core().term.from, cut: s.core().term.cut, start: t + 9, rule: s.core().term.rule, before: s.core().term.rule }), ..s.word(n, t + 9, 1) }) }
+            s.steps(1)
+        }
+        s.lists(s.peer(3), num, l.mark(), l)
+        s.steps(1)
+        assert "$how ${s.core().game != game} ${s.core().visit.on && s.core().visit.goal == game && !s.core().visit.own}" == "$how ${how < 4} ${how < 3}"
+        if how > 3 { continue }
+        let x = s.said(3)?
+        assert x.life == life && x.heir == .Some(l.chairs[3].life.to_u64() << 4 | 3) && x.state == m && x.first == t && x.speaks == (word | net.one(1, life)) && x.less == 0
+        assert s.farewells(3) == 2 && s.farewells(0) + s.farewells(2) == 0
+        s.steps(net.PARTING + 20)
+        assert "$how ${s.lab.flying.any({ f => f.from == 1 && f.over is .Some(_) })}" == "$how ${how == 3}"
+        for i in [0u64, 2, 3] {
+            if how == 1 { let peer = s.peer(i); s.lab.machines[1].news.push(.Left { peer, why: .Goodbye }) }
+            if how == 2 { s.no(i, .Full, game) }
+        }
+        s.steps(240)
+        let read = if s.core().status is .Out(w) { w.number() } else { 0 }
+        assert "$how ${s.core().visit.on} $read" == match how { 0 => "0 true 0", 1 => "1 false ${net.Why.NoAnswer.number()}", 2 => "2 false ${net.Why.Full.number()}", _ => "3 false ${net.Why.Banned.number()}" }
     }
 }
 
