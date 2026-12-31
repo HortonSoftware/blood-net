@@ -400,7 +400,7 @@ test "door: the holder's player gets their chair at a second machine also from a
     l.join(1, 0)
     l.play(100)
     l.machines[1].core.hidden = true
-    l.gives(2, 0)
+    l.starts_at(2, 0)
     l.join(2, 0)
     let steps: u64 = 0
     while steps < 200 && !(l.machines[0].core.status is .Out(_)) { l.play(1); steps += 1 }
@@ -414,7 +414,7 @@ test "door: the room moves once for a machine of the holder's player that cannot
     l.join(1, 0)
     l.play(100)
     l.machines[1].core.hidden = true
-    l.gives(2, 0)
+    l.starts_at(2, 0)
     l.sets_out(2, 0)
     l.meet(2, 0)
     let (moves, was): (u64, u64) = (0, l.machines[1].core.term.num)
@@ -572,6 +572,10 @@ test "door: whoever went to many other matches meanwhile finds back" {
     l.machines[1].core.leave()
     l.machines[1].core.visits += 200
     l.play(1_300)
+    // The seat is nobody's any more, and the list says so once.
+    let listed = l.machines[0].core.listed
+    l.play(20)
+    assert l.machines[0].core.listed == listed
     l.join(1, 0)
     l.play(100)
     assert l.machines[1].core.me == 1 && l.taken(1) == 3 && l.whole()
@@ -786,9 +790,9 @@ test "home: the room goes only where everybody reaches it" {
     assert l.still(100) <= 2 && l.machines[2].core.room && l.whole()
 }
 // A and B are programs, C is one too, and D is a page. C hears A no more, but B. When everybody is well at B the room goes there after five seconds. It does not if B is a page: it would be stopped
-// at any moment. Nor if D has no line to B, also when D is not heard for a moment just then. And it stays there.
+// at any moment. Nor if D has no line to B, also when D is not heard for a moment just then. And it stays there. If D leaves meanwhile it is as if D had never been here (4).
 test "home: the room goes to somebody who reaches a player whom it does not hear" {
-    for how in 0..4u64 {
+    for how in 0..5u64 {
         let l = apart(4, Line { way: 3, more: 1 }, 1)
         for i in 1..4 { l.machines[i].core.page = i == 3 || how == 1; l.join(i, 0); l.play(100) }
         l.play(60)
@@ -796,13 +800,28 @@ test "home: the room goes to somebody who reaches a player whom it does not hear
         // From A to C and back, and from B to D and back.
         for k in [2u64, 8] { l.lines[k].dead = 1 << 40 }
         if how >= 2 { for k in [7u64, 13] { l.lines[k].dead = 1 << 40 } }
-        l.play(280)
+        l.play(180)
+        if how == 4 { l.machines[3].core.leave() }
+        l.play(100)
         if how == 3 { for k in [3u64, 12] { l.lines[k].dead = l.step + 60 } }
         assert l.machines[0].core.room && l.machines[2].core.status is .Retrying
         l.play(160)
-        if how == 0 { assert l.machines[1].core.room && l.whole() } else { assert l.machines[0].core.room && l.machines[2].core.status is .Retrying }
-        for _ in 0..600 { l.play(1); assert l.machines[if how == 0 { 1 } else { 0 }].core.room }
+        let goes = how == 0 || how == 4
+        assert if goes { l.machines[1].core.room && l.machines[2].core.status is .Joined } else { l.machines[0].core.room && l.machines[2].core.status is .Retrying }
+        for _ in 0..600 { l.play(1); assert l.machines[if goes { 1 } else { 0 }].core.room }
     }
+}
+// C has just got a chair from A, and from then on nothing that C says gets to A. It is heard by B. The five seconds begin when C sits down.
+test "home: whoever has just sat down is out of reach only after five seconds" {
+    let l = apart(3, Line { way: 3, more: 1 }, 1)
+    l.join(1, 0)
+    l.play(300)
+    l.join(2, 0)
+    while l.taken(0) < 3 { l.play(1) }
+    l.lines[6].dead = 1 << 40
+    for _ in 0..250 { l.play(1); assert l.machines[0].core.room }
+    l.play(150)
+    assert l.machines[1].core.room && l.whole()
 }
 // A is a program, the others are pages. Every 15 seconds nothing comes through to A or from it for a second. Each time a page takes over. After five seconds the room goes back to A, then after ten, and
 // then A is never well for long enough.
@@ -826,6 +845,34 @@ test "home: the room goes back later each time that it was lost there" {
     l.play(600)
     assert l.machines[0].core.room && l.whole()
 }
+// The same however often it was lost there: after 80 seconds the room goes back.
+test "home: the room goes back after 80 seconds at the latest" {
+    let l = apart(3, Line { way: 3, more: 1 }, 1)
+    for i in 1..3 { l.machines[i].core.page = true; l.join(i, 0); l.play(100) }
+    for k in 1..3 { l.machines[k].core.porter.losses[0] = 9; l.lines[k].dead = l.step + 60; l.lines[k * 3].dead = l.step + 60 }
+    l.play(4_700)
+    assert !l.machines[0].core.room && l.whole()
+    l.play(400)
+    assert l.machines[0].core.room && l.whole()
+}
+// A may be stopped at any moment, again and again, and gives the room away each time. Then it is stopped for a second. That is no loss: once it is well again the room is back after five seconds.
+test "home: whoever gave the room away gets it back after five seconds each time" {
+    let l = apart(3, Line { way: 3, more: 1 }, 1)
+    for i in 1..3 { l.machines[i].core.page = true; l.join(i, 0); l.play(100) }
+    l.play(400)
+    for _ in 0..4 {
+        l.machines[0].news.push(.Hidden { on: true })
+        l.play(60)
+        assert !l.machines[0].core.room
+        l.machines[0].asleep = l.step + 60
+        l.play(60)
+        l.machines[0].news.push(.Hidden { on: false })
+        l.play(240)
+        assert !l.machines[0].core.room
+        l.play(180)
+        assert l.machines[0].core.room && l.whole()
+    }
+}
 test "home: a program without a player gets the room back" {
     let l = served(3, Line { way: 3, more: 1 }, 1)
     for i in 1..3 { l.join(i, 0); l.play(100) }
@@ -846,7 +893,7 @@ test "home: a program without a player gets the room back" {
 /// heard, shown or wrong in the match before is left.
 fn house_is_new(c: net.Core<Toy, Press, Heard>, count: u64) -> bool {
     c.opened == count && c.tick < 100 && c.world.count == c.tick && c.list.guests == 3 && c.list.banned.len() == 0 && c.list.chairs.count({ x => x.life > 0 }) == 1
-        && c.eye.fresh && c.trouble == ""
+        && c.eye.fresh && c.trouble == "" && !c.porter.losses.any({ x => x > 0 })
 }
 // At first nobody comes for a while. Then B and C are there, C is banned, and B leaves: C may come in again. While both of them play on the server
 // sleeps for twelve seconds. At last both crash, and nobody comes.
@@ -874,6 +921,8 @@ test "house: a program without a player begins again" {
     assert l.whole() && l.machines[0].core.opened == 2 && l.machines[0].core.room
     l.crash(1)
     l.crash(2)
+    // Once it had to take over from B.
+    l.machines[0].core.porter.losses[0] = 1
     // Their seats are kept for five minutes, as in every match.
     l.play(17_990)
     assert l.machines[0].core.opened == 2 && l.taken(0) == 3
@@ -881,6 +930,24 @@ test "house: a program without a player begins again" {
     assert house_is_new(l.machines[0].core, 3)
     for i in 1..3 { l.again(i); l.join(i, 0); l.play(100) }
     assert l.taken(0) == 3 && l.whole()
+}
+// B plays on a server and hangs. After a while the server begins again for C, who has asked. Then B's first knock comes once more, by which it had got its seat long ago. It gets nobody one.
+test "house: a knock from the match before gives nobody a seat" {
+    let l = served(3, Line {}, 1)
+    l.join(1, 0)
+    let knock: Vec<u8> = []
+    while knock.len() == 0 { l.play(1); for f in l.flying { if f.from == 1 && f.to == 0 && f.bytes.len() > 1 && f.bytes[1].to_u64() & 7 == net.KNOCK { knock = f.bytes.clone() } } }
+    l.play(200)
+    assert l.taken(0) == 2
+    l.machines[1].asleep = l.step + 5_000
+    l.play(620)
+    l.join(2, 0)
+    for _ in 0..600 { if l.machines[0].core.opened == 1 { l.play(1) } }
+    l.play(100)
+    assert l.machines[0].core.opened == 2 && l.taken(0) == 2
+    l.flying.push(Flight { from: 1, to: 0, start: l.machines[0].start, due: l.step + 1, bytes: knock.clone() })
+    l.play(100)
+    assert l.taken(0) == 2
 }
 // B is the only player on a server, which sends it out and begins again in the same step. The first no is lost on the way. The next ones are still about the match that B is in.
 test "house: the last player reads that they were sent out, although the server has begun again" {

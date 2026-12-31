@@ -55,10 +55,11 @@ test "part: last words that a stranger makes up change nothing" {
 
 // A holds the room. B's chair is free because A has sent it out (0) or banned it (1), or because it has left (2), or its player sits at another PC by now (3), or somebody else has the seat of whoever was banned (4). Its changed program does
 // not go. From then on it speaks to each of the others. What it says is, first, one word as the room under the highest number with its own name, and last words under that number; or last words under the number of this match, by which it has
-// everybody's word and every tick; or the same under the number that each of them has said yes to, while C and D do not hear each other. It says so as long as the match goes on, or later, when A has crashed and the others look
-// for each other. Nothing of that changes anything. Then A is gone in any case. Whoever was neither sent out nor banned is believed from then on, because the others may need their word.
+// everybody's word and every tick (1); or no last words at all, but a yes to the highest number with its own name (2), or to the one that each of them has said yes to (3); or last words with a yes to the highest number, but from the number of
+// this match (4). It says so as long as the match goes on, or later, when A has crashed and the others look for each other. Nothing of that changes anything. Then A is gone in any case. Whoever was neither sent out nor banned is believed from
+// then on, because the others may need their word.
 test "part: whoever was sent out cannot speak as the room" {
-    let all: Vec<(u64, bool, u64)> = [(0, false, 0), (1, false, 0), (2, false, 0), (3, false, 0), (0, false, 1), (0, true, 0), (1, true, 0), (4, true, 0), (0, true, 2)]
+    let all: Vec<(u64, bool, u64)> = [(0, false, 0), (1, false, 0), (2, false, 0), (3, false, 0), (0, false, 1), (0, true, 0), (1, true, 0), (4, true, 0), (0, true, 1), (2, false, 1), (0, false, 2), (0, true, 2), (2, false, 2), (0, false, 3), (0, true, 3), (2, false, 3), (3, false, 1), (3, false, 2), (0, false, 4)]
     for (how, late, what) in all {
         let ends: Vec<str> = []
         for speaks in [false, true] {
@@ -67,29 +68,38 @@ test "part: whoever was sent out cannot speak as the room" {
             l.play(300)
             let life = l.at_place(0).list.chairs[1].life.to_u64()
             if how == 2 { l.machines[1].core.leave(); l.play(60); for i in [0u64, 2, 3] { l.meet(1, i) } }
-            if how == 3 { l.gives(4, 1); l.join(4, 0) }
+            if how == 3 { l.starts_at(4, 1); l.join(4, 0) }
             if how == 0 || how == 1 || how == 4 { l.machines[0].core.kick(1, how > 0) }
             for i in [0u64, 2, 3, 4] { l.lines[i * 5 + 1].dead = 1 << 40 }
             l.crash(1)
             if how == 4 { l.play(100); l.machines[0].core.list.chairs[1].start = 0; l.join(4, 0) }
             if late { l.play(600); l.crash(0) }
-            if what == 2 { l.cut(2, 3, 240) }
+            // For some steps it still has a say, and what it says of others counts like the words of a member. Its number does not (0, 2, 4).
+            if !late && (what == 1 || what == 3) { l.play(30) }
             let mine = [l.at_place(i).list.chairs[i].life.to_u64() for i: u64 in 0..4]
+            // Last words count only when two in a row are the same.
+            let first = [l.at_place(i).confirmed for i: u64 in 0..4]
             for _ in 0..240 {
                 for to in [0u64, 2, 3] {
                     if !speaks || l.at_place(to).list.seats(l.machines[1].start) { continue }
-                    let (num, state, agreed, first, list) = (highest(1, life), l.at_place(to).term.num, l.at_place(to).agreed, l.at_place(to).confirmed, l.at_place(to).listed)
+                    let (num, state, agreed, list) = (highest(1, life), l.at_place(to).term.num, l.at_place(to).agreed, l.at_place(to).listed)
                     let everybody = net.one(0, mine[0]) | net.one(1, life) | net.one(2, mine[2]) | net.one(3, mine[3])
                     let (w, bye) = (l.head(net.ROOM), l.head(net.PLAYER))
-                    net.Word<Press> { num, term: .None, list, first, margin: 255, lag: 255, sum: 0, rows: [] }.write([], mut w)
+                    net.Word<Press> { num, term: .None, list, first: l.at_place(to).confirmed, margin: 255, lag: 255, sum: 0, rows: [] }.write([], mut w)
                     if what == 0 { l.puts(1, to, w) }
-                    let said = if what == 0 { made_up(num, num, life, 0, net.one(1, life) | net.one(0, mine[0])) } else { made_up(if what == 1 { state } else { agreed }, state, life, first, everybody) }
+                    let said = match what {
+                        0 => made_up(num, num, life, 0, net.one(1, life) | net.one(0, mine[0]))
+                        1 | 4 => net.Said { heir: .Some(mine[to] << 4 | to), ..made_up(if what == 1 { state } else { num }, state, life, first[to], everybody) }
+                        _ => net.Said { life, speaks: everybody, ..voice(if what == 2 { num } else { agreed }, state, first[to]) }
+                    }
                     said.write(mut bye)
                     l.puts(1, to, bye)
                 }
                 l.alike(1)
             }
             let before = l.stand_of(5)
+            // What it says in between, when it has no say any more, is not even kept.
+            for i in 2..4 { assert !late || what != 2 || l.at_place(i).others[1].said.num != highest(1, life) }
             l.crash(0)
             l.alike(300)
             let seated = [l.at_place(i).list.chairs[1].taken for i: u64 in 2..4]
@@ -139,14 +149,79 @@ test "part: whoever was here before cannot say that somebody else has left" {
 }
 
 // B's player has another life by now, and the rule still has the old one. C, whose program is changed, hands on last words of that one, each time with another start. They are one entry all the same, and the first one that comes twice
-// is it from then on: here the right one, and then its word counts. Whoever comes twice after it changes nothing.
+// is it from then on: here the right one. Whoever comes twice after it changes nothing. A knows from its own list whose chair that was (0), or it does not (1). The word is for C first, so that A does not take it. Then it is for A, and counts.
 test "part: under one number one life has one entry, whatever start somebody hands on" {
+    for how in 0..2 {
+        let s = scene(3, 0)
+        let (m, t, old, first) = (s.num(), s.first(), s.life(1), s.lab.machines[1].start)
+        s.lab.machines[0].core.sit(1, net.Who { start: 77, ids: s.core().list.chairs[1].ids.clone(), name: "" }, 9, net.Peer { id: 1_005 })
+        if how == 1 { s.lab.machines[0].core.former = [] }
+        let (x, y) = (net.Said { life: old, heir: .Some(2), ..farewell(m, m, t) }, net.Said { life: old, heir: .Some(0), ..farewell(m, m, t) })
+        for k in 0..20u64 { s.says(2, voice(m, m, t)); s.hands_on(2, 1, 5_000_000 + k, y); s.steps(1); assert s.core().former.len() < 2 && s.core().given.len() == 0 }
+        for _ in 0..2 { s.hands_on(2, 1, first, x); s.steps(1) }
+        assert s.core().former.len() == 1 && s.core().former[0].start == first && s.core().given.len() == 0
+        for k in 0..6u64 { s.hands_on(2, 1, 6_000_000 + k / 2, x); s.steps(1); assert s.core().former.len() == 1 && s.core().former[0].start == first }
+        for _ in 0..2 { s.hands_on(2, 1, first, y); s.steps(1) }
+        assert s.core().former.len() == 1 && s.core().given == [net.one(1, old)]
+    }
+}
+
+// The same if A has never heard of that life, and three programs of B's player say over three lines that it was theirs.
+test "part: over however many lines somebody says which life they had, it has one entry" {
     let s = scene(3, 0)
-    let (m, t, old, first) = (s.num(), s.first(), s.life(1), s.lab.machines[1].start)
-    s.lab.machines[0].core.sit(1, net.Who { start: 77, ids: s.core().list.chairs[1].ids.clone(), name: "" }, 9, net.Peer { id: 1_005 })
-    let x = net.Said { life: old, heir: .Some(0), ..farewell(m, m, t) }
-    for k in 0..40u64 { s.says(2, voice(m, m, t)); s.hands_on(2, 1, 5_000_000 + k, x); s.steps(1); assert s.core().former.len() < 2 && s.core().given.len() == 0 }
-    for _ in 0..2 { s.hands_on(2, 1, first, x); s.steps(1) }
-    assert s.core().former.len() == 1 && s.core().given == [net.one(1, old)]
-    for k in 0..6u64 { s.hands_on(2, 1, 6_000_000 + k / 2, x); s.steps(1); assert s.core().former.len() == 1 && s.core().former[0].start == first }
+    let (m, t, old, ids) = (s.num(), s.first(), s.life(1), s.core().list.chairs[1].ids.clone())
+    s.lab.machines[0].core.sit(1, net.Who { start: 77, ids: ids.clone(), name: "" }, 9, net.Peer { id: 1_005 })
+    s.lab.machines[0].core.former = []
+    for k in 0..3u64 { s.lab.machines[0].news.push(.Came { peer: net.Peer { id: 1_020 + k }, who: net.Who { start: 5_000_000 + k, ids: ids.clone(), name: "" } }) }
+    for _ in 0..6 {
+        for k in 0..3u64 { let bytes = s.spoken(1, net.Said { life: old, heir: .Some(2), speaks: net.one(1, old), ..farewell(m, m, t) }); s.lab.machines[0].news.push(.Packet { from: net.Peer { id: 1_020 + k }, bytes }) }
+        s.says(2, voice(m, m, t))
+        s.steps(1)
+        assert s.core().former.len() < 2
+    }
+    assert s.core().former.len() == 1 && s.core().former[0].place == 1 && s.core().former[0].start >= 5_000_000
+}
+// B was sent out long ago. It says last words, by which it has everybody's word and every tick. A holds the room while C and D both hang: nothing is certain before one of them is back (0). Or A has crashed, and C would hold the room, but it has
+// to wait for D's yes, and just now D hangs (1).
+test "part: nothing is certain, and nobody holds the room, by the words of whoever was sent out" {
+    for to in [0u64, 2] {
+        let l = apart(4, Line {}, 1)
+        for i in 1..4 { l.join(i, 0); l.play(100) }
+        l.play(300)
+        let lives = [l.at_place(0).list.chairs[i].life.to_u64() for i: u64 in 0..4]
+        l.machines[0].core.kick(1, false)
+        for i in [0u64, 2, 3] { l.lines[i * 4 + 1].dead = 1 << 40 }
+        l.crash(1)
+        l.play(600)
+        if to == 0 { l.machines[2].asleep = l.step + 100 } else { l.crash(0); for _ in 0..60 { if !l.at_place(2).adrift { l.play(1) } } }
+        l.machines[3].asleep = l.step + 100
+        l.play(5)
+        let (num, state, first, settled) = (l.at_place(to).agreed, l.at_place(to).term.num, l.at_place(to).confirmed, l.at_place(to).settled)
+        assert l.at_place(to).named(num) && (num > state) == (to > 0) && settled < first
+        for _ in 0..60 {
+            let w = l.head(net.PLAYER)
+            net.Said { heir: .Some(lives[to] << 4 | to), ..made_up(num, state, lives[1], first, net.one(0, lives[0]) | net.one(1, lives[1]) | net.one(2, lives[2]) | net.one(3, lives[3])) }.write(mut w)
+            l.puts(1, to, w)
+            l.play(1)
+            assert l.at_place(to).room == (to == 0) && l.at_place(to).settled == settled
+        }
+        l.play(200)
+        assert l.at_place(to).room && l.at_place(to).settled > first
+    }
+}
+// A has just sent B out, and crashes before it could take away B's say. B has not heard of anything and leaves by itself. C has the list without B, and cannot go on without B's word. So it takes it, although B was sent out.
+test "part: whoever was sent out a moment ago is still believed when they leave" {
+    let l = apart(3, Line { way: 2 }, 1)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    l.play(200)
+    l.cut(0, 1, FOR_GOOD)
+    l.machines[0].core.kick(1, false)
+    l.play(5)
+    l.crash(0)
+    l.play(20)
+    assert !l.at_place(2).list.chairs[1].taken && l.at_place(2).list.sent_out.contains(l.machines[1].start) && l.at_place(2).term.rule.of(net.one(1, l.machines[1].core.life)) != 0
+    l.machines[1].core.leave()
+    let settled = l.at_place(2).settled
+    l.play(200)
+    assert l.at_place(2).settled > settled + 100
 }

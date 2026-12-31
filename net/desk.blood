@@ -93,7 +93,7 @@ fn Core.came<W, P: Copy + Default, C>(mut c: Core<W, P, C>, peer: Peer, move who
         c.peers[k].who = who
         // By now the ways know that they are where this player wants to go. A no that they have said counts, and else they are asked anew.
         if found {
-            if c.peers[k].no is .Some(why) && !(why is .Closed) { c.turned_down(k, why) }
+            if c.peers[k].no is .Some(why) { c.turned_down(k, why) }
             c.peers[k].knocks = 1
             c.peers[k].knocked = 0
         }
@@ -749,19 +749,12 @@ fn Core.travel<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     if c.visit.no is .Some((why, since)) && c.clock > since + TOLD { c.refused(why); return () }
     // Where it goes by itself it has just heard somebody, and the ways bring nobody new. Its player has asked for nothing and shall not wait long.
     if c.visit.goal != 0 && c.clock > c.visit.since + REFUSE { c.refused(.NoAnswer); return () }
+    if c.has_found() { c.stay(); return () }
     let (waits, here, there): (bool, bool, bool) = (false, false, false)
     let end: Option<Why> = if c.clock > c.visit.since + NOBODY_THERE { .Some(.NoAnswer) } else { .None }
     for k in 0..c.peers.len() {
         let to = c.peers[k].peer
-        if !c.leads_away(k) {
-            // By the list alone they may have left it long ago. So they have to say it themselves.
-            if c.travels() && c.peers[k].knocks > 0 && c.list.seats(c.peers[k].who.start) && c.peers[k].game == c.game && c.peers[k].spoke > c.visit.since {
-                // Whoever this player wants to go to is here. Nobody else has to be asked any more.
-                if c.is_there(k) { c.stay(); return () }
-                here = true
-            }
-            continue
-        }
+        if !c.leads_away(k) { here = here || c.is_here(k); continue }
         there = there || c.is_there(k)
         if !c.may_open(k) {
             if c.is_there(k) { end = if c.peers[k].no is .Some(why) && !(end is .Some(.NoAnswer)) { .Some(why) } else { .Some(.NoAnswer) } }
@@ -778,6 +771,18 @@ fn Core.travel<W: World, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     if waits { return () }
     // `here`: whoever it was on the way to has sat down in this match meanwhile.
     if c.visit.no is .Some((why, _)) { c.refused(why) } else if here { c.stay() } else if end is .Some(why) { c.refused(why) }
+}
+/// Whether somebody at whom it has knocked, or who is where its player wants to go, sits in this match by now. By the list alone they may have left it long ago. So they have to say it themselves, and not with their last words:
+/// a new room leaves its list alone until the others have come over.
+fn Core.is_here<W, P, C>(c: Core<W, P, C>, k: u64) -> bool {
+    let x = c.peers[k]
+    let .Some(i) = c.seat_of(x.peer) else { return false }
+    x.knocks > 0 && x.game == c.game && x.spoke > c.visit.since && c.others[c.list.place(i)].said.heir is .None
+}
+/// Whether the way is over, because whoever its player wants to go to is here. Nobody who only stands at the door has to be asked any more. But a lobby can have two matches: whoever else is there may still open the other one.
+fn Core.has_found<W, P, C>(c: Core<W, P, C>) -> bool {
+    let there = [k for k: u64 in 0..c.peers.len() if c.is_there(k)]
+    there.any({ k => c.is_here(k) }) && !there.any({ k => c.may_open(k) })
 }
 fn Core.speaks_of<W, P, C>(mut c: Core<W, P, C>, from: Peer, game: u64) { for x in mut c.peers { if x.peer == from { x.game = game; x.spoke = c.clock } } }
 /// Whether somebody is where this machine wants to go, as the ways know it. Nobody else has a say about that way: whoever only stands at the door could end
@@ -807,7 +812,7 @@ fn Core.leads_away<W, P, C>(c: Core<W, P, C>, k: u64) -> bool {
     // Not over a line on which it has just said its last words. A knock would come before them, and they would count for its next stay there.
     if c.parting.any({ p => p.0 == x.peer }) { return false }
     if c.visit.on && c.visit.goal != 0 { return x.game == c.visit.goal }
-    if c.travels() && c.has_gone(x) { return true }
+    if c.has_gone(x) { return true }
     if x.game == 0 { !c.list.seats(x.who.start) } else { c.elsewhere(x) }
 }
 /// Whether somebody with a line may still let this player in.
@@ -1204,7 +1209,7 @@ fn Core.out_of_reach<W, P, C>(c: Core<W, P, C>) -> u64 {
         let p = c.list.place(i)
         let o = c.others[p]
         if i == c.me || !c.list.chairs[i].taken || o.heard + LATELY >= c.clock { continue }
-        if c.clock <= std.num.max(o.heard, o.seated) + STEADY { return 0 }
+        if c.clock <= o.heard + STEADY { return 0 }
         out |= 1 << p
     }
     out

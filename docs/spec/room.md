@@ -663,7 +663,7 @@ A way that a machine goes by itself (3.3, 6.8) ends after 120 steps without an a
 |---|---|---|
 | ROOM | A knock that passes 5.1 | ROOM; the knocker has a chair, `here` is false |
 | ROOM | The first press of a newcomer is in time | ROOM under a new number with them in the rule; the seat is `Here` |
-| ROOM, not alone | `Hidden(true)` and somebody better is there; or a better home was steady for 300 steps, and this room is older than 40 | WAITING, then GUEST: it names them and stays in the match |
+| ROOM, not alone | `Hidden(true)` and somebody better is there; or a better home, or one that hears a player who is not heard here, was steady for 300 steps or more, and this room is older than 40 (6.5) | WAITING, then GUEST: it names them and stays in the match |
 | ROOM | The lease is used up | HELD |
 | HELD | Enough guests have the ticks after all | ROOM |
 | ROOM, HELD | A word of a newer number; or it hears of one while it is adrift | GUEST or WAITING. At most 64 ticks change under its feet, faded |
@@ -711,6 +711,15 @@ Code: `net/bits.blood`, `net/packet.blood`, `net/term.blood`, `net/list.blood`, 
 4. **A `PLAYER` says its life as well.** With another life than the one that I know at that place it is from nobody, and only last words may still count (6.6, point 4). Otherwise a machine with an old list gives the yes of whoever sits there now to the one before, and there are two matches out of one (measured). The holder sends its list to whoever says another life, at most every 20 steps and not after last words, whatever they say in `listed`: so they see that they are not in it, and come anew.
 5. **Any order is safe.** At most 256 packets are fetched in one step; the rest waits. Of the room's words that wait the newest is taken first (4.2).
 6. **Answers to strangers** (`NO`, `STRANGER`, the list) go out at most once in 20 steps for each peer.
+7. **Whoever has no part in a match counts only when it does not go on by itself.** Somebody has a part in it who has a chair in my list, or whose life still has a say in my number: by its rule, or by the rule before it as long as nothing is settled under this number. The match does not go on by itself when I am adrift, or when its room has said its last words.
+
+| Who | What their packets can do |
+|---|---|
+| Never had a chair here | Nothing. They are answered (3.3), and last words are kept in case a list comes that knows them (6.6, point 4) |
+| Was sent out, with that very program, or is banned | The same as a member's, but for the numbers, as long as their life still has a say. That is over as soon as a tick is settled under the number that leaves them out, after some steps. Then nothing |
+| Left by themselves; was sent out and has started the game again; or plays at another PC by now | Nothing while the match goes on by itself. When it does not, they are believed like a member, also about what they said before |
+
+The numbers that somebody names, the one that they said yes to and the one in which they stand, count while the match goes on only from whoever has a chair. Else whoever was just sent out could stop the match with one packet, by the highest number that there is. In the third row it stays possible for as long as the others need somebody: without that a match whose last holder is gone would stand still although the one who has the word is there. Whoever has to be kept out for good is banned.
 
 No packet ends a program, makes memory grow, gives away a seat, or lets somebody be somebody else. **What is not defended against:** a member with a tampered program can spoil the match for all, with huge numbers, false `speaks`, last words that nobody said (3.8), or a room that closes ticks too fast. Among friends that is accepted; `kick` and a new match are the answer. A guest without any line to the real machine of a chair can be fooled by one that copies its `start`. And a holder can send a world with a right sum and any numbers in it: so a tick begins by bringing the world's numbers into their bounds (1.9).
 
@@ -732,7 +741,7 @@ A packet of another match is dropped, so that an old match cannot disturb a new 
 
 ## 3.3 Who may say what
 
-A **member** has a chair in my list and says the life that I know there. **The room** is here the machine that my term or my newest yes names.
+A **member** has a chair in my list and says the life that I know there. Whoever has lost that chair counts as one only as long as their life has a say and the match does not go on by itself (3.1, point 7). **The room** is here the machine that my term or my newest yes names.
 
 | Kind | From a member | From somebody else |
 |---|---|---|
@@ -749,14 +758,14 @@ A **member** has a chair in my list and says the life that I know there. **The r
 
 1. Last words; or I am saying my own to them; or they speak of the match that I have left or am going to: nothing. They may stand still for want of my word, and as somebody new I would be nobody to them.
 2. They were told `Removed`, `Banned` or `Elsewhere` before: the same again.
-3. Their `start` was sent out: `NO` `Removed`. One of their ids sits here under another `start`: `NO` `Elsewhere`.
+3. Their `start` was sent out: `NO` `Removed`. One of their ids sits here under the `start` of another PC: `NO` `Elsewhere`. Not when it is the same PC, by the upper half of the two starts: then they have started the game again, nothing else of theirs runs, and it is my list that is old.
 4. I am a program without a player that has begun again, and they speak of my match before: `NO` with the reason that its last list gives, under its number.
 5. I am stuck: nothing. I may be the one that knows too little.
 6. `STRANGER`. Whoever is banned hears it when they knock.
 
 **Whoever is out hears it from guests too.** They may have been sent out, or sit at another PC by now, and whoever holds the room may have come after that. So a guest answers a `PLAYER` of my match without a chair that says `adrift` and is no last word, at most once in 30 steps:
 
-- with `Banned`, `Removed` or `Elsewhere`, as its list says, if it has the newest list that it has heard of and is not adrift itself;
+- with `Banned`, `Removed` or `Elsewhere`, as its list says, if it has the newest list that it has heard of and is not adrift itself. A game that was started again at the same PC is at no other place here either, nor by any list that somebody shows it;
 - the same if it is adrift and knew them with this very life until a newer list came. Then it is `Elsewhere` also when that other PC has left again: nobody is there who could give the chair back, and the others need the word that they give away when they hear it;
 - with the list instead of the reason, adrift or not, if they stand in the guest's own number and do not hear it, and the guest has the newest list and knows everybody in it. The two may never have known each other. Whoever reads only the reason gives their word to somebody who is gone; by the list they give it to whoever sent it.
 
@@ -813,7 +822,7 @@ The price: whoever has a line to somebody who is stuck can draw them into a matc
 |---|---|---|---|
 | shape | 32 | The lowest 32 bits of `mixed(mixed(World.shape, Pad.shape), seats)` | Another one: `NO` with `Differs`. A liar gets in and finds out by the sums (5.6) |
 | house | 1 | A program without a player | It gets no chair, unless it comes back to its own (5.1) |
-| visit | 8 | Which visit of this start it is: one more for each match that this program goes to, after 255 comes 0 | The same as at their chair: the list again. A later one, 1 to 127 further on: they left, forgot what they promised, and come anew (5.3), but only if nobody has sat down on that chair in the last 20 steps. An earlier one, or one that has ended: a late knock, no answer. A free chair forgets start and visit after 1,200 steps: no knock is that late, and whoever went to 128 other matches meanwhile would look earlier |
+| visit | 8 | Which visit of this start it is: one more for each match that this program goes to, from 1 on, and after 255 comes 1 | The same as at their chair: the list again. A later one, 1 to 127 further on: they left, forgot what they promised, and come anew (5.3), but only if nobody has sat down on that chair in the last 20 steps. An earlier one, or one that has ended: a late knock, no answer. Whoever opened the match has 0 at their chair: they never came, so each of their visits is later, or after 128 other matches they would not get back to their own. A free chair forgets start and visit after 1,200 steps: no knock is that late, and whoever went to 128 other matches meanwhile would look earlier |
 
 Without the visit a machine that left and came back at once would get its old life back, while somebody else still holds the word it gave away: one machine with two votes. And a late knock would give a chair to nobody.
 
@@ -1210,13 +1219,16 @@ A new `join` ends the one before. Until this is decided no new sign goes up; it 
 
 **Knocking.** The machine knocks at everybody who has a line and whose newest packet carries the number of another match, or who has sent none yet and has no chair here: every 20 steps, at most 30 times each. Also at somebody who has a chair here and speaks of another match: after "Play on without them" the old link brings the two halves together again. It does not knock over a line on which it has just said its last words; whoever comes back at once waits for a new one.
 
+It knocks as well at whoever is `there` and has said nothing for 60 steps since it set out, also when their newest packet was of this match. They may have left it while no word of theirs came through, and whoever has left does not answer those who speak of that match: without a knock this player would stand still, or read that nobody answers, while their friend waits *(measured)*. A second of silence is enough to tell it from a friend who sleeps for a moment. Not when that place is this match itself.
+
 **What answers count:**
 
-1. **Only whoever is `there` has a say**, by a list, a `NO` or a `STRANGER` (part 0): the ways know since the `dial` that they are at the place that was asked for. Else somebody who only stands at the door could end every way of this player, or lead it into a match of their own. The machine knocks at the others all the same, because the ways may learn a moment later that they are there; from then on their `NO` counts, and they are asked anew. Once a list is complete, whoever has a chair in it counts too. Where a machine goes by itself (3.3) it knocks only at those who speak of that match, and all of them count.
+1. **Only whoever is `there` has a say**, by a list, a `NO` or a `STRANGER` (part 0): the ways know since the `dial` that they are at the place that was asked for. Else somebody who only stands at the door could end every way of this player, or lead it into a match of their own. The machine knocks at the others all the same, because the ways may learn a moment later that they are there; in that moment a `NO` that they have said already counts as if it had just come, and whoever has said nothing yet is asked anew. Once a list is complete, whoever has a chair in it counts too. Where a machine goes by itself (3.3) it knocks only at those who speak of that match, and all of them count.
 2. The first match whose list is complete is the one to go to. A chair that it was given elsewhere is free again after 1,200 steps (5.2).
 3. A `NO` is the answer of the place, unless its sender has knocked here in the last 60 steps: then it is somebody who came to this player's own door in the same moment. After the first `NO` everybody else there has 60 steps to answer, and any other reason counts more than `Closed`, which everybody says who plays alone. A `NO` of the match whose world is on its way ends the way at once.
 4. If nobody has answered by the last knock: `Out(NoAnswer)`.
-5. A newcomer who hears nothing more from the other match for 120 steps knocks again. If a machine there says `STRANGER`, or a later list of that room lacks this visit, the chair is gone with the room that gave it: it knocks with the next visit.
+5. If somebody who is `there` and at whom it has knocked sits down in this match meanwhile, and has said something in it since this player set out, and not only their last words, the way ends without a word: the friend is here. Whoever only stands at the door is not asked any more, or a line to somebody whose program is gone would keep a guest waiting at this player's own door for ten seconds. But whoever else is `there` may still answer first, because a lobby can have two matches. When it was somebody of whom the ways do not know that they are there, everybody else may.
+6. A newcomer who hears nothing more from the other match for 120 steps knocks again. If a machine there says `STRANGER`, or a later list of that room lacks this visit, the chair is gone with the room that gave it: it knocks with the next visit.
 
 **Two who are on the way.** Whoever is on the way itself does not answer a knock while one of these holds:
 
@@ -1226,6 +1238,8 @@ A new `join` ends the one before. Until this is decided no new sign goes up; it 
 - the other one has the lower `start` and has not refused this machine. So of two who knock at each other only one answers, and they do not change places. The way of the one who answers ends without a word when the other one sits down here.
 
 Unless this machine is stuck, none of this holds for whoever names this match in their knock: they come by themselves (3.3) and want in here and nowhere else. They get their chair at once, as long as this machine has none in another match, and its own way goes on, unless it was to them. Else they waited up to 40 seconds because the room's player had asked for a place where nobody was *(measured)*.
+
+**The limit.** Three friends who each press Join on another one within two seconds may end in two matches: in about a quarter of the orders that were tried, whatever rule stood here *(measured)*. One of them presses once more, and they are together.
 
 **The answer.** Only the holder answers a knock, and none that names another match. The others keep silent: a newcomer has a line to every machine of the match, first to the one in `Sign.host`. A holder that is stuck lets knocks go on for 68 steps before it answers, and 60 longer for each stuck machine at a lower place and each that said goodbye a moment ago: if the match runs somewhere else after all, that room answers first (6.8). The rows are in the order in which the holder looks, and the first that fits decides; the numbers are only names.
 
@@ -1257,7 +1271,7 @@ Whether somebody was invited or is a friend, the ways have asked before the room
 2. The newcomer finds its own start and visit in the list: that is its place. A list with another number of seats, or one that gives it the wrong kind of place, is no list for it. Now it speaks as a player: `num` 0, `state` 0, and `want` for the newest world.
 3. The holder packs its world and sends pieces: 3 a step to one guest, 6 to all together, the lowest missing ones first, one again after 20 steps. The guest says with every packet which it has: all below `below`, and of the 64 after that those with a bit in `have`. In a step in which no piece is due it gets a word, so that it hears the room. That word begins at the world that is on its way, so that the ticks after it are there with the next packet; until then the rest of the word counts (3.6). Else they came one more way there and back later: from a room 15 steps away the guest took it for gone meanwhile (4.6), again and again *(measured)*. When these rows are too many for one packet, that does not count as a match that falls behind (10.1).
 4. When the world is whole and right, the newcomer leaves its old match (6.6), shows the new world at once, runs the rows that come after it, and is in the present.
-5. When its first press is in time, the seat becomes `Here`. Then the holder asks everybody again with the newcomer in the rule (6.4). Before that it has no say: a match does not hang on somebody who is still loading. If the seat is still `Empty` after 1,200 steps, the chair is free again. A new holder counts them anew.
+5. When its first press is in time, the seat becomes `Here`. Then the holder asks everybody again with the newcomer in the rule (6.4). Before that it has no say: a match does not hang on somebody who is still loading. If the seat is still `Empty` after 1,200 steps, the chair is free again, and `start` and visit are forgotten with it: they may have slept, and knock on with the same visit when they wake up. A new holder counts them anew.
 
 With 1,000 bodies the world is there after 13 to 17 steps, and the newcomer's presses are in time after 32 to 56; the others lost no picture in 160 joins. A world of 400 KB is there after about 350 steps over a line that loses 30 of 100 packets (measured).
 
@@ -1276,7 +1290,7 @@ With 1,000 bodies the world is there after 13 to 17 steps, and the newcomer's pr
 A chair belongs to a person, by the `start` of their program or any one of their ids. So whoever comes back gets their old seat, over any way, as long as the match goes on, also when the door is `Nobody`. Whoever signs Steam in to another account in mid-match has two numbers there: for a chair only the present one counts, for a ban both ([ways.md](ways.md#under-another-number)). Once a second the holder takes over what the ways know of somebody by then, another id or a name. A way that is down just now takes no id away.
 
 - **The line was down, the program ran on.** The same start: nothing to do, also when the ways give them another `Peer` after a minute of silence. It has kept what it promised. It gets the rows it missed or a world (4.8). In between its seat was `Here` with the last press for 60 ticks and then `Away`.
-- **The program was started again, or they left and came back.** Another start, or a later visit of the same one: the chair gets it and a new life. For the rule it is somebody new, because it has forgotten what it promised; the old life drops out when the holder asks again. The world is sent as to a newcomer.
+- **The program was started again, or they left and came back.** Another start, or a later visit of the same one: the chair gets it and a new life. For the rule it is somebody new, because it has forgotten what it promised; the old life drops out when the holder asks again. The world is sent as to a newcomer. A game that was started again at the same PC is never told that it plays at another place, whatever list the room goes on with (3.3).
 - **The same person sits down at a second machine.** The same. The old start hears `NO` with `Elsewhere`: "You joined from another place." If it is the holder's own chair that they ask for, the holder first names somebody else (6.5), and that one gives the chair when the newcomer knocks there. The newcomer hears `Elsewhere` if there is nobody else, or if the room is here again and the same knock still comes: then the next one cannot hear them, and the room moves only once for each visit.
 - **Without an id** nobody can be recognised. They get a free seat, and the old one goes to somebody else after five minutes.
 
@@ -1382,7 +1396,7 @@ In every other case **it knows nobody** (`strange` in the code), also when someb
 
 **A chair can come back with a list.** If the next room goes on with an older list, whoever lost their chair with the last change has it again, with the same start and life, and that is the same stay. So a machine keeps what whoever had each place right before has said, and pressed for the ticks to come. Else the next room closed ticks without presses that everybody had *(measured)*. Not in another match.
 
-**When a chair gets free.** When its owner has said their last words twice, when their line ended with `Goodbye`, when they are sent out, and when a newcomer has pressed nothing for 1,200 steps. A free chair keeps its life, and for 1,200 steps also `start` and `visit`, so that a late knock is known for what it is. A new room changes none of this before it has settled its first tick (6.6).
+**When a chair gets free.** When its owner has said their last words twice, when their line ended with `Goodbye`, when they are sent out, and when a newcomer has pressed nothing for 1,200 steps. A free chair keeps its life, and for 1,200 steps also `start` and `visit`, so that a late knock is known for what it is. Only when nobody had said goodbye these two go at once (5.2, point 5). A new room changes none of this before it has settled its first tick (6.6).
 
 **The host** is whoever opened the match, wherever the room is now. Only their machine's orders count. When their seat is `Empty`, or `Away` for 3,600 steps, the lowest seat that is here becomes the host's. In a match opened by a program without a player, place 8 is the host, unless it was not heard for as long; when it is back it is the host again.
 
@@ -1554,15 +1568,18 @@ To name simply whoever has the newest tick is not enough: when a line between tw
 
 **A holder that goes looks at the lines first.** Of those who have a say and may not be stopped at any moment it names whoever reaches the most of all whom it still hears, in both directions. Whoever has just come and waits for the world counts among those too. Only then come the better home, the list and the knowledge: a list and ticks it can send along (6.6, point 2), a line it cannot. A room that went to the first one with the newest list left somebody behind who had no line to that one, although a third one reached both *(measured)*. After a crash it stays as in point 3: nobody is there who could send along what is missing.
 
-A guest that loses every line to the holder, but not to the others, stands still until one is back: the room does not move for it. So the ways keep more than one way open for each pair.
+A guest that loses every line to the holder, but not to the others, stands still until one is back, or until the room moves to somebody who has a line to both. So the ways keep more than one way open for each pair.
 
 **The room moves by itself**, and the holder stays in the match as a guest:
 
 - `Hidden(true)`: `fit` is 1, and the holder names somebody with a better home at once, if there is one.
 - A better home than itself has been heard for 300 steps without a gap of more than 8: a program instead of a page, a program without a player instead of anything.
+- A home as good as itself has been heard for 300 steps in the same way, and hears a player with a chair whom the holder has not heard for 300 steps. Not as long as somebody else has fallen silent in the last 300: they may be out of reach from there.
 - A player asks for the holder's own chair from another machine (5.3). Then any home will do.
 
-In all of these `pick` counts every member who stands in its number, adrift or not, and the home comes before the list and the knowledge. The holder says yes to the new number, and its room ends. Conditions of the first two:
+**After a loss it waits longer.** The best home of a match may be one with a bad line. Each time that a holder has fallen silent and this machine has taken over, it notes the place. The first return is after 300 steps, and after each further loss there it takes twice as long: 600, 1,200, 2,400, and 4,800 from then on. Else the room went back and forth for the whole evening, and each time everybody's picture stood still *(measured)*. A new match begins without any of that.
+
+In all of these `pick` counts every member who stands in its number, adrift or not, and the home comes before the list and the knowledge. The holder says yes to the new number, and its room ends. Conditions of the first three:
 
 - The other one hears, and is heard by, everybody else whom the holder has heard in the last 8 steps. Whoever has no line to the new room would stand still there, and is well here.
 - The room has been here for 40 steps. It may have come because the player of the holder before sits down at another machine, and that one has to have knocked here before it goes back.
@@ -1684,10 +1701,11 @@ With the word it takes all that the leaver had from others (point 6). From then 
 *When the list here does not have whoever leaves*, their word may still be needed. In the first three cases it counts as long as the old life has a say in the rule or the rule before:
 
 - **Their chair has somebody else by now, or they have it again with another life.** Their last words count from their `start` and one of their ids. The same goes for whoever was named and for the others in line 2 above: whether they had the word say their own last words, whoever has their chair by now.
-- **They were out before this machine came.** Their own word in `speaks`, if it is not lent, says which place they had. That counts when they stood in a number in which the same place and life is the same person as here: the one in which this machine stands or comes to stand, any older one of its line (all of them are its room's, and a number says whose it is), the first number of the line right before, or one that it remembers of that line (`same_people`). It counts also when they stood in any newer number than its own: then it is only lent, and whoever knows as much knows who had that place there. Not if it knows somebody with that life there. It counts also without a say here if somebody who has left named them as the heir: by it that heir is gone, and the word goes to the next in line.
+- **They were out before this machine came.** Their own word in `speaks`, if it is not lent, says which place they had. About themselves only those are believed who have been here: one of their ids has or had a chair (`trusts`, below), or they were sent out or banned since. Anybody with a line could say that they had one. That counts when they stood in a number in which the same place and life is the same person as here: the one in which this machine stands or comes to stand, any older one of its line (all of them are its room's, and a number says whose it is), the first number of the line right before, or one that it remembers of that line (`same_people`). It counts also when they stood in any newer number than its own: then it is only lent, and whoever knows as much knows who had that place there. Not if it knows somebody with that life there. It counts also without a say here if somebody who has left named them as the heir: by it that heir is gone, and the word goes to the next in line.
 - **Somebody else says which place they had:** whoever hands the words on stands in this machine's own number and has the newest list. They know who had which place there, wherever the leaver stood. Again not if it knows somebody with that life there.
+- **For each place and life there is one such entry**, whatever `start` they are handed on with: under one number that is one person, and else a member could make as many as they like. The first one that was said twice stays.
 - **It cannot tell yet.** It keeps the newest words of up to eight such people, for this match only, with how often they came and which ids were proven on that line. When a list comes that has that `start` with that life, and one of those ids or the place that a `PASSED` names, they count as often as they came. By then nobody may say them any more. By that list this machine may have no chair, or another life. Then it cannot go on with it, and hands the words to whoever showed it the list (3.3). A machine on its way back into its own match hears nothing else of that match, but last words it hears all the same: it may be the only one.
-- **The one who hands them on is not on the list.** The words are kept as well, and count as soon as one of the ids proven on *that* line has a chair here, also the chair of another start or another machine of theirs. The chair may be free by now, but then only if they were neither sent out nor banned (`trusts`). A chair beside mine on a list of the room right before mine does as well: my room may have begun with an older one and never have heard of them, and while it is stuck it lets nobody in. They show it to me themselves (3.3), and nothing else counts by it.
+- **The one who hands them on is not on the list.** The words are kept as well. Once the match does not go on by itself (3.1, point 7), and never about somebody who was heard in the last 8 steps, they count as soon as one of the ids proven on *that* line has a chair here, also the chair of another start or another machine of theirs. The chair may be free by now, but then only if they were neither sent out nor banned (`trusts`). A chair beside mine on a list of the room right before mine does as well: my room may have begun with an older one and never have heard of them, and while it is stuck it lets nobody in. They show it to me themselves (3.3), and nothing else counts by it.
 
 *A stranger may bring the words of others* (`brings_words`). A room gave them a chair, and crashed before anybody here had that list. Their own word is worth nothing here, because nobody gave them a say, but the words that they had count as from anybody else who leaves, with `less` and `need`, and the heir says yes to their number as well. All of this has to be true:
 
@@ -1802,7 +1820,7 @@ fn Term.over(t: Term, counts: bool, there: [u64], older: [u64]) -> bool {
 
 The new match begins with the world that this machine has, also when it lacks ticks that the others had, or when its world is wrong: with nobody to compare there is no right and no wrong. As long as somebody is there who can use the word, the word and the room are theirs. Somebody who only fell silent is still missing, and the player has to press.
 
-**4. A program without a player** begins again with the first world, an empty list and the door that it asked for itself: a guest who had the say meanwhile may have closed it. With the door of somebody else it would turn everybody away until it is started again, because a server calls `admit` only once. It begins again when the last seat is free, and whenever it leaves a match, also when its world differs or somebody in the match says that it is out.
+**4. A program without a player** begins again with the first world, an empty list and the door that it asked for itself: a guest who had the say meanwhile may have closed it. With the door of somebody else it would turn everybody away until it is started again, because a server calls `admit` only once. It begins again when the last seat is free, and whenever it leaves a match, also when its world differs or somebody in the match says that it is out. Whoever had a chair there and never came in is still on the way to it, on the same visit: that counts in the new match like anybody's first knock.
 
 *When it hears nobody with a seat* (in the last 8 steps) it cannot know whether they are gone or its own network is, and they play on without it. So it waits for them as long as a seat is kept anywhere, 18,000 steps. If it began again sooner, a server whose cable was out for half a minute would have an empty match at the same link, while its guests play on without it and every friend of theirs is led into the empty one. After more than 600 steps of that
 
@@ -2163,6 +2181,8 @@ The tests lie in the package, in the namespaces `net` and `net.lab`, because onl
 | `net/lab/scene_tests` | The change of the room, 6.3 to 6.6, each rule alone | Scenes |
 | `net/lab/word_tests` | Whose word counts: who has left and to whom they gave it, whose chair it is, which list (5.8, 6.6) | Mostly scenes |
 | `net/lab/lent_tests` | Words that are only lent (6.6) | Scenes |
+| `net/lab/part_tests` | Who has a part in a match, and that whoever has none changes nothing in it (3.1, point 7) | Matches in which somebody has a tampered program, most of them played twice: once it speaks and once it does not, and both have to end alike. And a few scenes |
+| `net/lab/away_tests` | Going after a friend when the room does not know everything about it: they left while I was away, they sleep, their game was started again (5.1 to 5.3) | Quiet matches under the eyes of the referee, and a few door scenes |
 | `net/lab/stuck_tests` | Finding back, and going on without the others (3.3, 5.4, 6.8) | Scenes and matches |
 | `net/lab/door_tests` | Part 5: who comes in, who goes out, what they read; whole worlds and lists on their way; what a stranger may send | Matches; also two whole `Room`s with their services |
 | `net/lab/time_tests` | Part 4: who stands still, who runs ahead, and for how long | Matches of a game whose pads have so many bits that packets get full |
@@ -2285,6 +2305,9 @@ It knows the truth: from what each holder closes it keeps the rows of every hist
 | At the end somebody whom the host sent out sits there with the same life, or the door stands otherwise than the host wanted it last | an order of the host is still owed |
 | At the end somebody banned has a seat, at any machine of theirs | somebody banned has a seat |
 | A room answers a knock with `Full` or `Closed`, although its door was open and the same seat was free before that step and after it. If somebody else sat down there in that step, it was free for nobody | somebody was refused at an open door |
+| A room takes the chair of somebody who is there with that life, although nobody has sent them out or banned them and their player sits nowhere else in it | a chair was taken away for nothing |
+| Somebody reads `Removed`, `Banned`, `Elsewhere` or `Differs` whom nobody has sent out or banned, who has never played at another PC, or in whose match no world was spoiled | was told for nothing that it is out |
+| In the quiet end somebody has been on the way to a friend for 580 steps, and reads that nobody answered, although all that time the friend's match went on with a line to its room, an open door and a free seat | nobody answered at an open door |
 
 ### How it counts
 
@@ -2313,7 +2336,7 @@ It asks for what this text promises, no more and no less. Each of these is compu
    - But if a whole line led to them for 12 steps and lost nothing, the leaver said too little, and it counts. A line of which only the leaver's end stands is no whole line.
    - Lost is also what reaches somebody who sleeps and loses their mail, what finds no end of its line, and what comes after the news that the line is closed.
    - Whoever left the match and is back is somebody new: they have forgotten what they heard (5.8).
-   - What only somebody has heard whom the host had sent out does not count, when a room has done it and nobody else who is there has them on their list: nobody believes what somebody without a chair hands on (6.6). It does count when the word is for themselves.
+   - What only somebody has heard whom the host had sent out does not count, when a room has done it and nobody else who is there has them on their list: nobody believes what somebody without a chair hands on (6.6). It does count when the word is for themselves. A word that was given to such a one is lost in the same way when they leave: whoever gave it did not know yet that they were out.
 4. **Which tick a press was for**, where nobody outside can know it. There a missing press is no fault, and one that is there is none either:
    - in the step after a machine stood still for 250 ms or more; for the ticks that it had run when a world set it back; while its own world is wrong;
    - a press that comes in the same mail as the world that brings a machine into the match: it depends on which of the two it reads first;
@@ -2324,13 +2347,15 @@ It asks for what this text promises, no more and no less. Each of these is compu
 5. **Somebody who was sent out for good** and was not told. A room has done it, and nobody is there whose list lacks them. If somebody is, they have to say so (3.3). A program without a player that sends out the last one has done it as well: it begins again in the same step (6.8, point 4).
 6. **Whoever has lost their chair with the room that gave it**, as long as there is no seat for them (5.8). Only that room ever had them on its list, and it has not taken it back. And the next one did not have to wait for that list when it began: it did not know that it missed one, or the one that it missed had come by then, or nobody who had said yes to it said that they have it, or half of its patience was over (6.3, rule 5). The match goes on, and they have no chair in it. Whoever is refused asks again after 120 steps. So if a seat was free, with the door open, in 240 of the quiet steps, they had to get it, and it counts.
 7. **Whoever's own player had their chair at another PC and has left again**, in the same way as long as there is no seat for them. The room does not know them any more, they come anew, and the match may be full by then (3.3). As long as that other PC is there they have to read that their player is there. Only a room that has had them on its list can give their chair away: on the list of any other one their player may still sit where they were before, and then point 6 holds.
-8. **An order of a host** who has left, is not the host any more, or whose machine was the room and is it no more, or hears too few: then it is over (5.7). A ban that everybody in the match had on their list stays.
+8. **A knock that nobody has to answer** (5.1): whoever sits there already at another PC; when the room is on its way itself, or stands still; and when most of the 30 knocks were used up before the door was open or the trouble was over. Whoever reads then that nobody answered presses once more.
+9. **An order of a host** who has left, is not the host any more, or whose machine was the room and is it no more, or hears too few: then it is over (5.7). A ban that everybody in the match had on their list stays.
 
 Three more follow from what is done to the match:
 
 - **A spoiled world.** In a match with one, `trouble()` may speak. If that guest is named before the next sum, nobody can tell which world is right, and the referee takes theirs for the truth from the `start` of their number on. Not for whoever has no tick of that number yet: they still have the right world, and when the next room begins with them at the same tick, that one is the truth again. So for the first tick of such a number both sums are right.
 - **Cues that nobody can be asked for.** If a room took a press out again and it came back when it was more than 30 ticks old, its sound may have gone to the one beside it (8.4, points 1 and 2). When a machine reads ticks and then a whole world in one step, what a room had closed before that world may be heard, but need not. After a change of the match, and after a world that has set the machine back, nothing is counted until 60 ticks without a push have passed: an equal cue may be from before. A busy game asks for no cues; what its machine runs meanwhile counts when it asks again.
 - **A program without a player** never counts as somebody who was refused.
+- **A chair on another list.** A room that has begun with an older list, or has taken over the list of another room because it stands still, has taken no chair away from anybody.
 
 ### The program
 
