@@ -56,3 +56,15 @@ Games with heavy physics or hidden information need another way, in which the ro
 29. The library holds what a game here uses, and nothing for later.
 30. Code of others comes in only with its notice, in `THIRD_PARTY.md`. The design is our own words.
 31. No test makes a sound, opens a port to the outside or needs an account.
+
+## Known, and left as it is
+
+Each of these was weighed. A rule against it would make something else worse, or none was found. But for the last one, one more press on Join, Leave or "Play on without them" helps.
+
+- Three friends who press Join on each other within two seconds can end in two matches.
+- When both sides of a broken match press "Play on without them", they become one match again by themselves only within ten seconds after that. Later they stay two until somebody joins the other side, and a friend who comes by the old link may land on the side that they did not mean.
+- Two who each wait alone, and each keep a seat for somebody who went without a goodbye, do not meet by themselves, also when they are in one lobby.
+- Whoever knocks for ten seconds at a match that stands still, or whose host is on the way to another one, reads "Nobody answered." A page asks on by itself.
+- The last word of somebody who leaves is lost when the only one who has heard it crashes, leaves or is sent out in the same moment. If too few are left then, they stand still until one of them presses.
+- Whoever was banned while their line was down, and comes back while the match stands still, reads why only once it goes on.
+- **A changed game.** Somebody in the match can spoil it for all, and whoever has left it by themselves can do so while it stands still. The answer is to send them out, and a new match. What stands against everybody else: [who may say what](spec/room.md#31-rules-for-every-packet).
