@@ -831,6 +831,69 @@ test "home: the room goes to somebody who reaches a player whom it does not hear
         for _ in 0..600 { l.play(1); assert l.machines[if goes { 1 } else { 0 }].core.room }
     }
 }
+// B is a guest, and somebody knocks at B for four seconds, three times a second. The room does not answer: perhaps they have no line to it, as at the address of a guest. After three seconds B says so in each packet,
+// until they knock no more. Not when they want to go into another match (1), when the door is closed (2), when they sit here by now (3), or when B is on the way to another match (4). Whoever opened the match says it
+// like anybody else (5).
+test "home: whoever is knocked at says so when the room does not answer" {
+    for how in 0..6u64 {
+        let (s, peer) = (scene(3, 1), net.Peer { id: 1_020 })
+        s.lab.machines[1].news.push(.Came { peer, who: who(20, 99) })
+        if how == 2 { s.lab.machines[1].core.list.guests = 0; s.lab.machines[1].core.has_changed() }
+        if how == 5 { s.lab.machines[1].core.list.host = 1; s.lab.machines[1].core.has_changed() }
+        let said: Vec<u64> = []
+        for k in 0..340u64 {
+            if k % 20 == 0 && k < 240 {
+                let w = net.Bits.new()
+                net.Head { kind: net.KNOCK, why: 0, game: if how == 1 { 77 } else { 0 } }.write(mut w)
+                net.Knock { shape: s.core().shape(), house: false, visit: 1 }.write(mut w)
+                s.lab.machines[1].news.push(.Packet { from: peer, bytes: w.finish() })
+            }
+            if k == 60 && how == 3 { s.lab.machines[1].core.list.sit(3, who(20, 99), 1, 1); s.lab.machines[1].core.has_changed() }
+            if k == 60 && how == 4 { s.lab.machines[1].core.join(true) }
+            s.rules(0, s.word(s.num(), s.first(), 1))
+            s.steps(1)
+            assert !s.core().room && !s.core().adrift
+            if s.said(0)?.order is .Some(x) { assert (x.what, x.place, x.life) == (3, 0, 0); said.push(k) }
+        }
+        if how % 5 > 0 { assert said.len() == 0 } else { assert said[0] >= 178 && said[0] < 184 && said[said.len() - 1] >= 258 && said[said.len() - 1] < 264 }
+    }
+}
+// A, B and C play, and A holds the room. D has a line to B only, as whoever comes to the address of a guest. After three seconds the room goes to B, which lets D in, and stays there. It does not move when A
+// answers D itself (1), nor when C has no line to B (2), nor when B may be stopped at any moment (3), nor while A is on the way to D (5): then nobody answers D. A server gives it away too, and has it back once D
+// has a line to it (4). Nor does it matter how often the room was lost at B before (6).
+test "home: the room comes to whoever somebody knocks at whom it does not hear" {
+    for how in 0..7u64 {
+        let line = Line { way: 3, more: 1 }
+        let l = if how == 4 { served(4, line, 1) } else { apart(4, line, 1) }
+        for i in 1..3 { l.join(i, 0); l.play(100) }
+        l.play(400)
+        if how != 1 { for k in [3u64, 12] { l.lines[k].dead = 1 << 40 } }
+        for k in [11u64, 14] { l.lines[k].dead = 1 << 40 }
+        if how == 2 { for k in [6u64, 9] { l.lines[k].dead = 1 << 40 } }
+        if how == 3 { l.machines[1].news.push(.Hidden { on: true }) }
+        if how == 5 { l.sets_out(0, 3) }
+        if how == 6 { l.machines[0].core.porter.losses[1] = 4 }
+        l.join(3, 1)
+        for _ in 0..150 { l.play(1); assert l.machines[0].core.room }
+        l.play(200)
+        let comes = how % 2 == 0 && how != 2
+        assert "$how ${l.machines[0].core.room} ${l.machines[1].core.room} ${l.machines[3].core.status}" == "$how ${!comes} $comes ${if comes || how == 1 { net.Status.Joined } else { net.Status.Joining }}"
+        l.play(400)
+        assert "$how ${l.machines[0].core.room} ${l.machines[1].core.room} ${l.machines[3].core.game == l.machines[0].core.game}" == "$how ${!comes} $comes ${comes || how == 1}"
+        if how == 4 { for k in [3u64, 12] { l.lines[k].dead = 0 }; l.play(400); assert l.machines[0].core.room && l.whole() }
+    }
+}
+// A holds the room, but B is the host by now, and wants the door to stand otherwise. That is no reason for the room to go to B.
+test "home: what the host wants at the door moves no room" {
+    let l = apart(3, Line { way: 3, more: 1 }, 1)
+    for i in 1..3 { l.join(i, 0); l.play(100) }
+    l.play(400)
+    for i in 0..3 { l.machines[i].core.list.host = 1; l.machines[i].core.has_changed() }
+    l.play(2)
+    l.machines[1].core.admit(.Friends)
+    for _ in 0..60 { l.play(1); assert l.machines[0].core.room }
+    assert l.whole() && l.machines[0].core.list.guests == 2
+}
 // C has just got a chair from A, and from then on nothing that C says gets to A. It is heard by B. The five seconds begin when C sits down.
 test "home: whoever has just sat down is out of reach only after five seconds" {
     let l = apart(3, Line { way: 3, more: 1 }, 1)

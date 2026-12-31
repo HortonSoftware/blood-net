@@ -165,15 +165,15 @@ test "a full server whose guests have all lost their power lets somebody else in
 }
 
 struct Letter { from: std.sys.SocketAddr, bytes: Vec<u8> }
-/// A made-up internet for the way over plain UDP. Everybody has a router of their own: 203.0.113.1 for the first, and so on. The first one lets everybody through to its program, the others only
-/// those to whom their program has sent something. `out`: whose cable is out.
-struct Post { ports: Vec<u16>, met: Vec<(u64, str)> = [], came: Vec<Vec<Letter>>, out: Vec<u64> = [] }
+/// A made-up internet for the way over plain UDP. Everybody has a router of their own: 203.0.113.1 for the first, and so on. The first one, or the first `open`, let everybody through to their programs, the
+/// others only those to whom their program has sent something. `out`: whose cable is out.
+struct Post { ports: Vec<u16>, met: Vec<(u64, str)> = [], came: Vec<Vec<Letter>>, out: Vec<u64> = [], open: u64 = 1 }
 fn Post.at(p: Post, who: u64) -> std.sys.SocketAddr { std.sys.SocketAddr.v4(std.sys.Ipv4Addr { addr: 0xCB00_7100 + who.to_u32() }, p.ports[who]) }
 fn Post.sends(mut p: Post, me: u64, to: str, bytes: [u8]) {
     let from = p.at(me)
     if !p.met.contains((me, to.clone())) { p.met.push((me, to.clone())) }
     for i in 1..p.ports.len() {
-        if p.ports[i] == 0 || p.at(i).text() != to || p.out.contains(me) || p.out.contains(i) || (i > 1 && !p.met.contains((i, from.text()))) { continue }
+        if p.ports[i] == 0 || p.at(i).text() != to || p.out.contains(me) || p.out.contains(i) || (i > p.open && !p.met.contains((i, from.text()))) { continue }
         p.came[i].push(Letter { from, bytes: bytes.to_vec() })
     }
 }
@@ -199,12 +199,43 @@ layer Cable(me: u64, move post: Shared<Mutex<Post>>): std.sys.Net needs { std.sy
     }
     ..
 }
-/// Floe on a PC without Steam. Only to the first one others can come by address.
+/// Floe on a PC without Steam. Others can come by address only to those whose router lets them through.
 fn by_cable(town: pretend.Town, post: view Shared<Mutex<Post>>, who: u64, at: Place) needs { net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.sys.Net } {
+    let opens = post.with_mutex { mut p => who <= p.open }
     provide {
-        pretend.Clock(town.clock()), pretend.Dice(who), pretend.Drawer(at.kept.share()), net.Ways.None, Cable(who, post.share()), udp.Live(if who == 1 { 4433 } else { 0 }, if who == 1 { "203.0.113.1" } else { "" }), net.Lines(net.game("floe", floe.RULES))
+        pretend.Clock(town.clock()), pretend.Dice(who), pretend.Drawer(at.kept.share()), net.Ways.None, Cable(who, post.share()), udp.Live(if opens { 4433 } else { 0 }, if opens { "203.0.113.$who" } else { "" }), net.Lines(net.game("floe", floe.RULES))
         screen.Acted(at.stage.share()), Medals(at.won.share())
     } { sit(town, who, who, at.seen) }
+}
+// Kim and Robin have both opened a port, and Robin and Sam came by Kim's address. Lou takes the one that stands at Robin's door, who is a guest there (0). Or Kim's cable is out for a second, so that somebody else
+// holds the room, and Lou takes Kim's address a quarter of a minute later (1). A line to whoever holds the room Lou has in neither case.
+@timeout(ms: 300_000)
+test "a friend comes in by the address of a guest, and by the one of whoever opened the match although somebody else holds the room by now" {
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None } {
+        for case in 0..2u64 {
+            let (town, post): (pretend.Town, Shared<Mutex<Post>>) = (pretend.Town.new(4), Shared.new_mutex(Post { ports: Vec.filled(5, 0), came: [[] for _ in 0..5], open: 2 }))
+            let at = [Place.new() for _ in 0..4]
+            defer { (move town).end(); Shared.release_mutex(move post); for p in move at { (move p).end() } }
+            scope {
+                let games: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.with_capacity(4)
+                for i: u64 in 0..4 { games.push_linear(fork { by_cable(town, post, i + 1, at[i]) }); town.enter(i + 1) }
+                at[0].keys(OPEN_THE_DOOR)
+                assert until(town, 10_000) { => at[0].link_at("Address") != "" }
+                for i: u64 in 1..=2 { at[i].does(screen.Hands { text: at[0].link_at("Address") }); assert until(town, 20_000) { => at[i].people() == i + 1 && at[0].people() == i + 1 } }
+                if case == 1 {
+                    post.with_mutex { mut p => p.out = [1] }
+                    town.wait(1_000)
+                    post.with_mutex { mut p => p.out = [] }
+                }
+                town.wait(15_000)
+                at[3].does(screen.Hands { text: at[1 - case].link_at("Address") })
+                let _ = until(town, 15_000) { => seen_by(at) == "4 4 4 4" }
+                assert "$case ${seen_by(at)}" == "$case 4 4 4 4"
+                for who: u64 in 1..=4 { town.close(who) }
+                for g in move games { (move g).join_ok() }
+            }
+        }
+    }
 }
 fn serves_by_cable(town: pretend.Town, post: view Shared<Mutex<Post>>, at: Place) needs { net.Ways, net.Shelf, net.Net, std.sys.Clock, std.sys.Random, std.sys.Net } {
     provide { pretend.Clock(town.clock()), pretend.Dice(1), net.Shelf.Forget, net.Ways.None, Cable(1, post.share()), udp.Live(4433, "203.0.113.1"), net.Lines(net.game("floe", floe.RULES)) } { serve(town, 1, 1, at.seen) }

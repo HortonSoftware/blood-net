@@ -858,7 +858,7 @@ A **number** has 32 bits: the place of the machine in the lowest 4, its life in 
 | need | 64 for each bit in `less` | From the lowest place on: how much whoever gave the word knew, `state` in the upper 32 bits and `first` in the lower. The word counts for nobody who knows less | The upper half no possible number, or above `num`: dropped |
 | fit | 2 | How well it can hold the room. 0 not at all: it waits to leave, has no world of this match, misses one that somebody can still give it (6.5, point 2), or knows nobody. 1: it is hidden and may be stopped at any moment, or its world was wrong twice (5.6). 2 a page. 3 a program | - |
 | listed | 1 | It has the list that the room spoke of last, and that names whoever the others mean (3.3) | - |
-| order | 1 or 14 | The host at the door: what 2, place 4, life 7. What 0: the door, `place` is `Guests` from 0 to 3. 1: send them out. 2: ban them. It is said until the list shows it | What 3, a door above 3, a place above 8: dropped. From anybody but the host, or for a life that is not there any more: nothing |
+| order | 1 or 14 | The host at the door: what 2, place 4, life 7. What 0: the door, `place` is `Guests` from 0 to 3. 1: send them out. 2: ban them. It is said until the list shows it. And 3 from anybody, with place and life 0: somebody knocks at this machine and the room does not answer them (6.5) | What 3 with a place or a life, a door above 3, a place above 8: dropped. What 0 to 2 from anybody but the host, or for a life that is not there any more: nothing |
 | want | 1 or 140 | It needs a world: `at` 32, the tick of which it wants one. Of the one that is coming: `tick` 32, `below` 11, all pieces before that one are here, and `have` 64, one bit for each piece from there on | A tick that is not there: the newest world. Bits for a pack that nobody sends: it begins anew |
 | first | 32 | It has every tick before this one, and the pads begin here | See below |
 | count | 6 | 0 to 63 pads | - |
@@ -1249,7 +1249,7 @@ Unless this machine is stuck, none of this holds for whoever names this match in
 
 **The limit.** Three friends who each press Join on another one within two seconds may end in two matches: in about a quarter of the orders that were tried, whatever rule stood here *(measured)*. One of them presses once more, and they are together.
 
-**The answer.** Only the holder answers a knock, and none that names another match. The others keep silent: a newcomer has a line to every machine of the match, first to the one in `Sign.host`. A holder that is stuck lets knocks go on for 68 steps before it answers, and 60 longer for each stuck machine at a lower place and each that said goodbye a moment ago: if the match runs somewhere else after all, that room answers first (6.8). The rows are in the order in which the holder looks, and the first that fits decides; the numbers are only names.
+**The answer.** Only the holder answers a knock, and none that names another match. The others keep silent: as a rule a newcomer has a line to every machine of the match, first to the one in `Sign.host`. Whoever comes by the address of a guest has none to the holder. So a guest at whom somebody knocks for 180 steps and who still has no chair here says so in its packets, and the room comes to that door (6.5). A holder that is stuck lets knocks go on for 68 steps before it answers, and 60 longer for each stuck machine at a lower place and each that said goodbye a moment ago: if the match runs somewhere else after all, that room answers first (6.8). The rows are in the order in which the holder looks, and the first that fits decides; the numbers are only names.
 
 | | Question | Answer |
 |---|---|---|
@@ -1585,17 +1585,18 @@ A guest that loses every line to the holder, but not to the others, stands still
 - `Hidden(true)`: `fit` is 1, and the holder names somebody with a better home at once, if there is one.
 - A better home than itself has been heard for 300 steps without a gap of more than 8: a program instead of a page, a program without a player instead of anything.
 - A home as good as itself has been heard for 300 steps in the same way, and hears a player with a chair whom the holder has not heard for 300 steps. Not as long as somebody else has fallen silent in the last 300: they may be out of reach from there.
+- A guest says that somebody has been knocking at it for 180 steps and the room does not answer them (5.1). Then any home will do that may not be stopped at any moment. Over plain UDP an address leads to one machine only, and after a short break somebody else holds the room: whoever used the address of the one who opened the match read "Nobody answered." for the rest of the evening *(measured)*. Not while the holder is on its way to another match itself: then the two may be on their way to each other.
 - A player asks for the holder's own chair from another machine (5.3). Then any home will do.
 
-**After a loss it waits longer.** The best home of a match may be one with a bad line. Each time that a holder has fallen silent and this machine has taken over, it notes the place. The first return is after 300 steps, and after each further loss there it takes twice as long: 600, 1,200, 2,400, and 4,800 from then on. Else the room went back and forth for the whole evening, and each time everybody's picture stood still *(measured)*. A new match begins without any of that.
+**After a loss it waits longer.** The best home of a match may be one with a bad line. Each time that a holder has fallen silent and this machine has taken over, it notes the place. The first return is after 300 steps, and after each further loss there it takes twice as long: 600, 1,200, 2,400, and 4,800 from then on. Else the room went back and forth for the whole evening, and each time everybody's picture stood still *(measured)*. A new match begins without any of that. Nor does it count when somebody knocks there, because they give up after 600 steps: then 300 steps without a gap are enough.
 
-In all of these `pick` counts every member who stands in its number, adrift or not, and the home comes before the list and the knowledge. The holder says yes to the new number, and its room ends. Conditions of the first three:
+In all of these `pick` counts every member who stands in its number, adrift or not, and the home comes before the list and the knowledge. The holder says yes to the new number, and its room ends. Conditions of all but the last:
 
 - The other one hears, and is heard by, everybody else whom the holder has heard in the last 8 steps. Whoever has no line to the new room would stand still there, and is well here.
 - The room has been here for 40 steps. It may have come because the player of the holder before sits down at another machine, and that one has to have knocked here before it goes back.
 - The room has settled a tick (`followed`, 6.6).
 
-And of all three: the other one has the newest list and every tick up to its last change. Whoever has just sat down would have no chair any more otherwise. Until then the holder waits.
+And of every one: the other one has the newest list and every tick up to its last change. Whoever has just sat down would have no chair any more otherwise. Until then the holder waits.
 
 From then on it waits for that room like anybody who has said yes, also when nobody but itself had a say: somebody who has just sat down may get the room and crash with it, and then this machine has to take it back.
 

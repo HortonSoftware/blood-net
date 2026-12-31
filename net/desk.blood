@@ -174,7 +174,8 @@ fn Core.knocked<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     if c.clock > c.peers[n].asked + TOLD { c.peers[n].asks = c.clock }
     c.peers[n].asked = c.clock
     c.peers[n].house = k.house
-    if !c.room || (game != 0 && game != c.game) { return () }
+    c.peers[n].here = game == 0 || game == c.game
+    if !c.room || !c.peers[n].here { return () }
     let (who, seats) = (c.peers[n].who.clone(), c.setup.seats)
     if c.seat_of(from) is .Some(i) {
         let (p, visit) = (c.list.place(i), c.list.chairs[i].visit.to_u64())
@@ -1191,17 +1192,18 @@ fn Core.hear_no<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
 /// Names somebody else for the room and stays in the match as a guest (part 6.5). `better`: only a better home than this one, or one that is as good and hears a player who is out of reach here. At once if this page is
 /// hidden, and otherwise if it was heard without a gap for five seconds, and from the second time on that the room was lost there for twice as long each time. `false`: there is nobody. `true` also while it is under way.
 /// Whoever holds the room gives it away when their player sits down at another machine. That one has to have knocked here before the room goes back to the
-/// better home.
+/// better home. And it goes to any machine that may not be stopped at any moment when somebody knocks there whom this one does not answer: they wait for ten seconds, so it does not wait longer after a loss.
 fn Core.hand_over<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, better: bool) -> bool {
     if !c.room || c.agreed != c.term.num || better && c.clock < c.began + 2 * KNOCK_AGAIN { return true }
     let voices = c.voices()
     let (mine, missed) = (voices[0].home(), c.out_of_reach())
     for k in 0..voices.len() {
         let p = voices[k].place
-        let steady = c.hidden || c.clock > c.porter.gaps[p] + (STEADY << std.num.min(c.porter.losses[p].saturating_sub(1), 4))
+        let asked = !c.visit.on && voices[k].fit > 1 && c.others[p].said.order is .Some(x) && x.what == 3
+        let steady = c.hidden || c.clock > c.porter.gaps[p] + (STEADY << if asked { 0 } else { std.num.min(c.porter.losses[p].saturating_sub(1), 4) })
         // Whoever has no line to it would stand still there, and is well here.
         let cut = voices.any({ v => v.place != p && (v.hears >> p & voices[k].hears >> v.place) & 1 == 0 })
-        let gains = voices[k].home() > mine || (voices[k].home() == mine && voices[k].hears & missed != 0)
+        let gains = asked || voices[k].home() > mine || (voices[k].home() == mine && voices[k].hears & missed != 0)
         if k == 0 || (better && (!gains || !steady || cut)) { voices[k].fit = 0 }
     }
     let .Some(p) = pick(c.term.rule, voices, false, c.term.num, 0) else { return false }
@@ -1209,6 +1211,10 @@ fn Core.hand_over<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     if !c.others[p].said.listed || c.others[p].said.first <= c.porter.changed { return true }
     c.promise(number_above(c.top, p, c.others[p].life))
     true
+}
+/// Whether somebody has been knocking at this machine for three seconds and the room does not answer them. They may have no line to it, as at the address of a guest.
+fn Core.is_asked<W, P, C>(c: Core<W, P, C>) -> bool {
+    !c.room && !c.visit.on && c.list.guests > 0 && c.peers.any({ x => x.here && c.clock <= x.asked + 2 * KNOCK_AGAIN && c.clock >= x.asks + 3 * TOLD && !c.list.seats(x.who.start) })
 }
 /// The places of players whom this machine has not heard for five seconds. None as long as somebody else has just fallen silent: they may be out of reach where the room would go.
 fn Core.out_of_reach<W, P, C>(c: Core<W, P, C>) -> u64 {
@@ -1319,15 +1325,16 @@ fn Core.want<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
 }
 /// What this player wants as the host and the list does not show yet. It goes along with every packet, so a crash of the room does not lose it. But not
 /// while this machine is the room itself and is adrift: whoever got that packet could be the one who is to go, and hold the room by now.
-/// Whoever is banned and has come in once more before the room heard of it has to go as well.
+/// Whoever is banned and has come in once more before the room heard of it has to go as well. Last of all, and from anybody, that somebody knocks here whom the room does not answer.
 fn Core.order<W, P, C>(c: Core<W, P, C>) -> Option<Order> {
-    if !c.hosts() || (c.room && c.adrift) { return .None }
+    let asked: Option<Order> = if c.is_asked() { .Some(Order { what: 3, place: 0, life: 0 }) } else { .None }
+    if !c.hosts() || (c.room && c.adrift) { return asked }
     for x in c.porter.wants { if c.list.owes(x) { return .Some(x) } }
     for i in 0..c.setup.seats {
         let x = Order { what: 2, place: c.list.place(i), life: c.list.chairs[i].life.to_u64() }
         if c.list.chairs[i].ids.any({ id => c.porter.bans.contains(id) }) && c.list.owes(x) { return .Some(x) }
     }
-    .None
+    asked
 }
 /// Whether something is left to be done of an order. Somebody may have left by themselves before they were banned.
 fn List.owes(l: List, x: Order) -> bool {
