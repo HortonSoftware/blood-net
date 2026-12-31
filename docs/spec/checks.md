@@ -104,7 +104,7 @@ When a check fails, its last 40 lines stand below its name.
 | `blood lint --dead accept` | "total: 0 dead (0 lines), 0 only tests use it": no check was written and left out of the list |
 | `floe-tools rounds 10000` | the bots are fair to every seat and corner, and the stronger ones win |
 | `accept.bare.main` | "6 programs ask for nothing that a bare Windows does not have" |
-| `accept.start.main` | "floe.exe opened its window and ended with 0 when that was closed: ", and the same of `stars.exe`: the very files that people start, on a desktop that Windows never shows. What they do in a match is shown by the same game inside of `whole.exe` |
+| `accept.start.main` | "floe.exe opened its window and ended with 0 when that was closed: ", and the same of `stars.exe`: the very files that people start, on a desktop that Windows never shows. The box with which a game says that this PC cannot show the picture is no such window. What they do in a match is shown by the same game inside of `whole.exe` |
 
 Some need more words:
 
@@ -208,7 +208,7 @@ The package `browser` starts the Chrome or Edge of this PC without a window, mut
 | `accept/guide_tests` | the code in the guide is the game that is built here, word for word, and every link leads to a file |
 | `accept/memory_tests`, `accept/thousand_tests` | the memory of a program is read rightly, stacks and free gaps apart from it; memory that grows and matches that did not happen are found |
 | `accept/bare.blood` | a program that asks for a DLL that Windows does not bring along is found |
-| `accept/start_tests` | a program that ends before it shows a window is told, and so is one that shows none, shows another one, loses it, or ends with something else than 0 |
+| `accept/start_tests` | a program that ends before it shows a window is told, and so is one that shows none, shows another one or only a box with a button, loses it, or ends with something else than 0 |
 | `browser/browser_tests` | with real browsers: a page does what it is told, and nothing that goes wrong in it stays hidden |
 
 ## 9 Open questions
