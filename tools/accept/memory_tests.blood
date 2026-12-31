@@ -16,6 +16,30 @@ test "memory that a program takes and gives back is seen from outside" {
     }
 }
 
+/// The heap that Windows itself keeps. Blood takes small blocks out of pieces of a megabyte, so its own would not lie there.
+extern service Heap {
+    fn own() -> u64 = "GetProcessHeap"
+    fn take(heap: u64, how: u32, size: u64) -> u64 = "HeapAlloc"
+    fn give_back(heap: u64, how: u32, block: u64) -> i32 = "HeapFree"
+}
+// 48 MB in small blocks, and every second one is given back. No page is free by that, so the program has as much memory as before, but only half of it is held.
+test "what lies free between blocks that are in use is told apart from what is held" {
+    provide { std.sys.Host, Windows, Heap } {
+        let (me, heap) = (std.sys.Process.pid(), Heap.own())
+        let before = held_by(me) ?? Held {}
+        let blocks = [Heap.take(heap, 0, 3_000) for _ in 0..16_000u64]
+        let during = held_by(me) ?? Held {}
+        for i in 0..blocks.len() { if i % 2 == 0 { let _ = Heap.give_back(heap, 0, blocks[i]) } }
+        let after = held_by(me) ?? Held {}
+        for i in 0..blocks.len() { if i % 2 == 1 { let _ = Heap.give_back(heap, 0, blocks[i]) } }
+        assert blocks.all({ b => b != 0 })
+        assert near(during.bytes, before.bytes, 48) && near(during.free, before.free, 0)
+        assert near(after.bytes, before.bytes, 24) && near(after.free, before.free, 24)
+    }
+}
+/// Whether that is so many MB more, give or take what other tests do in the same program.
+fn near(now: u64, before: u64, more: u64) -> bool { now + 5_000_000 >= before + more * 1_000_000 && now <= before + more * 1_000_000 + 5_000_000 }
+
 test "the threads of a program are counted" {
     provide { std.sys.Host, std.sys.Threads.Live, Windows } {
         let me = std.sys.Process.pid()
