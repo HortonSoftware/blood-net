@@ -59,7 +59,7 @@ It listens on `127.0.0.1:8787` and speaks plain http, so for now only this PC re
 ## Your game as a page
 
 1. Copy the folder `games\stars_page` to `games\mine_page`. In its three files write `mine` for `stars` and `Mine` for `Stars`. If your game has a `Cue`, it takes the place of `()` in `exports.blood`: `mine.Cue`. If it has a save, `mine.load()` takes the place of `mine.World.new()` there, and in `leave` `mine.save(k.room.sure())` stands before `(move k).end()`.
-2. Build it, put its parts into one folder, and let the meeting server hand them out:
+2. Build it, put its parts into one folder, and let the meeting server hand them out. The first line and what is copied belong to the folder of this repository. If your game has a repository of its own, go into `blood-net` for the first line, `cd blood-net`, `.\b run floe.tools.main -- page`, `cd ..`, and write `blood-net\` in front of `page`, `web` and `out\page` in the lines with `copy`:
 
 ```
 .\b run floe.tools.main -- page

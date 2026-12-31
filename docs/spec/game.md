@@ -921,6 +921,7 @@ In a window that nobody sees the strokes count pictures and not the clock, and s
 | `whole --prove play` | Window and page, each with keys and gamepad, the page also with fingers; a whole match against bots with keys, once in the window and once in Chrome, to a winner and into the next one; a window and a page in one match | **played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ:** 400 pictures in a window with keys, N px and a dash; ... |
 | `whole --prove steamless` | One match three times, each time as a program of its own (`whole --alone`): with Steam, with Steam missing, with nothing of Steam in what it is put together from | **one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ:** W worlds of each compared, and in all three seat S won after N s |
 | `b run accept.thousand.main` | Eight rooms of `floe-server` and a thousand players; a thousand whole matches in one process | **the memory did not grow over 1,000 matches:** eight rooms of floe-server with 1,000 players, 500 of them over the meeting server, A KB at the least from 200 on, B KB after 1,000; 1,000 whole matches in one process ... |
+| `b run accept.start.main -- floe.exe Floe` | `out/floe.exe` itself, as a double click starts it but silent, on a desktop that Windows never shows; and `stars.exe` in the same way | **floe.exe opened its window and ended with 0 when that was closed:** after T ms |
 | `b run accept.stranger.main` | The game of somebody who had nothing but the README and the guide (8.6) | **made with this README and this guide; the game builds; two players meet in it:** 1 passed |
 | `floe-tools rounds 10000` | Bots against bots (7.2) | **10000 rounds each of easy, normal and hard bots are fair to every seat and corner, none is too short or too long, and the stronger ones win:** of 100 between two and two hard bots win A against easy and B against normal ones, normal ones C against easy |
 
@@ -1098,7 +1099,7 @@ of every line, then every place where you had to guess, look elsewhere, or do so
 | | `pages`, `visitor` | whole games in real browsers |
 | | `main`, `programs`, `long`, `tour`, `customers`, `thousand` | the proofs |
 | `games/` | `stars`, `stars_pc`, `stars_friends`, `stars_page`, `stars_more` | the small game of the guide |
-| `tools/accept/` | `window`, `rules`, `look`, `play`, `pages`, `floe`, `thousand`, `guide`, `stranger` | what the acceptance run asks of all this |
+| `tools/accept/` | `window`, `rules`, `look`, `play`, `pages`, `floe`, `start`, `thousand`, `guide`, `stranger` | what the acceptance run asks of all this |
 | `README.md`, `docs/` | `first-game.md`, `going-on.md` | the guide |
 
 **Notices.** The letters, the animals, the sounds and the tune are ours, written for this game. `rules.stir` mixes a number as SplitMix64 does, a public recipe of three lines whose author gave it to everybody. What goes out with others' work in it:

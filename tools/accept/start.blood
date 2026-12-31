@@ -1,0 +1,114 @@
+/// Lines 9 and 10 of the plan: the very programs that people start. Every other check plays the same games inside of `out/whole.exe` and of the tests, so nobody would notice if `out/floe.exe` ended at once. Here such a program
+/// starts as by a double click, with nothing behind its name, but on a desktop of its own that Windows never puts on the screen. Its window comes, which it does only with a picture in it, stays for a while and is closed with
+/// the cross. After that program is built: `b run accept.start.main -- floe.exe Floe`.
+namespace accept.start
+
+/// Has to be provided by the `main` or the test that starts something.
+extern service Stage {
+    fn alloc(flags: u32, bytes: std.ffi.CSize) -> u64 = "GlobalAlloc"
+    fn put(to: u64, @ptr from: [u8], bytes: std.ffi.CSize) -> u64 = "memcpy"
+    fn remember(@ptr name: [u16], @ptr value: [u16]) -> i32 = "SetEnvironmentVariableW"
+    fn new_desktop(@ptr name: [u16], device: u64, mode: u64, flags: u32, access: u32, security: u64) -> u64 = "CreateDesktopW"
+    fn sit_down(desktop: u64) -> i32 = "SetThreadDesktop"
+    fn new_job(security: u64, name: u64) -> u64 = "CreateJobObjectW"
+    fn rule(job: u64, which: i32, @ptr rules: [u64], bytes: u32) -> i32 = "SetInformationJobObject"
+    fn holds(job: u64, process: u64) -> i32 = "AssignProcessToJobObject"
+    fn begin(program: u64, @ptr mut line: [u16], process: u64, thread: u64, inherit: i32, flags: u32, around: u64, folder: u64, how: How, mut made: Made) -> i32 = "CreateProcessW"
+    fn go(thread: u64) -> u32 = "ResumeThread"
+    fn wait_for(handle: u64, millis: u32) -> u32 = "WaitForSingleObject"
+    fn next_window(inside: u64, after: u64, class: u64, title: u64) -> u64 = "FindWindowExW"
+    fn owner(window: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId"
+    fn is_shown(window: u64) -> i32 = "IsWindowVisible"
+    fn title(window: u64, @ptr mut into: [u16], most: i32) -> i32 = "GetWindowTextW"
+    fn post(window: u64, what: u32, a: u64, b: i64) -> i32 = "PostMessageW"
+}
+/// STARTUPINFOW, of which only the desktop is said, and PROCESS_INFORMATION.
+@repr(C)
+struct How { size: u32 = 104, kept: u64 = 0, desktop: u64, rest: [u64; 10] = [0; 10] }
+@repr(C)
+struct Made { process: u64 = 0, thread: u64 = 0, pid: u32 = 0, tid: u32 = 0 }
+
+/// How long a window may take to come, and a program to end: a full PC may hold it up.
+const PATIENCE: u32 = 60_000
+/// So long it stays open.
+const STAYS: u32 = 3_000
+/// What `wait_for` says when the program has ended.
+const HAS_ENDED: u32 = 0
+const CLOSE: u32 = 0x0010
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, accept.Windows, Stage } {
+        let (file, title) = (std.sys.Env.arg(0) ?? "floe.exe", std.sys.Env.arg(1) ?? "Floe")
+        // Its own folder, in which Floe finds that it is to be silent. And it was not started by Steam, whatever has started this.
+        std.sys.Fs.make_dir_all("out/start/floe")?
+        std.sys.Fs.write("out/start/floe/taste", std.bytes.of_str("sound 0 music 0"))?
+        for (name, value) in [("LOCALAPPDATA", "out/start"), ("SteamGameId", ""), ("SteamClientLaunch", "")] { let _ = Stage.remember(wide(name), wide(value)) }
+        let (good, says) = opens_and_closes("\"out\\$file\"", title, PATIENCE, STAYS)
+        std.sys.Stdio.eprintln(if good { "$file opened its window and ended with 0 when that was closed: $says" } else { "$file $says" })
+        if good { 0u8 } else { 1u8 }
+    }
+}
+
+/// Starts this command line on a desktop that nobody sees, waits for a window that is shown, closes it after `stays`, and wants the program to end with 0. All times are thousandths of a second. Whatever happens, the program
+/// does not outlive this call.
+fn opens_and_closes(line: str, title: str, patience: u32, stays: u32) -> (bool, str) needs { Stage, accept.Windows, std.sys.Clock } {
+    let desktop = Stage.new_desktop(wide(DESKTOP), 0, 0, 0, 0x1000_0000, 0)
+    if desktop == 0 || Stage.sit_down(desktop) == 0 { return (false, "found no desktop of its own") }
+    // Windows ends everything in it as soon as nobody holds it any more: when this call is over, or this program.
+    let job = Stage.new_job(0, 0)
+    let rules: Vec<u64> = Vec.filled(18, 0)
+    rules[2] = 0x2000
+    if job == 0 || Stage.rule(job, 9, rules, 144) == 0 { return (false, "found nobody who would end it") }
+    defer { let _ = accept.Windows.close(job) }
+    let (began, made, how, words) = (std.sys.Clock.now(), Made {}, How { desktop: kept(DESKTOP) }, wide(line))
+    // CREATE_SUSPENDED: it does not run before it is in there. CREATE_NO_WINDOW: a program for the terminal gets none of its own.
+    if Stage.begin(0, mut words, 0, 0, 0, 0x0800_0004, 0, 0, how, mut made) == 0 { return (false, "is not there") }
+    defer { let _ = accept.Windows.close(made.process); let _ = accept.Windows.close(made.thread) }
+    if Stage.holds(job, made.process) == 0 { return (false, "could not be held") }
+    let _ = Stage.go(made.thread)
+    let window = 0u64
+    while window == 0 {
+        if Stage.wait_for(made.process, 20) == HAS_ENDED { return (false, "ended with ${code_of(made.process)} before it showed a window") }
+        window = window_of(made.pid)
+        if window == 0 && millis_since(began) > patience.to_u64() { return (false, "showed no window in ${patience / 1000} s") }
+    }
+    let (after, called) = (millis_since(began), title_of(window))
+    if called != title { return (false, "showed a window that is called \"$called\"") }
+    if Stage.wait_for(made.process, stays) == HAS_ENDED { return (false, "ended with ${code_of(made.process)} by itself") }
+    if Stage.is_shown(window) == 0 { return (false, "lost its window") }
+    let _ = Stage.post(window, CLOSE, 0, 0)
+    if Stage.wait_for(made.process, patience) != HAS_ENDED { return (false, "did not end within ${patience / 1000} s after its window was closed") }
+    let code = code_of(made.process)
+    if code != 0 { return (false, "ended with $code when its window was closed") }
+    (true, "after $after ms")
+}
+const DESKTOP: str = "blood-net accept"
+fn millis_since(began: u64) -> u64 needs { std.sys.Clock } { (std.sys.Clock.now() - began) / 1_000_000 }
+fn code_of(process: u64) -> u32 needs { accept.Windows } { let code: u32 = 0; let _ = accept.Windows.ended(process, mut code); code }
+/// The window of this program that is shown on the desktop where this thread sits. 0: there is none.
+fn window_of(pid: u32) -> u64 needs { Stage } {
+    let window = Stage.next_window(0, 0, 0, 0)
+    while window != 0 {
+        let whose: u32 = 0
+        let _ = Stage.owner(window, mut whose)
+        if whose == pid && Stage.is_shown(window) != 0 { return window }
+        window = Stage.next_window(0, window, 0, 0)
+    }
+    0
+}
+fn title_of(window: u64) -> str needs { Stage } {
+    let units: Vec<u16> = Vec.filled(200, 0)
+    let count = Stage.title(window, mut units, 200)
+    std.utf16.utf16_to_utf8_lossy(units[..count.to_u64()])
+}
+/// Text as Windows takes it, with its closing 0.
+fn wide(text: str) -> Vec<u16> { let units = std.utf16.utf8_to_utf16(text); units.push(0); units }
+/// The same in memory that stays where it is. Nobody gives it back: this program ends soon.
+fn kept(text: str) -> u64 needs { Stage } {
+    let bytes: Vec<u8> = []
+    for u in wide(text) { bytes.push_u16_le(u) }
+    let size = std.ffi.CSize.from_u64(bytes.len())
+    let at = Stage.alloc(0, size)
+    if at != 0 { let _ = Stage.put(at, bytes, size) }
+    at
+}

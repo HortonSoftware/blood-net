@@ -15,9 +15,9 @@ Play one match against bots, then look at these. Each is one short look, and non
 
 | Look at | What you should see |
 |---|---|
-| Drag the window for ten seconds, make it larger, F11, back, minimise it, Alt+Tab | the game and the music go on, the dots stay sharp and square, nothing turns dark or white |
+| Drag the window for ten seconds, make it larger, F11, back, minimise it, Alt+Tab | the game and the music go on, the dots stay sharp and square, nothing turns dark or white. Only while it is minimised a match against bots waits for you, and the music goes on |
 | The sound, on speakers, a Bluetooth headset, a TV | nothing crackles, nothing hurts. Is the waltz still pleasant after ten minutes? |
-| A gamepad, plugged in while the game runs | the signs change to the gamepad's within two seconds, and it walks, dashes and goes through the menu |
+| A gamepad, plugged in while the game runs | press something on it: within two seconds the signs change to the gamepad's. It walks, dashes and goes through the menu |
 | The link. First the four commands of the README below "The same game as a page". Then in the game Escape, Invite, Copy link, paste it into a chat, copy it there and open it in a browser on this PC. Then the other way round: Invite, Copy link in the browser, over the chat, and Ctrl+V in the game | the link, whole. Both times two of you stand on one floe |
 | The three strengths of the bots | easy ones can be beaten at the first try, hard ones hardly ever |
 | Windows' firewall | asks nothing, neither when the game starts nor when the page joins. If it asks, tell me when: the README gets a sentence |
