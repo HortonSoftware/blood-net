@@ -4,12 +4,13 @@
 namespace accept.thousand
 
 /// After 200 matches every list has the size that it keeps, or nearly: a room has seen a dozen players on each way by then, and keeps the seals of the last sixteen and 40 bytes for each
-/// one before them. From there on this much more at most, for all rooms together or for the one process: 320 bytes for each match.
+/// one before them. From there on this much more at most, for all rooms together or for the one process: 320 bytes for each match. And one thread more at most for each program.
 const MORE: u64 = 256 * 1024
 /// After 100, 200, .. 1,000 matches. What counts is how much more there is at the last look than at the quietest one from the second on.
 const LOOKS: u64 = 10
-/// Every five minutes Windows wakes threads of its own in each program and lets them go after a minute or two, 30 to 70 KB for each of the rooms, also if nobody has ever been there. What a program has lost
-/// stays. So a last look that finds too much is repeated once a second, so many times at most. Nothing else moves meanwhile.
+/// Every five minutes Windows wakes threads of its own in each program and lets them go after a minute or two, also if nobody has ever been there. That is why their stacks are no memory here (accept.Held): one look finds
+/// 48 of them in eight rooms and the next one 64, and that is half a megabyte. A few KB for each are left. What a program has lost stays. So a last look that finds too much is repeated once a second, so many times at
+/// most. Nothing else moves meanwhile.
 const AGAIN: u64 = 150
 /// For both, which run side by side. The acceptance run gives a check 30 minutes.
 const PATIENCE: u64 = 1_500_000_000_000
@@ -19,7 +20,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let (rooms, whole) = (start("--customers", 8)?, start("--thousand", 1)?)
         let end = std.sys.Clock.now() + PATIENCE
         while (rooms.goes_on() || whole.goes_on()) && std.sys.Clock.now() < end { rooms.look(); whole.look() }
-        let (good, says) = verdict(rooms.held, whole.held, rooms.linked)
+        let (good, says) = verdict(rooms.seen, whole.seen, rooms.linked)
         std.sys.Stdio.eprintln(says)
         (move rooms).end()
         (move whole).end()
@@ -27,56 +28,63 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     }
 }
 /// The last line, and whether all of it holds. `linked`: how many players came over the meeting server. Each way keeps lists of its own, so about half of them have to take each.
-fn verdict(rooms: [u64], whole: [u64], linked: u64) -> (bool, str) {
-    let (stay, both) = (stays(rooms) && stays(whole), linked >= 400 && linked <= 600)
+fn verdict(rooms: Seen, whole: Seen, linked: u64) -> (bool, str) {
+    let (stay, both) = (rooms.stays() && whole.stays(), linked >= 400 && linked <= 600)
     let first = if !stay { "THE MEMORY GREW" } else if !both { "ONE OF THE TWO WAYS WAS HARDLY TAKEN" } else { "the memory did not grow over 1,000 matches" }
-    (stay && both, "$first: eight rooms of floe-server with 1,000 players, $linked of them over the meeting server, ${told(rooms)}; 1,000 whole matches in one process ${told(whole)}")
+    (stay && both, "$first: eight rooms of floe-server with 1,000 players, $linked of them over the meeting server, ${rooms.told()}; 1,000 whole matches in one process ${whole.told()}")
 }
+/// What so many programs held together at each look, in bytes, and how many threads they had; 0 if one of them was gone.
+struct Seen { programs: u64, bytes: Vec<u64> = [], threads: Vec<u64> = [] }
 /// Whether something was there at each look, and at the last one not much more than before.
-fn stays(held: [u64]) -> bool { held.len() == LOOKS && held.all({ sum => sum > 0 }) && held[LOOKS - 1] <= least(held) + MORE }
-/// What was held at the quietest look from the second on. At any one of them Windows may just have lent half a megabyte, and as much as that could be lost behind it.
-fn least(held: [u64]) -> u64 { let out = held[1]; for i in 2..LOOKS - 1 { out = std.num.min(out, held[i]) }; out }
+fn Seen.stays(s: Seen) -> bool { s.bytes.len() == LOOKS && s.bytes.all({ x => x > 0 }) && s.fits(s.bytes[LOOKS - 1], s.threads[LOOKS - 1]) }
+/// Whether a last look that finds this is as quiet as the quietest one from the second on. At any one of those there may have been more for a moment, and as much as that could be lost behind it.
+fn Seen.fits(s: Seen, bytes: u64, threads: u64) -> bool { bytes <= least(s.bytes) + MORE && threads <= least(s.threads) + s.programs }
+fn least(each: [u64]) -> u64 { let out = each[1]; for i in 2..LOOKS - 1 { out = std.num.min(out, each[i]) }; out }
 /// Whether the last look comes once more. `times`: how often it has.
-fn looks_again(held: [u64], sum: u64, times: u64) -> bool { held.len() == LOOKS - 1 && sum > least(held) + MORE && times < AGAIN }
-fn told(held: [u64]) -> str { if held.len() == LOOKS { "${least(held) / 1024} KB at the least from 200 on, ${held[LOOKS - 1] / 1024} KB after 1,000" } else { "ended after ${held.len() * 100}" } }
+fn Seen.looks_again(s: Seen, bytes: u64, threads: u64, times: u64) -> bool { s.bytes.len() == LOOKS - 1 && !s.fits(bytes, threads) && times < AGAIN }
+fn Seen.told(s: Seen) -> str {
+    if s.bytes.len() != LOOKS { return "ended after ${s.bytes.len() * 100}" }
+    "${least(s.bytes) / 1024} KB and ${least(s.threads)} threads at the least from 200 on, ${s.bytes[LOOKS - 1] / 1024} KB and ${s.threads[LOOKS - 1]} threads after 1,000"
+}
 
-/// One program that is measured. `programs`: how many it names to be looked at, "room 1 is 12345"; 1: itself. `held`: what all of them held together at each look, in bytes; 0 if one of
-/// them was gone. `linked`: how many of its players came over the meeting server up to the last look, "by link 50". `times`: how often the last look was repeated.
-linear struct Run { way: str, programs: u64, child: std.sys.IoChild, said: std.bytes.Bytes, held: Vec<u64>, linked: u64 = 0, times: u64 = 0, over: bool }
+/// One program that is measured. `seen`: itself, or as many others as it names, "room 1 is 12345". `linked`: how many of its players came over the meeting server up to the last look, "by link 50". `times`: how often the
+/// last look was repeated.
+linear struct Run { way: str, child: std.sys.IoChild, said: std.bytes.Bytes, seen: Seen, linked: u64 = 0, times: u64 = 0, over: bool }
 /// Starts `out/whole.exe WAY`.
 fn start(way: str, programs: u64) -> Run needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     let run = std.sys.command("out/whole.exe")
     std.sys.arg(mut run, way)
     run.env = .Some(without_a_cache()?)
-    Run { way: way.clone(), programs, child: std.sys.spawn_io(run, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true })?, said: std.bytes.Bytes.new(), held: [], over: false }
+    Run { way: way.clone(), child: std.sys.spawn_io(run, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true })?, said: std.bytes.Bytes.new(), seen: Seen { programs }, over: false }
 }
 /// All that is around this program, and a word to Blood that every block goes back to Windows as soon as it is free. Else small ones come out of pieces of 1 MB, one for each thread: seen from
 /// outside thousands of them could be left behind without a word, and a thread that has something to do for the first time would look like a megabyte lost.
 fn without_a_cache() -> Vec<str> needs { std.sys.Env } fails { std.Malformed } {
     ["${e.key.clone().into_str_lossy()}=${e.value.clone().into_str_lossy()}" for e in std.sys.Env.snapshot().set("BLOOD_RT_NOCACHE", "1")?.entries_bytes()]
 }
-fn Run.goes_on(r: Run) -> bool { !r.over && r.held.len() < LOOKS }
+fn Run.goes_on(r: Run) -> bool { !r.over && r.seen.bytes.len() < LOOKS }
 /// Hears what it says for a moment, and looks each time it says that another hundred are over: "100", "200", .. Nothing moves there until it is told to go on.
 fn Run.look(mut r: Run) needs { std.sys.Clock, std.sys.Stdio, accept.Windows } {
     if !r.goes_on() { return }
     // An error: nothing came. Nothing without an error: the program has ended.
     let over = (try r.child.read_stderr_within(mut r.said, 100_000_000)) is .Ok(0)
     let lines = std.text.from_utf8_lossy(r.said.view_of()).split("\n")
-    let next = "${(r.held.len() + 1) * 100}"
+    let next = "${(r.seen.bytes.len() + 1) * 100}"
     if !lines.any({ l => l.trim() == next }) {
         if over { r.over = true; std.sys.Stdio.eprintln("${r.way} ended before $next: ${std.text.join(lines, " ")}") }
         return
     }
-    let who: Vec<u32> = if r.programs == 1 { [r.child.pid()] } else { [] }
+    let who: Vec<u32> = if r.seen.programs == 1 { [r.child.pid()] } else { [] }
     for l in lines {
         if l.starts_with("room ") && l.contains(" is ") { who.push((std.num.parse_u64(l.split(" is ")[1].trim()) ?? 0).to_u32()) }
         if l.starts_with("by link ") { r.linked = std.num.parse_u64(l[8..].trim()) ?? 0 }
     }
-    let (sum, all) = (0u64, who.len() == r.programs)
-    for pid in who { let one = accept.memory_of(pid) ?? 0; sum += one; all = all && one > 0 }
-    if all && looks_again(r.held, sum, r.times) { r.times += 1; return std.sys.Clock.sleep(std.time.millis(1_000)) }
-    r.held.push(if all { sum } else { 0 })
-    std.sys.Stdio.eprintln("${r.way} $next: ${sum / 1024} KB")
+    let (sum, all) = (accept.Held {}, who.len() == r.seen.programs)
+    for pid in who { let one = accept.held_by(pid) ?? accept.Held {}; sum.bytes += one.bytes; sum.threads += one.threads; all = all && one.bytes > 0 }
+    if all && r.seen.looks_again(sum.bytes, sum.threads, r.times) { r.times += 1; return std.sys.Clock.sleep(std.time.millis(1_000)) }
+    r.seen.bytes.push(if all { sum.bytes } else { 0 })
+    r.seen.threads.push(sum.threads)
+    std.sys.Stdio.eprintln("${r.way} $next: ${sum.bytes / 1024} KB, ${sum.threads} threads")
     let _ = try r.child.write_all(std.bytes.of_str("\n"))
 }
 fn Run.end(move r: Run) needs { std.sys.Process } { let Run { child, .. } = move r; std.sys.IoChild.abort(move child) }

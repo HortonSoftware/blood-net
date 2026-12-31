@@ -3,17 +3,49 @@ namespace accept
 test "memory that a program takes and gives back is seen from outside" {
     provide { std.sys.Host, Windows } {
         let me = std.sys.Process.pid()
-        let before = memory_of(me) ?? 0
+        let before = (held_by(me) ?? Held {}).bytes
         let held: Vec<u8> = Vec.filled(50_000_000, 7)
-        let during = memory_of(me) ?? 0
+        let during = (held_by(me) ?? Held {}).bytes
         assert held[49_999_999] == 7
         std.mem.take(mut held)
-        let after = memory_of(me) ?? 0
+        let after = (held_by(me) ?? Held {}).bytes
         assert before > 0
         assert during >= before + 49_000_000 && during < before + 60_000_000
         assert after < before + 5_000_000
-        assert memory_of(0) is .None
+        assert held_by(0) is .None
     }
+}
+
+test "the threads of a program are counted" {
+    provide { std.sys.Host, std.sys.Threads.Live, Windows } {
+        let me = std.sys.Process.pid()
+        let before = (held_by(me) ?? Held {}).threads
+        let over = Shared.new(std.sync.WaitFlag.new())
+        let all: Vec<std.sys.Thread<()>> = []
+        for _ in 0..20u64 {
+            match move std.sys.Thread.spawn(over.share(), std.sys.Thread.Options { name: .Some("still") }, { move o => { let _ = o.with({ f => f.wait_timeout(30_000_000_000) }); (move o).release() } }) {
+                .Ok(one) => all.push(move one)
+                .Err(e) => { let std.sys.Thread.SpawnError { arg, .. } = move e; (move arg).release() }
+            }
+        }
+        let during = (held_by(me) ?? Held {}).threads
+        over.with({ f => f.notify_all() })
+        assert all.len() == 20
+        for one in move all { std.sys.Thread.join(move one) }
+        (move over).release()
+        assert during >= before + 20 && during < before + 40
+    }
+}
+
+// A free place, a heap with two parts in use and one that is only kept, the code of the program, a stack, and a heap right behind it. The stack has a page with a guard, and its two pages in use are no memory that is held.
+test "a stack counts as a thread, and not as memory" {
+    let w = Walk {}
+    for (piece, size, state, protect, kind) in [
+        (0u64, 9_000u64, 0x10000u32, 1u32, 0u32), (100_000, 4_096, TAKEN, 4, ITS_OWN), (100_000, 8_192, 0x2000, 0, ITS_OWN), (100_000, 16_384, TAKEN, 4, ITS_OWN), (200_000, 40_960, TAKEN, 4, 0x1000000)
+        (300_000, 900_000, 0x2000, 0, ITS_OWN), (300_000, 4_096, TAKEN, 4 | GUARD, ITS_OWN), (300_000, 8_192, TAKEN, 4, ITS_OWN), (400_000, 65_536, TAKEN, 4, ITS_OWN)
+    ] { w.sees(Pages { from: 0, piece, size, state, protect, kind }) }
+    let held = w.done()
+    assert "${held.bytes} ${held.threads}" == "${4_096 + 16_384 + 65_536u64} 1"
 }
 
 test "a program that has ended holds nothing, even if nobody has asked how it went" {
@@ -25,8 +57,8 @@ test "a program that has ended holds nothing, even if nobody has asked how it we
         let words = std.bytes.Bytes.new()
         while (std.sys.IoChild.read_stdout_within(mut child, mut words, 5_000_000_000) ?? 0) > 0 {}
         let late = std.sys.Clock.now() + 3_000_000_000
-        let left = memory_of(pid)
-        while left is .Some(_) && std.sys.Clock.now() < late { left = memory_of(pid) }
+        let left = held_by(pid)
+        while left is .Some(_) && std.sys.Clock.now() < late { left = held_by(pid) }
         std.sys.IoChild.abort(move child)
         assert left is .None
     }

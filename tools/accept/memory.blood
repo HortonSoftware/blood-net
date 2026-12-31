@@ -1,33 +1,47 @@
-/// How much memory a program holds, read from outside: a program that loses memory is not asked how it feels.
+/// How much a program holds, read from outside: a program that loses memory is not asked how it feels.
 namespace accept
 
 /// Has to be provided by the `main` or the test that asks.
 pub extern service Windows {
     fn open(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess"
-    fn counters(process: u64, mut into: Counters, size: u32) -> i32 = "K32GetProcessMemoryInfo"
+    fn pages(process: u64, at: u64, mut into: Pages, size: u64) -> u64 = "VirtualQueryEx"
     fn ended(process: u64, mut code: u32) -> i32 = "GetExitCodeProcess"
     fn close(handle: u64) -> i32 = "CloseHandle"
 }
 
-/// PROCESS_MEMORY_COUNTERS_EX as Windows lays it out.
+/// MEMORY_BASIC_INFORMATION as Windows lays it out: pages side by side that are alike. `piece`: where that begins of which they are a part, and which was taken in one go.
 @repr(C)
-priv struct Counters {
-    size: u32, faults: u32, peak_set: u64, set: u64, peak_paged: u64, paged: u64, peak_fixed: u64, fixed: u64, file: u64, peak_file: u64
-    private: u64
-}
+struct Pages { from: u64, piece: u64, first: u32 = 0, part: u16 = 0, size: u64, state: u32, protect: u32, kind: u32 }
 
 const STILL_RUNNING: u32 = 259
+/// MEM_COMMIT, MEM_PRIVATE and PAGE_GUARD.
+const TAKEN: u32 = 0x1000
+const ITS_OWN: u32 = 0x20000
+const GUARD: u32 = 0x100
 
-/// The bytes that the program with this number has taken for itself alone, whether they are in the PC's memory right now or
-/// not. Nothing if it has ended.
-pub fn memory_of(pid: u32) -> Option<u64> needs { Windows } {
-    let process = Windows.open(0x1000, 0, pid) // may only ask
+/// `bytes`: what a program has taken for itself alone, whether that is in the PC's memory right now or not, except for the stacks of its threads. `threads`: how many of those it has. Windows starts threads of its own in
+/// each program and ends them again, with 60 KB of stack each.
+pub struct Held { bytes: u64 = 0, threads: u64 = 0 }
+
+/// Of the program with this number. Nothing if it has ended.
+pub fn held_by(pid: u32) -> Option<Held> needs { Windows } {
+    let process = Windows.open(0x400, 0, pid) // may only ask
     if process == 0 { return .None }
     defer { let _ = Windows.close(process) }
     // Windows keeps a program that has ended until whoever started it has asked how it went.
     let code: u32 = 0
     if Windows.ended(process, mut code) == 0 || code != STILL_RUNNING { return .None }
-    let c = Counters { size: 80, faults: 0, peak_set: 0, set: 0, peak_paged: 0, paged: 0, peak_fixed: 0, fixed: 0, file: 0, peak_file: 0, private: 0 }
-    if Windows.counters(process, mut c, 80) == 0 { return .None }
-    .Some(c.private)
+    let (w, p) = (Walk {}, Pages { from: 0, piece: 0, size: 0, state: 0, protect: 0, kind: 0 })
+    while Windows.pages(process, p.from + p.size, mut p, 48) == 48 { w.sees(p) }
+    .Some(w.done())
 }
+
+/// On the way through the memory of a program, from its first page on. `held`: in the pieces that lie behind. `sum`: what is taken of the piece in which it is, and `stack`: whether that is a stack.
+struct Walk { held: Held = Held {}, piece: u64 = 0, sum: u64 = 0, stack: bool = false }
+fn Walk.sees(mut w: Walk, p: Pages) {
+    if p.piece != w.piece { w = Walk { held: w.done(), piece: p.piece } }
+    if p.state == TAKEN && p.kind == ITS_OWN { w.sum += p.size }
+    // Below its last page a stack has one that tells Windows when it needs another.
+    if p.protect & GUARD != 0 { w.stack = true }
+}
+fn Walk.done(w: Walk) -> Held { if w.stack { Held { threads: w.held.threads + 1, ..w.held } } else { Held { bytes: w.held.bytes + w.sum, ..w.held } } }
