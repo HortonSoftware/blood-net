@@ -125,14 +125,14 @@ fn Core.hear_former<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: 
 }
 /// Or they were out before this machine came, so that it never had them on a list. Then their own word is among those that they have. In one number the same place and life is the same person for
 /// everybody who stands in it (part 5.8), so that says which place they had, as soon as this machine stands in that number as well, or in another one of which it knows that the same people are in it.
-/// It matters if they have a say here, or if the word of somebody who has left as well was meant for them.
+/// It matters if they have a say here, or if the word of somebody who has left as well was meant for them. Out of a newer number than this one any such word may matter: whoever knows as much knows who that is.
 fn Core.makes_out<W, P: Copy, C>(mut c: Core<W, P, C>) {
     for i in 0..c.unknown.len() {
         let (place, start, x) = (c.unknown[i].place, c.unknown[i].start, c.unknown[i].said.clone())
-        if c.unknown[i].by == 0 && c.same_people(x.state) && !c.former.any({ f => f.said.life == x.life && f.start == start }) {
+        if c.unknown[i].by == 0 && (c.same_people(x.state) || x.state > c.term.num) && !c.former.any({ f => f.said.life == x.life && f.start == start }) {
             for k in if place < PLACES { place..place + 1 } else { 0..PLACES } {
                 if life_of(x.speaks, k) != x.life || x.less >> k & 1 == 1 || c.others[k].life == x.life { continue }
-                if !c.counts(one(k, x.life)) && !c.leavers().any({ l => l.2.heir == .Some(x.life << 4 | k) }) { continue }
+                if x.state <= c.term.num && !c.counts(one(k, x.life)) && !c.leavers().any({ l => l.2.heir == .Some(x.life << 4 | k) }) { continue }
                 c.former.push(Former { place: k, ..c.unknown[i].clone() })
                 break
             }
@@ -224,15 +224,17 @@ fn Core.hear_passed<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: 
 /// who that is, because it has never heard of the number in which they left, or of the one that they named: whoever stands in that number may only lack that this one has left as well.
 fn Core.pass_on<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     if c.comes_anew() || c.clock % LATELY != 0 { return () }
-    for (p, start, x) in c.leavers() {
+    let gone = c.leavers()
+    for (p, start, x) in gone {
         let next = c.rightful(p, x)
         if next is .None && (!c.stuck() || c.names_me(x)) { continue }
         let who = next ?? (x.heir ?? 0)
-        let all = next is .None || (c.stuck() && !c.named(who) && c.others[owner(who)].heard + LATELY < c.clock)
+        // As long as nobody has the word of somebody else who has left everybody has to know of this one too: whose that word is hangs on who has left without it.
+        let open = c.stuck() && gone.any({ g => (g.0, g.2.life) != (p, x.life) && c.is_open(g.0, g.2) })
+        let all = open || next is .None || (c.stuck() && !c.named(who) && c.others[owner(who)].heard + LATELY < c.clock)
         for k in 0..PLACES {
             if (!all && k != owner(who)) || c.has_left(k) { continue }
-            // Who has a say in a number above its own this machine cannot know.
-            if !(c.counts(one(p, x.life)) || x.state > c.term.num) || life_of(c.others[k].said.speaks, p) == x.life || c.others[k].heard + LATELY < c.clock { continue }
+            if !(open || c.lacks_word(c.others[k].said.speaks, p, x)) || c.others[k].heard + LATELY < c.clock { continue }
             let .Some(i) = c.chair(k) else { continue }
             let .Some(to) = c.line(i) else { continue }
             let w = c.head(PASSED)
@@ -241,6 +243,19 @@ fn Core.pass_on<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
             c.send(to, w)
         }
     }
+}
+/// Whether whoever has the words in `has` lacks one that whoever left place `p` gave away, and that has a say here: their own, or one that they had from somebody else. Who has a say in a number above its
+/// own this machine cannot know.
+fn Core.lacks_word<W, P, C>(c: Core<W, P, C>, has: u64, p: u64, x: Said<P>) -> bool {
+    if life_of(has, p) != x.life && (c.counts(one(p, x.life)) || x.state > c.term.num) { return true }
+    for k in 0..PLACES { if life_of(x.speaks, k) != life_of(has, k) && c.counts(one(k, life_of(x.speaks, k))) { return true } }
+    false
+}
+/// Whether nobody who is still here says that they have what this one gave away.
+fn Core.is_open<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> bool {
+    if c.given.contains(one(p, x.life)) { return false }
+    for q in 0..PLACES { if !c.has_left(q) && !c.lacks_word(c.others[q].said.speaks, p, x) { return false } }
+    true
 }
 /// Rule 3: whose numbers it may say yes to. A machine that hears its room does not help to replace it, unless the room itself asks for
 /// that, or whoever has the room's word. And a room takes any higher one as soon as nothing can be settled under its own any more: it would only keep everybody else from beginning.
