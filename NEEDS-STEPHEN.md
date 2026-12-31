@@ -120,7 +120,7 @@ What for: whether two people really get into one match through Valve's servers, 
 
 What for: a link that anybody can open. The meeting server hands out the page, introduces people to each other, and carries the packets of those whom nothing else connects.
 
-It needs a machine that is always on and reachable by a name with https. A PC of yours that is always on, behind a tunnel, would do, or any small rented server. [Going on](docs/going-on.md#friends-elsewhere) says what the server needs. **Making it public is your decision, so nothing is set up yet.** Once it stands, open its address on an iPhone and on an Android phone, and then in Firefox and in Safari on a Mac. What to look at on a phone, besides what step 2 has:
+It needs a machine that is always on and reachable by a name with https. A PC of yours that is always on, behind a tunnel, would do, or any small rented server. [Going on](docs/going-on.md#friends-elsewhere) says what the server needs. **Making it public is your decision, so nothing is set up yet.** Once it stands, its address has to be in every copy of the game: write it at `MEETING` in `floe/pc/main.blood` and build again. Otherwise a friend on a phone and one who comes over Steam do not get into the same match. Then open its address on an iPhone and on an Android phone, and then in Firefox and in Safari on a Mac. What to look at on a phone, besides what step 2 has:
 
 | Do | You should see |
 |---|---|

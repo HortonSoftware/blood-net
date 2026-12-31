@@ -4,7 +4,7 @@ For whoever changes this library or writes a game in Blood. It has only what Blo
 
 *(measured)*: tried out with Blood 0.0.26 on Windows. Another version may do otherwise.
 
-**Blood's own texts** lie in `.tools/blood-0.0.26/share/blood`: `skill/SKILL.md` is the language on a few pages, `skill/references/traps.md` its surprises, `skill/std.sig` and `skill/pkg.sig` every function of the library and of its packages, `guide/` one text for each topic. Most messages name the cure, so read them to the end. They tell only the first mistake; `.\b check --all-errors` tells all of them.
+**Blood's own texts** lie in `.tools/blood-0.0.26/share/blood`: `skill/SKILL.md` is the language on a few pages, `skill/references/traps.md` its surprises, `skill/std.sig` and `skill/pkg.sig` every function of the library and of its packages, `guide/` one text for each topic. Most messages name the cure, so read them to the end. `.\b check` first tells of one line that it cannot read, then of all names that do not exist, then of all wrong types. So there can be new ones after a mend.
 
 ## What passes without a word and is wrong
 
