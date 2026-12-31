@@ -866,7 +866,7 @@ A **number** has 32 bits: the place of the machine in the lowest 4, its life in 
 | num | 32 | The number under which the room speaks | No possible number: dropped. Below what I still count (6.3): dropped |
 | term | 1 or 295 | The whole term, for somebody who does not stand in it yet: number, `line`, `from`, `cut`, `start`, 32 bits each; the rule, then the rule before it, each a group and the chief's place, 63 and 4 bits | Its number is not `num`; `line` is no number or above `num`; `from` is neither 0 nor a number below `line`; `cut` is after `start`; a chief above 8, or one without a life in the rule: dropped. If it is missing and I do not know the term, only the number counts (6.3), not the rows |
 | list | 24 | The mark of the list that is right: `changes` 8 bits above the upper 16 bits of its sum | Another one than mine: I say `listed: false` until it has come |
-| first | 32 | The rows begin with this tick | See "A hole" |
+| first | 32 | The rows begin with this tick | See "A hole" and "A late word" |
 | count | 7 | 0 to 127 rows | - |
 | margin | 8 | How early my presses come: the first tick of which the room has none of mine, less the next one that it closes, plus 127; at most 254. 255: none has come, I was not heard for 8 steps, or have not said yes to this number. Then I go by what was said last (4.4) | - |
 | lag | 8 | How many ticks before the end the settled ones stop. 255: not told | Settled never goes back |
@@ -878,6 +878,8 @@ A **number** has 32 bits: the place of the machine in the lowest 4, its life in 
 The rows for one guest begin with the first tick that it has not said to have. So whatever got lost is in the next packet, and nothing is ever asked for again. Rows go in, the oldest first, until the packet has more than 960 bytes, and end at a tick whose sum is known; pads the same. Rows that I have already are compared and not run again.
 
 **A hole.** If `first` is after the last tick that I have confirmed I cannot read the rows. The rest counts like a word without rows that ends at `first + count`. The hole closes with my next packet, because the room starts at what I said I have. Rows may begin at a world that is still on its way (5.2).
+
+**A late word** ends before the newest one of the same number. It brings no rows, and says nothing new about the list and the pace. But one with a hole can end anywhere, so a single spoiled one could hide all true ones after it. When for 24 steps even the newest word that comes from the room in each of them is late, the one that they are measured by was spoiled, and is forgotten. That counts steps and not packets, because after a sleep dozens of old ones come at once *(measured)*.
 
 The room is right by definition: only the machine that `num` names is believed, and nothing defends against its lies.
 
@@ -1361,7 +1363,9 @@ In every other case **it knows nobody** (`strange` in the code), also when someb
 **What it may still do while it knows nobody.** Each of these was the only way on for some match *(measured)*:
 
 1. It takes the word of somebody who stood in the newer number under which its list came, but only lent (6.6, point 4): it counts for nobody in this machine's number, and is right for whoever knows as much as its owner did.
-2. It takes the last words of whoever stood in a number of its line or of the line right before, if they say which place and which life they had: there that is the same person without any list. If nothing has come forward for 60 steps and these words are enough, it begins with the list that it has, for there may be nobody left who has the right one. Nobody else's yes counts for that, and nobody else gets a say in its first rule. The price is that of every list that is lost.
+2. It takes the last words of whoever stood in a number of its line or of the line right before, if they say which place and which life they had: there that is the same person without any list. If nothing has come forward for 60 steps and these words are enough, it begins with the list that it has, for there may be nobody left who has the right one. The yes of somebody whom it does not know does not count for that, and nobody else gets a say in its first rule. The price is that of every list that is lost.
+   - **A word that somebody else has only lent counts in the same way, with their yes.** It says how much its owner knew, and so in which number they stood. If that is a number of these two lines and this machine knows as much, it is certain whose word that is, though not who has it. As soon as such words and its own are enough, after the same 60 steps, it no longer says `fit` 0, so that it can be named. Without this one machine had every tick and knew nobody, and the only other one had every word that was needed but had slept through two rooms: both stood still for good *(measured)*.
+   - A word that nobody calls lent does not count here. It may be from a room of which this machine knows nothing, and with it two halves went on *(measured)*.
 3. Whom it knew by its own list it goes on knowing in the numbers that it remembers (`TERMS`), as long as they have the same place, life and `start` in each list that it gets. It takes their last words.
 
 **How it knows everybody again:**
@@ -2311,7 +2315,7 @@ It asks for what this text promises, no more and no less. Each of these is compu
    But what somebody presses 128 ticks later hides nothing that they had pressed in time.
 5. **Somebody who was sent out for good** and was not told. A room has done it, and nobody is there whose list lacks them. If somebody is, they have to say so (3.3). A program without a player that sends out the last one has done it as well: it begins again in the same step (6.8, point 4).
 6. **Whoever has lost their chair with the room that gave it**, as long as there is no seat for them (5.8). Only that room ever had them on its list, and it has not taken it back. And the next one did not have to wait for that list when it began: it did not know that it missed one, or the one that it missed had come by then, or nobody who had said yes to it said that they have it, or half of its patience was over (6.3, rule 5). The match goes on, and they have no chair in it. Whoever is refused asks again after 120 steps. So if a seat was free, with the door open, in 240 of the quiet steps, they had to get it, and it counts.
-7. **Whoever's own player had their chair at another PC and has left again**, in the same way as long as there is no seat for them. The room does not know them any more, they come anew, and the match may be full by then (3.3). As long as that other PC is there they have to read that their player is there.
+7. **Whoever's own player had their chair at another PC and has left again**, in the same way as long as there is no seat for them. The room does not know them any more, they come anew, and the match may be full by then (3.3). As long as that other PC is there they have to read that their player is there. Only a room that has had them on its list can give their chair away: on the list of any other one their player may still sit where they were before, and then point 6 holds.
 8. **An order of a host** who has left, is not the host any more, or whose machine was the room and is it no more, or hears too few: then it is over (5.7). A ban that everybody in the match had on their list stays.
 
 Three more follow from what is done to the match:
