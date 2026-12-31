@@ -943,44 +943,37 @@ The programs link against `steam/session/vendor/steam_api64.lib`. It is no file 
 | `pretend.talk(town, who, diary)` | a program without a game. It does what the test puts into `todo` of its `Diary`: open, dial, follow the oldest wish, shut, part, invite, be busy. It writes down what it sees: `news`, `got`, `gap`, `who`, `doors`, `friends`, `rooms`, `wishes` |
 | `pretend.Claims(id)` | stands right under `net.Lines`, which then writes `id` into its greeting. What the lines below it prove stays true |
 
-The pattern of a test is "two people over Steam hear each other" in `ways/steam_tests.blood`.
+The pattern of a test is "two people over Steam hear each other" in `ways/steam_tests.blood`. The other stand-ins of the package are `pretend.Browser` over a `Web` ([Made-up browsers](#made-up-browsers)) and `pretend.Road` over `Roads`, a way that keeps every promise of [the service under it](#the-service-under-it) and has no rules of its own.
 
 ### What it imitates
 
-`pretend.Habits` says how it behaves, in milliseconds, each with its usual value: a test changes the one that it is about. `pretend.Valve` has the switches that a test turns while the programs run, such as `closed`, `accounts`, `offline`, `cut`, `choked`, `borrowed` and `no_lobby` (what `create_lobby` answers; with 0 the call itself gives 0), `dice`, from which all chance comes, and what it has seen: `broken`, `unlocked`, `windows`, `let_in`, `sent`. `accept(who, host)` accepts an invitation or presses "Join Game", `launch(who, text)` starts a game with any text, `shows`, `lobbies` and `lobby` tell what others see, and `clean(who)` says whether they have left nothing behind.
+`pretend.Habits` says how it behaves, in milliseconds, each with its usual value and a comment: a test changes the one that it is about. `pretend.Valve` has the switches that a test turns while the programs run, whom each is about, and what it has seen. `accept(who, host)` accepts an invitation or presses "Join Game", `launch(who, text)` starts a game with any text, `shows`, `lobbies` and `lobby` tell what others see, and `clean(who)` says whether they have left nothing behind.
 
-Each manner of Steam, where it is from, and the test that needs it. The tests are described in [part 9](#9-tests).
-
-| Manner | From | Test that needs it |
+| Manner | Known how | Switch |
 |---|---|---|
-| The two answers to `create_lobby` come in either order (`entered_first`) | read: the header promises both, no order | "the door says ready only when the relay is", run with both orders |
-| An answer comes after we no longer want it | theirs: steam-others | "every lobby Steam ever let us into is left, also a late one" |
-| The relay takes its time, or never comes (`relay`) | read | "the door says ready only when the relay is" |
-| A relay that has failed is looked for again only when somebody asks how it stands, calls or is called (`gives_up`) | read: steamnetworkingtypes.h; after how long it fails is open | "a relay that has failed is asked for again" |
-| The window cannot open at first, or never (`window`) | read | "an invitation through Steam's window brings a friend in", "without Steam's window the friends list invites" |
-| `start` holds up its caller (`start`) | open | "the other ways go on while Steam starts" |
-| The member list is up to 2.5 s late (`members`), and not equally late for everybody (`slow`) | theirs: steam-own | "somebody in the lobby is let in although Steam tells of them late" |
-| A lobby names the others a moment after its yes (`alone`) | open | "a lobby that names the others a moment after its yes is a match" |
-| Data is empty at first (`data`); only the lobby's owner may write; everybody else's `set_*` answer `false` | read | "the host leaves and the lobby stays the door" |
-| Another owner is picked without a word when the owner leaves | read: steam-facts 9 | the same |
-| A lobby ends with its last member; somebody may come in just then | read | "a lobby that is left by its last member is no match" |
-| The search shows what was 3 s ago, also what is gone (`stale`); never a full or closed lobby, never a private or friends-only one; strangers' lobbies of game 480 are in it | read | "open matches of this game are listed, others are not", "quick match goes on when a match refuses" |
-| 20 lobbies a minute, then result 25 (`lobbies`) | read that a limit exists, its size assumed | "Steam wants a break, and the game tries again" |
-| Answers 1 to 15 on joining, by `kind`, `joinable`, places, `blocked`, `limited` | read | "a lobby that does not let us in says why" |
-| Packets are lost, doubled, late (`lost`, `twice`, `late`) | assumed worst case | all, because these are the usual values |
-| A call is only heard while the other side asks for news; a line breaks after 10 s of silence, 4001 or 5003 | read | "a guest who falls silent comes back into their seat" |
-| Nothing is told when a network is cut (`cut`, `deaf`). What a computer without one writes to Valve waits too, and all that waited comes in the order in which it happened | theirs; read | the same, "a dead line is replaced while the other carries on" |
-| "No delay" packets wait up to 512 KB, 1 s at full speed (`room`, `speed`, `choked`), then 25 | measured with the open library | "a full queue leaves packets out and never makes them late" |
-| An invitation, "Join Game" and the start of a program as news 333, 337, 1014 or on one of the two command lines (`accept`, `launch`) | read | the four tests of invitations |
-| Steam closes: news 704, every line and lobby void, `is_running` false (`closed`). Only for players: a server needs no running Steam | read | "Steam closes in mid-match and opens again" |
-| Steam comes back signed in to another account (`accounts`). Name and friends stay the same here | open | "a player whose Steam comes back under another account stays who they are" |
-| Steam offline: 103, nothing new works, lines go on (`offline`) | read; that lines go on is open | "Steam offline for a minute ends nothing" |
-| A server gets another number each time that it is back with Valve's servers, and its lines go on (`renumbers`) | open | "a server with another number after a break finds its guests", run with a server that keeps its number as well |
-| A ticket is good for one asker and once; its answer takes 0.3 s or never comes (`ticket`, `bad`, `borrowed`) | read | "a ban holds for the owner of a borrowed copy", "a bad ticket ends the line, a missing answer does not" |
-| An achievement is refused at first | read | "an achievement is marked once, also when Steam says no at first" |
-| Tickets, lobbies, lines and status stay until somebody takes them back | read | every test, by `Valve.clean` |
+| The two answers to `create_lobby` come in either order, and also after nobody wants them any more | read; measured | `entered_first`, `create` |
+| The relay takes its time, or never comes. One that has failed is looked for again only when somebody asks how it stands, calls or is called | read; after how long it fails is open | `relay`, `gives_up` |
+| The window cannot open at first, or never. `start` holds up its caller | read; open | `window`, `start` |
+| The members of a lobby are told up to 2.5 s late, and not equally late to everybody. A lobby names the others a moment after its yes | measured; open | `members`, `slow`, `alone` |
+| A lobby's data is empty at first. Only its owner may write; everybody else's `set_*` answer `false`. Another owner is picked without a word. A lobby ends with its last member, and somebody may come in just then | read | `data` |
+| The search shows what was 3 s ago, also what is gone. Never a full or closed lobby, never a private one or one for friends; strangers' lobbies of game 480 are in it. Those of players in `far` are found only when it looks everywhere | read | `stale`, `far` |
+| Twenty lobbies a minute, then result 25. Another no to a new lobby, and answers 1 to 15 on joining | that a limit exists is read, its size assumed | `lobbies`, `no_lobby`, `turned_away`, `blocked`, `limited`, `locked` |
+| Packets are lost, doubled, late. These are the usual values | assumed worst case | `lost`, `twice`, `late` |
+| A call is only heard while the other side asks for news. A line breaks after 10 s of silence, 4001 or 5003 | read | `silence` |
+| Nothing is told when a network is cut. What a computer without one writes to Valve waits too, and all of it comes in the order in which it happened | measured; read | `cut`, `deaf` |
+| "No delay" packets wait up to 512 KB, 1 s at full speed, then 25. A line that is `choked` takes 8 full packets, which arrive about a second late, then says 25 | measured with Valve's open library | `room`, `speed`, `choked` |
+| An invitation, "Join Game" and the start of a program come as news 333, 337, 1014 or on one of the two command lines. One click is told twice, 333 and 337, if the host shows a `connect` text | read | `wish`, `typed` |
+| Steam closes: news 704, every line and lobby void. Only for players: a server needs no running Steam | read | `closed` |
+| Steam comes back signed in to another account. A server gets another number each time that it is back, and its lines go on | open | `accounts`, `renumbers` |
+| Steam offline: 103, again every 10 s, nothing new works, lines go on | read; that lines go on is open | `offline`, `retry` |
+| Whoever is out of reach for 30 s is out of the lobby. They hear nothing if their Steam knew that it was offline; Valve's header says that they are told, Valve's page that they are not. Until then their Steam goes on naming the members | read, and Valve does not agree with itself | `dropped`, `kicked` |
+| A ticket is good for one asker and once. Its answer takes 0.3 s or never comes | read | `ticket`, `bad`, `borrowed` |
+| An achievement is refused at first | read | `list` |
+| Tickets, lobbies, lines and status stay until somebody takes them back | read | |
 
-`broken` gets a sentence for each thing that the real Steam does not forgive or that we have forbidden ourselves. Every test ends with "it is empty":
+After our own `close` a `Line { state: 0 }` comes, and up to 64 messages of that line may still be read. Sending on a line that does not stand gives 41 or 11. `members` of a lobby that one has left still gives the old list. News 505 comes with each change of data.
+
+`broken` gets a sentence for each thing that the real Steam does not forgive or that this library forbids itself. Every test ends with "it is empty":
 
 1. A function is called before `start` or after `stop`, or `start` twice without `stop` between.
 2. News is not asked for during 100 ms while a session stands and the program has its turns.
@@ -993,27 +986,7 @@ Each manner of Steam, where it is from, and the test that needs it. The tests ar
 9. A status text of more than 256 letters, or a status that stays after the end.
 10. A ticket that is never cancelled, a check that is never ended.
 
-What surprises whoever builds `steam` over it, and is meant so:
-
-- After our own `close` a `Line { state: 0 }` comes, and up to 64 messages of that line may still be read. Sending on a line that does not stand gives 41 or 11.
-- One click on an invitation is told twice, 333 and 337, if the host shows a `connect` text.
-- Whoever is out of reach for 30 s is out of the lobby. They hear `Kicked` afterwards, or nothing if their Steam knew that it was offline. `kicked` in `Habits` turns that round: Valve's header says that they are told, Valve's page that they are not. Until then their Steam goes on naming the members. `members` of a lobby that one has left still gives the old list.
-- `Offline` comes again every 10 s, and 505 with each change of data. A friend who is there has a state from 1 to 4. Lobbies of players in `far` are found only with reach 3.
-- `choked` takes 8 full packets, which arrive about a second late, then says 25. A packet that is late by chance takes about 67 ms: the test of a full queue sets `late` to 0.
-
-**What it does not imitate:** Valve's records (they are tested by their bytes, see "every record that we read comes out of Valve's bytes"), the look of Steam's window, how a real network behaves in all its ways, and whatever the real sessions will show. In an earlier project every local test passed and the first real session failed, because one limit was not in the stand-in *(measured)*. So each surprise of a real session becomes a habit here, with a test, before the code is mended.
-
-### The five that slipped through
-
-An earlier trial of Steam had one test, and five of eight planted bugs got past it. Each has a test of its own now:
-
-| The bug | Found by |
-|---|---|
-| A packet goes out only on the oldest line of a pair | "a packet goes out on every line of a pair" |
-| A lobby that let us in too late is never left | "every lobby Steam ever let us into is left, also a late one" |
-| The status for friends is never cleared | "friends see Join Game while the room is open and nothing after" |
-| The door says ready before the relay is | "the door says ready only when the relay is" |
-| The places of the lobby are never changed | "the lobby's places follow the room after every coming and going" |
+**What it does not imitate:** Valve's records (`steam/letters_tests.blood` tests them by their bytes), the look of Steam's window, how a real network behaves in all its ways, and whatever the real sessions will show. One limit that is not in here is enough for every local test to pass and the first real session to fail *(measured)*. So each surprise of a real session becomes a habit here, with a test, before the code is mended.
 
 ## 4 Browsers
 
