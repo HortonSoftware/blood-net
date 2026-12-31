@@ -764,12 +764,11 @@ A **member** has a chair in my list and says the life that I know there. **The r
 |---|---|
 | At once | The one that is `spoken`, from anybody and under any number: the mark proves it |
 | At once, if I know nobody | One of the history right before mine, not older than mine, from somebody who stands in the very number under which it comes and says `listed` |
-| At once, if the others mean somebody unknown | One that this somebody sends under a number of theirs; see below |
+| At once, if the others mean somebody unknown | One that this somebody sends under a number of theirs, or under a newer one than mine came: they will go on with the list that they have. See below |
 | Stuck | One from the holder of its number, whom I do not know; or whom I know, if that number lies between two of my yes: I wait for one that never comes |
 | Stuck | One under a newer number than any of which I have heard a word. But if mine came under such a number too, only under a still newer one, or under the same one with more changes |
 | Stuck | One of the newest room that I know of, with more changes than mine; or, if I know nobody, any that comes under another number than mine did |
 | Stuck | The same of the room in whose number I stand, back to the first number of its line. But if I know nobody, not while I hear somebody who stands in a newer number of the room that my list is from |
-| Stuck, and not the newest | One under a number between the one under which mine came and the one in which I stand. It is no better for telling who had a say, so I count by it as by one of another history (5.8). But it has those who are here with the lives that they have now, and we can send each other what we lack |
 
 Under one number only its room changes the list, one change after the other. So there the one with more changes is newer, whoever has it; between two rooms the count says nothing. One with fewer changes than mine, under the very number under which mine came, is from before it and never counts, also when I have heard no word of that room: whoever held it may have gone back to an older one. Nobody may have the last list of a room that is gone, so an older one has to do: whoever refuses it stands still for good beside the only one who could help (measured). If the holder's list shows me with another chair or life, I come anew. What I may count by a list of another history is in 5.8.
 
