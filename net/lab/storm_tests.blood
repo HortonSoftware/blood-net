@@ -432,6 +432,32 @@ test "referee: whoever is sent out by a room that nobody hears presses on, and t
     }
     assert room == 0 && others > 0 && guest > 10 && s.l.machines[0].core.list.chairs[2].taken
 }
+// A hears only C and stands still. C does not hear A and runs on ahead of it. Then A sleeps too, and C's player comes with another machine. A wakes and reads all of that in one step: what C has
+// pressed, and the knock that gets C's chair. If the next room gives it back to C, A still has the presses from before that knock (part 5.8), and the referee has to know it. Which of the
+// others came before it nobody can tell from outside.
+test "referee: what somebody has pressed is not forgotten when the same mail takes their chair away" {
+    let s = calm(5)
+    let life = s.l.machines[2].core.life
+    for i in [1u64, 3, 4] { s.sleep(i, 250, false) }
+    s.cut(0, 2, 250)
+    let stands = 0u64
+    while stands != s.l.machines[0].core.confirmed { stands = s.l.machines[0].core.confirmed; assert s.until(3) == "" }
+    s.sleep(0, 200, false)
+    s.begins(5, s.l.machines[2].person)
+    s.join(5, 0)
+    assert s.until(12) == ""
+    s.l.machines[0].asleep = 0
+    assert s.until(1) == ""
+    let (at, before, same, after) = (s.l.machines[0].core.confirmed, 0u64, 0u64, 0u64)
+    for t in at..at + 64 {
+        let (x, y) = (s.l.machines[0].core.was[2].inbox[t % 128].0 == t + 1, s.r.in_time[0][2 * 128 + t % 128])
+        let known = y.tick == t + 1 && y.life == life
+        // What A has the referee knows, and what the referee is sure of A has.
+        assert "$t: ${known || !x}, ${x || !known || !y.sure}" == "$t: true, true"
+        if x { if y.sure { before += 1 } else { same += 1 } } else if known { after += 1 }
+    }
+    assert "${before > 0}, ${same > 0}, ${after > 0}, ${s.l.machines[0].core.was[2].life == life}" == "true, true, true, true"
+}
 test "referee: a press that goes on for too long, and one that ends too early" {
     // The game of a guest is busy, and then the holder's own.
     for (i, long) in [(1u64, true), (1, false), (0, true), (0, false)] {
@@ -711,6 +737,27 @@ test "referee: whoever leaves says it twice in that step, and once in every othe
 }
 // B is in a match of its own and has set out for A's. It sleeps while the world comes, and the word that it is out as well. So it comes in and leaves again in one step, and says that twice. What it says
 // in a third match goes out once in that step.
+test "referee: what somebody says last in a match is known also when they have left the next one in the same step" {
+    for case in ["it goes on into the next one", "it has left both", "no line of it works"] {
+        let s = calm(4)
+        let both = case == "it has left both"
+        s.leave(3)
+        assert s.until(60) == ""
+        s.admit(3, true)
+        let (start, game, old) = (s.l.machines[1].start, s.l.machines[1].core.game, s.r.gone.len())
+        s.soon(1, "join", 1, 3)
+        while !s.l.machines[3].core.list.seats(start) { assert s.until(1) == "" }
+        s.sleep(1, 20, false)
+        assert s.until(1) == ""
+        if both { s.kick(3, 1, "the host bans somebody") }
+        assert s.until(18) == "" && s.r.gone.len() == old
+        if case == "no line of it works" { for k in [0u64, 2, 3] { s.cut(1, k, 3) } }
+        assert s.until(2) == "" && s.r.gone.len() == old + 1
+        let g = s.r.gone[old].clone()
+        assert s.l.machines[1].core.status is .Out(_) == both && g.machine == 1 && g.game == game && g.had == (s.l.machines[0].core.term.num, g.had.1) && g.had.1 > 100
+        assert g.heir == word_of(s.l.machines[0].core) || g.heir == word_of(s.l.machines[2].core)
+    }
+}
 test "referee: whoever comes in and is out in one step says its last words twice as well" {
     for more in [false, true] {
         let s = calm(2)
@@ -1154,12 +1201,12 @@ test "referee: whoever lost their chair with the room that gave it stays out onl
     }
 }
 // A gives E a chair and crashes a few steps later. Ticks were settled meanwhile, but each piece of the list with that chair was lost on its way to B and C. So the next room does not know E, and somebody else gets
-// the seat. That is the price of part 5.8. It is none when C has that list and B begins although it knows that, when another room has had E on its list, or when the one that gave it the chair has taken it back.
+// the seat. That is the price of part 5.8. It is none when C has that list and B begins although it knows that (but not if the list that B missed has just come, case 11), when another room has had E on its list, or when the one that gave it the chair has taken it back.
 test "referee: a chair is lost with the room that gave it although ticks were settled after that" {
     for hasty in [true, false] {
         let s = calm(4)
         s.leave(3)
-        assert s.until(60) == "" && !s.r.seen[1].misses
+        assert s.until(60) == "" && s.r.seen[1].misses is .None
         for k in 1..4 { s.cut(4, k, 1_000); s.cut(k, 4, 1_000) }
         s.begins(4, 4)
         s.l.join(4, 0)
@@ -1169,10 +1216,11 @@ test "referee: a chair is lost with the room that gave it although ticks were se
             assert s.until(1) == "" && s.l.step < 400
             if had == 0 && s.l.machines[4].core.me == 3 { had = s.l.machines[4].core.confirmed }
         }
-        assert s.r.seen[1].misses
+        let missed = s.r.seen[1].misses
+        assert (missed ?? 0) == s.l.machines[4].core.listed
         s.crash(0)
         for _ in 0..120 {
-            if hasty { s.l.machines[1].core.spoken = s.l.machines[1].core.listed; s.r.seen[1].misses = true }
+            if hasty { s.l.machines[1].core.spoken = s.l.machines[1].core.listed; s.r.seen[1].misses = missed }
             assert s.until(1) == ""
         }
         let (h, m): (u64, u64) = if s.l.machines[1].core.room { (1, 2) } else { (2, 1) }
@@ -1193,9 +1241,10 @@ test "referee: a chair is lost with the room that gave it although ticks were se
         }
         // The other one has that list and has said yes. The room knew that it misses it, and has not waited for as long as it has to.
         let (num, now, place, life, game) = (s.l.machines[h].core.term.num, s.l.machines[h].core.clock, s.l.machines[m].core.place(), s.l.machines[m].core.life, s.l.machines[4].core.game)
-        for case in 0..11 {
+        for case in 0..12 {
             s.r.came[4] = was
-            s.r.seen[h].misses = case != 1
+            let own = s.l.machines[h].core.listed
+            s.r.seen[h].misses = if case == 1 { .None } else if case == 11 { .Some(own) } else { .Some(own + 1) }
             s.l.machines[h].core.tries = 1
             s.l.machines[h].core.said = now - (if case == 2 { 12 } else { 11 })
             s.l.machines[h].core.others[place].said.num = if case == 3 { num - 1 } else { num }
