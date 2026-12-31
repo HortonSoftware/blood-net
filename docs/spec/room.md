@@ -1458,12 +1458,12 @@ What it costs for each picture: one tick, four copies of the world, three walks 
 
 A tick puts cues into a list each time it runs. The room keeps, for every tick it has worlds for, the cues of the last run, and a list of what it has told the game already.
 
-After each step, for the ticks from the last one that was confirmed on:
+After each step, for the ticks from the last settled one on:
 
 1. Each cue finds itself in the list of told ones: an equal one, in the same tick first, then in the nearest tick, at most 12 away. Each told cue is used only once, so two equal cues in a row stay two.
 2. What has no partner is new: the game hears it, unless its tick is more than 30 ticks old. Half a second late, a splash only confuses.
-3. What was told and whose tick is confirmed leaves the list, and so does what was told and never came true, 12 ticks after the word passed it.
-4. When a new room takes back ticks that counted as final (6.7), what was heard stays heard. When the machine takes the world of another match, the list of told cues is emptied.
+3. What was told and whose tick is settled leaves the list, and so does what was told and never came true, 12 ticks after the settled ones have passed it.
+4. **A confirmed tick is not final yet** (new). When a new room takes it back (6.7), what was heard of it is still on the list and finds itself again. What the new room puts into it is new, and is heard. *(Measured: random matches, seed 41318: the old room had closed a tick without a press and the new one had the press in it, so only two of three were heard. A goal that somebody shot in such a tick would have been silent as well.)* When the machine takes the world of another match, the list of told cues is emptied.
 5. When a match of its own begins (after `leave`, or 6.8), what was told of the ticks before its first is never the partner of a cue after it (new). A guess that the old room had not said by then comes true no more, so the press of a moment later is another one.
 
 So a cue comes once, also when its tick runs ten times, moves by some ticks, or is run by the stand-in. What cannot be taken back is a cue of a guess that was wrong: a bump that did not happen. It is rare and short. **What must not be wrong** the game takes from `sure()`: scores, achievements, the end of a round, a save. Its world is about a tenth of a second old and nobody can take it back. Only whoever has just got a whole world sees that one until the next tick is settled, and if another one comes before that, the other (new). *(Measured: random matches, seed 58917: the room changed right after somebody had come in, and for a few steps `sure()` still showed the world from before, with ticks that nobody had any more.)*
@@ -1698,6 +1698,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | cue: two equal ones stay two | 8.4, point 1 |
 | cue: half a second late is too late | 8.4, point 2 |
 | cue: a guess of the match before is not taken for a sound of the new one | 8.4, point 5 |
+| cue: what was heard stays heard when a new room takes ticks back; cue: what a new room puts into a tick that it has taken back is heard; cue: whoever comes into another match hears nothing of the one before | 8.4, points 3 and 4 |
 | cue: the draft of a picture is silent | 8.1 |
 | busy: the room goes on while the game does something else | Five seconds without `step`: 298 to 302 ticks. It runs in Blood's own machine with a clock that jumps, so it takes no time |
 | busy: whoever left while a way held the game up is gone | 7.2. The game's `Came(5)` is held up, the stand-in hands in `Left(5, ..)` meanwhile: nobody is on the list afterwards |
@@ -2055,7 +2056,7 @@ New files: `net/lab/storm.blood` plays one, `net/lab/referee.blood` watches it, 
 | A seat is `Away` in a tick although a press for it, or for one of the 60 ticks before, was in time, and less than 128 ticks ahead of what the machine had when it began to read (3.5) | a seat was away too early |
 | A seat is `Here` in a tick although no press for it, and none for the 60 ticks before, can have been there. In the first 60 ticks of a new room there can have been one, but not if the chair changed hands with its first tick or later (4.3) | a press went on for too long |
 | A machine whose game is busy closes no tick for 8 steps although it may, or says nothing for 40 | a busy game held up the others |
-| A cue of the player's own presses in a settled tick was heard twice, or never although it was known in time | a cue was heard N times |
+| A cue of the player's own presses in a settled tick was heard twice, or never although it was known in time, also when only a new room put it into a tick that was confirmed before (8.4, point 4) | a cue was heard N times |
 | `trouble()` says something, and no world was spoiled in this match | trouble without a cause |
 | A packet above 1,100 bytes; two of one kind from one machine to another in one step | too much was sent |
 | At the end somebody who runs is in no match that goes on | stands still for good |
@@ -2194,6 +2195,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | A new room goes on with the press of whoever had the chair before; for somebody else the seat is not even empty for a tick; or it takes a press of the new one for an old one (four rows) | 4.3 | random matches, seeds 43327, 96498 | away: a new room repeats no press of whoever had the chair before |
 | Whoever has a chair again while others still hear its last words asks those for the world as well; or it closes its lines to them | 6.6, point 2 | random matches, seeds 45234, 83321, 90231 | goodbye: whoever is given a chair while others still hear its last words keeps the lines to them |
 | The heir answers each packet with last words | 6.6, point 2 | S25 in storm-found.md | goodbye: the heir answers once in a step, however many last words are there |
+| A tick is final for the ear as soon as it is confirmed: what a new room puts into it is never heard, or what was heard of it is heard twice | 8.4, point 4 | random matches, seed 41318 | cue: what a new room puts into a tick that it has taken back is heard; cue: what was heard stays heard when a new room takes ticks back |
 | A guess of the match before swallows a sound of the new one | 8.4, point 5 | S27 in storm-found.md | cue: a guess of the match before is not taken for a sound of the new one |
 | Last words come with ticks of a history that was given up | 6.6, point 2 | S28 in storm-found.md | goodbye: nobody tells ticks that they have no more |
 | Every room gives the life right after the last one | 5.8 | S23 in storm-found.md | life: no two rooms give the same one |
