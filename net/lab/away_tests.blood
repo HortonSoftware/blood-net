@@ -1,0 +1,168 @@
+/// Going after a friend, when the room does not know everything about it (parts 3.3 and 5.1).
+namespace net.lab
+
+/// The ways of both notice that the line between them is dead.
+fn Lab.loses(mut l: Lab<Toy, Press, Heard>, a: u64, b: u64) {
+    for (x, y) in [(a, b), (b, a)] {
+        if (l.machines[x].reach >> y) & 1 == 1 { l.machines[x].news.push(.Left { peer: net.Peer { id: l.machines[x].known[y].1 }, why: .Silent }) }
+        l.machines[x].reach &= ~(1u64 << y)
+    }
+}
+/// Machine `i` sets out for the match of `other`, and the ways know at once that they are there. After how many steps it is in that match, or 0 if its way ends before that.
+fn Storm.goes_after(mut s: Storm, i: u64, other: u64) -> u64 {
+    s.join(i, other)
+    s.l.finds(i, other)
+    for k in 1..2_600u64 {
+        assert s.until(1) == ""
+        if s.l.machines[i].core.game == s.l.machines[other].core.game { return k }
+        if !s.l.machines[i].core.visit.on { return 0 }
+    }
+    0
+}
+
+// B's network is away, or was never, and meanwhile A leaves the match and opens another one. So B has heard no last words, and A says nothing to whoever speaks of the old match. Then B goes after A: over the old line or a new one,
+// from a match that stands still, after "Play on without them", as the holder who is in no trouble at all, or with C in the match who has left it too.
+test "away: whoever was away while a friend left the match gets to them all the same" {
+    for third in [false, true] { for (away, new, press, b) in [(0u64, false, false, 1u64), (120, false, false, 1), (600, true, false, 1), (600, true, true, 1), (0, false, false, 0), (120, false, false, 0), (600, true, false, 0)] {
+        let s = calm(if third { 3 } else { 2 })
+        let a = 1 - b
+        assert s.until(120) == ""
+        for k in 0..s.l.n { if k != b { s.l.cut(b, k, away) } }
+        assert s.until(30) == ""
+        if third { s.leave(2); assert s.until(60) == "" }
+        s.leave(a)
+        assert s.until(100) == ""
+        s.admit(a, true)
+        assert s.until(away + 1) == ""
+        if press { s.press(b); assert s.until(5) == "" }
+        if new { for k in 0..s.l.n { if k != b { s.l.loses(b, k); s.l.meet(b, k) } }; assert s.until(5) == "" }
+        let steps = s.goes_after(b, a)
+        assert "$third $away $new $press $b: ${steps > 0 && steps < 120}" == "$third $away $new $press $b: true"
+    } }
+}
+// B plays at a program without a player. Its network is away, and the server begins again. B stands still, or has played on alone since.
+test "away: whoever was away gets back to a server that has begun again" {
+    for press in [false, true] {
+        let s = calm_with(2, true)
+        assert s.until(120) == ""
+        s.l.cut(0, 1, 400)
+        assert s.until(200) == ""
+        if press { s.press(1) }
+        s.l.machines[0].core.first_again()
+        assert s.until(200) == "" && s.l.machines[1].core.game != s.l.machines[0].core.game
+        s.l.loses(0, 1)
+        s.l.meet(0, 1)
+        assert s.until(5) == ""
+        let steps = s.goes_after(1, 0)
+        assert "$press: ${steps > 0 && steps < 120}" == "$press: true"
+    }
+}
+// A holds the room, B is its guest, and C plays alone behind a closed door, far away. B sets out while A is silent. Had A left the match, only a knock would bring a word of it. But A has only slept for a moment, and whoever
+// knocks at the room in which they sit gets another life there and is out with the old one. `how` 0: B goes to A, who speaks all the time. 1: A wakes up in the very step in which B sets out for it. 2: A falls asleep then, for less
+// than a second. 3: B goes to C, and A sleeps for three seconds. 4: B asks by the link for the place where it is, C has said a word of its own match, and A sleeps for a second and a half.
+test "away: nobody knocks at a room that is only silent for a moment" {
+    for how in 0..5u64 {
+        let l = apart(3, Line { way: 2 }, 1)
+        for k in [5u64, 7] { l.lines[k].way = 60 }
+        l.join(1, 0)
+        l.play(100)
+        assert l.taken(0) == 2 && l.taken(1) == 2
+        let (life, game) = (l.machines[1].core.life, l.machines[1].core.game)
+        if how == 1 { l.machines[0].asleep = l.step + 100; l.play(100) }
+        if how == 4 {
+            l.meet(1, 2)
+            let w = net.Bits.new()
+            net.Head { kind: net.NO, why: 0, game: l.machines[2].core.game }.write(mut w)
+            l.flying.push(Flight { from: 2, to: 1, start: l.machines[1].start, due: l.step + 1, bytes: w.finish() })
+            l.play(10)
+        }
+        if how >= 2 { l.machines[0].asleep = l.step + [40u64, 200, 90][how - 2] }
+        if how == 3 { l.join(1, 2) } else if how == 4 { l.join(1, 0); l.finds(1, 0) } else { l.sets_out(1, 0); l.finds(1, 0) }
+        l.play(400)
+        assert "$how: ${l.machines[0].core.list.chairs[1].life} ${l.machines[1].core.life} ${l.machines[1].core.game == game}" == "$how: $life $life true"
+    }
+}
+
+// Five play. The game of B has crashed, and B starts it again at the same PC. In that moment A, who holds the room, crashes as well. The next one gives B a chair, and a little before or after that its own lines to the others die for less
+// than a second. So the one after that begins with the list from before, in which the old program of B has the chair. That is no other place: B reads nothing of the kind, and is in the match in the end.
+test "away: a game that was started again at the same PC is at no other place" {
+    let gave: u64 = 0
+    for when in 0..9u64 {
+        let s = calm(5)
+        assert s.until(200) == ""
+        let game = s.l.machines[1].core.game
+        s.crash(1)
+        assert s.until(120) == ""
+        s.comes_back(1, 5)
+        s.crash(0)
+        let holder: Option<u64> = .None
+        for k in 0..900u64 {
+            assert "$when: ${s.until(1)}" == "$when: "
+            for m in 2..5 { if holder is .None && s.l.machines[m].core.room { holder = .Some(m) } }
+            let .Some(h) = holder else { continue }
+            let start = s.l.machines[1].start
+            if when == 0 && gave == 0 && s.l.machines[h].core.list.chairs.any({ x => x.taken && x.start == start }) { gave = k }
+            if when > 0 && k + 4 == gave + when { for m in 2..5 { s.cut(h, m, 40); s.cut(m, h, 40) } }
+            assert !(s.l.machines[1].core.status is .Out(_))
+        }
+        assert gave > 4 && s.l.machines[1].core.game == game && s.l.machines[1].core.status is .Joined
+    }
+}
+// A opened the match, and B came to it. A leaves, and goes after B later. In between it was in other matches, so many times that the number of the visit has come round. The chair that A had here was never asked for by anybody.
+test "away: whoever opened the match gets back to it after any number of visits elsewhere" {
+    for before in [0u64, 1, 100, 126, 127, 128, 200, 253, 254, 255] {
+        let l = apart(2, Line { way: 2, more: 1 }, 1)
+        l.machines[0].core.visits = before
+        l.join(1, 0)
+        l.play(200)
+        let game = l.machines[1].core.game
+        assert l.machines[0].core.game == game
+        l.machines[0].core.leave()
+        l.play(200)
+        l.join(0, 1)
+        l.play(60)
+        assert "$before: ${l.machines[0].core.game == game}" == "$before: true"
+    }
+}
+// B has asked for a chair and falls asleep before it hears that it has one. After 20 seconds the chair is free again. B wakes up and knocks on, still on the same visit.
+test "away: whoever sleeps while they are given a chair gets one when they are awake" {
+    let l = apart(2, Line { way: 2 }, 1)
+    l.join(1, 0)
+    l.play(2)
+    l.machines[1].asleep = l.step + 1_300
+    l.play(60)
+    assert l.taken(0) == 2
+    l.play(1_200)
+    assert l.taken(0) == 1
+    l.play(100)
+    assert l.taken(0) == 2 && l.whole()
+}
+// B is A's guest and is silent for a moment, so A knocks there. And at C, whose program has crashed: that line still stands, and nobody answers for ten seconds. Then B is heard again. A has found it, and D gets in at once.
+test "away: whoever has found their friend at home keeps nobody waiting" {
+    let l = apart(4, Line { way: 2 }, 1)
+    l.join(1, 0)
+    l.play(100)
+    l.meet(0, 2)
+    l.crash(2)
+    l.machines[1].asleep = l.step + 100
+    l.sets_out(0, 1)
+    l.finds(0, 1)
+    l.play(110)
+    assert !l.machines[0].core.visit.on && l.taken(0) == 2
+    l.join(3, 0)
+    l.play(30)
+    assert l.taken(0) == 3 && l.machines[3].core.game == l.machines[0].core.game
+}
+// C is on the way to the match of a program without a player, and hears nothing for a second. It has a chair there when the server begins again. C knocks on, still on the same visit, and gets a chair in the new match.
+test "away: whoever has a chair and has never come in gets one in the next match as well" {
+    let s = calm_with(2, true)
+    let all = s.l.taken(0)
+    s.begins(2, 2)
+    s.cut(0, 2, 60)
+    s.join(2, 0)
+    assert s.until(40) == "" && s.l.taken(0) == all + 1
+    let before = s.l.machines[0].core.game
+    s.l.machines[0].core.first_again()
+    assert s.until(60) == "" && s.l.machines[0].core.game != before
+    assert s.l.machines[2].core.game == s.l.machines[0].core.game && s.l.machines[2].core.visits == 1
+}
