@@ -371,6 +371,7 @@ fn Core.changed<W, P: Copy + Default, C>(mut c: Core<W, P, C>) {
 /// somebody else can have the same life. `far`: this machine does not know that history.
 fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, num: u64, far: bool) {
     let strange = c.strange
+    c.notes_words()
     c.listed = c.list.mark()
     if c.room { c.spoken = c.listed }
     c.strange = far
@@ -388,11 +389,13 @@ fn Core.take_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, num: u64, far: 
             let back = c.others[p].start == start || by_now(c.list.chairs[i].ids).any({ id => by_now(c.others[p].ids).contains(id) })
             // The room before may have given the chair away, and the next one knows nothing of that. Then it is the same stay as before.
             let known = if c.was[p].life == life && c.was[p].start == start { c.was[p].clone() } else { Other.new(life) }
+            // And if nobody has been there since they lost it, the newest row here shows what they pressed themselves.
+            let theirs = known.start == start && c.others[p].sat is .Some((t, _)) && c.stayed(i, t)
             c.was[p] = c.others[p].clone()
             c.others[p] = known
             c.others[p].start = start
-            // The newest row here is older than this list, so what it shows at that seat was pressed by whoever had the chair before.
-            if old > 0 && c.current == c.confirmed { c.others[p].sat = .Some((c.confirmed, !back)) }
+            // From `current` on the rows here may be from after the change. If nobody has got a chair there, that comes after all of them.
+            if old > 0 && !theirs && c.stayed(i, c.current) { c.others[p].sat = .Some((c.confirmed, !back)) }
             c.recalls(i, p)
             if c.list.chairs[i].taken { c.out = .None }
         }
@@ -444,6 +447,7 @@ fn Core.followed<W, P, C>(c: Core<W, P, C>) -> bool { c.term.num != c.term.line 
 /// What is seen to in every step. For the room that is what the host wants, the chairs of those who have left or never came, and who the host is.
 fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     let (rule, before, now) = (c.term.rule, c.term.before, c.clock)
+    c.knows_words()
     c.drops_words()
     c.former.retain { f => (rule.of(one(f.place, f.said.life)) | before.of(one(f.place, f.said.life))) != 0 }
     // After two seconds everybody has heard why. But not while this machine is on its way itself: it may be the place where it wants to go. And not as long as their word may be needed: the
@@ -500,11 +504,12 @@ fn Core.send_list<W, P, C>(mut c: Core<W, P, C>, p: u64, to: Peer) {
     c.others[p].told = c.clock
     for bytes in c.list_pieces() { c.errands.push(.Send { to, bytes: bytes.clone() }) }
 }
+/// Whoever knows nobody of its own number by this list hands it on under the number under which it came.
 fn Core.list_pieces<W, P, C>(c: Core<W, P, C>) -> Vec<Vec<u8>> {
     let bytes: Vec<u8> = []
     World.write(c.list, mut bytes)
     let total = (bytes.len() + PART - 1) / PART
-    [c.piece(Piece { what: 1, num: c.term.num, mark: c.listed, index, total }, bytes) for index: u64 in 0..total]
+    [c.piece(Piece { what: 1, num: if c.strange { c.source } else { c.term.num }, mark: c.listed, index, total }, bytes) for index: u64 in 0..total]
 }
 fn Core.send_piece<W, P, C>(mut c: Core<W, P, C>, to: Peer, x: Piece, all: [u8]) { let bytes = c.piece(x, all); c.errands.push(.Send { to, bytes }) }
 fn Core.piece<W, P, C>(c: Core<W, P, C>, x: Piece, all: [u8]) -> Vec<u8> {
@@ -836,6 +841,7 @@ fn Core.begin_anew<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, game: u6
     c.wrong = .None
     c.parts = Parts.none(); c.pages = Parts.none()
     c.margin = .None; c.gains = []
+    c.current = 0
     c.newest = (0, 0)
     c.lean = 0
     c.strange = false
@@ -905,13 +911,15 @@ fn Core.go<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P
     c.quit()
     // Of more than three packets with ticks the newest three: as a rule the heir has the rest by now.
     for k in 0..3 { c.last_words(c.turns.len().saturating_sub(3) + k) }
+    c.parted = c.clock
 }
 /// The last words of this machine to its match (part 6.6). They give its word to another one: a guest's to the machine that it said yes
-/// to last, if it hears that one, the holder's to whoever is to be the next one. After that it closes no tick there and says yes to nothing.
-fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
+/// to last, if it hears that one, the holder's to whoever is to be the next one. After that it closes no tick there and says yes to nothing. `lost`: somebody who will never use it, and
+/// is to have it nevertheless, or 0.
+fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, lost: u64 = 0) {
     c.close_lines()
-    let heir = c.agreed & WHO
-    if c.room || c.named(c.agreed) {
+    let heir = if lost > 0 { lost } else { c.agreed & WHO }
+    if lost > 0 { } else if c.room || c.named(c.agreed) {
         let voices = c.voices()
         voices[0].fit = 0
         let next = pick(c.term.rule, voices, false, c.term.num, 0)
@@ -927,8 +935,10 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     // room nobody else may be there to send it to them, and without it they may not know who leaves.
     if to is .Some(to) && heir != c.term.num & WHO && !c.strange { for bytes in c.list_pieces() { c.parting.push((to, bytes.clone())) } }
     c.turns = if to is .Some(_) { c.last_ticks(p) } else { [] }
-    let w = c.head(PLAYER)
-    Said { heir: .Some(heir), fit: 0, ..c.words() }.write(mut w)
+    let (w, last) = (c.head(PLAYER), Said { heir: .Some(heir), fit: 0, ..c.words() })
+    // Whoever came later may never have had it on a list. So its own word says which place it had. But in another history that may be somebody else's (part 5.8).
+    if !c.strange && life_of(last.speaks, c.place()) == 0 { last.speaks |= c.self_only() }
+    last.write(mut w)
     let bytes = w.finish()
     for k in 0..c.list.chairs.len() {
         let .Some(to) = c.line(k) else { continue }
@@ -941,21 +951,22 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     // match. But nobody of the match into which it goes: they would take it for somebody who is still in this one.
     c.guessed = c.parting.len()
     for x in c.peers { if !c.list.seats(x.who.start) && !(c.visit.on && c.visit.list.seats(x.who.start)) { c.parting.push((x.peer, bytes.clone())) } }
-    c.parted = c.clock
+    c.parted = 0
     c.left = (c.game, to)
 }
 /// Somebody who may have come after this machine was out has shown it the newest list (part 3.3). Its last words are for them, under the place and the life that they have there. They may not know
-/// it, so its own word stands among those that it has: that says which place it had. As a rule they came with a world from after its last tick, so it sends them none.
+/// it, so its own word stands among those that it has: that says which place it had. But not when its list is from another history, because there that place may be somebody else's (part 5.8). As a
+/// rule they came with a world from after its last tick, so it sends them none.
 fn Core.gives_way<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, to: Peer, heir: u64, why: Why) {
     let (game, given, w) = (c.game, std.mem.take(mut c.given), c.head(PLAYER))
-    c.given = [c.self_only()]
+    c.given = if c.strange { [] } else { [c.self_only()] }
     c.given.append_copy(given)
     Said { heir: .Some(heir), fit: 0, pads: [], ..c.words() }.write(mut w)
     c.quit()
     c.turns = []
     c.parting = [(to, w.finish())]
     c.guessed = 1
-    c.parted = c.clock
+    c.parted = 0
     c.left = (game, .Some(to))
     c.turn_away(why)
 }
@@ -1009,9 +1020,11 @@ fn Core.nearest<W, P, C>(c: Core<W, P, C>) -> Option<u64> {
     }
     who
 }
-/// The last words again, until the heir has them or half a second is over.
+/// The last words again, until the heir has them or half a second is over. The first time twice: one packet alone nobody believes, and this machine may be asleep or gone in the next step.
+/// The half second begins with the first time, for whoever slept right after leaving has said nothing yet (part 6.6).
 fn Core.say_goodbye<W, P, C>(mut c: Core<W, P, C>) {
     if c.parting.len() == 0 { return () }
+    if c.parted == 0 { c.parted = c.clock - 1; c.last_words(0) }
     if c.clock > c.parted + PARTING { c.close_lines(); return () }
     c.last_words(c.clock - c.parted)
 }

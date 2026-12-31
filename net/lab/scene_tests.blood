@@ -94,10 +94,10 @@ test "yes: whoever names itself afterwards is still bound" {
 }
 
 // A has crashed and B holds the room, but nobody has heard a word of it: C and D have said yes to B once more, under a higher number. From then on they take no word under the first one, so
-// nothing would ever settle there. B says yes to the higher number at once and goes on under it. But not when it names C, and not once a tick is settled: then B asks everybody again by
-// itself, when its patience is over (part 6.4).
+// nothing would ever settle there. B says yes to the higher number at once and goes on under it. But not once a tick is settled: then B asks everybody again by itself, when its patience is
+// over (part 6.4).
 test "yes: a room takes a higher number that names it as long as nothing is settled under its own" {
-    for (settled, named) in [(false, 1u64), (true, 1), (false, 2)] {
+    for (settled, named) in [(false, 1u64), (true, 1)] {
         let s = scene(4, 1)
         let (m, t) = (s.num(), s.first())
         for _ in 0..LONG + 1 { for p in 2..4 { s.says(p, lost(s.core().agreed, m, t)) }; s.steps(1) }
@@ -108,7 +108,64 @@ test "yes: a room takes a higher number that names it as long as nothing is sett
         let higher = s.names(mine, named)
         for p in 2..4 { s.says(p, lost(higher, m, t)) }
         s.steps(1)
-        assert s.num() == (if settled || named == 2 { mine } else { higher }) && s.core().agreed == s.num() && s.core().room
+        assert s.num() == (if settled { mine } else { higher }) && s.core().agreed == s.num() && s.core().room
+    }
+}
+
+// Five. A has crashed, and it took B so long to begin that D and E have just said yes to C, under a higher number. From then on they take no word under the first one. B and C alone are not enough,
+// so nothing would ever settle there, and C cannot begin without B: it says yes to C at once. It stays the room as long as the others may still be enough: when only E has said yes to C, or when D
+// and E have named themselves, because then they may still take its words. Whoever was not heard for a second does not count for that. And once a tick is settled B asks everybody again by itself.
+test "yes: a room is over when so many have said yes to a higher number that nothing can be settled under its own" {
+    // Who says yes to C and who to themselves, a bit for each place; who is silent; and after how many steps the room is over, 999 for never.
+    for (theirs, own, silent, settled, over) in [(24u64, 4u64, 0u64, false, 0u64), (16, 4, 0, false, 999), (0, 24, 0, false, 999), (16, 4, 8, false, 60), (24, 4, 0, true, 999)] {
+        let s = scene(5, 1)
+        let (m, t) = (s.num(), s.first())
+        // After four attempts a room waits for 192 steps.
+        for _ in 0..600 {
+            if s.core().room { break }
+            let yes = if s.core().tries > 3 && net.owner(s.core().agreed) == 1 { s.core().agreed } else { m }
+            for p in 2..5 { s.says(p, lost(yes, m, t)) }
+            s.steps(1)
+        }
+        let mine = s.num()
+        for p in 2..5 { s.says(p, lost(mine, m, t)) }
+        s.steps(1)
+        assert s.core().room && mine > m && s.core().tries > 3 && !s.core().adrift
+        for _ in 0..net.CATCH_UP { if settled && s.core().settled <= s.core().term.start { for p in 2..5 { s.says(p, voice(mine, mine, s.core().confirmed)) }; s.steps(1) } }
+        let higher = s.names(mine, 2)
+        let at: u64 = 999
+        for k in 0..if settled { 3u64 } else { 80 } {
+            for p in 2..5 { if silent >> p & 1 == 0 { s.says(p, lost(if theirs >> p & 1 == 1 { higher } else if own >> p & 1 == 1 { s.names(mine, p) } else { mine }, m, t)) } }
+            s.steps(1)
+            if at == 999 && !s.core().room { at = k; assert s.core().agreed == higher && s.said(2)?.num == higher }
+        }
+        assert "$theirs $own $silent $settled $at" == "$theirs $own $silent $settled $over"
+    }
+}
+
+// Nothing was settled under A's last number, so the rule before that one counts as well. By the first B and C are enough without D, by the second they are not, and D has said yes to C. So B's room is
+// over as soon as A was not heard for a second.
+test "yes: a room is over also when only the rule before is not enough any more" {
+    let (s, m, term) = begun(0)
+    let mine = s.names(term.num, 1)
+    for _ in 0..3 { s.says(2, lost(mine, term.num, term.start)); s.says(3, lost(mine, m, term.start)); s.steps(1) }
+    assert s.core().room && s.num() == mine
+    for _ in 0..30 { s.says(2, lost(mine, term.num, term.start)); s.says(3, lost(s.names(mine, 2), m, term.start)); s.steps(1) }
+    assert !s.core().room && s.core().agreed == s.names(mine, 2)
+}
+
+// Five. A has left, and its word is with B, with C or with D. D and E have said yes to C under a higher number. With that word B and C are enough without them, so B stays the room. When D has it they
+// are not, although A was heard a moment ago.
+test "yes: a room is not over as long as it is enough with the words of those who left" {
+    for heir in 1u64..4 {
+        let s = scene(5, 1)
+        let (m, t) = (s.num(), s.first())
+        let (mine, word) = (s.names(m, 1), s.group([0]))
+        for _ in 0..2 { s.says(0, net.Said { heir: .Some(heir), ..farewell(mine, m, t) }); s.steps(1) }
+        for _ in 0..LONG { if !s.core().room { for p in 2..5 { s.says(p, net.Said { speaks: if p == heir { word } else { 0 }, ..lost(mine, m, t) }) }; s.steps(1) } }
+        assert s.core().room && s.num() == mine && (s.core().given.len() == 1) == (heir == 1)
+        for _ in 0..10 { for p in 2..5 { s.says(p, net.Said { speaks: if p == heir { word } else { 0 }, ..lost(if p == 2 { mine } else { s.names(mine, 2) }, m, t) }) }; s.steps(1) }
+        assert "$heir ${s.core().room}" == "$heir ${heir < 3}"
     }
 }
 
@@ -121,6 +178,21 @@ test "yes: not while the room is heard" {
         s.steps(1)
     }
     assert s.said(0)?.num == m && s.said(0)?.first == t + 40
+}
+
+// Seven. A has asked everybody again, and nothing is settled under its new number yet. All others but B have said yes to D meanwhile, so nothing can be settled there any more. That is for A to see:
+// B hears its room and says yes to nobody else.
+test "yes: not while the room is heard, also when nothing can be settled under its number" {
+    let s = scene(7, 1)
+    let (m, t) = (s.num(), s.first())
+    let now = s.names(m, 0)
+    let term = net.Term { num: now, start: t, before: s.core().term.rule, ..s.core().term }
+    for k in 0..20 {
+        s.rules(0, if k == 0 { net.Word { term: .Some(term), ..s.word(now, t, 1) } } else { s.word(now, t + k, 1) })
+        for p in 2..7 { s.says(p, lost(s.names(now, 3), m, t)) }
+        s.steps(1)
+    }
+    assert s.num() == now && s.first() == t + 20 && s.core().settled <= t && s.core().agreed == now
 }
 
 /// Four, D was silent, and A has asked again without D under `now`. Then A crashes, before anybody has a tick of that number. C says
@@ -375,7 +447,7 @@ test "goodbye: the heir answers once in a step, however many last words are ther
     assert s.sent(net.NO) == 6
 }
 
-// A leaves, and the last ticks are lost on their way to B. They go out again with every last word, to B and to C: B may hear nothing of A.
+// A leaves, and the last ticks are lost on their way to B. They go out again with every last word, to B and to C: B may hear nothing of A. The first time that is twice.
 test "goodbye: the heir is sent the ticks that it lacks" {
     let s = scene(3, 0)
     let (m, t) = (s.num(), s.first())
@@ -387,7 +459,7 @@ test "goodbye: the heir is sent the ticks that it lacks" {
     s.steps(4)
     let at: u64 = 48
     let x = net.Word.read(s.lab.machines[0].ruled[1], mut at, { _ => .Some(s.row(end)) })?
-    assert s.sent(net.ROOM) == before + 8 && heir_of(s.said(1)?) == .Some(1) && x.num == m && x.first <= t - 2 && x.first + x.rows.len() == end
+    assert s.sent(net.ROOM) == before + 10 && heir_of(s.said(1)?) == .Some(1) && x.num == m && x.first <= t - 2 && x.first + x.rows.len() == end
 }
 
 // A asks everybody again, since somebody has come or gone, and leaves before that has gone round. The ticks that B lacks come with the last
