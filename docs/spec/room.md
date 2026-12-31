@@ -784,7 +784,7 @@ A pad that changed has one bit for each of its fields and the whole field if tha
 | num | 32 | The number the room speaks under | As above: dropped | Below what I still count (part 6.3): dropped | Only the machine it names is believed |
 | term | 1 or 295 | The whole term: its number, line, from, cut, start with 32 bits each, two rules with 67. Only for somebody who does not stand in it yet | `Term.possible` says no, or its number is not `num`: dropped. Missing although I do not know the term: dropped | - | Not defended |
 | list | 24 | Which list is right: how often it changed 8, the upper 16 bits of its sum | - | Another one than mine: I say `listed: false` until it has come | - |
-| first | 32 | The rows begin with this tick | After my last confirmed tick, a hole: I cannot read the rows, and the rest counts like a word without rows that ends there (new). They may begin at a world that is still on its way (5.2). Otherwise the room starts at what I said I have, so the hole closes with my next packet | All rows older than what I have: dropped | - |
+| first | 32 | The rows begin with this tick | After my last confirmed tick, a hole: I cannot read the rows, and the rest counts like a word without rows that ends there (new). They may begin at a world that is still on its way (5.2). Otherwise the room starts at what I said I have, so the hole closes with my next packet | All rows older than what I have: dropped. A word that ends before the newest one of its number says nothing new about the list and the pace. But when for 24 steps even the newest that comes from the room in each of them does, they cannot all be late, and that one was spoiled (new): one with a hole can end anywhere *(measured: the test "hostile: no packet ends a machine ...", seed 12)* | - |
 | count | 7 | 0 to 127 rows | - | - | - |
 | margin | 8 | How many ticks early my newest press came, 127 added; 255 not known | - | The newest word counts. With 255 it is what was said when that press came (4.4) (new) | My pace gets worse, at most 60 ticks ahead |
 | lag | 8 | How many ticks before the end the settled ones stop; 255 or more: not told | - | Settled never goes back | `sure` is too early |
@@ -1800,6 +1800,8 @@ These have to be there at the end. The files have more small ones beside them, f
 | agree: the wish for a world ends with the room that has it | 5.6, point 1 |
 | settle: a tick of another history is not the same tick | rule 6, `cut` |
 | want: whoever is far ahead in another history is heard all the same | rule 6, the end |
+| late: one word of the room that says too much does not count for ever | 3.6, `first`. 23 late ones in a row change nothing, nor do 72 in one step after a sleep |
+| late: only the words of the same room under the same number say that one of them was spoiled | 3.6, `first`. Not the ticks that somebody else sends, and not the room of an older number |
 | late: one packet that says too much does not count for ever | 3.5: 20 true ones after it look late, after 24 they count |
 | word: what the old room said after the cut is taken back | rule 7 |
 | word: ticks that begin after a hole are left out, and the rest counts | 3.6, 5.2 |
@@ -2514,6 +2516,7 @@ Four more of the breaker's 18 are planted in the ground: half is enough (random 
 | H | A holder that is cut off and still hears one of the others names itself again and again: 1,579 ticks taken back after 30 s | 4.5: at most 64 beyond the last settled one | lease: a new number gives no new lease |
 | spoiled | One wrong byte in a world ended the program | 3.7: the sum comes first. 1.9 for a holder that lies | pack: a world is read back the same ...; rules: no world and no press ends a tick |
 | spoiled | One wrong word of a player, and all true ones after it were ignored | 3.5 | late: one packet that says too much does not count for ever; hostile: no packet ends a machine ... |
+| spoiled | One wrong word of the room that ended far ahead, and no list that it named after that was asked for | 3.6 | late: one word of the room that says too much does not count for ever; hostile: no packet ends a machine ... |
 
 ## 11.5 The model of the agreement
 

@@ -294,6 +294,51 @@ test "late: one packet that says too much does not count for ever" {
     assert s.ruled(1)?.first == t - 4
 }
 
+// One word of A says too much, as a spoiled one may: it ends far ahead. All that A says from then on is true, and looks late. So B would never hear of a new list any more. For fewer steps than that they are only late, and
+// however many come in one step: B has slept, and the newest of them is heard first. The list that the late ones name is the one from before.
+test "late: one word of the room that says too much does not count for ever" {
+    let s = scene(3, 1)
+    let (m, t, list) = (s.num(), s.first(), s.core().listed)
+    let next = list + (1 << 16)
+    s.rules(0, net.Word { first: t + (1 << 31), ..s.word(m, t, 0) })
+    s.steps(1)
+    for k in 1..net.DOUBT + 5 {
+        s.rules(0, net.Word { list: next, ..s.word(m, t, 0) })
+        s.steps(1)
+        assert (s.core().spoken == next) == (k >= net.DOUBT)
+    }
+    for (steps, more) in [(net.DOUBT - 1, 1u64), (net.DOUBT - 1, 2), (1, 3 * net.DOUBT)] {
+        s.rules(0, net.Word { list: next, ..s.word(m, s.first(), 1) })
+        for _ in 0..steps { for _ in 0..more { s.rules(0, net.Word { list, ..s.word(m, t, 0) }) }; s.steps(1) }
+        assert s.core().spoken == next
+    }
+}
+
+// B knows of a newer list, by the last word of A before it was gone, or by a word of D's new room, which B cannot follow yet. Then it hears a lot that ends before that: what C has of A's ticks and sends to B, because it has
+// said yes to B, or A itself, who is still there and goes on under the older number. However many of these come, they do not say that the newer word was spoiled.
+test "late: only the words of the same room under the same number say that one of them was spoiled" {
+    for old in [false, true] {
+        let s = scene(4, 1)
+        let (m, t, list) = (s.num(), s.first(), s.core().listed)
+        let (next, mine, other) = (list + (1 << 16), s.names(m, 1), s.names(m, 3))
+        if old {
+            let term = net.Term { num: other, line: other, from: m, cut: t + 50, start: t + 50, rule: s.rule([1, 2, 3], 3), before: s.core().term.rule }
+            s.rules(3, net.Word { term: .Some(term), list: next, ..s.word(other, t + 50, 0) })
+        } else { s.rules(0, net.Word { list: next, ..s.word(m, t, 1) }) }
+        s.steps(1)
+        assert s.core().spoken == next
+        // It has tried before, so it waits longer than this lasts.
+        if !old { s.steps(LONG) }
+        s.lab.machines[1].core.tries = 3
+        for k in 0..net.DOUBT + 5 {
+            if !old && k == 0 { for p in [2u64, 3] { s.says(p, lost(mine, m, t + 3)) } }
+            s.rules(if old { 0 } else { 2 }, net.Word { list, ..s.word(m, t, 0) })
+            s.steps(1)
+        }
+        assert "$old ${s.core().spoken == next} ${s.core().newest.0 == if old { other } else { m }} ${s.core().agreed == mine} ${s.core().room}" == "$old true true ${!old} false"
+    }
+}
+
 // D is the real one here. What A said to it alone never happened.
 test "word: what the old room said after the cut is taken back" {
     let s = scene(5, 3)
