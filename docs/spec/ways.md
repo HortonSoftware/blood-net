@@ -447,7 +447,7 @@ For ways where no Steam says who somebody is: the meeting server and plain UDP.
 - **Repeats:** a window of 1,024 counts. Older ones and repeated ones do not open. No sum in this check may overflow: the count comes from a stranger. `count + LATE` would end the program for a count near 2^64.
 - **Who stands behind it:** all of this is in `std.crypto` (`ed25519_*`, `x25519_*`, `hkdf_sha256_extract`, `hmac_sha256`, `chacha20_poly1305_*`). Nobody has audited it *(read: Blood's guide)*. It is for games among friends.
 
-Each way calls `new_keys()` for itself. Both get the same lasting key and different keys for this start, so no two ways count under one secret. A way remembers the starts it has met, up to 1,024. Only the last 16 that it does not need stay whole; of the others it keeps the SHA-256 of the badge and the newest count, 40 bytes, so that nothing opens a second time when they come back and a server does not grow with everybody who was there once.
+Each way calls `new_keys()` for itself. Both get the same lasting key and different keys for this start, so no two ways count under one secret. A way remembers the starts it has met, up to 1,024. Only the last 16 stay whole, and those that it still needs; of the others it keeps the SHA-256 of the badge and the newest count, 40 bytes, so that nothing opens a second time when they come back and a server does not grow with everybody who was there once.
 
 ## 2 Steam
 
@@ -1363,7 +1363,7 @@ For a server with a public address, and for people in one house. The caller type
 - **`--port 4433`** on the command line: this program listens there on all addresses of the machine, over IPv4 and IPv6 with one socket (an IPv6 socket that hears IPv4 as well *(measured)*; without IPv6 on the machine an IPv4 one). Only then can others come in. A port that another program has for IPv6 only counts as taken.
 - **Without it** the socket opens with the first call to somebody else, on any free port. So an ordinary game listens nowhere, and Windows has no reason to ask about a firewall *(assumed)*.
 - **`shown`** `127.0.0.1` or `::1`: bound to that address alone. That is how every test opens sockets.
-- A place is `203.0.113.7:4433/ABCDEFGHJK` or `[2001:db8::7]:4433/ABCDEFGHJK`. The word behind the address is a code from `net.new_code`, drawn at each start. No names, only addresses: looking up a name would wait.
+- A place is `203.0.113.7:4433/ABCDEFGHJK` or `[2001:db8::7]:4433/ABCDEFGHJK`. The word behind the address is a code from `net.new_code`, drawn at each start. It may be missing: whoever has a seat needs none. No names, only addresses: looking up a name would wait.
 
 **The door**, "Address":
 
@@ -1386,10 +1386,10 @@ For a server with a public address, and for people in one house. The caller type
 | 128 | HI | 1,200 | version (1), session drawn by the caller (8), their start key (32), zeros |
 | 129 | COOKIE | 170 | version, session, cookie (32), badge of the one who is called (128) |
 | 130 | SHOW | 204 | version, session, cookie, badge of the caller (128), sealed: 10 bytes that show that they know the word, or 10 zeros |
-| 131 | OK | 41 or 42 | session of the caller (8), sealed: session of the one who is called (8), and one byte with a `Why` if they are not let in |
+| 131 | OK | 41 or 42 | session of the caller (8), sealed: session of the one who is called (8). If the caller is not let in, 0 in its place and one byte more, a `Why` |
 | 132 | BOX | at most 1,134 | session of the one who gets it (8), sealed: what a line carries |
 
-Version is 1, numbers are little-endian. **The cookie** is HMAC-SHA-256 with a secret of this program over `blood-net cookie 1`, address, port, session and start key. **What shows the word** is made of it and of both start keys, and is not the word itself: at the first call to an address nobody can tell the server's badge from that of somebody in between, who would learn the word.
+Version is 1, numbers are little-endian. A packet with another version or another length is none, and gets no answer. The start key is the one in the badge of the caller. **The cookie** is HMAC-SHA-256 with a secret of this program over `blood-net cookie 1`, address, port, session and start key. Nobody else reads it: the caller gives back the 32 bytes that came. **What shows the word** is the first 10 bytes of HMAC-SHA-256 with the word as key, its ten letters as they stand in the address, over `blood-net word 1`, the start key of the caller and the start key of the one who is called. It is not the word itself: at the first call to an address nobody can tell the server's badge from that of somebody in between, who would learn the word.
 
 | | |
 |---|---|
@@ -1397,7 +1397,7 @@ Version is 1, numbers are little-endian. **The cookie** is HMAC-SHA-256 with a s
 | 2 | The other side answers every HI with COOKIE, 170 bytes, and **remembers nothing** |
 | 3 | The caller checks the badge and sends SHOW: the cookie, its own badge, and what shows the word, sealed. Again after 250, 500 and 1,000 ms, each time sealed anew |
 | 4 | The other side checks in this order: the cookie, the limits, the seal, the word, the signature of the badge. OK with nothing, or with a `Why` |
-| 5 | OK opens: both have a line, both tell `Open`. Everything after that is BOX |
+| 5 | OK opens: both have a line, both tell `Open`. Everything after that is BOX. A SHOW that comes again from the same address with the same session gets OK again, with the same session of the one who is called, and makes no second line: only our OK was lost |
 
 After 5 s and four packets in a row without an answer: `Refused(.NoAnswer)`. That is after 6.8 s at the latest, and a program that stood still for a while does not say it without having asked. `leave` with the address ends the calls; a line that stands stays.
 
@@ -1410,9 +1410,9 @@ After 5 s and four packets in a row without an answer: `Refused(.NoAnswer)`. Tha
 - **Quiet** is a line on which nothing has come for 2.5 s, by the clock at the moment of the question. `net.Lines` calls `renew` after 3 s, and before it calls `next`: with the time of the turn before, the way would find the line good and be asked again only 5 s later. A change of network costs 3.2 s of silence *(measured)*.
 - **Again.** When a line to somebody with a seat is quiet or gone, both sides call at the address where the other one was last, after 1, 2, 4 and then every 5 s, as long as they have the seat. Neither needs the word. Both have to call, because a router lets in only answers.
 - **A no to such a call** ends nothing: the other one may not have heard yet who belongs there. But if for ten seconds every answer of somebody in `Sign.seated` or `Sign.house` was a no, the way says so (`Tiding.Barred`), and once more after every ten seconds. `net.Lines` hands it up as `Left` of nobody, unless a `dial` is under way. The room believes it only while nothing comes forward, and only `Banned`, `Removed` and `Elsewhere`. So whoever was banned while their network was away reads "You cannot join this match.", and not for ever that the line is down.
-- **The way's own words on a line**, sealed like everything: 16 MEET and 18 INSIDE (below), and 17 CLOSE with one byte, a `Why`: this line ends now.
-- **Two lines at most** between two starts: if both called, both carry everything; a third one takes the place of the quieter one.
-- **Seals are kept** for every start that has a line or is called, and for the last sixteen others. Of up to 1,024 starts before those, 40 bytes: the SHA-256 of the badge and the count of the newest packet. So a SHOW from before opens nothing, and a server does not grow by 500 bytes with each player who was there once *(measured)*.
+- **The way's own words on a line**, sealed like everything: 16 MEET and 18 INSIDE (below), and 17 CLOSE with one byte, a `Why`: this line ends now. It goes out three times.
+- **Two lines at most** between two starts: if both called, both stand and both carry everything; a third one takes the place of the quieter one, which ends with `Silent`.
+- **Seals are kept** of the last sixteen starts. One that has a line or is called is kept in any case, and with those it may be more, up to 1,024; whoever comes then hears `Busy`. Of up to 1,024 starts before those, 40 bytes: the SHA-256 of the badge and the count of the newest packet. So a SHOW from before opens nothing, and a server does not grow by 500 bytes with each player who was there once *(measured)*.
 - What does not open or fit is dropped without an answer.
 
 Sizes: 1,101 bytes of a line become 1,125 sealed and 1,134 as a BOX. With 28 or 48 bytes of UDP and IP that is 1,182, and it goes through every network whose packets hold 1,200 *(calculated)*.
@@ -1427,7 +1427,7 @@ Two guests of one host have no line to each other yet, and the host passes nothi
 
 | Byte 0 | then |
 |---|---|
-| 16 MEET, on a line, sealed like everything | 4 or 6 (1), address (16, IPv4 in the first 4), port (2), key (32). If the host hears both from one public address, also where the other one is inside their network: 4 or 6, address, port (19) |
+| 16 MEET, on a line, sealed like everything | 4 or 6 (1), address (16, in the order in which it is written; IPv4 in the first 4, then zeros), port (2, little-endian), lasting key (32). If the host hears both from one public address, also where the other one is inside their network: 4 or 6, address, port (19) |
 | 18 INSIDE, the answer to each MEET | where the one who sends it is inside its own network: 4 or 6, address, port (19) |
 
 The address is the one from which the host hears them. Both call it at the same time, from the socket on which they speak to the host, so that both routers have seen a packet go out before one comes in. About 7 of 10 pairs of homes can do that *(read)*; with public addresses it always works.
@@ -1536,6 +1536,8 @@ fn play(mut life: house.Life) needs { house.Console, net.Net, std.sys.Clock, std
     }
 }
 ```
+
+Floe's own does one thing more: when the last player has gone it gives free memory back to Windows (`std.mem.trim_heap`).
 
 **The console never holds a room up.** While somebody marks text in the old console window of Windows 10 no program gets a word out there. So a thread of its own writes, and up to 1,024 lines wait for it; what comes after them is lost.
 
