@@ -468,8 +468,8 @@ test "referee: of two who have pressed for one seat in the same tick both are kn
         let (was, at) = (s.l.machines[2].core.life, s.r.seen[1].at)
         let first = s.r.histories[at].end()
         let (new, num, mail): (u64, u64, Vec<Letter>) = (was % 127 + 1, s.l.machines[1].core.term.num, [])
-        // Somebody had that chair before both of them.
-        for t in first..first + 9 { s.r.beside[1].push((2 * 128 + t % 128, InTime { tick: t + 1, start: 7, life: 99, press: Press.default(), sure: true })) }
+        // Somebody had that chair before both of them, and C has had another one with the same life.
+        for t in first..first + 9 { for (seat, life) in [(2u64, 99u64), (1, was)] { s.r.beside[1].push(InTime { tick: t + 1, start: s.l.machines[2].start, life, press: Press.default(), sure: true, seat: .Some(seat) }) } }
         for k in 0..2 {
             let (life, start) = if k == last { (was, s.l.machines[2].start) } else { (new, 77u64) }
             let w = s.l.machines[2].core.head(net.PLAYER)
@@ -493,6 +493,35 @@ test "referee: of two who have pressed for one seat in the same tick both are kn
             }
             s.r.histories[at].rows.truncate((first - s.r.histories[at].cut) * s.r.seats)
             s.r.histories[at].sums.truncate(first - s.r.histories[at].cut + 1)
+        }
+    }
+}
+// A room wakes up after two seconds and closes ten ticks from then, with what C had said in time. In its mail are presses of C's for the ticks 128 later, and for these it has no room yet. The referee has to know
+// both, also when an older packet of C's comes behind them, with five more that are in time.
+test "referee: what somebody presses 128 ticks later hides nothing that they had pressed in time" {
+    for late in [false, true] {
+        let s = calm(3)
+        let (life, at, first, num) = (s.l.machines[2].core.life, s.r.seen[0].at, s.l.machines[0].core.confirmed, s.l.machines[0].core.term.num)
+        let (upto, mail): (u64, Vec<Letter>) = (first, [])
+        while s.l.machines[0].core.others[2].inbox[upto % 128].0 == upto + 1 { upto += 1 }
+        for (from, many) in [(first + 68, 60u64), (first + 128, 10), (upto, 5)] {
+            if from == upto && !late { continue }
+            let w = s.l.machines[2].core.head(net.PLAYER)
+            net.Said { life, pads: Vec.filled(many, Press { x: 1, push: false }), ..voice(num, num, from) }.write(mut w)
+            mail.push(Letter { flight: Flight { from: 2, to: 0, start: s.l.machines[0].start, due: 0, bytes: w.finish() }, start: s.l.machines[2].start })
+        }
+        if late { upto += 5 }
+        s.r.arrives(s.l, 0, mail)
+        s.l.machines[0].core.confirmed = first + 10
+        s.r.reads(s.l, 0)
+        let known = [s.r.had(0, 2, t, life).tick == t + 1 for t: u64 in first - 59..first + 138]
+        assert "$late, ${upto > first}: ${[k for k: u64 in 0..known.len() if known[k] != (k + first < upto + 59 || k >= 127)]}" == "$late, true: []"
+        // And what was in time has to be in the row.
+        let row: Vec<net.Seat<Press>> = Vec.filled(8, .Empty)
+        for p in 0..2 { let x = if p == 0 { s.r.pressed[0][first % 128] } else { s.r.in_time[0][p * 128 + first % 128] }; if x.tick == first + 1 { row[p] = .Here(x.press) } }
+        for lost in [false, true] {
+            row[2] = .Here(if lost { Press { x: 99, push: false } } else { s.r.had(0, 2, first, life).press })
+            assert "$late $lost: ${if (try s.r.presses(s.l, 0, at, first, row)) is .Err(w) { sentence(w.what) } else { "" }}" == "$late $lost: ${if lost { "a press was lost" } else { "" }}"
         }
     }
 }
