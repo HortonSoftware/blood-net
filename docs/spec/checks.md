@@ -91,7 +91,7 @@ When a check fails, its last 40 lines stand below its name.
 | 9 | window, browser, keys, gamepad, touch, bots, friends | `whole --prove play` | "played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ: " |
 | 9 | with and without Steam | `whole --prove steamless` | "one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ: " |
 | 10 | from the README to a game | `accept.stranger.main` | "made with this README and this guide; the game builds; two players meet in it: " |
-| 11 | all tests | `blood test` without a filter | at least 1,350 passed, none failed, skipped or refused |
+| 11 | all tests | `blood test` without a filter | at least 1,690 passed, none failed, skipped or refused |
 | 11 | the linter | `blood lint` | a warning is allowed only in `vendor/` |
 | 11 | licences and notices; the last review | `accept.clean.main` | "licences, notices and the last review are in order" |
 
