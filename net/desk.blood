@@ -91,6 +91,8 @@ fn Core.came<W, P: Copy + Default, C>(mut c: Core<W, P, C>, peer: Peer, move who
     }
     c.peers.push(Near { peer, who })
 }
+/// Whether a visit comes after another one. They count to 255 and begin again.
+fn is_after(visit: u64, old: u64) -> bool { let later = (visit + 256 - old) % 256; later > 0 && later < 128 }
 /// The ways know somebody better by now. An id that has come to light may be banned, and whoever is away can be known by it when they come back.
 fn Core.learn<W, P: Copy + Default, C>(mut c: Core<W, P, C>, who: Who) {
     if !c.room || !c.followed() { return () }
@@ -162,10 +164,14 @@ fn Core.knocked<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     if !c.room || (game != 0 && game != c.game) { return () }
     let (who, seats) = (c.peers[n].who.clone(), c.setup.seats)
     if c.seat_of(from) is .Some(i) {
-        let (p, later) = (c.list.place(i), (k.visit + 256 - c.list.chairs[i].visit.to_u64()) % 256)
-        if later == 0 && c.list.chairs[i].taken && c.others[p].told + KNOCK_AGAIN <= c.clock { c.send_list(p, from) }
+        let (p, visit) = (c.list.place(i), c.list.chairs[i].visit.to_u64())
+        if k.visit == visit && c.list.chairs[i].taken && c.others[p].told + KNOCK_AGAIN <= c.clock { c.send_list(p, from) }
         // The visit that has ended, or a knock from before it that comes late.
-        if later == 0 || later > 127 { return () }
+        if !is_after(k.visit, visit) { return () }
+    } else if c.clock < c.peers[n].sat + COME && !is_after(k.visit, c.peers[n].visit) {
+        // By now somebody else has the chair that they had with it. If that is their player at another machine, a knock from before must not throw them out there.
+        if c.plays_elsewhere(who) is .Some(why) { c.answer(from, .Some(why)) }
+        return ()
     }
     if c.holds_back(n) { return () }
     if k.shape != c.shape() { c.answer(from, .Some(.Differs)); return () }
@@ -281,8 +287,9 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
         if why is .Some(_) { c.answer(from, why) }
         return false
     }
-    // Whoever is in the match that this machine has left hears that it has left, and whoever is in the one where it goes will meet it there.
-    if x.heir is .Some(_) || head.game == c.left.0 || (c.visit.on && head.game == c.visit.game) { return head.game != c.game }
+    // Whoever is in the match that this machine has left hears that it has left, also when an old packet of theirs speaks of another one: they may stand still without its word, and somebody
+    // who goes after it hears those last words as nobody. And whoever is in the match where it goes will meet it there.
+    if x.heir is .Some(_) || head.game == c.left.0 || c.parting.any({ p => p.0 == from }) || (c.visit.on && head.game == c.visit.game) { return head.game != c.game }
     let (why, about): (Option<Why>, u64) = if c.porter.answers.find_index({ x => x.peer == from }) is .Some(k) { (c.porter.answers[k].why, c.porter.answers[k].game) } else { (.None, c.game) }
     // The match was full, or closed. That may be over by now, so they knock again, and their line stays.
     if why is .Some(x) && !(x is .Removed | .Banned | .Elsewhere) { why = .None }
@@ -466,6 +473,8 @@ fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     // What this player wanted is over once somebody else has the say, also if it comes back to them.
     if !c.hosts() { c.porter.wants.clear() }
     c.obey()
+    // Once somebody else has their chair a knock from before can still come.
+    for x in mut c.peers { for s in c.list.chairs { if s.taken && s.start == x.who.start { x.visit = s.visit.to_u64(); x.sat = now } } }
     let last = c.row(c.confirmed + KEPT - 1)
     c.watch(last)
     if c.begins_again() || !c.room || !c.followed() { return () }
@@ -589,9 +598,17 @@ fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
     c.top = std.num.max(c.top, x.num)
     if x.num & WHO != (c.others[p].life << 4 | p) { return () }
     if x.what == 1 {
-        // Only the list that the room spoke of last, in a word that counts.
-        if x.mark != c.spoken || c.spoken == c.listed { return () }
-        if c.read_list(x, bytes) is .Some(l) && !c.sits_anew(l) { c.list = l; c.take_list(x.num, false) }
+        // Only the list that the room spoke of last, in a word that counts. Whoever holds the room says by sending one that this is the last: all of its words may have got lost.
+        let newer = c.takes(x.num) && (x.num > c.newest.0 || (x.num == c.newest.0 && is_newer(x.mark, c.spoken)))
+        if !newer && (x.mark != c.spoken || c.spoken == c.listed) { return () }
+        if x.mark == c.listed { c.names_list(x); return () }
+        let .Some(l) = c.read_list(x, bytes) else { return () }
+        if c.sits_anew(l) { return () }
+        // Then this machine may not stand in the history of that room yet.
+        let far = newer && x.num > c.term.num && (x.num & WHO != c.term.num & WHO || c.is_from_another(l))
+        if newer { c.names_list(x) }
+        c.list = l
+        c.take_list(x.num, far)
         return ()
     }
     // In its own number nobody goes back behind what they have said that they have (rule 7): such a world is an old one that comes once more.
@@ -602,6 +619,12 @@ fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
     // A new piece is a sign of life, like a new tick.
     if !c.parts.fits(x) || c.parts.bytes[x.index].len() == 0 { c.since = c.clock; c.moved = c.clock; c.adrift = false }
     if c.parts.take(x, bytes, c.clock) is .Some(all) && (try unpack<W, P>(all, c.setup.seats)) is .Ok(got) && got.tick == x.mark { c.adopt(got) }
+}
+/// The room has sent the last list of this number. Not before all of it is here: a piece may be spoiled.
+fn Core.names_list<W, P, C>(mut c: Core<W, P, C>, x: Piece) {
+    c.accept(x.num)
+    if x.num > c.newest.0 { c.newest = (x.num, 0) }
+    c.spoken = x.mark
 }
 /// Goes on from a world that the room sent. This player's own clock runs on if it is not too far off.
 fn Core.adopt<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>, move got: Parcel<W, P>) {
