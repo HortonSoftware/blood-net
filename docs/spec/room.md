@@ -893,7 +893,7 @@ The room never waits for a player. In a step in which a tick is due it closes on
 1. the press that came for this tick: `Here(press)`;
 2. else the last press it took from this start of the program, for at most 60 ticks: `Here(last)`;
 3. else `Away`, as long as the chair is somebody's;
-4. `Empty` for a chair that is free, for one tick when a chair goes to another person, and for a newcomer until their first press is in time. Whoever comes back to their own chair is `Away` until then. In the first tick of a chair that somebody had before nobody is there, however early their press is (new).
+4. `Empty` for a chair that is free, for one tick when a chair goes to another person, and for a newcomer until their first press is in time. Whoever comes back to their own chair is `Away` until then. In the first tick of a chair nobody is there, however early their press is (new).
 
 That row is the truth from now on, also for the player whose press came too late. A machine keeps the last 512 rows with their sums.
 
@@ -1959,7 +1959,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | busy: what was pressed ahead of a world that has set it back is not pressed again; busy: whoever comes into a match has pressed nothing there yet | 7.2: a press belongs to its match and its tick |
 | away: whoever starts again has pressed nothing yet, also in the first second of a match | 4.3 |
 | away: whoever has no line when the room changes keeps their last press for 60 ticks | 4.3: a new room counts from its first tick |
-| away: nobody is there in the first tick of their chair, however early they press | 4.3, point 4. A room stands still while somebody is back, at once or later, or somebody else gets the chair |
+| away: nobody is there in the first tick of their chair, however early they press | 4.3, point 4. A room stands still while somebody is back, at once or later, or somebody else gets the chair, or one that nobody had before |
 | away: what a machine noted of a chair ends with the ticks that are taken back | 4.3. The next room had begun two ticks before that change |
 | away: a new room repeats no press of whoever had the chair before | 4.3. Somebody is back, or somebody else sits there; with a tick from after that the press is theirs, and with the last ticks from before it is not; and the room stood still |
 | away: whoever has their chair again by the list of the next room keeps their last press; away: whether a seat was there all the time is known only as far as the ticks here go | 4.3, 5.8 |
@@ -2352,7 +2352,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | A new pack takes the place of one that somebody is taking | 5.2 | nobody else ever gets a world | joiner: whoever asks for another world in every step keeps nobody out |
 | Whoever comes back keeps the old life | 5.3 | - | door: whoever comes back gets their chair |
 | A new room goes on with the press of whoever had the chair before; for somebody else the seat is not even empty for a tick; or it takes a press of the new one for an old one (six rows) | 4.3 | random matches, seeds 43327, 96498, 43117 | away: a new room repeats no press of whoever had the chair before |
-| Somebody is there in the first tick of their chair, or in no other one either; or what a machine noted of that stays as it was, or is forgotten, when ticks are taken back (five rows) | 4.3 | random matches, seeds 29969 and 247957 | away: nobody is there in the first tick of their chair, however early they press; away: what a machine noted of a chair ends with the ticks that are taken back |
+| Somebody is there in the first tick of their chair, or in no other one either; or what a machine noted of that stays as it was, or is forgotten, when ticks are taken back (nine rows) | 4.3 | random matches, seeds 29969 and 247957 | away: nobody is there in the first tick of their chair, however early they press; away: what a machine noted of a chair ends with the ticks that are taken back |
 | Whoever has their chair back by an older list is away at once, or goes on with what somebody else has pressed there; or a machine judges by ticks that it does not have, or by none (five rows) | 4.3, 5.8 | random matches, seed 25358 | away: whoever has their chair again by the list of the next room keeps their last press; away: whether a seat was there all the time is known only as far as the ticks here go |
 | Whoever has a chair again while others still hear its last words asks those for the world as well; or it closes its lines to them | 6.6, point 2 | random matches, seeds 45234, 83321, 90231 | goodbye: whoever is given a chair while others still hear its last words keeps the lines to them |
 | The heir answers each packet with last words | 6.6, point 2 | S25 in storm-found.md | goodbye: the heir answers once in a step, however many last words are there |
