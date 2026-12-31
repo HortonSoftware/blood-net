@@ -1042,11 +1042,13 @@ Whoever leaves a room closes the socket. The next room gets a new one.
 
 | From the server | Bytes |
 |---|---|
-| 1 ROOM | version 1 (1), your number (2), code (10), your ticket (32), STUN servers as text with spaces between |
+| 1 ROOM | version 1 (1), your number (2), code (10), your ticket (32), STUN servers as text with spaces between, each `stun:203.0.113.5:3478` |
 | 2 NO | the number of a `Why`. The server closes the socket after it |
 | 3 MEMBER | number (2), badge (128), 1 if the last DOOR that counted has named them or they have made this room, else 0 |
 | 4 GONE | number (2) |
 | 5 FROM | member (2), what they passed |
+
+**What is no such message** closes the connection without a word: another kind, bytes missing or left over, letters in the code that no code has, a second ENTER, text instead of bytes. Only the version is looked at before the rest: so a later one may have another ENTER and still hears NO.
 
 After ENTER comes ROOM and then one MEMBER for each who is there, whoever has been there the longest first. The others get MEMBER for the newcomer. It is not said again when its last byte would be another one.
 
@@ -1186,7 +1188,9 @@ Everything in PASS is sealed with [the keys of the two](#keys): 1,101 bytes of a
 
 **What holds**, in HERE: 1, something of the other one's has opened here. 2, this room is that of the sender's match. 4, the sender is on the way there, plays alone, and will be at home if nobody else is. Together with the 2 also 8, the sender's match lets the other one in; 16, the sender does not play alone; 32, the other one has no seat in the sender's match.
 
-`Open` is told when a HERE with the 1 or anything else of theirs has opened. GONE or the end of our own socket: `Shut` with `Silent` or `WayDown`. If the same badge comes again, that is a new line.
+**The first word of a member has to be a HERE, and with the right number.** Before one has opened with the number inside under which the server has passed it on, nothing else of theirs counts, and a HERE with another number never does. A copy of a badge is easy to have. Without the number somebody could show each of two a copy of the other one's, pass on between them what they seal, and sit there as either of them.
+
+`Open` is told when a HERE with the 1 or anything else of theirs has opened; anything else counts like a HERE with 1 and 2. A HERE without the 1 opens nothing yet: it is answered with a HERE at once, but at most every 100 ms. One more goes out with `Open`. GONE or the end of our own socket: `Shut` with `Silent` or `WayDown`. If the same badge comes again, that is a new line.
 
 **Who is there for somebody on the way.** Two who are both only on their way to this match get no line to each other, and neither is an answer for the other one: that is what the 2 in HERE says. But everybody in the room can say it. So whoever is on the way listens in the first second after MEMBER only to those whom the server has named there, if it has named one of them, and then to everybody. It is a second and not for good because the server cannot always name whoever holds the match: a server without a player has no seat, and after a new start of the meeting server one of its guests may be back first; two friends can make the room of yesterday again with their old tickets before its host is there; and a host whose socket has just broken is back without a seat there until the next DOOR.
 
@@ -1202,10 +1206,10 @@ The relayed line stands first and never goes for a direct one. Both carry everyt
 
 **Only for whoever plays along**: their key stands in `Sign.seated` or in `Sign.house`, and the room is that of this machine's own match. A direct line tells both ends where the other one is, and each try costs a page a moment of its time. So whoever has only opened the link gets no offer, no card and no link of a server, and none of theirs is answered, looked at before a turn is counted. Whoever is on the way themselves offers and answers nothing until they are in. Everybody has the relayed line meanwhile. In the moment in which somebody gets their seat the one of the two hears of it a little earlier than the other. A card that comes too early is passed over, because it comes again a second later; a link of a server is kept, because the next one comes only after 100 s.
 
-1. Of two, the one with the smaller key offers. It begins at once when the relayed line stands and both play along: `Pipes.begin(n, true, stun)`.
+1. Of two, the one with the smaller key offers, compared byte by byte from the front; of two with the same key, such as two tabs, the one whose key of this start is smaller. It begins at once when the relayed line stands and both play along: `Pipes.begin(n, true, stun)`.
 2. The browser gathers its addresses for at most a second. `Heard.Card(n)` brings them as a card.
 3. CARD goes over the relayed line, again every second, five times at most, until an answer with the same number comes.
-4. The other side: `begin(m, false, stun)`, `meet(m, card)`, and its own card as CARD with the same number. An old number is ignored, the same one gets the same answer again. From one member it takes one new number in 10 s, and nine at once, because each takes a line of the 500 that Chrome allows a page. AGAIN counts the same.
+4. The other side: `begin(m, false, stun)`, `meet(m, card)`, and its own card as CARD with the same number. Each new number is larger than the one before, but not always by one. An old number is ignored, the same one gets the same answer again. From one member it takes one new number in 10 s, and nine at once, because each takes a line of the 500 that Chrome allows a page. AGAIN counts the same.
 5. `meet(n, card)`. `Heard.Open` on both sides: `Open(line)`.
 6. Not open after 8 s, or `Heard.Shut`: `drop`, and the next try with the next number after 1, 2, 4, 8, 15, 30, 60 and then every 120 s. A new try has new keys and a new card. AGAIN or `renew` begins one at once, but only if none is under way and the last one came to a line. After a try that failed the pause holds, however often `renew` is asked.
 
