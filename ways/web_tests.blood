@@ -41,6 +41,14 @@ layer Unplugged: web.Pipes {
     fn drop(_n: u32) {}
     fn show(_code: str) {}
 }
+/// The shelf of a program may be on a slow disk. Whoever writes to it while somebody else would have to wait for the desk leaves a note there.
+layer Slow(move desk: Shared<Mutex<web.Desk>>): net.Shelf needs { net.Shelf } {
+    fn get(name: str) -> Vec<u8> { net.Shelf.get(name) }
+    fn put(name: str, bytes: [u8]) -> bool {
+        if desk.try_with_mutex({ _ => true }) is .None { let _ = net.Shelf.put("waits", [1]) }
+        net.Shelf.put(name, bytes)
+    }
+}
 /// Under every test, as only whoever holds a service may put a layer over it.
 bundle Offline = { net.Ways.None, net.Shelf.Forget, net.Net.Alone, Unplugged, std.sys.Clock.Fixed, std.sys.Random.Fixed }
 
@@ -60,6 +68,7 @@ fn Cafe.end(move c: Cafe) needs { Offline } {
     for me in 1..c.pals.len() {
         assert c.sure(c.numbers(me).is_empty() && c.sockets(me) == 0, "$me has left lines ${c.numbers(me)} and ${c.sockets(me)} sockets")
         assert c.sure(c.pals[me].wrong.is_empty(), "$me: ${c.pals[me].wrong}")
+        assert c.sure(!c.pals[me].shelf.with_mutex({ mut s => s.contains_str("waits") }), "$me writes to its shelf while everybody else has to wait")
     }
     let Cafe { town, internet, pals, .. } = move c
     Shared.release_mutex(move internet)
@@ -79,7 +88,7 @@ fn Cafe.wait(mut c: Cafe, ms: u64) needs { Offline } {
 fn Cafe.does(mut c: Cafe, me: u64, what: Does) -> Vec<str> needs { Offline } {
     c.pals[me].chance += 1
     provide {
-        pretend.Clock(c.town.clock()), pretend.Dice(c.pals[me].chance), pretend.Drawer(c.pals[me].shelf.share()), net.Ways.None
+        pretend.Clock(c.town.clock()), pretend.Dice(c.pals[me].chance), pretend.Drawer(c.pals[me].shelf.share()), Slow(c.pals[me].desk.share()), net.Ways.None
         pretend.Browser(c.internet.share(), me), web.Live(c.pals[me].desk.share())
     } {
         match what {
