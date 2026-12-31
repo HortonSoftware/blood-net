@@ -998,7 +998,7 @@ Browsers can neither be found nor call each other without a server that both kno
 
 `Pipes`, in `web/pipes.blood`, is all that touches the outside, and `Heard` is what comes out of it:
 
-- Sockets to the meeting server go by number: `call`, `hang_up`, `tell`. Never more than two at a time.
+- Sockets to the meeting server go by number: `call`, `hang_up`, `tell`. Never more than two stand at a time.
 - So do direct lines: `begin` and `meet` for WebRTC, `reach` and `reachable` for WebTransport, `send`, `drop`.
 - No number comes twice. What a number had brought before `hang_up` or `drop` may still come out afterwards, and `web.Live` passes over it.
 - `show` puts the code behind the page's address, so that loading the page again leads back into the match.
@@ -1024,7 +1024,7 @@ A page gives `web.at` the address from which it was loaded (`location.origin`) a
 | `web:ABCDEFGHJK` | the same as a place, in greetings and in Steam's status |
 | `abcde-fghjk`, `ABCDE FGHJK` | the code as somebody types it |
 
-A link to another server is no place: `dial` says `false`. Nor is one to another page of this server. The code is what follows `#`, so the browser never sends it to anybody as part of an address. A page that was opened with something else behind the `#`, a link that has lost a letter for example, gives it as a wish all the same: `dial` says `false`, and the player reads that the code is wrong instead of standing in the lobby without a word.
+A link to another server is no place: `dial` says `false`. Nor is one to another page of this server. The code is what follows `#`, so the browser never sends it to anybody as part of an address. A page that was opened with something else behind the `#`, a link that has lost a letter for example, gives it as a wish all the same: `dial` says `false`, and the player reads that the code is wrong.
 
 ### The meeting server's messages
 
@@ -1105,7 +1105,7 @@ What a match of eight needs of this at most: 780 PASS and 430 KB a second, from 
 ### The meeting server stops and starts
 
 - Every socket ends. Direct lines go on, and so does every match whose players all have one. For the others `Lost` comes after 3 s and the room waits. A direct line that breaks meanwhile can only come back after the server, because cards and links go through it.
-- Each player calls again after 1, 2, 4 and then every 5 s, plus up to 1 s of chance, so that not all come at once.
+- Each player calls again after 1, 2, 4 and then every 5 s, and up to 1 s more by chance, so that not all come at once.
 - They show their ticket. The first one makes the room again under the same code and counts as the one who has made it, the others come in, and each knows the others by their badges. Links that were sent out are still good.
 - It has forgotten who was barred and who has a seat. Every machine of the match says DOOR again, and OUT for everybody in `Sign.banned` whose badge is there. A server without a player is named like whoever has a seat (`Sign.house`), also if a guest was back before it.
 - If it stays away for longer than 60 s, players without any other line to each other are `Left(.Silent)`. The room then does what it does when somebody vanishes.
@@ -1118,7 +1118,7 @@ meeting --folder PAGE [--port 8787] [--keep FOLDER] [--stun HOST:PORT]...
 
 One program, one port, on 127.0.0.1 only. Whatever gives it an address for others runs on the same machine: a tunnel or a web server that speaks https to the outside and hands WebSockets on. TLS 1.3 is needed there, Blood's client knows no older one *(read)*.
 
-- `http.BoundServer.run()` holds the main thread *(measured: in a `fork` it does not work, browser-lines)*. It hands out the page and, on `/meet`, gives each finished WebSocket handshake to the second thread. That one goes round every 2 ms, reads the sockets that `Hall.due` names, asks the `Hall`, and sends what comes out. Whoever has said something within the last second is looked at in every round, everybody else every 50 ms: a thousand quiet visitors are 20,000 looks a second and not 500,000. `DetachedConn.into_fd()` gives the socket, which then never blocks. In a round the sockets come first, then patience and silence: words that lie in a socket count as heard.
+- `http.BoundServer.run()` holds the main thread: in a `fork` it does not work *(measured)*. It hands out the page and, on `/meet`, gives each finished WebSocket handshake to the second thread. That one goes round every 2 ms, reads the sockets that `Hall.due` names, asks the `Hall`, and sends what comes out. Whoever has said something within the last second is looked at in every round, everybody else every 50 ms: a thousand quiet visitors are 20,000 looks a second and not 500,000. `DetachedConn.into_fd()` gives the socket, which then never blocks. In a round the sockets come first, then patience and silence: words that lie in a socket count as heard.
 - After the last word to somebody comes a CLOSE, and the socket stays up to a second longer. If it were closed while something of theirs lies in it unread, the system would take the last word back.
 - **The page.** `--folder` holds `index.html`, `page.js`, `web.js`, the `.wasm` and `notices.txt`. They are read once, at the start: a new build needs a new start, and no path from outside ever reaches the disk. Types: `.html` `text/html; charset=utf-8`, `.js` `text/javascript`, `.wasm` `application/wasm`, `.txt` `text/plain; charset=utf-8`. Other files are left out, also those whose name begins with a dot or has more in it than letters, digits, "-", "_" and ".". One that cannot be read is told on stderr, `"page.js" cannot be read. It is left out.` The files go out in pieces of 16 KB without a length, and the connection ends after each. A request may have 100 header lines and 32 KB of them: whatever stands between a browser and this program adds its own. Every answer has `Cache-Control: no-cache` and an `ETag`, the first 16 hex letters of the file's SHA-256 in quotes. `If-None-Match` with the same one gets 304. A `W/` in front does not count, because whoever compresses the page on the way puts one there *(read: Cloudflare)*; the header may hold several with commas between them, or `*` *(read: RFC 9110, 13.1.2)*. So a browser asks each time and never runs an old module next to a new page.
 - `/meet` without a whole WebSocket handshake, also one without `Upgrade: websocket`: 400, "This address is for the game."
@@ -1210,7 +1210,7 @@ The relayed line stands first and never goes for a direct one. Both carry everyt
 
 **Trying again is routine.** Somebody who sends a spoiled twin of packets can break a handshake: with a twin of 5 in 100 packets, 96 of 100 lines stood within 2.4 s, with a twin of every packet 38 *(measured)*. The pauses grow so long because Chrome allows a page only 500 lines until it has cleaned up the closed ones *(measured)*. If it refuses, that is one more failed try.
 
-**Between two pages** both ends are the browser's own. A line stood after 1.3 to 1.7 s, and 937 of 937 packets came through both ways *(measured)*. **Between a page and a program**, and between two programs, the package `rtc` stands at the end of the program: 41,187 of 41,187 packets in eleven minutes, 3.2 ms there and back in the middle *(measured)*.
+**Between two pages** both ends are the browser's own. A line stood after 1.3 to 1.7 s *(measured)*. **Between a page and a program**, and between two programs, the package `rtc` stands at the end of the program: 41,187 of 41,187 packets in eleven minutes, 3.2 ms there and back in the middle *(measured)*. One line to a member stands at a time. Another one comes only beside a line that is quiet, and 10 s after it stands it takes the older one's place.
 
 **The card.** Between players travels the short card of the package `rtc`, not the browser's long text:
 
@@ -1246,7 +1246,7 @@ a=candidate:2 1 udp 1677729534 203.0.113.9 50112 typ srflx raddr 0.0.0.0 rport 0
 
 **Two homes.** A browser knows only its address at home. A STUN server tells it the outer one. **Without `--stun` a pair in two homes stays on the relayed line, unless one of them has a public address.** With it about 7 of 10 pairs find a direct line *(read)*. None is set by default, because each player's address would go to somebody else's server without anybody having decided it. There is no TURN: the relayed line does that work.
 
-**One home.** Browsers give out made-up names that end in `.local` instead of addresses *(measured)*. Another browser finds them, a program does not. A page still reaches a program, because the program's card has real addresses. If its firewall lets nothing in, the pair stays on the relayed line. Chrome is going to ask its player first, before a page may reach a PC in the same home *(read: Chrome's guide of 18 May 2026; the switch is off today)*. Until they answer, and after a no, the relayed line does it alone.
+**One home.** Browsers give out made-up names that end in `.local` instead of addresses *(measured)*. Another browser finds them, a program does not. A page still reaches a program, because the program's card has real addresses. If its firewall lets nothing in, the pair stays on the relayed line. Chrome is going to ask its player first, before a page may reach a PC in the same home *(read: Chrome's guide of 18 May 2026, with the switch still off)*. Until they answer, and after a no, the relayed line does it alone.
 
 ### Direct lines over WebTransport
 
@@ -1268,7 +1268,7 @@ https://203.0.113.7:4434/ABCDEFGHJK?ABCDEFGHJKMNPQRS#FINGERPRINT
 2. Each link is good for one try, `Pipes.reach(n, link)`. One that comes while a line of this kind stands or a try is under way waits until that has ended, and one from somebody who does not play along until they do. Only the newest waits, and after a goodbye none.
 3. Not open after **100 s**, or `Heard.Shut`: `drop`. The next try comes with the next link.
 
-**Why 100 s.** Chrome holds a try back when others have failed, and tells nobody: with n failed ones in the last five minutes for 10 ms · 2^(n-1), at most 60 s, times 0.5 to 1.5 *(read: Chromium, and measured: webtransport-review)*. That can be 90 s. Whoever gives each try up after 10 s and begins the next one makes it longer and longer: a server was away for 200 s, and the page was back 47 s after it. With one try in 100 s there are three in five minutes, and Chrome waits for less than a tenth of a second. Meanwhile the other lines carry the match.
+**Why 100 s.** Chrome holds a try back when others have failed, and tells nobody: with n failed ones in the last five minutes for 10 ms · 2^(n-1), at most 60 s, times 0.5 to 1.5 *(read: Chromium; measured)*. That can be 90 s. Whoever gives each try up after 10 s and begins the next one makes it longer and longer: a server was away for 200 s, and the page was back 47 s after it. With one try in 100 s there are three in five minutes, and Chrome waits for less than a tenth of a second. So from one member a page calls one link in 100 s, however many come, and three at once at the most. Meanwhile the other lines carry the match.
 
 A program that gets REACH does nothing: `reach` on a PC says `Shut` at once. WebRTC is tried beside it as always, with its own pauses. More about it in [part 6](#6-webtransport).
 
@@ -1307,18 +1307,18 @@ The functions stand in `web/page/page.blood`. Text and bytes go over as a place 
 - **No timer for a line.** How long a try may take is decided in Blood, which then calls `web_drop`. That ends a try as well as a line: a page that leaves while Chrome still holds a try back does not come in afterwards.
 - **`web_reach`** takes only a link with 64 hex digits behind the `#`. Any other is a line that is gone. **`web_meet`** gets the description twice, as an offer and as an answer, and takes the one that fits.
 - **Numbers that are no longer in use** may still come out of the list once. `web.Live` passes over them.
-- **The first WebRTC line** since a browser was started holds its page up for most of a second *(measured by the builder of the page)*. So `web.js` makes one for nothing and closes it while the game is still being loaded, and not when a friend comes into a game that runs.
+- **The first WebRTC line** since a browser was started holds its page up for most of a second *(measured)*. So `web.js` makes one for nothing and closes it while the game is still being loaded, and not when a friend comes into a game that runs.
 - A WebRTC line that the browser does not allow, a server that is not there or a description it does not like is an event and never an exception.
 
 ### Hidden pages
 
 *(measured, Chrome 159 and Edge)* Behind another tab a page gets no pictures any more, and its timers come once a second, after five minutes once a minute. A worker keeps its beat of 60 a second. A phone may stop all of it. A page in a frame of another one that was scrolled out of sight gets no pictures either, and its `document.hidden` stays `false` *(measured, Chrome 159)*.
 
-So the page's own script starts a worker that posts every 16 ms, and runs a frame on each beat while nobody sees it: while `document.hidden`, or once no picture was due for 200 ms. `soon()` runs one as well when something comes in. Of a hidden page, which the browser may stop, the way tells the room `Hidden(true)`. What the room makes of that is in `room.md`; the ways go on as before. Two tests hold this down: "a page behind another tab keeps its place in the match in Chrome" and "a page that holds the room behind another tab keeps the match going in Chrome".
+So the page's own script starts a worker that posts every 16 ms, and runs a frame on each beat while nobody sees it: while `document.hidden`, or once no picture was due for 200 ms. `soon()` runs one as well when something comes in. Of a hidden page, which the browser may stop, the way tells the room `Hidden(true)`. What the room makes of that is in `room.md`; the ways go on as before. Tests in a real Chrome hold both down (`ways/browser_tests.blood`).
 
 ### A game on a PC reaches the meeting server
 
-`web.wires.Live(0, "")`, out of Blood's own packages. All pieces were tried together against a real TLS server on 127.0.0.1: 1,800 of 1,800 packets back, middle 4.6 ms, encrypted after 7.7 ms *(measured)*.
+`web.wires.Live(0, "")`, out of Blood's own packages.
 
 | Step | With | At most |
 |---|---|---|
@@ -1333,21 +1333,19 @@ An address that fails in step 3 or 4 is like one that says nothing: the next one
 - **Why the two kinds take turns.** A PC may have an IPv6 address that leads nowhere. With four of them in front of a good IPv4 one no call ever got through: 3 s each, 10 s for all, and every call begins with the first *(measured)*.
 - **Step 1 can take seconds.** Without a network Windows gives up after 11 s *(measured)*. Nobody waits for it, not even the end of the program. A look-up that is under way serves the next call to the same server.
 - **The end** waits for goodbyes, at most half a second, and then goes.
-- **Roots.** Windows lists only the ones that some program has needed so far, 27 on this PC *(measured)*. So eight are brought along as text in `ask.blood`: ISRG Root X1, X2, YE and YR (Let's Encrypt), GTS Root R1 and R4 (Google Trust Services), SSL.com TLS ECC and RSA Root CA 2022, fetched from their makers. YE and YR are not needed yet, because Let's Encrypt still sends a bridge to X1 and X2 along; a game that is given away now has to work when that ends *(read: https://letsencrypt.org/certificates/, 29 December 2026)*. With them a game knows whoever signs for the tunnels and web servers that people use most: often that is not the owner's choice, and it may change at any renewal *(read: Cloudflare, Caddy)*. A test compares the SHA-256 of each: X1 `96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6`, X2 `69729B8E15A86EFC177A57AFB7171DFC64ADD28C2FCA8CF1507E34453CCB1470`, R1 `D947432ABDE7B7FA90FC2E6B59101B1280E0E1C7E4E40FA3C6887FFF57A7F4CF`, R4 `349DFA4058C5E263123B398AE795573C4E1313C83FE68F93556CD5E8031B3C7D`, SSL.com ECC `C32FFD9F46F936D16C3673990959434B9AD60AAFBB9E7CF33654F144CC1BA143`, RSA `8FAF7D2E2CB4709BB8E0B33666BF75A5DD45B5DE480F8EA8D4BFE6BEBC17F2ED`, YE `E14FFCAD5B0025731006CAA43A121A22D8E9700F4FB9CF852F02A708AA5D5666`, YR `E57B7E6F150C419102E8D5C055729FF967B9D1A829BF00CEC89CA604EBF4A86F` *(measured: all eight fetched from their makers)*.
-- **One UDP socket** serves WebRTC and WebTransport. The first byte of a packet tells them apart: below 64 WebRTC, 64 to 127 and 192 to 255 WebTransport *(read: RFC 9443; both together on one socket measured: build-wires)*. It opens with the first direct line, not before: a game for one never asks for the network. With `shown` it opens at the start. If another program still has the port, it tries again every minute. The socket is that of `udp/socket.blood`.
+- **Roots.** Windows lists only the ones that some program has needed so far, 27 on one PC *(measured)*. So eight are brought along as text in `ask.blood`: ISRG Root X1, X2, YE and YR (Let's Encrypt), GTS Root R1 and R4 (Google Trust Services), SSL.com TLS ECC and RSA Root CA 2022, fetched from their makers. YE and YR are not needed yet, because Let's Encrypt still sends a bridge to X1 and X2 along; a game that is given away today has to work when that ends *(read: https://letsencrypt.org/certificates/)*. With them a game knows whoever signs for the tunnels and web servers that people use most: often that is not the owner's choice, and it may change at any renewal *(read: Cloudflare, Caddy)*. A test in `web/wires/wires_tests.blood` compares the SHA-256 of each with that of its maker.
+- **One UDP socket** serves WebRTC and WebTransport. The first byte of a packet tells them apart: below 64 WebRTC, 64 to 127 and 192 to 255 WebTransport *(read: RFC 9443; both together on one socket measured)*. It opens with the first direct line, not before: a game for one never asks for the network. With `shown` it opens at the start. If another program still has the port, it tries again every minute. The socket is that of `udp/socket.blood`.
 - **Which line a packet belongs to.** The questions and answers that look for a way (first byte below 20) name their line. What is sealed names none, and several lines may lead to one address: a new one beside the old, or one of somebody whose card names an address that is not theirs. Only one line has the key for it. **So every line that knows this address may try it.** If the newest took it alone, any member of the room could end the direct line of two others with one card *(measured)*.
 - **A card stays below 1,100 bytes**: at most 3 STUN servers are asked and 8 own addresses are given.
 - The package `rtc` knows IPv4 only. Over IPv6 a program has the relayed line.
 
 ### The wrong build
 
-Blood's usual build for browsers computes some loops wrongly, because LLVM's vector code for wasm has a fault: 22 of 1,390 random loops, none with `BLOOD_CPU=-mno-simd128` *(measured)*. A page built like that would play with others for a while and then disagree about the world. So `b` always sets it, and the page checks itself: `web.computes_right()` runs one of the loops that came out wrong and compares it with the same sums made one at a time. If it says no, `web.Live` never calls the meeting server, the door says why, and `dial` ends in `Refused(.Differs)`. The test "a wrong build keeps its door shut" builds a page without the setting and looks.
+Blood's usual build for browsers computes some loops wrongly, because LLVM's vector code for wasm has a fault: 22 of 1,390 random loops, none with `BLOOD_CPU=-mno-simd128` *(measured)*. A page built like that would play with others for a while and then disagree about the world. So `b` always sets it, and a page looks at itself: `web.computes_right()` runs one of the loops that came out wrong and compares it with the same sums made one at a time. If it says no, `web.Live` never calls the meeting server, the door says why, and `dial` ends in `Refused(.Differs)`.
 
 ### Made-up browsers
 
-`pretend.Browser(web, me)` replaces `Pipes`. The real `meeting.Hall` runs inside, without sockets. It has the bad manners of the real ones: a description takes up to a second, what came before `drop` still comes out after it, and tries over WebTransport are held back by Chrome's rule above.
-
-Its switches, in `pretend/web.blood`: whose socket is cut, whether the server is down, which pairs find no direct line, which lines die without a word, who has a public address, which pages are hidden, delay and loss. It counts the tries for a direct line and keeps all bytes that went through the server.
+`pretend.Browser(web, me)` replaces `Pipes`. The real `meeting.Hall` runs inside, without sockets. It has the bad manners of the real ones: a description takes up to a second, what came before `drop` still comes out after it, and tries over WebTransport are held back by Chrome's rule above. Its switches stand in `Web`, `pretend/web.blood`. It counts the tries for a direct line and keeps all bytes that went through the server.
 
 ## 5 Plain UDP
 
