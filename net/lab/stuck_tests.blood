@@ -202,7 +202,7 @@ test "list: whoever misses the list of a room that is gone takes it from anybody
             1 => s.lists(s.peer(3), m, other.mark(), other)
             2 => { s.lab.machines[1].core.spoken = out.mark(); s.lists(s.peer(3), m, out.mark(), out) }
             5 | 6 => s.lists(s.peer(3), newer, other.mark(), other)
-            7 => s.lists(s.peer(3), m - (1 << 11), l.mark(), l)
+            7 => s.lists(s.peer(3), net.number_above(0, 2, s.life(2)), l.mark(), l)
             8 | 9 => s.lists(s.peer(3), s.names(m, 0), l.mark(), l)
             _ => s.lists(s.peer(3), newer, l.mark(), l)
         }
@@ -429,6 +429,24 @@ test "stranger: while the room is only just gone somebody else is not believed" 
     assert s.sent(net.PLAYER) == said && s.sent(net.KNOCK) > 1
 }
 
+// B is stuck, and its player asks for the place where they are already. The line of a program that has crashed there is still open and says nothing, so that search goes on for ten seconds. Then A
+// says that B has no chair, and B comes anew at once, as without the search. On the way to another place it does not turn back for that.
+test "stranger: whoever asks for the place where they are already still hears that their chair is gone" {
+    for home in [true, false] {
+        let (s, old) = (scene(3, 1), net.Peer { id: 1_005 })
+        s.lab.machines[1].news.push(.Came { peer: old, who: net.Who { start: 77, ids: ["key:9"], name: "", there: true } })
+        s.lab.machines[1].news.push(.Packet { from: old, bytes: s.head(net.NO).finish() })
+        s.steps(net.TOLD + 2)
+        s.lab.machines[1].core.join(true)
+        if home { s.lab.machines[1].news.push(.Refused { why: .NoAnswer }) }
+        s.steps(20)
+        assert s.core().visit.on && s.core().visit.home == home && s.core().visit.goal == 0
+        s.stranger(0)
+        s.steps(1)
+        assert s.core().visit.on && (s.core().visit.goal == s.core().game && s.core().visit.own) == home
+    }
+}
+
 // Nothing comes forward at B, and it speaks in every step to everybody who may be in its match. Whoever says that they are in another one takes only ten packets a second from it,
 // and its player may be knocking there. So they hear it six times a second, also A, who has gone, and D, of whom B knows nothing yet, once its player has set out.
 test "stranger: whoever is in another match hears little from somebody who is stuck" {
@@ -632,7 +650,7 @@ test "host: whoever is cut off carries out no order, and it is over when somebod
         if how == 0 { l.machines[0].asleep = l.step + 102 } else { for k in 1..3u64 { l.cut(0, k, if how == 1 { 102 } else { 50 }) } }
         if how == 2 { l.cut(1, 2, 50) }
         l.play(40)
-        l.machines[0].core.kick(1, false)
+        l.machines[0].core.kick(1, how < 2)
         assert l.at_place(0).list.mark() == mark
         l.play(if how == 2 { 9 } else { 60 })
         assert l.at_place(0).list.mark() == mark
@@ -882,14 +900,16 @@ fn Scene.missed_d(mut s: Scene) -> net.List {
     l
 }
 // B is stuck, and D speaks as the room of this match. B has never heard of D. It asks for the list, on the visit that it is on, and knows D from then on.
-// It has lost nothing, and has promised nothing new. But nobody can count on it until it stands in D's number.
+// It has lost nothing, and has promised nothing new. But nobody can count on it until it stands in D's number. And when D only hands on ticks of A's, from before A asked everybody again, it is no room.
 test "stranger: the room is with somebody who came while nothing was heard" {
-    for old in [true, false] {
+    for how in 0..3u64 {
+        let old = how > 0
         let s = scene(4, 1)
         let (t, life) = (s.first(), s.core().life)
         let l = s.missed_d()
         // An old number of D's, or one that is newer than the one that A had.
-        let num = net.number_above(if old { 0 } else { s.core().top }, 3, l.chairs[3].life.to_u64())
+        let num = if how == 2 { s.num() } else { net.number_above(if old { 0 } else { s.core().top }, 3, l.chairs[3].life.to_u64()) }
+        if how == 2 { let next = s.names(num, 0); s.lab.machines[1].core.term.num = next; s.lab.machines[1].core.agreed = next }
         let knocks = s.sent(net.KNOCK)
         for _ in 0..net.TOLD - 4 { s.rules(3, s.word(num, t, 0)); s.steps(1) }
         assert s.sent(net.KNOCK) == knocks
@@ -911,22 +931,30 @@ test "stranger: the room is with somebody who came while nothing was heard" {
 // this one for now. One that has changed less often is older, unless B's own is from another history and says nothing of this one. One under an older number
 // counts no more; one without D is not D's to give, and by one without B this player is out. And when D has the same as B, B learns that it is of this history. So is one
 // in which somebody else has the life of C: whom B knew there was from another one. It is the same when A has asked everybody again after that change, and B has heard of that number (how 11, and an older
-// one, how 13). But not when it is the list of somebody else's room (how 12). And while B's own is from another history, any list of the newest room of which it has heard will do as well (how 14).
+// one, how 13). But not when it is the list of somebody else's room (how 12). And when B itself stands in A's next number, without a word of A's that names a list, the one from before is right as well
+// (how 14), if both numbers are of one line. Before that A may have changed the list in another way (how 15). And while B's own is from another history, any list of the newest room of which it has heard
+// will do as well (how 16).
 test "list: under the same number whoever is stuck takes the one that has changed more often, from whoever is in it" {
-    for how in 0..15 {
+    for how in 0..17 {
         let s = scene(4, 1)
         let (m, l) = (s.num(), s.missed_d())
         if how == 10 { l.chairs[2].start = 78 }
         // B's own list has D as well.
         if how == 8 || how == 9 { s.lab.machines[1].core.list = net.World.fresh(l); s.lab.machines[1].core.take_list(m, false) }
+        if how == 14 || how == 15 {
+            let next = s.names(m, 0)
+            s.lab.machines[1].core.term.num = next
+            s.lab.machines[1].core.agreed = next
+            if how == 15 { s.lab.machines[1].core.term.line = next }
+        }
         let mine = s.core().list.changes
         // It may be the number of a room of which B has heard a word without going over.
-        if how == 5 || how == 6 || how == 14 { s.lab.machines[1].core.newest = (s.names(m, 2), 0) }
-        if how == 5 || how == 14 { m = s.names(m, 2) }
-        l.changes = if how == 1 || how == 7 || how > 12 { mine - 1 } else if how == 8 || how == 9 { mine } else { mine + 1 }
+        if how == 5 || how == 6 || how == 16 { s.lab.machines[1].core.newest = (s.names(m, 2), 0) }
+        if how == 5 || how == 16 { m = s.names(m, 2) }
+        l.changes = if how == 1 || how == 7 || how == 13 || how == 16 { mine - 1 } else if how == 8 || how == 9 { mine } else { mine + 1 }
         let last = l.mark() + (1 << 16)
-        if how == 2 || how == 11 || how == 14 || (how > 6 && how < 10) { s.lab.machines[1].core.spoken = last }
-        if how == 14 || (how > 6 && how < 10) { s.lab.machines[1].core.strange = true; s.lab.machines[1].core.root = 0 }
+        if how == 2 || how == 11 || how == 16 || (how > 6 && how < 10) { s.lab.machines[1].core.spoken = last }
+        if how == 16 || (how > 6 && how < 10) { s.lab.machines[1].core.strange = true; s.lab.machines[1].core.root = 0 }
         if how == 3 { l.chairs[3].start += 1 << 32 }
         if how == 4 { l.chairs[1].life += 1 }
         let from = if how == 9 || how == 12 { s.names(m, 2) } else if how > 10 && how < 14 { s.names(m, 0) } else { m }
@@ -935,8 +963,9 @@ test "list: under the same number whoever is stuck takes the one that has change
         assert s.core().list.changes == mine
         for _ in 0..10 { s.lists(s.peer(3), from, l.mark(), l); s.steps(1); assert how != 10 || s.core().fit() == 3 }
         if how > 7 && how < 11 { assert s.core().fit() == (if how == 9 { 0 } else { 3 }) && s.core().listed == l.mark(); continue }
-        let takes = how == 0 || how == 2 || how == 5 || how == 7 || how == 11 || how == 14
-        assert if takes { s.core().list.mark() == l.mark() && s.core().spoken == (if how == 2 || how == 7 || how == 11 || how == 14 { last } else { l.mark() }) && s.core().strange == (how == 5 || how == 14) } else { s.core().list.changes == mine }
+        let takes = how == 0 || how == 2 || how == 5 || how == 7 || how == 11 || how == 14 || how == 16
+        if how == 14 || how == 15 { assert "$how ${s.core().list.changes}" == "$how ${if takes { mine + 1 } else { mine }}" }
+        assert if takes { s.core().list.mark() == l.mark() && s.core().spoken == (if how == 2 || how == 7 || how == 11 || how == 16 { last } else { l.mark() }) && s.core().strange == (how == 5 || how == 16) } else { s.core().list.changes == mine }
     }
 }
 // Nobody holds the room. C stands in B's number and does not know that it lacks a list. But it does not hear B: by the list that it has B may be somebody else,
