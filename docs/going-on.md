@@ -111,7 +111,7 @@ Then:
 out\mine-server.exe --rooms 4 --port 4433 --address 203.0.113.7 --meeting https://play.example.org --folder out\server
 ```
 
-It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints new links. Ctrl+C says goodbye to everybody, and their matches go on among them.
+It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints its links once more. The one over the meeting server is still good. The other ones are new, so give those out again. Ctrl+C says goodbye to everybody, and their matches go on among them.
 
 Each room keeps its key in the folder behind `--folder`. By it players know your server again, so give it to nobody, and keep it out of Git.
 
