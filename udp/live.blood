@@ -71,14 +71,16 @@ const FRESH: u64 = 30 * SECOND
 const MEETINGS: u64 = 8
 /// So many packets that tell nothing are looked at in one go: more than a socket holds of them at a time, so nobody hides a good one behind rubbish.
 const ROUND: u64 = 1_024
+/// So many words from before a ban are kept.
+const OLD_WORDS: u64 = 8
 /// So long after one try to have the port the next one follows.
 const AGAIN: u64 = 3 * SECOND
 
 /// Everything that this way knows.
 linear struct Desk {
     port: u16, shown: str
-    /// What a stranger has to know. Drawn when the program starts, and nowhere but in the link at the door.
-    word: str
+    /// What a stranger has to know. Drawn when the program starts and again with each ban, and nowhere but in the link at the door. `before`: the words that it had, the newest first.
+    word: str, before: Vec<str> = []
     /// One, or none: nobody was called so far, or there is no network. `taken`: the port could not be had when it was `tried` last.
     sockets: Vec<Socket>, taken: bool, tried: u64
     keys: net.Keys
@@ -153,7 +155,12 @@ priv fn Desk.pass(mut d: Desk, now: u64) { d.now = std.num.max(d.now, now) }
 
 // What the ways above want.
 
-fn Desk.open(mut d: Desk, sign: net.Sign) {
+/// Somebody who was banned knows the word, and could come back with a second start of the game, which has another key. So there is a new one, as with the code of the web link.
+fn Desk.open(mut d: Desk, sign: net.Sign) needs { std.sys.Random } {
+    if sign.banned.any({ id => !d.sign.banned.contains(id) }) {
+        let _ = try d.before.insert(0, std.mem.replace(mut d.word, net.new_code()))
+        d.before.truncate(OLD_WORDS)
+    }
     if sign.seated != d.sign.seated || sign.house != d.sign.house || sign.host != d.sign.host { d.newcomer = true }
     d.sign = sign.clone()
     d.visiting = false
@@ -364,9 +371,12 @@ priv fn Desk.refusal(d: Desk, badge: net.Badge, shown: [u8]) -> Option<net.Why> 
     match d.sign.guests {
         .Nobody => .Some(.Closed)
         .Everybody => .None
-        .Invited | .Friends => if std.crypto.ct_eq(shown, knows(d.word, badge.start, d.keys.badge.start)) { .None } else { .Some(.NotInvited) }
+        .Invited | .Friends => if d.has_shown(badge, shown, d.word) || d.known(badge) is .Some(_) && d.before.any({ w => d.has_shown(badge, shown, w) }) { .None } else { .Some(.NotInvited) }
     }
 }
+/// Whether that is what they show who know this word. One from before a ban is good only for a start that was in here already: it may have slept through the ban, and nobody
+/// can tell it the new one.
+priv fn Desk.has_shown(d: Desk, badge: net.Badge, shown: [u8], word: str) -> bool { std.crypto.ct_eq(shown, knows(word, badge.start, d.keys.badge.start)) }
 /// They may come in. If only our OK was lost, they get another one, and no second line. A new line needs a share: with three goodbyes on the one that goes for it, and
 /// with what the ways above say on it, it costs ten times as much as a HI. One person who makes line after line would hold up everybody.
 priv fn Desk.let_in(mut d: Desk, met: u64, from: std.sys.SocketAddr, session: u64) needs { std.sys.Net, std.sys.Random } {
@@ -464,10 +474,11 @@ priv fn Desk.hang_up(mut d: Desk, i: u64, why: net.Why) needs { std.sys.Net } {
     d.met[d.ends[i].met].used = d.now
     let _ = try d.ends.swap_remove(i)
 }
-/// This line has ended. If that says nothing about the person, and they belong here, they are called again.
+/// This line has ended. If that says nothing about the person, and they belong here, they are called again. So they are if somebody of this match says that this player was not
+/// invited: a seat is not kept for ever, and whoever has lost theirs waits for the next one. From somebody whom this player only wants to join it is the answer.
 priv fn Desk.gone(mut d: Desk, line: End, why: net.Why) needs { std.sys.Random } {
     let key = d.met[line.met].key.clone()
-    if why == .Silent || why == .WayDown || why == .Busy {
+    if why == .Silent || why == .WayDown || why == .Busy || why == .NotInvited && d.sign.includes(key) {
         if d.belongs(key) { d.again(line, d.now + GAPS[0], 1) }
     } else if !d.homes.any({ h => h.key == key && h.start != d.met[line.met].badge.start }) { // the end of their old start says nothing about the one that is there now
         d.homes.retain({ h => h.key != key })
