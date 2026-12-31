@@ -411,6 +411,31 @@ test "referee: a busy machine that stands still" {
         assert what == "a busy game held up the others"
     }
 }
+// B has lost its chair and knocks to come in anew. A has refused it, and to C it has no line. So it says nothing to anybody whom it can reach until it gives up (part 4.2), and that has
+// nothing to do with its game. If C hears it, B has to knock there. And while it is on its way nowhere it has to speak to A, whatever A has said before. The match to which it goes may
+// be another one, where A holds the room by now. Then it knocks with the number of that one, and only at those who speak of it (part 5.1).
+test "referee: a busy machine that only knocks says nothing to whoever has refused it" {
+    for (case, wrong) in [("only A hears it", false), ("C hears it as well", true), ("it does not knock", true), ("A is in the match to which it goes", false), ("nobody is in the match to which it goes", false)] {
+        let s = calm(3)
+        s.l.machines[1].busy = s.l.step + 200
+        if !wrong || case == "it does not knock" { s.cut(1, 2, 200) }
+        assert s.until(2) == ""
+        let (own, there, clock, other) = (wrong || case == "only A hears it", case == "A is in the match to which it goes", s.l.machines[1].core.clock, s.l.machines[0].start)
+        // What A says about this match must not reach B any more.
+        if there { s.l.lines[1].dead = s.l.step + 200; assert s.until(20) == "" }
+        s.l.machines[1].core.go_back(if own { s.l.machines[1].core.game } else { 77 }, true)
+        s.l.machines[1].core.visit.no = if own { .Some((.Banned, clock)) } else { .None }
+        s.l.machines[1].core.visit.on = case != "it does not knock"
+        for x in mut s.l.machines[1].core.peers { if x.who.start == other { if own { x.no = .Some(.Banned) } else if there { x.game = 77 } } }
+        let what = ""
+        for _ in 0..50 {
+            // Time goes on, and it makes no steps.
+            if wrong { s.l.machines[1].core.beat += 16_666_667; s.l.machines[1].core.due += 16_666_667 }
+            if what == "" { what = s.until(1) }
+        }
+        assert "$case: $what" == "$case: ${if wrong { "a busy game held up the others" } else { "" }}"
+    }
+}
 // B hears A no more. It runs 60 ticks ahead of the last one that it has and stands still. Its player goes on pressing, and then its game is busy. The next tick that B runs
 // has the last of these presses (part 7.2). A crashes, C has all of its ticks, but its page is hidden: so B gets them and holds the room, all in one step, and that tick is
 // the first one that it closes. Or C goes on without the two and B comes along: then it is the first one there. A new program at that machine has none waiting.
@@ -453,13 +478,35 @@ test "referee: a sound in a tick that was confirmed and is not settled yet" {
         let t = s.l.machines[1].core.settled
         let (k, press, i) = (s.r.closed_by(s.r.seen[1].at, t), Press { x: 0, push: true }, t % 512 * 3 + 1)
         let cues: Vec<Heard> = [Heard.Push(1) for _ in 0..heard]
-        let before = s.l.machines[1].core.rows[i]
         s.l.machines[1].core.rows[i] = .Here(press)
         s.r.histories[k].rows[(t - s.r.histories[k].cut) * 3 + 1] = .Here(press)
         assert (try s.r.listens(s.l.machines[1].core, 1, cues)) is .Ok(_)
-        // Every row goes out as what is new since the one before, so the others must not see this one.
-        s.l.machines[1].core.rows[i] = before
-        assert s.until(120) == (if heard == 1 { "" } else { "a cue was heard" })
+        // It counts when that tick has been settled for a while.
+        s.l.machines[1].core.settled = t + 40
+        assert ((try s.r.listens(s.l.machines[1].core, 1, [])) is .Ok(_)) == (heard == 1)
+    }
+}
+// B pushes and hears it. Then a room takes that press out again, and the one that B made two ticks later finds the sound that was told: one sound for one press (part 8.4, point 1).
+// The next room puts the first one back. It has a sound of its own as long as it is less than half a second old, and none after that (point 2).
+test "referee: a press that was taken back and comes back late has given its sound away" {
+    for (age, sounds, says) in [(30u64, 1u64, ""), (30, 0, "a cue was heard"), (31, 0, "")] {
+        let s = calm(3)
+        s.plan.presses = false
+        assert s.until(120) == ""
+        let (t, at, what) = (s.l.machines[1].core.settled - 10, s.r.seen[1].at, "")
+        let k = s.r.closed_by(at, t)
+        assert s.r.histories[k].end() > t + 2 && s.r.histories[k].cut <= t
+        s.r.ears[1] = Hearing { could: [], heard: 0, done: t, mute: false }
+        for (now, settled, first, second, heard) in [(5u64, 0u64, true, false, 1u64), (6, 0, false, true, 0), (age, 0, true, true, sounds), (60, 42, true, true, 0)] {
+            for (d, push) in [(0u64, first), (2, second)] {
+                s.l.machines[1].core.rows[(t + d) % 512 * 3 + 1] = .Here(Press { x: 0, push })
+                s.r.histories[k].rows[(t + d - s.r.histories[k].cut) * 3 + 1] = .Here(Press { x: 0, push })
+            }
+            s.l.machines[1].core.tick = t + now
+            s.l.machines[1].core.settled = t + settled
+            if (try s.r.listens(s.l.machines[1].core, 1, [Heard.Push(1) for _ in 0..heard])) is .Err(w) { what = sentence(w.what) }
+        }
+        assert "$age $sounds: $what" == "$age $sounds: $says"
     }
 }
 // A holds the room and leaves. What it would have closed later goes out in place of its last words.

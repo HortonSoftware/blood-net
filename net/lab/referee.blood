@@ -43,8 +43,9 @@ struct Match { game: u64, base: u64, sure: Vec<u64>, over: Option<Vec<u64>> }
 @derive(Copy) struct InTime { tick: u64, start: u64, life: u64, press: Press, sure: bool, game: u64 = 0 }
 /// The ticks in which a machine could have heard a press of its own player, how many of those cues it has heard, and up to where its ticks were
 /// settled when it listened last: a new room may take back the others (part 8.4). `mute`: since then it went into another match, and what sounds now may be from the one before. Or a world set its own
-/// clock back from `tick`. Then its player presses a second time in the ticks before `until`, and what was heard of the first time stays heard.
-struct Hearing { could: Vec<u64>, heard: u64, done: u64, mute: bool, tick: u64 = 0, until: u64 = 0 }
+/// clock back from `tick`. Then its player presses a second time in the ticks before `until`, and what was heard of the first time stays heard. `gone`: ticks out of
+/// which a room took the press again. Its sound may have gone to the press beside it (part 8.4, point 1).
+struct Hearing { could: Vec<u64>, heard: u64, done: u64, mute: bool, tick: u64 = 0, until: u64 = 0, gone: Vec<u64> = [] }
 /// The room under whose number a machine stood last: in which match, which machine, how many ticks it had closed, and in which step. Since that match has been behind the clock
 /// everybody in it is so far ahead: `owed` in parts of `BACK`.
 struct Lag { game: u64, room: u64, ticks: u64, step: u64, owed: i64 }
@@ -613,15 +614,19 @@ fn Referee.listens(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, cues:
     }
     for x in cues { if x is .Push(s) && s.to_u64() == c.me { r.ears[i].heard += 1 } }
     for t in pushes { if t >= r.ears[i].done && t + 30 >= c.tick && !r.ears[i].could.contains(t) { r.ears[i].could.push(t) } }
+    for t in r.ears[i].could {
+        if !(c.rows[t % 512 * r.seats + c.me] is .Here(p) && p.push) { r.ears[i].gone.push(t) } else if t + 30 >= c.tick { r.ears[i].gone.retain({ x => x != t }) }
+    }
     r.ears[i].done = std.num.max(r.ears[i].done, c.settled)
     let last: u64 = 0
     for t in r.ears[i].could { last = std.num.max(last, t) }
     if last + 40 > c.settled { return () }
     let (at, most, right): (u64, u64, u64) = (r.seen[i].at, r.ears[i].could.len(), 0)
-    for t in r.ears[i].could { if r.did(at, t, c.me) is .Here(p) && p.push { right += 1 } }
+    for t in r.ears[i].could { if !r.ears[i].gone.contains(t) && r.did(at, t, c.me) is .Here(p) && p.push { right += 1 } }
     let heard = r.ears[i].heard
     if heard < right || heard > most { fail r.wrong(i, "a cue was heard $heard times instead of $right") }
     r.ears[i].could.clear()
+    r.ears[i].gone.clear()
     r.ears[i].heard = 0
 }
 /// While its game is busy a machine goes on all the same. As the room it closes ticks, if it may, and nobody's seat becomes empty because nothing is heard
@@ -633,12 +638,15 @@ fn Referee.goes_on(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, busy: bool
     r.height[i] = (height, if may && height == r.height[i].0 { r.height[i].1 + 1 } else { 0 }, if r.speaks(l, i) { 0 } else { r.height[i].2 + 1 })
     if r.height[i].1 > 8 || r.height[i].2 > 40 { fail r.wrong(i, "a busy game held up the others") }
 }
-/// Whether machine `i` has just told somebody of its match how it stands, or can reach nobody there. Whoever has lost their chair only knocks.
+/// Whether machine `i` has just told somebody of its match how it stands, or can reach nobody there. Whoever has lost their chair only knocks, and not where they
+/// were refused (part 4.2).
 fn Referee.speaks(r: Referee, l: Lab<Toy, Press, Heard>, i: u64) -> bool {
     let game = l.machines[i].core.game
-    if r.counts.any({ x => x.2 == game && (x.1 == 0 || x.1 == 2 || x.1 == 3) }) { return true }
+    let goal = if l.machines[i].core.comes_anew() { l.machines[i].core.visit.goal } else { game }
+    if r.counts.any({ x => (x.2 == game && (x.1 == 2 || x.1 == 3)) || (x.2 == goal && x.1 == 0) }) { return true }
     for k in 0..l.n {
         let start = l.machines[k].start
+        if l.machines[i].core.comes_anew() && !(l.machines[i].core.peers.find_index({ x => x.who.start == start }) is .Some(j) && l.machines[i].core.may_open(j)) { continue }
         if k != i && (l.machines[i].reach >> k) & 1 == 1 && l.lines[i * l.n + k].dead <= l.step && l.machines[i].core.list.chairs.any({ x => x.taken && x.start == start }) { return false }
     }
     true
