@@ -925,7 +925,7 @@ test "list: whoever is stuck sees by a newer list of their own number that they 
 }
 
 // The same with the list of a newer number, of which B has heard nothing, if B has the word of somebody. C has left and given B its word, and D stands in that newer number. B gives D both words, C's and its own, and comes
-// anew: its player reads nothing of it, and their lines stay. When nobody answers it knocks on, as long as anybody speaks of that match (how 0), and not any more when all of them are gone (how 1). What D answers is read (how 2),
+// anew: its player reads nothing of it, and their lines stay, also when a late packet of D is about another match. When nobody answers it knocks on, as long as anybody speaks of that match (how 0), and not any more when all of them are gone (how 1). What D answers is read (how 2),
 // and so is the reason if the list says one (how 3). But without a word of somebody (how 4), with a chair in that list (how 5), when B has heard of a newer number than that one (how 6), or while its room is there (how 7) B stays.
 test "list: whoever has the word of somebody and no chair by the list of a newer number gives it away and comes anew" {
     for how in 0..8 {
@@ -950,7 +950,9 @@ test "list: whoever has the word of somebody and no chair by the list of a newer
         let x = s.said(3)?
         assert x.life == life && x.heir == .Some(l.chairs[3].life.to_u64() << 4 | 3) && x.state == m && x.first == t && x.speaks == (word | net.one(1, life)) && x.less == 0
         assert s.farewells(3) == 2 && s.farewells(0) + s.farewells(2) == 0
-        s.steps(net.PARTING + 20)
+        s.steps(net.PARTING - 10)
+        if how == 0 { let w = net.Bits.new(); net.Head { kind: net.STRANGER, why: 0, game: game + 1 }.write(mut w); s.hand(3, w.finish()) }
+        s.steps(30)
         assert "$how ${s.lab.flying.any({ f => f.from == 1 && f.over is .Some(_) })}" == "$how ${how == 3}"
         for i in [0u64, 2, 3] {
             if how == 1 { let peer = s.peer(i); s.lab.machines[1].news.push(.Left { peer, why: .Goodbye }) }
@@ -1335,6 +1337,39 @@ test "stuck: of two new matches out of the same one everybody goes to the lower 
         s.steps(1)
         assert s.core().visit.on == (wrong == 0) && (wrong != 0 || s.core().visit.goal == game)
     }
+}
+// B is in the new match of A, and C holds another one out of the same old one. Both sides have to look at the two in the same way: everybody goes to the lower number, unless its list does not have whoever holds the other one.
+// Those will never come, so everybody else goes to them. Only when nothing comes forward here B goes to C all the same. Whether D is on that list does not matter.
+test "stuck: of two new matches everybody goes to the one whose holder does not come over" {
+    for (lower, theirs, ours, stuck, goes) in [(true, true, true, false, true), (true, true, false, false, true), (true, false, true, false, false), (true, false, false, false, false), (true, false, true, true, true),
+        (false, true, true, false, false), (false, false, true, false, false), (false, true, false, false, true), (false, false, false, false, true)] {
+        let s = scene(4, 1)
+        let (m, l) = (s.num(), net.World.fresh(s.core().list))
+        s.lab.machines[1].core.list.out_of = [7]
+        l.out_of = [7]
+        l.chairs[0].taken = theirs
+        l.chairs[3].taken = false
+        s.lab.machines[1].core.list.chairs[2].taken = ours
+        for _ in 0..net.TOLD + 5 { if !stuck { s.rules(0, s.word(m, s.first(), 1)) }; s.steps(1) }
+        assert s.core().stuck() == stuck
+        let game = if lower { s.core().game - 1 } else { s.core().game + 1 }
+        for x in pieces(game, net.number_above(0, 2, s.life(2)), l) { s.hand(2, x.clone()) }
+        s.steps(1)
+        assert "$lower $theirs $ours $stuck ${s.core().visit.on && s.core().visit.goal == game}" == "$lower $theirs $ours $stuck $goes"
+    }
+}
+// B has left C's match for this one, and is on its way back there now. The last that has come from C was about that match, and nobody answers. B is out of nothing: it stays where it is, its player can press, and it tries it again later.
+test "stuck: whoever goes along and finds nobody there stays where they are" {
+    let s = scene(3, 1)
+    let (l, game) = (net.World.fresh(s.core().list), s.core().game - 1)
+    s.lab.machines[1].core.list.out_of = [7]
+    l.out_of = [7]
+    s.lab.machines[1].core.left = (game, .None)
+    for x in pieces(game, net.number_above(0, 2, s.life(2)), l) { s.hand(2, x.clone()) }
+    s.steps(1)
+    assert s.core().visit.on && s.core().visit.goal == game
+    s.steps(net.REFUSE + 5)
+    assert !s.core().visit.on && s.core().trail.again > s.core().clock && s.core().status is .Retrying
 }
 // The same person may be away for more than one of them.
 test "stuck: a list names the last four matches that it came out of" {
