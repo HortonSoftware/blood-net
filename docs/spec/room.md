@@ -759,7 +759,7 @@ Without the visit a machine that left and came back at once would get its old li
 | num | 32 | The newest number it said yes to: count 21, life 7, place 4. 0: it has no world yet | Place above 8, life 0 or count above 2,097,000: dropped | Older than their last one by (num, state, first): only its presses and its `want` count. After 24 of these in a row: see below | Everybody asks once more. With the highest count of all no number is left: the match goes on as it is, but nobody can come in and the room cannot move any more |
 | state | 1 or 33 | The term it stands in. One bit when it is `num` | Above `num`: dropped | as `num` | Ticks count as settled that are not |
 | hears | 9 | One bit for each place: a packet of theirs came in the last 90 steps or, once it has been adrift for 24, in the last 8 | A bit for an empty chair is ignored | - | An attempt is lost |
-| adrift | 1 | Nothing came forward for it | - | Counts for 8 steps | No use alone: enough others must be adrift too |
+| adrift | 1 | Nothing came forward for it | - | Counts for 8 steps, in one that is older than their last one not at all (`num`): otherwise somebody far away names a machine that has long been back with the room, and the room has to ask everybody again *(measured: random matches, seed 721276)* | No use alone: enough others must be adrift too |
 | heir | 1 or 12 | It is gone; its word belongs to whoever lives this life at this place: 4 bits for the place, 7 for the life | Place above 8, life 0: dropped. A life that I do not know there: ignored | The same again and again. It counts from the second packet in a row on (6.6) | It gives away only its own word |
 | speaks | 1 or 64 | Whose words it holds besides its own, 7 bits for each place. Of two lives of one place only one, first whoever has a say by its own rules (new). In last words also its own (6.6, point 4, new). Nobody's once it has gone over into another history without the list of that one (5.8) | Lives that have no say do not count | - | Few can look like enough. Not defended |
 | less | 1 or 10 | Which of those words it has only lent, because their owners knew more than it does (6.6, point 4, new): one bit for each place. A single 0 if it is none | No bit at all after the 1, or one for a place that has nobody in `speaks`: dropped | - | As `speaks` |
@@ -1777,6 +1777,7 @@ These have to be there at the end. The files have more small ones beside them, f
 | patience: nobody asks the same one again under a new number, unless somebody spoke of a higher one | 4.6: their first word may be on its way |
 | patience: a room that has just begun may stand still for longer than one whose ticks settle | 4.6, `gone` |
 | patience: a higher number that somebody spoke of before counts too when the same one is asked again | 4.6, 6.2, `top` |
+| patience: a late packet of somebody who had lost everybody does not say that they have again | 3.5, `adrift`. When they really have, it counts |
 | yes: binds although the answer is lost | rule 2, second line |
 | yes: between two numbers only the one it said yes to counts | rule 4 |
 | yes: whoever names itself afterwards is still bound | rule 2, first line |
@@ -2367,6 +2368,7 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | A list counts only when a word has named it; or one from before the last change names itself again, by a late word, a late piece or somebody who hands it on; or one under a number that does not count; or whoever takes it goes on as the room, or as if it knew everybody there (twelve rows) | 3.7 | random matches, seed 28426 | list: the one that the room itself sends is the last one, also when none of its words has come |
 | A piece of a list that looks older is dropped (two rows) | 3.7 | - | list: a guest takes every list of its holder, also after 255 changes and one with fewer |
 | The shift of the patience has no end | 4.6 | - | patience: a hundred attempts in vain end nothing |
+| A late packet of somebody who had lost everybody says that they have again; or nobody's packet ever says so (two rows) | 3.5 | random matches, seed 721276 | patience: a late packet of somebody who had lost everybody does not say that they have again |
 | Whoever is named again gets another number | 4.6 | 2 | patience: nobody asks the same one again under a new number, unless somebody spoke of a higher one |
 | To give the room up is a sign of life | 4.6 | random matches, seeds 82677 and 92449 | stuck: whoever has given the room up for somebody who is gone ... |
 | More than one tick in a step only after a change of the room | 4.7 | - | pace: after a second without any line nobody is ahead for long |
