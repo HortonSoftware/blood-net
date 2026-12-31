@@ -582,9 +582,17 @@ fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
     c.top = std.num.max(c.top, x.num)
     if x.num & WHO != (c.others[p].life << 4 | p) { return () }
     if x.what == 1 {
-        // Only the list that the room spoke of last, in a word that counts.
-        if x.mark != c.spoken || c.spoken == c.listed { return () }
-        if c.read_list(x, bytes) is .Some(l) && !c.sits_anew(l) { c.list = l; c.take_list(x.num, false) }
+        // Only the list that the room spoke of last, in a word that counts. Whoever holds the room says by sending one that this is the last: all of its words may have got lost.
+        let newer = c.takes(x.num) && (x.num > c.newest.0 || (x.num == c.newest.0 && is_newer(x.mark, c.spoken)))
+        if !newer && (x.mark != c.spoken || c.spoken == c.listed) { return () }
+        if x.mark == c.listed { c.names_list(x); return () }
+        let .Some(l) = c.read_list(x, bytes) else { return () }
+        if c.sits_anew(l) { return () }
+        // Then this machine may not stand in the history of that room yet.
+        let far = newer && x.num > c.term.num && (x.num & WHO != c.term.num & WHO || c.is_from_another(l))
+        if newer { c.names_list(x) }
+        c.list = l
+        c.take_list(x.num, far)
         return ()
     }
     // In its own number nobody goes back behind what they have said that they have (rule 7): such a world is an old one that comes once more.
@@ -595,6 +603,12 @@ fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
     // A new piece is a sign of life, like a new tick.
     if !c.parts.fits(x) || c.parts.bytes[x.index].len() == 0 { c.since = c.clock; c.moved = c.clock; c.adrift = false }
     if c.parts.take(x, bytes, c.clock) is .Some(all) && (try unpack<W, P>(all, c.setup.seats)) is .Ok(got) && got.tick == x.mark { c.adopt(got) }
+}
+/// The room has sent the last list of this number. Not before all of it is here: a piece may be spoiled.
+fn Core.names_list<W, P, C>(mut c: Core<W, P, C>, x: Piece) {
+    c.accept(x.num)
+    if x.num > c.newest.0 { c.newest = (x.num, 0) }
+    c.spoken = x.mark
 }
 /// Goes on from a world that the room sent. This player's own clock runs on if it is not too far off.
 fn Core.adopt<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>, move got: Parcel<W, P>) {
