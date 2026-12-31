@@ -190,11 +190,24 @@ fn Core.pass_on<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
     }
 }
 /// Rule 3: whose numbers it may say yes to. A machine that hears its room does not help to replace it, unless the room itself asks for
-/// that, or whoever has the room's word. And a room under whose number nothing is settled takes a higher one that names it: whoever said yes to that takes no word
-/// under this one any more.
+/// that, or whoever has the room's word. And a room takes any higher one as soon as nothing can be settled under its own any more: it would only keep everybody else from beginning.
 fn Core.follows<W, P, C>(c: Core<W, P, C>, p: u64, x: Said<P>) -> bool {
     let boss = c.term.num
-    c.adrift || boss & WHO == (x.life << 4 | p) || life_of(x.speaks, owner(boss)) == owner_life(boss) || (c.room && c.named(x.num) && c.settled <= c.term.start)
+    c.adrift || boss & WHO == (x.life << 4 | p) || life_of(x.speaks, owner(boss)) == owner_life(boss) || c.deserted()
+}
+/// Whether nothing is settled under the number of this room, and nothing can be: those who were heard in the last second and may still take a word under it are not enough. Whoever has said yes to
+/// a higher one takes none, unless that names themselves (rule 4). Of whoever has left only the word counts, with those who have it.
+fn Core.deserted<W, P, C>(c: Core<W, P, C>) -> bool {
+    if !c.room || c.settled > c.term.start { return false }
+    let left: Vec<u64> = [c.self_only()]
+    left.append_copy(c.given)
+    for p in 0..PLACES {
+        let o = c.others[p]
+        if o.life == 0 || o.said.heir is .Some(_) || o.heard + SILENT < c.clock || (o.said.num > c.term.num && o.said.num & WHO != (o.life << 4 | p)) { continue }
+        left.push(one(p, o.life))
+        left.push(o.said.speaks)
+    }
+    !c.term.rule.have(left) || !c.term.before.have(left)
 }
 fn Core.knows<W, P, C>(c: Core<W, P, C>) -> u64 { rank(c.term.num, c.confirmed) }
 /// Whether whoever says this knows more than this machine.
@@ -229,6 +242,19 @@ fn Core.receives<W, P, C>(mut c: Core<W, P, C>, word: u64, known: u64) {
     if c.given.contains(word) { return () }
     c.given.push(word)
     if known > c.knows() { c.lent.push((word, known)) }
+}
+/// Notes whose words it has, before its list or its number changes: in another history the same life may be somebody else's (part 5.8).
+fn Core.notes_words<W, P, C>(mut c: Core<W, P, C>) {
+    for p in 0..PLACES {
+        let (word, start) = (one(p, c.others[p].life), c.others[p].start)
+        if c.given.contains(word) && !c.trail.kept.any({ x => x.0 == word }) { c.trail.kept.push((word, start)) }
+    }
+}
+/// By the right list it knows again who gave it a word that it forgot when it came over. It was given to this machine, so nobody else can have it.
+fn Core.knows_words<W, P, C>(mut c: Core<W, P, C>) {
+    if c.strange { return () }
+    for (word, start) in c.trail.kept { for p in 0..PLACES { if one(p, c.others[p].life) == word && c.others[p].start == start { c.receives(word, 0) } } }
+    c.trail.kept = []
 }
 /// Whether it has this word only lent. Once it knows as much as whoever gave it the word is like any other, and stays so: nobody ever knows less than before.
 fn Core.only_lent<W, P, C>(c: Core<W, P, C>, word: u64) -> bool { c.lent.any({ x => x.0 == word && x.1 > c.knows() }) }
