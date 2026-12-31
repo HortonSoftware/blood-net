@@ -262,13 +262,19 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
     if !c.room {
         // Only by the list that the room has now, and only to somebody who hears no room: whoever has just sat down may be here before the news of it. But whoever
         // speaks with the life that they had until a newer list came is out also when nobody holds the room, and their word may be needed.
-        let had_it = c.former.any({ f => f.start == start && f.said.life == x.life }) || c.others.any({ o => o.start == start && o.life == x.life })
+        // Whoever does not hear this machine may never have known it, and would give their word to nobody. By a newer list of the same number they see that they are out, and who is here.
+        let shows = x.state == c.term.num && !c.strange && !c.outdated() && x.hears >> c.place() & 1 == 0
+        let had_it = c.former.any({ f => f.start == start && f.said.life == x.life }) || c.others.any({ o => o.start == start && o.life == x.life }) || shows
         if head.game != c.game || (if c.adrift { !had_it } else { c.outdated() }) || !x.adrift || x.heir is .Some(_) { return false }
         if c.porter.answers.any({ a => a.peer == from && a.last + GREET > c.clock }) { return false }
         let who = c.who_of(from)
         let why: Option<Why> = if c.list.bars(who) { .Some(.Banned) } else if c.list.sent_out.contains(start) { .Some(.Removed) } else { c.plays_elsewhere(who) }
         // Their chair went to another machine of theirs, and that one has left again. A room would give it back, but nobody holds it.
         if why is .None && c.adrift && c.list.chair_of(who, false) is .Some(i) && c.list.chairs[i].start != start { why = .Some(.Elsewhere) }
+        if why is .Some(_) && shows {
+            if c.clock % PIECE_AGAIN == 0 { for bytes in c.list_pieces() { c.errands.push(.Send { to: from, bytes: bytes.clone() }) } }
+            return false
+        }
         if why is .Some(_) { c.answer(from, why) }
         return false
     }
@@ -283,6 +289,10 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
     true
 }
 fn Core.who_of<W, P, C>(c: Core<W, P, C>, peer: Peer) -> Who { if c.peers.find_index({ x => x.peer == peer }) is .Some(n) { c.peers[n].who.clone() } else { Who {} } }
+/// Why somebody without a chair is out by this list: banned, sent out, or another machine of theirs had that chair after them.
+fn List.puts_out(l: List, who: Who) -> Option<Why> {
+    if l.seats(who.start) { .None } else if l.bars(who) { .Some(.Banned) } else if l.sent_out.contains(who.start) { .Some(.Removed) } else if l.chair_of(who, false) is .Some(i) && l.chairs[i].start != who.start { .Some(.Elsewhere) } else { .None }
+}
 /// By now this person plays on at another machine. This one must not throw them out there.
 fn Core.plays_elsewhere<W, P, C>(c: Core<W, P, C>, who: Who) -> Option<Why> { if c.list.chair_of(who, false) is .Some(i) && c.list.chairs[i].taken { .Some(.Elsewhere) } else { .None } }
 /// Tells somebody without a chair why, or only that they have to knock. At most once in 20 steps, whatever they send.
@@ -901,6 +911,20 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     }
     c.parted = c.clock
     c.left = (c.game, to)
+}
+/// Somebody who may have come after this machine was out has shown it the newest list (part 3.3). Its last words are for them, under the place and the life that they have there. They may not know
+/// it, so its own word stands among those that it has: that says which place it had. As a rule they came with a world from after its last tick, so it sends them none.
+fn Core.gives_way<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, to: Peer, heir: u64, why: Why) {
+    let (game, given, w) = (c.game, std.mem.take(mut c.given), c.head(PLAYER))
+    c.given = [c.self_only()]
+    c.given.append_copy(given)
+    Said { heir: .Some(heir), fit: 0, pads: [], ..c.words() }.write(mut w)
+    c.quit()
+    c.turns = []
+    c.parting = [(to, w.finish())]
+    c.parted = c.clock
+    c.left = (game, .Some(to))
+    c.turn_away(why)
 }
 /// The ticks that the heir may lack, in packets of which each goes on where the one before ends. By now it may have more than this machine has heard
 /// of, so they begin there. Whoever has just come can read nothing from before the world that they were sent, and has not said yet that it is here.
