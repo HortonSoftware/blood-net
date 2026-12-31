@@ -659,8 +659,9 @@ fn Referee.presses(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, at: u64, t
     }
 }
 /// The game of machine `i` has asked what is to be heard, and got `cues`. The toy gives one for each tick in which somebody pushes. Each has to be
-/// heard once if its tick was settled with it and less than half a second old, and may be if it was only a guess.
-fn Referee.listens(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, cues: [Heard]) fails { Wrong } {
+/// heard once if its tick was settled with it and less than half a second old, and may be if it was only a guess. A `busy` game has not asked: what is run meanwhile
+/// may be too old, or replaced by another world, when it does.
+fn Referee.listens(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, cues: [Heard], busy: bool = false) fails { Wrong } {
     if c.me >= r.seats { return () }
     let pushes = [t for t: u64 in std.num.max(c.floor, c.tick.saturating_sub(60))..c.tick if c.rows[t % 512 * r.seats + c.me] is .Here(p) && p.push]
     if c.tick < r.ears[i].tick { r.ears[i].mute = true; r.ears[i].until = r.ears[i].tick + 12 }
@@ -670,9 +671,9 @@ fn Referee.listens(mut r: Referee, c: net.Core<Toy, Press, Heard>, i: u64, cues:
         return ()
     }
     for x in cues { if x is .Push(s) && s.to_u64() == c.me { r.ears[i].heard += 1 } }
-    for t in pushes { if t >= r.ears[i].done && t + 30 >= c.tick && !r.ears[i].could.contains(t) { r.ears[i].could.push(t) } }
+    for t in pushes { if t >= r.ears[i].done && t + 30 >= c.tick && !r.ears[i].could.contains(t) { r.ears[i].could.push(t); if busy { r.ears[i].gone.push(t) } } }
     for t in r.ears[i].could {
-        if !(c.rows[t % 512 * r.seats + c.me] is .Here(p) && p.push) { r.ears[i].gone.push(t) } else if t + 30 >= c.tick { r.ears[i].gone.retain({ x => x != t }) }
+        if !(c.rows[t % 512 * r.seats + c.me] is .Here(p) && p.push) { r.ears[i].gone.push(t) } else if !busy && t + 30 >= c.tick { r.ears[i].gone.retain({ x => x != t }) }
     }
     r.ears[i].done = std.num.max(r.ears[i].done, c.settled)
     let last: u64 = 0
@@ -725,8 +726,8 @@ fn Referee.sends(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, turns: u64) 
         let (to, kind, game) = (f.to, head.kind, head.game)
         let last: Option<net.Said<Press>> = if kind == 2 { last_words_of(f.bytes, at) } else { .None }
         let bye = last is .Some(_) || (kind == 3 && game != l.machines[i].core.game)
-        // Back in the same match with another life it says the last words of the stay before beside what it says now. No match has the number 0.
-        if game == l.machines[i].core.game && last is .Some(said) && said.life != l.machines[i].core.life { game = 0 }
+        // Back in the same match with another chair it says the last words of the stay before beside what it says now. No match has the number 0.
+        if game == l.machines[i].core.game && last is .Some(said) && r.stayed(l, i, said.life) { game = 0 }
         elsewhere = elsewhere || (game != l.machines[i].core.game && (kind == 2 || kind == 3))
         let k = r.counts.find_index({ x => x.0 == to && x.1 == kind && x.2 == game }) ?? r.counts.len()
         if k == r.counts.len() { r.counts.push((to, kind, game, 0)) }
@@ -738,6 +739,11 @@ fn Referee.sends(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64, turns: u64) 
         if r.counts[k].3 > most { fail r.wrong(i, "too much was sent: ${r.counts[k].3} of kind $kind to one machine in $turns steps") }
     }
     if elsewhere { r.last_words(l, i)? }
+}
+/// Whether last words with this life are those of a stay of machine `i` before this one, in the match where it is again. At another place it may have the same life now, so the life alone does not say it.
+fn Referee.stayed(r: Referee, l: Lab<Toy, Press, Heard>, i: u64, life: u64) -> bool {
+    let (now, start) = (l.machines[i].core.game, l.machines[i].start)
+    life != l.machines[i].core.life || r.gone.any({ g => g.start == start && g.game == now && [life << p * 7 for p: u64 in 0..9].contains(g.word) })
 }
 /// What a packet of kind 2 says after its head, if these are last words.
 fn last_words_of(bytes: [u8], at: u64) -> Option<net.Said<Press>> {
@@ -754,7 +760,7 @@ fn Referee.last_words(mut r: Referee, l: Lab<Toy, Press, Heard>, i: u64) fails {
             let at: u64 = 0
             if f.over is .Some(_) { continue }
             let .Ok(.Some(head)) = (try net.Head.read(f.bytes, mut at)) else { continue }
-            let stay = kind == 2 && last_words_of(f.bytes, at) is .Some(said) && said.life != l.machines[i].core.life
+            let stay = kind == 2 && last_words_of(f.bytes, at) is .Some(said) && r.stayed(l, i, said.life)
             if head.kind != kind || (head.game == l.machines[i].core.game && !stay) { continue }
             if kind == 3 {
                 let .Ok((num, first, count)) = (try net.reach(f.bytes)) else { continue }

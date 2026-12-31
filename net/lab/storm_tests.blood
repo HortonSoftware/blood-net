@@ -322,18 +322,20 @@ test "referee: somebody who speaks on after a goodbye" {
     for x in mut s.l.machines[1].core.parting { x.1 = words.clone() }
     assert s.until(3) == "went on after a goodbye"
 }
-// B is back in the same match with another life. So it says the last words of the one that it was beside what it says now: once in a step, always the same, and only as the other one.
+// B is back in the same match with another life. So it says the last words of the one that it was beside what it says now: once in a step, always the same, and only as the other one. At another place it
+// may have the same life again (how 4 and 5). Then it has to have left a chair with that life (how 8), in this match (how 6) and as this program (how 7).
 test "referee: the last words of the stay before go out beside what is said now" {
-    for (how, wrong) in [(0u64, ""), (1, "too much was sent"), (2, "went on after a goodbye"), (3, "too much was sent")] {
+    for (how, wrong) in [(0u64, ""), (1, "too much was sent"), (2, "went on after a goodbye"), (3, "too much was sent"), (4, ""), (5, "went on after a goodbye"), (6, "too much was sent"), (7, "too much was sent"), (8, "too much was sent")] {
         let (s, what) = (calm(2), "")
         let (to, life, game) = (net.Peer { id: s.l.machines[1].known[0].1 }, s.l.machines[1].core.life, s.l.machines[1].core.game)
+        if how > 3 { let (_, g) = alone(); s.r.gone = [Gone { machine: 1, start: s.l.machines[1].start + (if how == 7 { 1 } else { 0 }), game: if how == 6 { game + 1 } else { game }, word: (if how == 8 { life % 127 + 1 } else { life }) << 28, until: 0, ..g }] }
         for k in 0..5u64 {
             let at: u64 = 0
             let _ = net.Head.read(s.l.machines[1].said[0], mut at)?
             let now: net.Said<Press> = net.Said.read(s.l.machines[1].said[0], mut at)?
             let w = net.Bits.new()
             net.Head { kind: net.PLAYER, why: 0, game }.write(mut w)
-            net.Said { life: if how == 3 { life } else if life > 100 { life - 9 } else { life + 9 }, heir: .Some(16), first: if how == 2 { 10 + k } else { 10 }, ..now }.write(mut w)
+            net.Said { life: if how > 2 { life } else if life > 100 { life - 9 } else { life + 9 }, heir: .Some(16), first: if how == 2 || how == 5 { 10 + k } else { 10 }, ..now }.write(mut w)
             let bytes = w.finish()
             let times: u64 = if how == 1 { 2 } else { 1 }
             for _ in 0..times { s.l.machines[1].core.errands.push(.Send { to, bytes: bytes.clone() }) }
@@ -618,6 +620,35 @@ test "referee: a cue that is heard twice, and one that is not heard" {
         }
         assert what == "a cue was heard"
     }
+}
+// B's player pushes, and then its game is busy. The room goes on with that push, and in the middle of it B needs a new world. When the game asks what was to be heard it gets what was run
+// before that world as well, as long as that is less than half a second ago. If one of them is lost, or comes when it is older, that is a mistake.
+test "referee: what a busy game has run before a world came is heard when it asks" {
+    for (long, lost, says) in [(6u64, false, ""), (6, true, "a cue was heard"), (60, false, "")] {
+        let s = calm(3)
+        s.plan.presses = false
+        assert s.until(20) == ""
+        s.l.machines[1].core.pad = Press { x: 0, push: true }
+        s.l.machines[1].core.fresh = true
+        s.l.machines[1].busy = s.l.step + 600
+        assert s.until(8) == ""
+        s.spoil(1, 0)
+        let (floor, steps) = (s.l.machines[1].core.floor, 0u64)
+        while s.l.machines[1].core.floor == floor && steps < 200 { assert s.until(1) == ""; steps += 1 }
+        assert steps < 200 && s.until(long) == ""
+        if lost { s.l.machines[1].core.heard[s.l.machines[1].core.floor % 128 - 1].clear() }
+        s.l.machines[1].busy = 0
+        assert "$long $lost: ${s.until(150)} ${s.r.ears[1].mute}" == "$long $lost: $says false"
+    }
+}
+// B has compared a tick already when its world is spoiled. It is the next room, and what it says of that tick has to fit the world that it has now: else C would take its own for right.
+test "referee: a world that was spoiled has another sum at once, also in a tick that was compared before" {
+    let s = calm(3)
+    let t = s.l.machines[1].core.confirmed
+    let was = s.l.machines[1].core.sum_at(t)
+    assert was is .Some(_) && s.l.machines[2].core.sum_at(t) == was
+    s.spoil(1, 0)
+    assert s.l.machines[1].core.sum_at(t) is .Some(_) && s.l.machines[1].core.sum_at(t) != was
 }
 // The word that B gets has a press of B in a tick that B had confirmed without one before. That is what a new room can do as long as the tick is not settled, and then its sound has to
 // be heard as well.
