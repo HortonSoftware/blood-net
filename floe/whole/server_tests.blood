@@ -199,10 +199,10 @@ layer Cable(me: u64, move post: Shared<Mutex<Post>>): std.sys.Net needs { std.sy
     }
     ..
 }
-/// Floe on a PC without Steam, where nobody can come in by address.
+/// Floe on a PC without Steam. Only to the first one others can come by address.
 fn by_cable(town: pretend.Town, post: view Shared<Mutex<Post>>, who: u64, at: Place) needs { net.Ways, net.Shelf, net.Net, screen.Screen, floe.Prize, std.sys.Clock, std.sys.Random, std.sys.Net } {
     provide {
-        pretend.Clock(town.clock()), pretend.Dice(who), pretend.Drawer(at.kept.share()), net.Ways.None, Cable(who, post.share()), udp.Live(0, ""), net.Lines(net.game("floe", floe.RULES))
+        pretend.Clock(town.clock()), pretend.Dice(who), pretend.Drawer(at.kept.share()), net.Ways.None, Cable(who, post.share()), udp.Live(if who == 1 { 4433 } else { 0 }, if who == 1 { "203.0.113.1" } else { "" }), net.Lines(net.game("floe", floe.RULES))
         screen.Acted(at.stage.share()), Medals(at.won.share())
     } { sit(town, who, who, at.seen) }
 }
@@ -240,6 +240,36 @@ test "a server that is found by its address has its guests again after half a mi
             (move two).join_ok()
             (move three).join_ok()
             (move four).join_ok()
+        }
+    }
+}
+// Robin, Sam and Alex came by the address, and all four seats are taken. Alex' PC sleeps for so long that his seat is not kept any more, and Lou gets it. Kim's game ends the line of whoever
+// stands at the door for half a minute.
+@timeout(ms: 300_000)
+test "whoever slept until somebody else had their seat gets the next one by themselves, also by address" {
+    let (town, post): (pretend.Town, Shared<Mutex<Post>>) = (pretend.Town.new(5), Shared.new_mutex(Post { ports: Vec.filled(6, 0), came: [[] for _ in 0..6] }))
+    let at = [Place.new() for _ in 0..5]
+    defer { (move town).end(); Shared.release_mutex(move post); for p in move at { (move p).end() } }
+    provide { std.sys.Host, std.tasks.PoolTasks, net.Shelf.Forget, net.Ways.None, net.Net.Alone, screen.Screen.Closed, floe.Prize.None } {
+        scope {
+            let games: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.with_capacity(5)
+            for i: u64 in 0..5 { games.push_linear(fork { by_cable(town, post, i + 1, at[i]) }); town.enter(i + 1) }
+            at[0].keys(OPEN_THE_DOOR)
+            assert until(town, 10_000) { => at[0].link_at("Address") != "" }
+            let link = at[0].link_at("Address")
+            for i: u64 in 1..=3 { at[i].does(screen.Hands { text: link.clone() }); assert until(town, 20_000) { => at[i].people() == i + 1 && at[0].people() == i + 1 } }
+            post.with_mutex { mut p => p.out = [4] }
+            town.sleep(4, 310_000)
+            at[4].does(screen.Hands { text: link.clone() })
+            assert until(town, 20_000) { => at[4].people() == 4 }
+            post.with_mutex { mut p => p.out = [] }
+            town.wait(60_000)
+            assert at[3].status() is .Retrying && at[0].people() == 4
+            // Lou goes. Whoever waits is back within a few seconds, at whatever moment that is.
+            town.close(5)
+            assert until(town, 10_000) { => at[3].status() is .Joined && at[3].people() == 4 && at[0].people() == 4 }
+            for who: u64 in 1..=4 { town.close(who) }
+            for g in move games { (move g).join_ok() }
         }
     }
 }
