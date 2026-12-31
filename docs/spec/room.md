@@ -1695,7 +1695,7 @@ With the word it takes all that the leaver had from others (point 6). From then 
 
 Their own word may be among these, if they got a say later than in the number in which they stood. It counts by the rule of this machine, like the others.
 
-*The price* of all this, one press each: nobody who is there has heard the word; the heir has crashed, or come back with another life; the heir has left without it, and nobody else with a say is there; nobody who is there has the leaver's last ticks; the heir is somebody whom only an older room let in, and nobody who is there ever had them on a list. A word that was only lent is lost with its heir as well: that they had it is seen in their last words, so nobody else takes it. And a word that a leaver brings along counts only for whoever knows as much as that leaver did, because they may have used it themselves. If nobody who is left knows as much, nobody can use it.
+*The price* of all this, one press each: nobody who is there has heard the word; the heir has crashed, or come back with another life; the heir has left without it, and nobody else with a say is there; nobody who is there has the leaver's last ticks; the heir is somebody whom only an older room let in, and nobody who has heard the word has them on their list. A word that was only lent is lost with its heir as well: that they had it is seen in their last words, so nobody else takes it. And a word that a leaver brings along counts only for whoever knows as much as that leaver did, because they may have used it themselves. If nobody who is left knows as much, nobody can use it.
 
 **5. What the word is worth.** Whenever the heir says yes, the leaver has said yes. When the heir's packet has `num == state`, the leaver has the ticks that the heir has, in rule 6 and in `had` of rule 5; so it is for the words of the holder itself while its `agreed` is its `term.num`. That is so for a lent word too, because its owner knew more. While the two differ the leaver has nothing new.
 
@@ -2309,6 +2309,7 @@ It asks for what this text promises, no more and no less. Each of these is compu
    - Lost is also what reaches somebody who sleeps and loses their mail, what finds no end of its line, and what comes after the news that the line is closed.
    - Whoever left the match and is back is somebody new: they have forgotten what they heard (5.8).
    - What only somebody has heard whom the host had sent out does not count, when a room has done it and nobody else who is there has them on their list: nobody believes what somebody without a chair hands on (6.6). It does count when the word is for themselves.
+   - Nor does what only somebody has heard on whose list the one who is to have the word has no chair: last words are handed on only to somebody with a chair (6.6, point 2).
 4. **Which tick a press was for**, where nobody outside can know it. There a missing press is no fault, and one that is there is none either:
    - in the step after a machine stood still for 250 ms or more; for the ticks that it had run when a world set it back; while its own world is wrong;
    - a press that comes in the same mail as the world that brings a machine into the match: it depends on which of the two it reads first;
