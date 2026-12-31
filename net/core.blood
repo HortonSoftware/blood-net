@@ -148,10 +148,11 @@ struct Core<W, P, C> {
     given: Vec<u64>
     lent: Vec<(u64, u64)>
     /// How many ticks early this player's newest press came, as the room said last. What this machine has gained on the clock with each tick since that press, or given back, in
-    /// sixteenths of a tick. When the pace was last changed.
+    /// sixteenths of a tick. When the pace was last changed. The newest press of which the room has told, and how early it was when it told of it first.
     margin: Option<i64>
     gains: Vec<(u64, i64)>
     paced: u64
+    came: Option<(i64, i64)> = .None
     newest: (u64, u64)
     /// It cannot go on from what it has and needs the room's world. Or its own turned out wrong: before which tick, and a copy of it. And
     /// when that happened in this match.
@@ -190,8 +191,10 @@ struct Core<W, P, C> {
     /// Since when this player wants to leave and has to wait for whom its word is, and its next tick then. No since is no wish.
     leaving: (u64, u64)
     /// The last words of this machine to a match it has left, said again in every step until they were heard: since when, 0 before the first time, to which
-    /// match, and to whose place it gave its word. `turns`: the ticks that the heir may lack, one packet of them each time.
+    /// match, and to whose place it gave its word. `turns`: the ticks that the heir may lack, one packet of them each time. From packet `guessed` on they go to people
+    /// who are not on its list, and may not be in that match at all.
     parting: Vec<(Peer, Vec<u8>)>
+    guessed: u64
     turns: Vec<Vec<u8>>
     parted: u64
     left: (u64, Option<Peer>)
@@ -226,7 +229,7 @@ fn Core.new<W: World + std.Storable, P: Pad + Copy + Default, C: Copy>(move worl
         list, listed, spoken: listed, root: num, strange: false, term: Term.first(num, 0), agreed: num, least: num, top: num, said: 0, tries: 0, room: true, began: 0, lately: LATELY, held: 0,
         mark: rank(num, 0), since: DAWN, pause: Pause {}, was: [Other.new<P>(0) for _ in 0..PLACES], adrift: false, lost: 0, height: (0, 0), moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], former: [], given: [], lent: [], margin: .None, gains: [], paced: 0, newest: (0, 0),
         lacks: false, wrong: .None, copy, wrongs: [], parts: Parts.none(), pages: Parts.none(), packs: [], pieces: 0, porter: Porter.new(set.seats + 1), visit: Visit.new(false, 0, 0), visits: 0, trail: Trail.new(0), hidden: false, page: std.os.target() is .Wasm, seek: false, status: .Alone, out: .None, trouble: "",
-        first, errands: [], doorway: Doorway {}, shown: (listed + 1, 0, false), leaving: (0, 0), parting: [], turns: [], parted: 0, left: (0, .None), ear: Ear { told: [], done: 0 }, eye: Eye { tick: 0, part: 0.0, last, fresh: true },
+        first, errands: [], doorway: Doorway {}, shown: (listed + 1, 0, false), leaving: (0, 0), parting: [], guessed: 0, turns: [], parted: 0, left: (0, .None), ear: Ear { told: [], done: 0 }, eye: Eye { tick: 0, part: 0.0, last, fresh: true },
     }
 }
 fn Other.new<P: Copy + Default>(life: u64) -> Other<P> {
@@ -473,6 +476,7 @@ fn Core.hears_early<W, P, C>(mut c: Core<W, P, C>, end: u64, early: i64) {
     let upto = end.to_i64() + early
     c.gains.retain { x => x.0.to_i64() >= upto }
     c.margin = .Some(early)
+    if !(c.came is .Some((t, _)) && t == upto) { c.came = .Some((upto, early)) }
 }
 /// How many ticks early the press comes that this machine makes now.
 fn Core.early<W, P, C>(c: Core<W, P, C>) -> Option<i64> {
@@ -622,7 +626,8 @@ fn Core.take_word<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default
         c.newest = (x.num, end)
         c.spoken = x.list
         c.trail.named = (x.num, x.list)
-        if x.margin < 255 { c.hears_early(end, x.margin.to_i64() - 127) }
+        // When it says nothing of this player's presses any more, all that it said since the last one came was that one getting older (part 4.4).
+        if x.margin < 255 { c.hears_early(end, x.margin.to_i64() - 127) } else if c.came is .Some((_, early)) { c.margin = .Some(early) }
     }
     let same = term.line == c.term.line
     let keep = if same { c.confirmed } else { std.num.min(c.confirmed, term.cut) }
@@ -663,7 +668,6 @@ fn Core.goes_over<W, P, C>(mut c: Core<W, P, C>, line: u64) {
     if !same && (strange || c.strange) { c.given = []; c.lent = []; c.trail.ended = []; c.trail.terms = [] }
     // By which start somebody was known who has no chair any more nobody can tell there.
     if !same { c.former = [] }
-    c.knows_words()
 }
 
 /// Up to where the ticks go that somebody has of this history, by what they said last. Of another one only what was there before
@@ -779,8 +783,8 @@ fn Core.words<W, P: Pad + Copy + Default, C>(c: Core<W, P, C>) -> Said<P> {
     }
     let idle = if c.confirmed + pads.len() == end { std.num.min(c.tick - end, 63) } else { 0 }
     let speaks: u64 = 0
-    // Two lives of the same place would make a third one, so each goes in alone.
-    for g in c.given { for p in 0..PLACES { if life_of(g, p) > 0 && life_of(speaks, p) == 0 { speaks |= one(p, life_of(g, p)) } } }
+    // Two lives of the same place would make a third one, so each goes in alone, and whoever has a say here comes first.
+    for here in [true, false] { for g in c.given { for p in 0..PLACES { if life_of(g, p) > 0 && life_of(speaks, p) == 0 && c.counts(one(p, life_of(g, p))) == here { speaks |= one(p, life_of(g, p)) } } } }
     let (less, need) = c.lends(speaks)
     let want: Option<Want> = if c.wrong is .Some(t) { .Some(c.parts.want(t)) } else if c.lacks || c.parts.bytes.len() > 0 { .Some(c.parts.want(0)) } else { .None }
     Said { life: c.life, num: c.agreed, state: c.term.num, hears: c.hears(), adrift: c.adrift, heir: .None, speaks, less, need, fit: c.fit(), listed: !c.outdated(), order: c.order(), want, first: c.confirmed, pads, idle }
