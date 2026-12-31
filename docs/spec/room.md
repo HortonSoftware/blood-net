@@ -1239,7 +1239,7 @@ It names itself under a new number when a tick of the present one is settled and
 
 Who should be in the rule (new):
 
-- Whoever is in it stays while they were heard in the last 60 steps, their (state, first) grew in the last 120, the list still has that life, and they have not given their word away.
+- Whoever is in it stays while they were heard in the last 60 steps, their (state, first) grew in the last 120, the list still has that life, and they have not given their word away. A word of theirs as the room counts like that growth only under the present number or a higher one (new): whoever was the room before and has crashed kept their say as long as anything from then still came in, and each time the holder asked everybody again *(random matches, seed 385906)*.
 - Whoever comes in must also stand in the present number.
 
 But nobody names anybody in the step in which a number has begun (new). Whoever says yes to the next one at once can never take the first word of this one: they wait a round trip longer, and if the holder leaves in that moment, for good *(measured: random matches, seed 24)*.
@@ -1989,7 +1989,7 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | lease: nobody runs more than 127 ticks beyond the last settled one, however many numbers there are | 4.5 |
 | patience: after a yes everybody waits longer, so five far players go on sooner | 4.6, `gone`. Five crashes at different steps, the middle one counts |
 | begin: the holder crashes before it knows that the third one has its say | 6.3, rule 5: the machine that made the number has its ticks |
-| rule: whoever is heard but takes no tick loses their say; rule: two guests crash one after the other, and the holder goes on | 6.4 |
+| rule: whoever is heard but takes no tick loses their say; rule: two guests crash one after the other, and the holder goes on; rule: what the room before said does not keep its say when it comes late (new) | 6.4 |
 
 `net/lab/known_tests.blood` has two more (11.6). Every game has the guard of 9.7 and "rules: no world and no press ends a tick" (random worlds, 1.9): `games/stars` is the pattern.
 
