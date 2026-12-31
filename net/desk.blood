@@ -49,6 +49,8 @@ struct Porter {
     chairs: Vec<(u64, u64)>
     /// What this player wants as the host, until the list shows it: how the door stands, and who has to go.
     wants: Vec<Order>
+    /// Whom this player has banned as the host, by all of their ids. An order is about one stay, and they may have another one before it is done.
+    bans: Vec<str> = []
     /// Others can come in over one of the ways.
     open: bool
     /// For each place the last step in which it was not heard well.
@@ -477,7 +479,7 @@ fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     // closed line would be the first that they hear, and their last words would find no way back.
     if !c.visit.on && c.porter.answers.find_index({ x => now >= x.since + REFUSE && !c.waits_for(x.peer) }) is .Some(k) { c.forget(k) }
     // What this player wanted is over once somebody else has the say, also if it comes back to them.
-    if !c.hosts() { c.porter.wants.clear() }
+    if !c.hosts() { c.porter.wants.clear(); c.porter.bans.clear() }
     c.obey()
     // Once somebody else has their chair a knock from before can still come.
     for x in mut c.peers { for s in c.list.chairs { if s.taken && s.start == x.who.start { x.visit = s.visit.to_u64(); x.sat = now } } }
@@ -887,7 +889,7 @@ fn Core.begin_anew<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, game: u6
     c.newest = (0, 0)
     c.lean = 0
     c.strange = false
-    c.porter.wants = []; c.porter.quiet = 0; c.porter.changed = 0
+    c.porter.wants = []; c.porter.bans = []; c.porter.quiet = 0; c.porter.changed = 0
     c.take_list(num, false)
     c.mark = c.forward()
     c.since = c.clock; c.moved = c.clock; c.pause = Pause {}
@@ -1208,6 +1210,7 @@ fn Core.set_door<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Cor
 }
 fn Core.kick<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, seat: u64, for_good: bool) {
     if seat >= c.setup.seats || seat == c.me || !c.list.chairs[seat].taken { return () }
+    if for_good { for id in c.list.chairs[seat].ids.clone() { if !c.porter.bans.contains(id) { c.porter.bans.push(id.clone()) } } }
     c.want(Order { what: if for_good { 2 } else { 1 }, place: seat, life: c.list.chairs[seat].life.to_u64() })
 }
 /// Whether this player has the say at the door.
@@ -1225,8 +1228,14 @@ fn Core.want<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
 }
 /// What this player wants as the host and the list does not show yet. It goes along with every packet, so a crash of the room does not lose it. But not
 /// while this machine is the room itself and is adrift: whoever got that packet could be the one who is to go, and hold the room by now.
+/// Whoever is banned and has come in once more before the room heard of it has to go as well.
 fn Core.order<W, P, C>(c: Core<W, P, C>) -> Option<Order> {
-    if c.hosts() && !(c.room && c.adrift) { for x in c.porter.wants { if c.list.owes(x) { return .Some(x) } } }
+    if !c.hosts() || (c.room && c.adrift) { return .None }
+    for x in c.porter.wants { if c.list.owes(x) { return .Some(x) } }
+    for i in 0..c.setup.seats {
+        let x = Order { what: 2, place: c.list.place(i), life: c.list.chairs[i].life.to_u64() }
+        if c.list.chairs[i].ids.any({ id => c.porter.bans.contains(id) }) && c.list.owes(x) { return .Some(x) }
+    }
     .None
 }
 /// Whether something is left to be done of an order. Somebody may have left by themselves before they were banned.
