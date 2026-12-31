@@ -913,7 +913,7 @@ A guest runs ahead of the room's word, so that its presses reach the room before
 | 2 to 5 | nothing |
 | 3 or more too late, that is below 0 | runs the missing ticks at once, at most 6 more in one step |
 | 0 or 1 | the next 16 ticks come 1/16 of a tick earlier each, for each missing tick (new) |
-| 6 or more | the next 16 ticks come 1/16 later each (new) |
+| 6 or more | the next 16 ticks come 1/16 later each (new), and 2/16 if that has not helped since it looked last (new) |
 
 The proven code runs or leaves out whole ticks; a picture then jumps by one tick. The smooth change is assumed to be invisible.
 
@@ -924,6 +924,10 @@ A new room says nothing about somebody's presses until they have said yes to its
 **And a room says nothing about the presses of somebody of whom nothing has come in the last 8 steps** (new). The newest press that it has of them gets older with every step, and that does not mean that they are late: a line that is cut in one direction told a guest so for as long as it was cut. After a hold the room makes up for many ticks at once, and whoever was heard one step later than the others was told that they were 11 ticks late: they ran 6 ticks too many. 13 to 24 steps from the room, where the lease stops it about once in 17 ticks, they were still that far ahead 1,000 steps later *(measured: random matches, seed 96353)*. Less than 8 steps would be too few: with a limit of 2, over lines on which a packet needs up to 6 steps more by chance, twice as many presses came too late (21 of 10,000 instead of 10, measured).
 
 **When the room says nothing of its presses any more the guest goes back to what it heard when its newest one came** (new). What the room said in the 8 steps after that was only this press getting older. Else the guest went on making up for a silence until it had gained all of it: 6 ticks over a line of 3 steps each way (measured). And where the lease stops the room about once in 17 ticks it was still 3 ticks too far ahead 1,000 steps later *(measured: random matches with a program without a player in each, seed 10628)*.
+
+**In a match that goes slower than the clock one sixteenth is not enough** (new). Where the lease stops the room once in 17 ticks (4.5) the match loses just what a guest gives back in that time. Somebody had run 10 ticks too many in a silence of their line, and was still 15 ticks too early 1,000 steps later: their picture of the others was 15 ticks older than it had to be, and each step ran as many more ticks again *(random matches, seed 571473)*. So whoever looks again, 16 steps later, and is no less early than before gives back two sixteenths until the next look. Three players who are 17 steps apart, and one of them 21 ticks too early: after 400 steps it is 7, and stays between 6 and 9. Before it was still 20 after 1,000 steps (measured). In a match that keeps the pace every look finds it less early, except by rounding, about once in 17 looks.
+
+**Whoever holds the room forgets what an earlier one has said of its presses** (new). When it is a guest again it waits until the new room says how early they come. Else it made up at once for what had been missing long ago *(random matches, seed 590225)*.
 
 **A guest that stood still knows by itself that it is late** (new). Its lead over the room is gone (4.8), and the room has heard nothing of it meanwhile and tells it nothing. So when it goes on it takes off by how much less it is ahead of the room's word than before, as something that it has given back. If it waited for the room to tell it, its presses would come too late for one more way there and back: 8 ticks instead of 2 with 100 ms there and back, 77 instead of 55 with 330 ms (measured).
 
@@ -1940,6 +1944,8 @@ test "goodbye: a word that was used and forgotten is for nobody" {
 | pace: a room says nothing about the presses of whoever it does not hear | 4.4. A line that is cut in one direction for 100 steps; and three players far apart, without any line for 22 |
 | pace: what a room said in a silence is forgotten when it says nothing more | 4.4. A guest has just looked at its pace when nothing of it reaches the room any more, for 100 steps: it makes up for nothing |
 | pace: whoever stood still knows before the room does that its lead is gone | 4.4, 4.8. 16, 20 and 40 steps: at most 3 ticks go without the right press |
+| pace: whoever is too early gives it back also in a match that goes slower than the clock | 4.4. Three players 17 steps apart, one of them 12 ticks further ahead at once. And the same 3 steps apart: one tick in 17 steps, no more |
+| pace: whoever has held the room forgets what was said of its presses before | 4.4. It has held the room, is cut off, and is a guest again: until the new room speaks of its presses it runs nothing extra |
 | pace: whoever is far away gains or gives back what is missing once and not three times | 4.4. The way of 17 steps gets a little longer or shorter, so that the presses come 0, 1, 6, 7 or 9 ticks early |
 | pace: whoever is far away runs the ticks that they miss once and not three times | 4.4. The way gets 17 steps long in each direction. And 10, with a line that falls silent after the first six ticks |
 | pace: presses come 2 to 5 ticks early, also when the way gets longer | 4.4 |
@@ -2349,6 +2355,8 @@ The breaker's matches took 65 ms each on one processor (measured, `s-full`), so 
 | A room calls the presses late of whoever it does not hear | 4.4 | 96353 | pace: a room says nothing about the presses of whoever it does not hear |
 | A guest goes on making up for a silence of which the room says nothing any more | 4.4 | 10628, with a program without a player in each match | pace: what a room said in a silence is forgotten when it says nothing more |
 | A guest that stood still waits until the room tells it that it is late | 4.4 | measured beside 96353 | pace: whoever stood still knows before the room does that its lead is gone |
+| Whoever is too early gives back one tick in 17 steps, also where the room loses as much | 4.4 | 571473 | pace: whoever is too early gives it back also in a match that goes slower than the clock |
+| Whoever has held the room makes up for what an earlier room had said of its presses | 4.4 | 590225 | pace: whoever has held the room forgets what was said of its presses before |
 | Whoever is far away runs the ticks that they miss at every look, until the room speaks of a press after that | 4.4 | 3213 and seven more | pace: whoever is far away runs the ticks that they miss once and not three times |
 | What somebody far away gains or gives back with a lean is not counted; what they have gained counts for good | 4.4 | 9920 and four more | pace: whoever is far away gains or gives back what is missing once and not three times |
 | The holder writes down for ever what its own ticks give back | 4.4 | | pace: after a crash the new room catches up, and its own player waits for it |
