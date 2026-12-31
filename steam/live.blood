@@ -50,6 +50,8 @@ const SECOND: u64 = 1_000 * MS
 struct Desk {
     /// Why there is no session, whether one is being opened, and when Steam is looked for again.
     trouble: Option<NoSteam> = .None, starting: bool = false, look_at: u64 = 0
+    /// Since when a Steam that was found later says no, 0 if it does not, and when it is asked again once that has gone on for a minute.
+    no_since: u64 = 0, ask_at: u64 = 0
     /// The newest time that anybody has said, when the session began, when Steam was last asked for news, and when everything is looked after again.
     now: u64 = 0, begun: u64 = 0, heard: u64 = 0, run_at: u64 = 0
     /// What is ours and what comes from below take turns.
@@ -60,8 +62,8 @@ struct Desk {
     /// From the first `open` or `dial` until `shut`. `away`: from a `dial` until the next `open`. The sign is that of another match then.
     up: bool = false, away: bool = false
     tag: str = "", sign: net.Sign = net.Sign {}, seated: Vec<u64> = [], banned: Vec<u64> = []
-    /// Who sat here with this player, for as long as this player sits here alone since then.
-    parted: Vec<u64> = []
+    /// Who sat here with this player, for as long as this player sits here alone since then, and when that began.
+    parted: Vec<u64> = [], parted_at: u64 = 0
     /// Where this machine belongs, or wants to be. And the lobby that it really is in, 0 for none, and who is in it as far as Steam has said.
     aim: Option<Aim> = .None, lobby: u64 = 0, members: Vec<u64> = []
     /// Whose it is by Steam's word, 0 if it does not say, and when that was last somebody who plays. Only they may write into it: what we wrote last.
@@ -91,6 +93,8 @@ struct Desk {
     marked: Vec<str> = [], marks: Vec<Mark> = []
     /// Once a second.
     look_again: u64 = 0
+    /// Since when this machine has a line to others of its match and none to the server whose guest it is, and whether that server has said goodbye.
+    served: u64 = 0, bye: bool = false
 }
 
 /// A lobby or a server, from the moment on when this machine sets out for it.
@@ -179,16 +183,25 @@ fn Desk.shall_start(mut d: Desk, now: u64) -> bool needs { Client } {
     d.now = std.num.max(d.now, now)
     if d.starting || !d.may_come_back() || d.now < d.look_at { return false }
     d.look_at = d.now + 5 * SECOND
-    d.starting = Client.is_running()
+    let runs = Client.is_running()
+    if !runs { d.no_since = 0 }
+    d.starting = runs && (!d.is_refused() || d.now >= d.ask_at)
     d.starting
 }
+/// Whether a Steam that was found later has said no for a minute by now. Then it is not only starting: the player reads that no, and it is asked once a minute.
+fn Desk.is_refused(d: Desk) -> bool { d.no_since != 0 && d.now >= d.no_since + 60 * SECOND }
 fn Desk.may_come_back(d: Desk) -> bool { d.trouble is (.Some(.NotRunning) | .Some(.Closed)) }
 fn Desk.started(mut d: Desk, no: Option<NoSteam>, now: u64) needs { Client } {
     d.now = std.num.max(d.now, now)
     d.starting = false
     d.look_at = d.now + 5 * SECOND
     // A Steam that has only just been started runs already, and says no as long as nobody is signed in to it. So a no is the last word only at the first start.
-    if no is .Some(.Refused) && d.may_come_back() { return () }
+    if no is .Some(.Refused) && d.may_come_back() {
+        if d.no_since == 0 { d.no_since = d.now }
+        d.ask_at = d.now + 60 * SECOND
+        return ()
+    }
+    d.no_since = 0
     d.trouble = no
     if no is .Some(_) { return () }
     d.begun = d.now
@@ -265,6 +278,7 @@ fn Desk.run(mut d: Desk) needs { net.Ways, Client } {
     if !d.is_there() { return () }
     if again && d.relay != READY { d.relay = Client.relay().0 } // one that has failed comes back only for whoever asks
     if again && d.lobby != 0 { d.look_inside(); d.mind_keeper() }
+    if again { d.mind_server() }
     if again && d.no_window { d.no_window = !Client.overlay() }
     d.make_lobby()
     d.write_lobby()
@@ -299,7 +313,7 @@ fn Desk.open(mut d: Desk, tag: str, sign: net.Sign) {
     d.tag = tag.clone()
     d.sign = sign.clone()
     let now = people_in(sign.seated)
-    if now.any({ who => who != d.me }) { d.parted = [] } else if d.seated.any({ who => who != d.me }) { d.parted = [who for who in d.seated if who != d.me] }
+    if now.any({ who => who != d.me }) { d.parted = [] } else if d.seated.any({ who => who != d.me }) { d.parted = [who for who in d.seated if who != d.me]; d.parted_at = d.now }
     d.seated = now
     d.banned = people_in(sign.banned)
     d.run_at = 0
@@ -471,6 +485,13 @@ fn Desk.mind_keeper(mut d: Desk) needs { Client } {
     if d.lobby == 0 || d.away || d.keeper == 0 || d.keeper == d.me || d.seated.contains(d.keeper) && !banned { d.fine_at = d.now; return () }
     if d.sign.host is .None && !(d.sign.guests is .Nobody) && d.online && (banned || d.now >= d.fine_at + 30 * SECOND) { d.go_out(); d.aim = .None }
 }
+/// The match goes on without its server, which has said goodbye or was not heard for a minute. So whoever holds the room lets go of the place where it was, and makes a lobby. But not as long
+/// as this machine hears nobody of the match: then it is its own network that is away, and whoever is alone on a server finds their match only there.
+fn Desk.mind_server(mut d: Desk) {
+    let .Some(Aim { place: .Server { id, .. }, fresh, .. }) = d.aim else { return () }
+    if fresh || d.wires.any({ w => w.told && w.who == id }) || !d.wires.any({ w => w.told && d.seated.contains(w.who) }) { d.served = d.now; d.bye = false; return () }
+    if d.up && !d.away && d.sign.host is .None && (d.bye || d.now >= d.served + 60 * SECOND) { d.aim = .None }
+}
 
 // ---- A lobby of our own ----
 
@@ -507,8 +528,9 @@ fn Desk.room_for(d: Desk) -> u64 {
 /// Whoever is the owner now writes what differs from what they last wrote, each thing at most once a second. All machines have the same sign, so it does not matter who it is.
 fn Desk.write_lobby(mut d: Desk) needs { Client } {
     if !d.owns() || !d.up || d.away || !d.online { return () }
-    // The sign of a player who leaves is up before they are out of the lobby. As long as somebody who sat with them is in it, it is the lobby of those who stay.
-    if d.members.any({ who => d.parted.contains(who) }) { return () }
+    // The sign of a player who leaves is up before they are out of the lobby, by a moment. If somebody who sat with them is in it, it is the lobby of those who stay. Later than that it is that of
+    // whoever has sent the others out, and one of them has not gone.
+    if d.now < d.parted_at + 5 * SECOND && d.members.any({ who => d.parted.contains(who) }) { return () }
     let (kind, places, open) = (kind_for(d.sign.guests), d.room_for().to_u32(), !(d.sign.guests is .Nobody))
     for (key, value) in [
         ("kind", "$kind"), ("places", "$places"), ("open", "$open")
@@ -553,7 +575,7 @@ fn Desk.door(d: Desk) -> net.Door {
 }
 /// The first that fits.
 fn Desk.sentence(d: Desk) -> (str, bool) {
-    if !d.starting && d.trouble is .Some(no) { return (no.told(), false) }
+    if !d.starting && d.trouble is .Some(no) { return ((if d.is_refused() { NoSteam.Refused } else { no }).told(), false) }
     if d.starting { return ("Steam is getting ready.", false) }
     if !d.online { return ("Steam is offline. Nobody new can join over it until it is back.", false) }
     if d.relay != READY && d.now < d.begun + 30 * SECOND { return ("Steam is getting ready.", false) }
@@ -643,12 +665,13 @@ fn Desk.friends(mut d: Desk, now: u64) -> Vec<net.Friend> needs { Client } {
 
 // ---- Wishes ----
 
-/// What this program was started with, or started with again.
-fn Desk.read_start(mut d: Desk) needs { Client } { if wish_in(Client.launch_text()) is .Some(place) { d.wants_to(place) } }
-/// This player wants to go there. Steam may tell of one click in two ways, so the same once more within 5 s is none.
-/// `found`: nobody has asked for it, the search has found it. So it counts only as long as this player looks for company.
+/// What this program was started with, or started with again. Steam keeps the text, so for the place where this machine is it says nothing new.
+fn Desk.read_start(mut d: Desk) needs { Client } { if wish_in(Client.launch_text()) is .Some(place) && !d.is_at(place) { d.wants_to(place) } }
+/// This player wants to go there. Steam may tell of one click in two ways, so the same once more within 5 s is none. A click on somebody who is at the same place counts as well: whoever has
+/// played on without the others is in one lobby with them and in another match, and only the room knows that.
+/// `found`: nobody has asked for it, the search has found it. So it counts only as long as this player looks for company, and not for the place where they are.
 fn Desk.wants_to(mut d: Desk, place: str, found: bool = false) {
-    if d.is_at(place) || place == d.wished && d.now < d.wished_at + 5 * SECOND { return () }
+    if found && d.is_at(place) || place == d.wished && d.now < d.wished_at + 5 * SECOND { return () }
     d.wished = place.clone()
     d.wished_at = d.now
     d.wishes.retain({ w => w.0 != place })
@@ -656,7 +679,7 @@ fn Desk.wants_to(mut d: Desk, place: str, found: bool = false) {
 }
 fn Desk.is_at(d: Desk, place: str) -> bool { if place_in(place) is .Some(p) { d.is_in(p) } else { place == d.web } }
 fn Desk.wish(mut d: Desk) -> Option<str> {
-    while d.wishes.try_remove(0) is .Some((place, found)) { if !d.is_at(place) && (!found || d.is_seeking()) { return .Some(place) } }
+    while d.wishes.try_remove(0) is .Some((place, found)) { if !found || !d.is_at(place) && d.is_seeking() { return .Some(place) } }
     .None
 }
 
@@ -752,6 +775,7 @@ fn Desk.is_over(mut d: Desk, i: u64, why: net.Why, by_them: bool) needs { Client
     Client.close(w.handle, 0, false)
     let _ = d.wires.try_remove(i)
     if w.told { tells_end(mut d.tidings, w.line(), why) }
+    if why is .Goodbye && !is_person(w.who) && d.others_there().contains(w.who) { d.bye = true }
     d.try_again(w.who, by_them && is_a_no(w.who, why))
     // The first no is what the player hears. That everybody there is busy is said only if nobody has more to say.
     if by_them && (is_a_no(w.who, why) || why is .Busy) && d.aim is .Some(a) && a.fresh && a.no is (.None | .Some(.Busy)) && d.others_there().contains(w.who) { d.aim = .Some(Aim { no: .Some(why), ..a }) }

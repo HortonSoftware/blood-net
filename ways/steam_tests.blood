@@ -771,11 +771,16 @@ impl Story for OneClick {
         e.wait(1_000)
         e.accepts(2, 1)
         let _ = e.meet([1, 2], 6_000)
-        // Where somebody is already is no wish.
+        // Whoever stands at the same place can be in another match, and only the room knows that. So a click counts. The text of the start that Steam still has is none.
         e.wait(5_000)
         e.accepts(2, 1)
         e.wait(1_000)
-        e.is(e.wishes(2).len(), 5, "the wishes after a click on one's own match")
+        e.is(e.wishes(2).len(), 6, "the wishes after a click on the place where Ben is")
+        e.wait(5_000)
+        e.valve.with_mutex { mut v => v.launch(2, "+connect_lobby ${v.lobbies(1)[0]}") }
+        e.wait(1_000)
+        e.is(e.wishes(2).len(), 6, "the wishes after Steam has told of the start once more")
+        e.is(e.is_together([1, 2]), true, "whether they still play together")
     }
 }
 
@@ -1765,6 +1770,43 @@ impl Story for StartsSlowly {
     }
 }
 
+// It runs, and nobody is signing in to it any more: it does not open the game for this account.
+test "a Steam that was found later and says no for a minute is believed" { provide { Night, pretend.Steam(nobody(), 0) } { assert evenings<StaysNo>([.Steam, .Server]) == "" } }
+struct StaysNo {}
+impl Story for StaysNo {
+    fn goes(e: Evening) {
+        let (no, closed) = ("Steam does not open this game for this account.", "Steam was closed. The match goes on without it.")
+        e.valve.with_mutex { mut v => v.closed = [1]; v.says_no = [(2, .NotRunning)] }
+        e.starts(1, .Friends)
+        e.starts(2, .Invited)
+        e.wait(3_000)
+        e.valve.with_mutex { mut v => v.closed = []; v.says_no = [(1, .Refused), (2, .Refused)] }
+        e.wait(50_000)
+        for who in 1..3 { e.is(e.door(who).state, "Steam is not running. Start it and it will be found.", "the door of $who while Steam may only be starting") }
+        e.wait(20_000)
+        for who in 1..3 { e.is(e.door(who).state, no, "the door of $who after a minute") }
+        // Now it is asked once a minute, and the first yes counts.
+        e.valve.with_mutex { mut v => v.says_no = [] }
+        e.wait(30_000)
+        for who in 1..3 { e.is(e.door(who).state, no, "the door of $who before Steam is asked again") }
+        e.wait(45_000)
+        e.is((e.door(1).state, e.door(2).state), ("Friends can join.", "Whoever has the link can join."), "the doors after the first yes")
+        // Whoever ends such a Steam and signs in with another account does not wait for a minute.
+        e.valve.with_mutex { mut v => v.closed = [1]; v.says_no = [(1, .Refused)] }
+        e.wait(3_000)
+        e.is(e.door(1).state, closed, "the door once Steam is closed")
+        e.valve.with_mutex { mut v => v.closed = [] }
+        e.wait(75_000)
+        e.is(e.door(1).state, no, "the door after another minute")
+        e.valve.with_mutex { mut v => v.closed = [1] }
+        e.wait(7_000)
+        e.is(e.door(1).state, closed, "the door once that one is closed too")
+        e.valve.with_mutex { mut v => v.closed = []; v.says_no = [] }
+        e.wait(16_000)
+        e.is(e.door(1).state, "Friends can join.", "the door with a Steam that says yes")
+    }
+}
+
 test "a full queue leaves packets out and never makes them late" {
     provide { Night, pretend.Steam(nobody(), 0) } { assert evenings_with<FullQueue>([.Steam, .Steam], [pretend.Habits { late: 0, twice: 0, ..h } for h in manners()]) == "" }
 }
@@ -1875,6 +1917,33 @@ impl Story for ThrownOut {
             if host == 3 { e.tells(2, .End); e.wait(500) } // and once more with a program that knows nothing of it
         }
         e.is(e.is_together([1, 3]), true, "whether the others are still together")
+    }
+}
+
+// The PC of somebody who was banned hangs, or their game was changed, and Steam lets them stay.
+test "whoever was sent out and stays in the lobby does not hold up its door" {
+    provide { Night, pretend.Steam(nobody(), 0) } { assert evenings_with<StaysInside>([.Steam, .Steam, .Steam], [pretend.Habits { dropped: pretend.NEVER, ..h } for h in manners()]) == "" }
+}
+struct StaysInside {}
+impl Story for StaysInside {
+    fn goes(e: Evening) {
+        e.starts(1, .Friends)
+        for who in 2..4 { e.starts(who, .Nobody) }
+        e.wait(6_000)
+        e.accepts(2, 1)
+        let _ = e.meet([1, 2], 9_000)
+        e.wait(3_000)
+        e.valve.with_mutex { mut v => v.cut.push(2) }
+        e.throws_out(1, 2, true)
+        e.wait(3_000)
+        e.agrees(1, .Everybody)
+        e.wait(5_000)
+        let lobby = e.lobby(1)
+        e.is(lobby.members, [1, 2], "who is in the lobby")
+        e.is((lobby.kind, lobby.data.find({ d => d.0 == "taken" })), (steam.valve.k_ELobbyTypePublic, .Some(("taken", "1"))), "what the lobby says while the door says: ${e.door(1).state}")
+        // Cem looks for any open match.
+        e.world.with_mutex { mut w => let at = w.players[3].at; w.matches[at].guests = .Everybody; w.matches[at].seek = true }
+        let _ = e.meet([1, 3], 45_000)
     }
 }
 
@@ -2174,6 +2243,46 @@ impl Story for ServerGuests {
 }
 
 /// Steam gives a server without an account its number when it signs in, and nobody has said whether it keeps it over a break. Its guests find each other again either way.
+test "a match whose server has gone gets a lobby" {
+    provide { Night, pretend.Steam(nobody(), 0) } {
+        assert evenings<ServerStopped>([.Server, .Steam, .Steam, .Steam]) == ""
+        assert evenings<ServerFell>([.Server, .Steam, .Steam, .Steam]) == ""
+    }
+}
+struct ServerStopped {}
+impl Story for ServerStopped { fn goes(e: Evening) { e.server_goes(false) } }
+struct ServerFell {}
+impl Story for ServerFell { fn goes(e: Evening) { e.server_goes(true) } }
+/// After a goodbye at once, else after a minute. Then a friend comes in over Steam, and whoever starts again finds the match by themselves.
+fn Evening.server_goes(e: Evening, falls: bool) {
+    e.starts(1, .Friends)
+    for who in 2..5 { e.starts(who, .Nobody) }
+    e.wait(6_000)
+    let link = e.door(1).link
+    for who in 2..4 { e.tells(who, .Dial(link.clone())) }
+    let _ = e.meet([1, 2, 3], 12_000)
+    e.wait(2_000)
+    if falls { e.valve.with_mutex { mut v => v.cut.push(1) } }
+    e.tells(1, .End)
+    e.wait(12_000)
+    if falls {
+        e.wait(25_000)
+        e.is((e.lobbies(2), e.lobbies(3)), ([], []), "the lobbies while the server may still come back")
+        e.wait(50_000)
+    }
+    let lobby = e.lobbies(2)
+    e.is((lobby.len(), e.lobbies(3) == lobby), (1, true), "how many lobbies the match has, and whether both are in it")
+    for who in 2..4 { e.is(e.shows(who, "connect"), "+connect_lobby ${lobby.get(0) ?? 0}", "where $who leads their friends") }
+    e.is(e.is_together([2, 3]), true, "whether the two still play together")
+    e.accepts(4, 3)
+    let _ = e.meet([2, 3, 4], 9_000)
+    e.crashes(3)
+    e.wait(1_000)
+    e.starts(3, .Nobody)
+    e.wait(15_000)
+    e.is(e.knows(3), [2, 4], "whom the third player has found again after a crash")
+}
+
 test "a server with another number after a break finds its guests" {
     let all = manners()
     all.append_move([pretend.Habits { renumbers: true, ..h } for h in manners()])
