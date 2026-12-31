@@ -1,12 +1,12 @@
 # Ways to other players
 
-Everything below the room: the service `net.Net`, and Steam, browsers, plain UDP and WebTransport under it, with the programs that belong to them. What a room does with it is in `room.md`, the game is in `game.md`, how one works here and what proves what in `checks.md`. Written for Blood 0.0.26.
+Everything below the room: the service `net.Net`, and Steam, browsers, plain UDP and WebTransport under it, with the programs that belong to them. The room itself is in [room.md](room.md), the game in [game.md](game.md), how one works here and what proves what in [checks.md](checks.md). Written for Blood 0.0.26.
 
-**How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)* or *(assumed)*. A name behind "measured" is the report of that trial, in `from/reports` of the working folder, `C:/Users/Stephen/AppData/Local/blood-net`; a name that begins with `build-`, `review-` or `mend-` is one in its folder `reports`. Everything without a mark is a decision. The interfaces are the files that are named at each part: every signature stands there with its comment, and only `net.Net` stands here as well. Where this text and a file in `main` differ in a name, a signature or a comment, the file is right. Where they differ in a rule, this text is, unless the file has a finer rule with a test for it. Numbers and sentences in quotes are exact: code and tests use them as they stand here.
+**How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)* or *(assumed)*. Everything without a mark is a decision. Every signature stands in its file with a comment; only `net.Net` stands here as well. Where this text and a file differ in a name or a signature, the file is right. Where they differ in a rule, one of the two has a fault. Numbers and sentences in quotes are exact: code and tests use them as they stand here.
 
-**Parts.** [0 The whole](#0-the-whole) · [1 The seam](#1-the-seam) · [2 Steam](#2-steam) · [3 The stand-in for Steam](#3-the-stand-in-for-steam) · [4 Browsers](#4-browsers) · [5 Plain UDP](#5-plain-udp) · [6 WebTransport](#6-webtransport) · [7 The server program](#7-the-server-program) · [8 Strangers](#8-strangers) · [9 Tests](#9-tests) · [10 Map](#10-map) · [11 Open questions](#11-open-questions)
+**Parts.** [0 The whole](#0-the-whole) · [1 The seam](#1-the-seam) · [2 Steam](#2-steam) · [3 The stand-in for Steam](#3-the-stand-in-for-steam) · [4 Browsers](#4-browsers) · [5 Plain UDP](#5-plain-udp) · [6 WebTransport](#6-webtransport) · [7 The server program](#7-the-server-program) · [8 Strangers](#8-strangers) · [9 Tests](#9-tests) · [10 Packages and notices](#10-packages-and-notices) · [11 Open questions](#11-open-questions)
 
-Whoever builds one part needs parts 0 and 1, that part, and its tables in part 9.
+Whoever changes one way, or writes a second one that plays with it, needs parts 0, 1 and 8 and the part of that way.
 
 ## 0 The whole
 
@@ -52,22 +52,26 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
 }
 ```
 
-A page. The browser calls exported functions, so the layers are made anew in every call, and what lasts lies in two shares.
+A page. The browser calls exported functions, so the layers are made anew in every call, and what lasts lies in two shares: what `net.game` and what `web.at` give. `trial/page` is the shortest whole page.
 
 ```blood
-/// What a page keeps between two calls of the browser.
-pub linear struct Kept { table: Shared<Mutex<net.Table>>, web: Shared<Mutex<web.Desk>>, count: u64 = 0 }
+linear struct Kept { ways: Shared<Mutex<net.Table>>, web: Shared<Mutex<web.Desk>>, .. }
+
 @export("frame")
+pub fn frame(page: u64) {
+    let .Some(k) = std.hot.try_box_take<Kept>(page) else { return () }
+    provide { web.page.Js, web.page.Browser, net.Ways.None, web.Live(k.web.share()), net.Lines(k.ways.share()) } { one(..) }
+    if std.hot.try_box_put(page, move k) is .Some(back) { (move back).end() }
+}
 ```
 
-A room in a server program.
+A server: the parent, or one room (`floe/house/main.blood`).
 
 ```blood
-/// A server: the parent, or one room.
 pub fn main() -> u8 needs { net.Ways, std.sys.Env, std.sys.Stdio } {
     let plan = match house.plan(std.os.args()) { .Ok(p) => p, .Err(why) => { std.sys.Stdio.eprintln(why); return 2 } }
-    provide { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks } {
-        let leave = steam.session.leave_in(plan.folder) // asked before the rooms start
+    provide { std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, house.Console.Live, house.Windows } {
+        let leave = steam.session.leave_in(plan.folder) // asked once, before the rooms start
         if plan.room == 0 { return house.keep(plan, 480) }
         provide {
             net.Shelf.Folder(plan.own_folder())
@@ -79,25 +83,27 @@ pub fn main() -> u8 needs { net.Ways, std.sys.Env, std.sys.Stdio } {
     }
     0
 }
-/// A function of its own: a closure right inside `provide` that asks a service itself is refused as soon as a layer starts a thread.
-fn play(mut life: house.Life) needs { net.Net, std.sys.Clock, std.sys.Signals, std.sys.Stdio } { while life.goes_on(0) { life.tell(net.Net.doors()) } }
+/// One match after the other. The whole body stands at `house.hold`.
+fn play(mut life: house.Life) needs { house.Console, net.Net, std.sys.Clock, std.tasks.Tasks } { .. }
 ```
+
+`house.Console.Live` stands in the outer `provide`, so it ends after the ways: until then Windows ends nobody in the middle of a goodbye.
 
 Rules for every way:
 
-1. **Nothing waits.** Every function returns at once. `Client.start` may hold up its caller for a moment, so it runs while nothing is locked ([Starting](#starting-and-ending)). Only the end of the program takes its time: 100 ms with Steam, and up to half a second for the goodbyes on browsers' lines. It waits for no look-up of a name *(measured, build-wires: gone 6, 12 and 51 ms after the last line of `main`, in the middle of a look-up of 8 s; review-wires)*.
+1. **Nothing waits.** Every function returns at once. `Client.start` may hold up its caller for a moment, so it runs while nothing is locked ([Starting](#starting-and-ending)). Only the end of the program takes its time: 100 ms with Steam, and up to half a second for the goodbyes on browsers' lines. It waits for no look-up of a name *(measured: gone 51 ms after the last line of `main` at the latest, in the middle of a look-up of 8 s)*.
 2. **Two threads.** The room's second thread goes on while the game is busy. So any two functions of `net.Net` may run at the same time. Each layer keeps all it knows in one `Mutex`. Calls go only downwards, so two threads cannot block each other for good.
 3. **Time and chance come only from `std.sys.Clock` and `std.sys.Random`.** Sending comes only from the lower half.
 4. **Whatever comes from outside is checked before it is used.** A sum that overflows, an index out of range and a slice past the end each end the program. Every function that reads bytes or text gives `.None` or `false` for anything it does not know. That holds for `Hello.read`, `Badge.read`, `Ask.read`, `Answer.read`, `udp.Word.read`, `card_of`, `sdp_of`, `code_in`, `place_in`, `wish_in`, every `read` in `steam.valve` and `Seal.unwrap`.
 5. **What fails in one way is told at its door and stays there.** A way in trouble answers `send` with `false`, tells `Shut` for its lines, and hands calls down as before.
-6. **In `main` the braces of `provide` hold the call of a named function.** A closure right there that asks a service itself is refused as soon as a layer starts a thread: "a dedicated thread cannot reach a layer with state" *(seen with `blood check`; through a named function the same is accepted)*.
-7. **A layer with a parameter or with state starts no thread that uses what the layer was given.** `blood check` lets it pass, `blood test` and `blood build` refuse it with "captures a non-Portable value" *(seen, build-wires)*. So whoever writes such a layer builds one test of it at once. The way out: the thread gets a layer of its own, as `web.wires.Live` gives its thread `Dns.Live` and `TlsRoots.Live`.
+6. **In `main` the braces of `provide` hold the call of a named function.** A closure right there that asks a service itself is refused as soon as a layer starts a thread: "a dedicated thread cannot reach a layer with state" *(measured)*.
+7. **A layer with a parameter or with state starts no thread that uses what the layer was given.** `blood check` lets it pass, `blood test` and `blood build` refuse it with "captures a non-Portable value" *(measured)*. So whoever writes such a layer builds one test of it at once. The way out: the thread gets a layer of its own, as `web.wires.Live` gives its thread `Dns.Live` and `TlsRoots.Live`. A made-up `Dns` under that layer is therefore never asked.
 
 ## 1 The seam
 
 ### The service
 
-This block stands word for word in `room.md` as well. Neither side changes it alone.
+This block is `net/ways.blood`, and it stands word for word in [room.md](room.md) as well. All three change together.
 
 ```blood
 /// No packet of a room is larger. Every way carries this much in one piece, with all that it wraps around it.
@@ -111,7 +117,7 @@ pub struct Peer { pub id: u64 }
 pub struct Who {
     /// The number of this start of their program. Another start is another number, also on the same PC. The upper 32 bits come from the
     /// player's key, which one running program has at a time: whoever comes back with the same ones has started the game again on the
-    /// same PC, and what ran there before is gone for good (new).
+    /// same PC, and what ran there before is gone for good.
     pub start: u64 = 0
     /// All that is proven, the strongest first: "steam:7656..." or "key:" and 64 hex letters. Theirs tomorrow too. A seat
     /// belongs to whoever proves one of these. Empty: nobody vouches for them.
@@ -271,7 +277,7 @@ What the comments do not say:
 - **`send`** makes no queue anywhere. A packet that a line cannot take now is left out, and the room says everything again.
 - **`part`** closes for good and tells nothing back. The same person may come again as another peer, unless they are banned. With `Goodbye` it says that this machine leaves their match. A room says it to everybody of a match that it leaves, after its last words.
 - **`who`** may know more later: a name, a second id, the owner of a borrowed copy, and whether they are `there`. Ask again once a second.
-- **`who(peer).there`** says who may answer for the place of the last `dial` (new). Their greeting has named one of the places that are tried for it, or the room or lobby into which that way has got (after a ban a room has another link, and with a ticket the old one still leads there), or a way has met them at the address that was asked for: `Proof.place`, which plain UDP fills in for an address and Steam for a server. Once so, it stays so until the next `dial` or `open`, because whoever sets out themselves names no places any more. Everybody else only stands at the door, and a room takes no answer from them ([Strangers](#8-strangers)).
+- **`who(peer).there`** says who may answer for the place of the last `dial`. Their greeting has named one of the places that are tried for it, or the room or lobby into which that way has got (after a ban a room has another link, and with a ticket the old one still leads there), or a way has met them at the address that was asked for: `Proof.place`, which plain UDP fills in for an address and Steam for a server. Once so, it stays so until the next `dial` or `open`, because whoever sets out themselves names no places any more. Everybody else only stands at the door, and a room takes no answer from them ([Strangers](#8-strangers)).
 - **`shut`** leaves every place. After it all functions but `now`, `wish`, `who`, `doors`, `friends` and `rooms` do nothing until the next `open` or `dial`. It also ends this start: `who(.None).start` is another number from then on, because a room that was closed has forgotten what it promised. To everybody else the next room of this program is somebody new. News that still wait are thrown away and every peer is forgotten, without a `Left`: whoever comes to the next room is told with `Came`, under another number.
 - **`Hidden(true)`** says that this machine may be stopped. A page behind another tab goes on by the beat of a worker ([Hidden pages](#hidden-pages)), but a phone stops it whenever it likes.
 
@@ -279,7 +285,7 @@ What the comments do not say:
 
 `net/why.blood`: 18 reasons with their numbers, 0 to 17, and for each the sentence for the one to whom it happens. A number that this version does not know is a goodbye.
 
-The numbers travel in three places: in `BYE`, as Steam's end reason (1,000 + number), and in `NO` of the meeting server. Version 1 of all three knows 0 to 17. So none ever gets a second meaning.
+The numbers travel in `BYE`, as Steam's end reason (1,000 + number), in `NO` of the meeting server, and in `OK` and `CLOSE` of plain UDP. So none ever gets a second meaning.
 
 ### The service under it
 
@@ -293,14 +299,14 @@ A way promises besides:
 - **Whoever has a seat is never given up.** A way goes on trying to get a line to each id in `Sign.seated` that it can reach, also after `Left`. As long as it has none, at most 5 s lie between two tries. The match may stand still because of a router that starts again, and it has to go on when that is over.
 - It makes a place of its own only when this machine holds the room, and it is in none and on its way into none. To any other place it goes only by `dial`.
 - **From a `dial` that it takes until the next `open`, its sign is that of another match.** So it makes no place, writes nothing into the one that it is in, and asks no bans. After a `dial` of its own `net.Lines` calls `open` at once.
-- One of its own things and one from below come in turn, so that a way that is flooded does not starve those under it. Write it once as `fn next_of(own_first: bool, ..)` with a flag that turns over in the desk.
+- One of its own things and one from below come in turn, so that a way that is flooded does not starve those under it (`next_of` in each way).
 - `wish`, `proof`, `places`, `doors`, `friends`, `rooms` give their own first, then those from below. So the doors stand in the order Steam, Link, Address.
 
 ### Many lines, one peer
 
 `net/lines.blood`. `net.Lines(net.game("floe", 3))` makes one `Net` out of all ways, and stands over every one of them. `net.game` takes the name of the game and the number of its rules: two games meet only if both agree. It needs `Ways`, `Shelf`, `std.sys.Clock` and `std.sys.Random`. A page keeps its own share of what `net.game` gives from one call to the next and hands in `kept.table.share()`.
 
-`Lines` keeps no lock while it asks the ways for news, because Steam's start may take a moment. Two tidings can then be looked at in the wrong order. That does no harm: a tiding of a line that is not known is dropped, and a line that never greets is closed after 5 s.
+`Lines` keeps no lock while it asks the ways for news, because Steam's start may take a moment. Two tidings can then be looked at in the wrong order. That does no harm: a tiding of a line that is not known is dropped, and a line that never greets is closed after 5 s. A line that leads to this program itself is closed with `Busy`.
 
 **The first byte on a line.**
 
@@ -321,7 +327,7 @@ Anything else is dropped.
 | 1 | 1 | `GREETING` = 1, the version of this table |
 | 2 | 1 | `mine`: the number of this greeting. It starts with 1 and goes up by one when anything after byte 3 changes. After 255 comes 1 |
 | 3 | 1 | `yours`: the newest greeting of the other side that was taken; 0: none |
-| 4 | 8 | `start`: the number of this start of the program, another one after each `shut`; never 0. Lower 32 bits: drawn. Upper 32 bits: the first four bytes of the player's public key (`net-key`), little-endian (new). So the room can tell the same PC, started again, from a second PC of the same person (`room.md` 6.8) |
+| 4 | 8 | `start`: the number of this start of the program, another one after each `shut`; never 0. Lower 32 bits: drawn. Upper 32 bits: the first four bytes of the player's public key (`net-key`), little-endian. So the room can tell the same PC, started again, from a second PC of the same person (`room.md` 6.8) |
 | 12 | 4 | the number of the game's rules |
 | 16 | 1 + up to 32 | the game's name |
 | then | 1 + up to 64 | the player's name |
@@ -340,7 +346,7 @@ Too long, cut short, bytes left over, no UTF-8, `start` 0, another version: not 
 
 **A ban holds at once for whoever comes, and after 3 s for a line that stands.** Then `net.Lines` closes it with `Banned`. Until then the room tells them why: it says `NO` for two seconds and parts from them after that. An owner who becomes known later stands in `Who.owner`, and the room sends them out.
 
-**Which lines belong together.** Two lines are the same peer if all of this holds: the greetings carry the same `start`; the id proven on the first stands in the second one's greeting; and the id proven on the second stands in the first one's greeting. If one of these is missing they are two peers. A `start` alone proves nothing: anybody who heard it could repeat it.
+**Which lines belong together.** Two lines are the same peer if all of this holds: the greetings carry the same `start`; the id proven on the first stands in the second one's greeting; and the id proven on the second stands in the first one's greeting. If one of these is missing they are two peers. A `start` alone proves nothing: anybody who heard it could repeat it. If only one of the two proofs fits, the line waits up to 2 s for a newer greeting, because an id may just have changed. Two peers that turn out later to be one start are joined.
 
 A machine may get another id while it runs: a player whose Steam is signed in to another account, or a server whose number at Steam changes ([Under another number](#under-another-number)). Then its greeting names the one before as well, and the way proves both on the new line. The last one that it gives is the one by which this side has known the machine, and it counts here.
 
@@ -348,7 +354,7 @@ A machine may get another id while it runs: a player whose Steam is signed in to
 
 **`Came`** is told when a greeting of theirs was taken and ours was confirmed. From then on both sides take packets. It comes again after `Lost`, with the same peer.
 
-**Everything goes out on every line.** `send` puts the packet on each line of the peer that is greeted. A line is left out only when its way says no. Nothing is chosen, nothing is switched, and a packet that comes twice goes to the room twice: the room knows what it has. Two PCs can have five lines: two over Steam, one through the meeting server, one over WebRTC, one over UDP. A page has at most three to anybody. The cost is small: a player sends about 2 KB/s to each other one on each line *(measured, room-moves)*.
+**Everything goes out on every line.** `send` puts the packet on each line of the peer that is greeted. A line is left out only when its way says no. Nothing is chosen, nothing is switched, and a packet that comes twice goes to the room twice: the room knows what it has. Two PCs can have five lines: two over Steam, one through the meeting server, one over WebRTC, one over UDP. A page has at most three to anybody. The cost is small: a player sends about 2 KB/s to each other one on each line *(measured)*.
 
 **Silence.** A line's silence is counted in the steps of whoever counts: each call of `next` adds the time since the last call, but at most 100 ms. A program that stood still for a minute has therefore not heard a minute of silence.
 
@@ -384,15 +390,18 @@ A match has at most one Steam lobby and one room of the meeting server. `net.Lin
 
 What `net/lines.blood` does step by step:
 
-- **`dial`.** `Ways.knows` says which place the text means; none: `false`. This player is there already, or their match has this address and whoever was met there still has a line: `Refused(.NoAnswer)`. The same place as the `dial` under way: nothing. Else `Ways.leave` for what the last `dial` tried, and `Ways.dial`. **The address of the present match is never left** as long as this player is in it, also not when they ask for it once more or a `dial` came to nothing. Else the way forgets a server without a player, and nobody calls it when the network is back *(measured: review-udp)*.
-- **The next `open` ends it.** With a host who was not in the match before it has led into theirs: `Ways.leave` for every place and address of the old match. Of what was tried, what the host names belongs to the match now; of a kind that the host does not name, the one where this machine has got in (`Ways.places()`); and the address, if the host can be there. `Ways.leave` for the rest. With any other sign it has not: `Ways.leave` for what was tried, also if that has got another code since, `Ways.dial` for the places of this match again, and then `Ways.open` with its sign.
+- **`dial`.** `Ways.knows` says which place the text means; none: `false`. This player is there already, or their match has this address and whoever was met there still has a line: `Refused(.NoAnswer)`. The same place as the `dial` under way: nothing. Else `Ways.leave` for what the last `dial` tried, and `Ways.dial`. **The address of the present match is never left** as long as this player is in it, also not when they ask for it once more or a `dial` came to nothing. Else the way forgets a server without a player, and nobody calls it when the network is back *(measured)*.
+- **The next `open` ends it.** With a host who was not in the match before it has led into theirs: `Ways.leave` for every place and address of the old match, and whoever stands at the door and belongs elsewhere hears `NotInvited`. Of what was tried, what the host names belongs to the match now. Of a kind that the host does not name it is the one that somebody else of that match names; else the one where this machine has got in (`Ways.places()`), if the host was met there or names another place that was tried. And the address, if the host can be there. `Ways.leave` for the rest. With any other sign it has not: `Ways.leave` for what was tried, also if that has got another code since, `Ways.dial` for the places of this match again, and then `Ways.open` with its sign.
 - **Somebody sits in this match** if they are `Sign.host`, or if one of their proven ids stands in `Sign.seated` or `Sign.house`. So a server without a player belongs to its match also while a player's machine holds the room, because the server stood still or its network was bad for a moment.
 - Every `Refused` that the room hears comes with the way back and with `Ways.open` for the sign that stands.
+- **A `dial` ends by itself** after 36 s, or after 6 s at the address of the present match, if no way has said anything.
+- **A guest leaves a place where only strangers are.** If for 3 s nobody but people without a seat, who are not where the host is, have named it, it is no place of this match. One that the host has named stays until the host names another one.
+- **Whoever leaves and can tell nobody leaves the places as well**: their sign has nobody else in it, and of the others none was known to the room. Otherwise their lobby and their room would lead others to nobody.
 
 While a `dial` is under way:
 
 - **This machine's greeting names no places.** Otherwise two who are on the way into the same match would lead each other to where they come from.
-- **Only the greeting of whoever is `there` counts.** Of what it names, each kind of place that was not tried yet is tried as well, but never one of the present match. The host may be a page although the invitation led into a lobby. Whoever only calls this player leads them nowhere.
+- **Only the greeting of whoever is `there` counts.** Of what it names, each kind of place that was not tried yet is tried as well, but never one of the present match. The host may be a page although the invitation led into a lobby. A place that nobody names any more is left again. Whoever only calls this player leads them nowhere. Somebody who names a third match is told to the room only after 5 s.
 - **Only whoever is there can end it.** Another version of the game or a goodbye counts if their greeting names a place that is tried, or if the way has met them at the address that was asked for. A stranger at this player's own door ends nothing. A line on which nobody greets for 5 s counts too, over UDP only at that address: over the other ways nothing tells where it leads.
 - **A way that did not get in is asked no more, but its reason is kept.** As long as somebody from there has a line, the room still waits for their answer. When that line goes, the player reads the reason: whoever a crowd has pushed out of the room of the meeting server hears `Busy` after 3 s, and not `NoAnswer` after half a minute.
 - **Nobody is asked whether this match has banned them.** Whoever was thrown out here may hold the other one. The room gives them no seat here all the same.
@@ -401,7 +410,7 @@ While a `dial` is under way:
 
 Silence does not count for these 30 s, they begin anew afterwards: the page of whoever has just set out for this match may stand still before the room has answered. With `NotInvited` they would stay outside when it wakes up. Whoever has not been heard for 60 s has left, `Silent`.
 
-**Back after a crash.** While somebody else has a seat, `net.Lines` writes the time, the places and an address into `net-last` on the shelf: at every change, and once a minute. The address is the one that led into this match, as long as whoever let this player in there has a line. Else it is the one to which a line of plain UDP goes: that of whoever holds the match, and on the machine that holds it that of the first in `Sign.seated`, who is the next to hold it. Without a line it stays as it was. So a player who hosts by address and has dialled nobody is back after a crash as well: they need no word there, because they have a seat, and the calls of the others to them keep the way through their routers open. It does so after it has given back its lock, so that no packet waits for a slow disk. `shut`, leaving, and a match in which nobody else has a seat any more empty it. So a program that finds something there, at most 5 minutes old, was ended without a goodbye the last time, and its seat is still kept. Three seconds after the start it calls `Ways.dial` for the first of them by itself, and tells nobody. When a greeting of somebody there is taken, it gives that place as a wish, and the room's `dial` finds the way made already. `Refused`, or nobody within the 35 s: `Ways.leave`, and the next one. So whoever only started the game never reads a refusal. It tries none if by then the ways had a wish of their own, the player has dialled or opened the door, or `Sign.seated` does not name this player: a server stays where it is.
+**Back after a crash.** While somebody else has a seat, `net.Lines` writes the time, the places and an address into `net-last` on the shelf: at every change, and once a minute. The address is the one that led into this match, as long as whoever let this player in there has a line. Else it is the one to which a line of plain UDP goes: that of whoever holds the match, and on the machine that holds it that of the first in `Sign.seated`, who is the next to hold it. Without a line it stays as it was. So a player who hosts by address and has dialled nobody is back after a crash as well: they need no word there, because they have a seat, and the calls of the others to them keep the way through their routers open. It does so after it has given back its lock, so that no packet waits for a slow disk. `shut`, leaving, and a match in which nobody else has a seat any more empty it. So a program that finds something there, at most 5 minutes old, was ended without a goodbye the last time, and its seat is still kept. Three seconds after the start it calls `Ways.dial` for the first of them by itself, and tells nobody. When a greeting of somebody there is taken, it gives that place as a wish, and the room's `dial` finds the way made already. First come the places where this machine itself was, then the address, then the others. `Refused`, or nobody within the 35 s: `Ways.leave`, and the next one. Meanwhile the ways do not see the sign of a player alone behind a shut door: with it they would leave the place that is being tried. So whoever only started the game never reads a refusal. It tries none if by then the ways had a wish of their own, the player has dialled or opened the door, or `Sign.seated` does not name this player: a server stays where it is.
 
 ### What is kept on a machine
 
@@ -420,7 +429,7 @@ A game takes any other name, and its own never begins with `net-`. Else its save
 
 Banned people are remembered by the game, by their `Player.id`. In a page the same two functions go to `localStorage`, and in a second tab to `sessionStorage` ([The page's JavaScript](#the-pages-javascript)).
 
-A lock file, `in-use`, belongs to the first program that opens the folder (`std.sys.Fs.try_lock_path`; `LockFileEx` on Windows *(read: Blood's `std/sys`)*). A second one beside it is another player with a key for this one time. All its ways get the same key, because what it puts there stays until it ends: a room knows somebody by their key (`room.md` 3.1). If the first one crashes, the system lets go of the lock.
+A lock file, `in-use`, belongs to the first program that opens the folder. A second one beside it is another player with a key for this one time. All its ways get the same key, because what it puts there stays until it ends: a room knows somebody by their key (`room.md` 3.1). If the first one crashes, the system lets go of the lock.
 
 What is there and cannot be read just now, because a scanner or a backup has the file, is not written over. `get` gives nothing then, and what is put under that name lasts until the program ends. So for one time this player is a stranger, or starts a game without their save, and the next time everything is there again. Written over is only what is missing, too long, or a key of the wrong length.
 
@@ -432,12 +441,12 @@ For ways where no Steam says who somebody is: the meeting server and plain UDP.
 
 - **What lasts:** an Ed25519 key. It stays on the PC or in the browser. Its public half is who the player is: `key:` and 64 hex letters.
 - **What lives as long as the program:** an X25519 key. Its public half is signed by the lasting key over `blood-net badge 1` and the 32 bytes.
-- **The secret of two programs:** X25519 of both, then HKDF-Extract with SHA-256. Salt: `blood-net seal 1`, then both whole badges, 128 bytes each, first the one with the smaller `start`. Then HMAC-SHA-256 with `up` and with `down`: two keys, one for each direction. The one with the smaller `start` sends with `up`. With only the two starts in the salt somebody on the way could sign another player's start with a key of their own, swap the badge, and be taken for that player *(found by the builder of `udp`; the test "nobody on the way puts their own name on somebody else's line" fails without it)*.
+- **The secret of two programs:** X25519 of both, then HKDF-Extract with SHA-256. Salt: `blood-net seal 1`, then both whole badges, 128 bytes each, first the one with the smaller `start`. Then HMAC-SHA-256 with `up` and with `down`: two keys, one for each direction. The one with the smaller `start` sends with `up`. With only the two starts in the salt somebody on the way could sign another player's start with a key of their own, swap the badge, and be taken for that player (the test "nobody on the way puts their own name on somebody else's line").
 - **A sealed packet:** a count of 8 bytes, ChaCha20-Poly1305 over the content with nonce 4 zero bytes and the count, a tag of 16 bytes. One count for all lines of one `Keys`, so it never comes twice under one key.
 - **Repeats:** a window of 1,024 counts. Older ones and repeated ones do not open. No sum in this check may overflow: the count comes from a stranger. `count + LATE` would end the program for a count near 2^64.
 - **Who stands behind it:** all of this is in `std.crypto` (`ed25519_*`, `x25519_*`, `hkdf_sha256_extract`, `hmac_sha256`, `chacha20_poly1305_*`). Nobody has audited it *(read: Blood's guide)*. It is for games among friends.
 
-Each way calls `new_keys()` for itself. Both get the same lasting key and different keys for this start, so no two ways count under one secret.
+Each way calls `new_keys()` for itself. Both get the same lasting key and different keys for this start, so no two ways count under one secret. A way remembers the starts it has met, up to 1,024. Only the last 16 that it does not need stay whole; of the others it keeps the SHA-256 of the badge and the newest count, 40 bytes, so that nothing opens a second time when they come back and a server does not grow with everybody who was there once.
 
 ## 2 Steam
 
