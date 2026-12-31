@@ -34,11 +34,11 @@ fn a_pad<P: Pad + Copy + Default>(mut t: std.Tape) -> P {
 }
 fn a_seat<P: Pad + Copy + Default>(mut t: std.Tape) -> Seat<P> { match t.pick(4) { 0 => .Empty, 1 => .Away, _ => .Here(a_pad(mut t)) } }
 fn a_row<P: Pad + Copy + Default>(seats: u64, mut t: std.Tape) -> Vec<Seat<P>> { [a_seat(mut t) for _ in 0..seats] }
-/// Some of these words are only lent, by somebody who had said yes to no more than `num`.
-fn some_lent(speaks: u64, num: u64, mut t: std.Tape) -> (u64, u64) {
-    let (less, other): (u64, u64) = (0, a_number(mut t))
-    for p in 0..PLACES { if life_of(speaks, p) > 0 && t.bool() { less |= 1 << p } }
-    if num == 0 || less == 0 { (0, 0) } else { (less, rank(std.num.min(num, other), any_of(32, mut t))) }
+/// Some of these words are only lent, each by somebody who had said yes to no more than `num`.
+fn some_lent(speaks: u64, num: u64, mut t: std.Tape) -> (u64, [u64; 9]) {
+    let (less, need): (u64, [u64; 9]) = (0, [0; 9])
+    for p in 0..PLACES { if num > 0 && life_of(speaks, p) > 0 && t.bool() { less |= 1 << p; need[p] = rank(std.num.min(num, a_number(mut t)), any_of(32, mut t)) } }
+    (less, need)
 }
 fn a_said<P: Pad + Copy + Default>(mut t: std.Tape) -> Said<P> {
     let (num, other) = (if t.pick(8) == 0 { 0 } else { a_number(mut t) }, a_number(mut t))
@@ -206,7 +206,7 @@ test "packets: their bytes are those of format 1" {
     let busy = after_head(PLAYER, 0, 7)
     Said { idle: 5, ..said.clone() }.write(mut busy)
     assert std.enc.hex_str(busy.finish()) == "010207000000cd1814008005e000890700000b"
-    let (full, some) = (after_head(PLAYER, 0, 7), after_head(PLAYER, 0, 7))
+    let (full, some, two) = (after_head(PLAYER, 0, 7), after_head(PLAYER, 0, 7), after_head(PLAYER, 0, 7))
     let loud = Said {
         state: 8_208, adrift: true, heir: .Some(9 << 4 | 2), speaks: one(2, 9), fit: 2, listed: false, order: .Some(Order { what: 2, place: 4, life: 77 })
         want: .Some(Want { at: 1_000, tick: 2_000, below: 26, have: 0x8000_0000_0000_0001 }), pads: [net.lab.Press { x: 4, ..press }, net.lab.Press { x: 4, ..press }, net.lab.Press { x: -1, push: true }], ..said
@@ -214,8 +214,14 @@ test "packets: their bytes are those of format 1" {
     loud.write(mut full)
     assert std.enc.hex_str(full.finish()) == "010207000000cd18140000102000000596440020010000000000959ad1070000a00f000034100000000000000008241e00304cc0ff03"
     // The word that it has was only lent.
-    Said { less: 1 << 2, need: rank(8_208, 123_460), ..loud }.write(mut some)
+    Said { less: 1 << 2, need: [rank(8_208, 123_460); 9], ..loud.clone() }.write(mut some)
     assert std.enc.hex_str(some.finish()) == "010207000000cd181400001020000005964400200100000000400244e20100102000002a35a30f0000401f000068200000000000000010483c00609880ff07"
+    // Two of them, of the places 2 and 8, and for each of them how much its owner knew.
+    let known: [u64; 9] = [0; 9]
+    known[2] = rank(8_208, 123_460)
+    known[8] = rank(10_289, 5)
+    Said { speaks: one(2, 9) | one(8, 77), less: 1 << 2 | 1 << 8, need: known, ..loud }.write(mut two)
+    assert std.enc.hex_str(two.finish()) == "010207000000cd181400001020000005964400200100000080668244e201001020000005000000312800002a35a30f0000401f000068200000000000000010483c00609880ff07"
     let short = after_head(ROOM, 0, 7)
     word.write([], mut short)
     assert std.enc.hex_str(short.finish()) == "01030700000031280000de9b57d307000000ffffefbeadde"
@@ -288,12 +294,18 @@ test "packets: a value that nobody can have is refused with its packet" {
     assert !reads_said(said_bytes(Said { life: 0, ..plain(num) })) && reads_said(said_bytes(Said { life: 127, ..plain(num) }))
     for (heir, fine) in [(127u64 << 4 | 8, true), (1u64 << 4 | 9, false), (8u64, false)] { assert reads_said(said_bytes(Said { heir: .Some(heir), ..plain(num) })) == fine }
     // Only a word that is there can be lent, and only by somebody who had said yes to no more.
-    let lent = Said { speaks: one(3, 5), less: 1 << 3, need: rank(num, 9), ..plain(num) }
+    let lent = Said { speaks: one(3, 5), less: 1 << 3, need: [rank(num, 9); 9], ..plain(num) }
     assert reads_said(said_bytes(lent)) && !reads_said(said_bytes(Said { less: 1 << 2, ..lent.clone() })) && !reads_said(said_bytes(Said { less: 3 << 2, ..lent.clone() }))
-    assert !reads_said(said_bytes(Said { need: 9, ..lent.clone() })) && !reads_said(said_bytes(Said { need: rank(number_above(num, 0, 1), 0), ..lent.clone() }))
+    // Each of them says how much its owner knew, and one that nobody can have known is enough.
+    let two = Said { speaks: one(3, 5) | one(6, 1), less: 1 << 3 | 1 << 6, ..lent.clone() }
+    assert reads_said(said_bytes(two))
+    for wrong in [9u64, rank(number_above(num, 0, 1), 0)] {
+        assert !reads_said(said_bytes(Said { need: [wrong; 9], ..lent.clone() }))
+        for p in [3u64, 6] { let x = two.clone(); x.need[p] = wrong; assert !reads_said(said_bytes(x)) }
+    }
     // It says that there are such words, and then there are none.
     let none = Bits.new()
-    for (value, bits) in [(1u64, 7u64), (num, 32), (1, 1), (0, 12), (1, 1), (0, 9), (rank(num, 9), 64), (0, 43)] { none.put(value, bits) }
+    for (value, bits) in [(1u64, 7u64), (num, 32), (1, 1), (0, 12), (1, 1), (0, 9), (0, 43)] { none.put(value, bits) }
     assert !reads_said(none.finish())
     let order = Order { what: 1, place: 8, life: 1 }
     assert reads_said(said_bytes(Said { order: .Some(order), ..plain(num) })) && !reads_said(said_bytes(Said { order: .Some(Order { place: 9, ..order }), ..plain(num) }))
