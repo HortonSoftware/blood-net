@@ -22,19 +22,22 @@ extern service Heap {
     fn take(heap: u64, how: u32, size: u64) -> u64 = "HeapAlloc"
     fn give_back(heap: u64, how: u32, block: u64) -> i32 = "HeapFree"
 }
-// 48 MB in small blocks, and every second one is given back. No page is free by that, so the program has as much memory as before, but only half of it is held.
+// 48 MB in small blocks and 40 MB in a large one, for which Windows takes pages beside the heap. Every second small one is given back. No page is free by that, so the program has as much memory as before, but only half of
+// the 48 MB is held.
 test "what lies free between blocks that are in use is told apart from what is held" {
     provide { std.sys.Host, Windows, Heap } {
         let (me, heap) = (std.sys.Process.pid(), Heap.own())
         let before = held_by(me) ?? Held {}
+        let large = Heap.take(heap, 0, 40_000_000)
         let blocks = [Heap.take(heap, 0, 3_000) for _ in 0..16_000u64]
         let during = held_by(me) ?? Held {}
         for i in 0..blocks.len() { if i % 2 == 0 { let _ = Heap.give_back(heap, 0, blocks[i]) } }
         let after = held_by(me) ?? Held {}
         for i in 0..blocks.len() { if i % 2 == 1 { let _ = Heap.give_back(heap, 0, blocks[i]) } }
-        assert blocks.all({ b => b != 0 })
-        assert near(during.bytes, before.bytes, 48) && near(during.free, before.free, 0)
-        assert near(after.bytes, before.bytes, 24) && near(after.free, before.free, 24)
+        let _ = Heap.give_back(heap, 0, large)
+        assert large != 0 && blocks.all({ b => b != 0 })
+        assert near(during.bytes, before.bytes, 88) && near(during.free, before.free, 0)
+        assert near(after.bytes, before.bytes, 64) && near(after.free, before.free, 24)
     }
 }
 /// Whether that is so many MB more, give or take what other tests do in the same program.

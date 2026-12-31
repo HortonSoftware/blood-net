@@ -28,8 +28,8 @@ const HEAPS_AND_BLOCKS: u32 = 0x4 | 0x10
 const ROOM: u64 = 64 * 1024 * 1024
 
 /// `bytes`: what a program has taken for itself alone, whether that is in the memory of the PC right now or not, except for the stacks of its threads and for what lies free on its heaps. `free`: how much lies free there, in
-/// gaps between blocks that are in use. The next blocks come there, and Windows takes and gives back such pages as it likes. `threads`: how many of those it has. Windows starts threads of its own in each program and ends them
-/// again, with 60 KB of stack each.
+/// gaps between blocks that are in use and in places that Windows keeps for more of them. The next blocks come there, and Windows takes and gives back such pages as it likes. `threads`: how many of those it has. Windows
+/// starts threads of its own in each program and ends them again, with 60 KB of stack each.
 pub struct Held { bytes: u64 = 0, free: u64 = 0, threads: u64 = 0 }
 
 /// Of the program with this number. Nothing if it has ended.
@@ -47,30 +47,33 @@ pub fn held_by(pid: u32) -> Option<Held> needs { Windows } {
     .Some(Held { bytes: held.bytes - free, free, threads: held.threads })
 }
 
-/// How much lies free on the heaps of a program. 0 if Windows does not say it: then all of it counts as held.
+/// How much the heaps of a program have that no block is using. 0 if Windows does not say it: then all of it counts as held.
 fn lies_free(pid: u32) -> u64 needs { Windows } {
     let room = Windows.takes_room(ROOM, 0)
     if room == 0 { return 0 }
     defer { let _ = Windows.gives_room_back(room) }
     if Windows.lists_heaps(pid.to_u64(), HEAPS_AND_BLOCKS, room) != 0 { return 0 }
-    // The 15th word of the room says where the heaps are. There is their number, and then twelve words for each: how many blocks it has is the upper half of the fifth, and where they are the eleventh. Each block has four
-    // words. The first two are its size and what it is.
+    // The 15th word of the room says where the heaps are. There is their number, and then twelve words for each: the fourth is how much it has taken, the upper half of the fifth how many blocks are on it, and the eleventh
+    // where they are listed. Each block has four words there. The first two are its size and what it is. Some places are in no list, so what is free is what no block uses.
     let (heaps, free) = (words(room, 15)[14], 0u64)
     for h in 0..words(heaps, 1)[0] & 0xFFFF_FFFF {
-        let heap = words(heaps + 8 + 96 * h, 12)
+        let (heap, used) = (words(heaps + 8 + 96 * h, 12), 0u64)
         for i in 0..heap[4] >> 32 {
             let block = words(heap[10] + 32 * i, 2)
-            if is_free(block[1]) { free += block[0] }
+            if is_used(block[1]) { used += block[0] + HEAD }
         }
+        free += heap[3] - std.num.min(used, heap[3])
     }
     free
 }
+/// What Windows writes in front of each block.
+const HEAD: u64 = 16
 /// So many words that stand there in this program's own memory, the rest is 0.
 @repr(C)
 struct Words { each: [u64; 15] }
 fn words(at: u64, count: u64) -> [u64; 15] needs { Windows } { let w = Words { each: [0; 15] }; Windows.copy(mut w, at, 8 * count); w.each }
-/// A block that is neither in use (1) nor the head of a region (2) nor a place that has no memory yet (0x100 and 0x1000).
-fn is_free(kind: u64) -> bool { kind & 0x1103 == 0 }
+/// A block in use (1), not the head of a region (2), nor a large one that has pages of its own beside the heap (0x4000).
+fn is_used(kind: u64) -> bool { kind & 0x4003 == 1 }
 
 /// On the way through the memory of a program, from its first page on. `held`: in the pieces that lie behind. `sum`: what is taken of the piece in which it is, and `stack`: whether that is a stack.
 struct Walk { held: Held = Held {}, piece: u64 = 0, sum: u64 = 0, stack: bool = false }
