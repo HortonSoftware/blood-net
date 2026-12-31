@@ -386,22 +386,29 @@ test "lease: nobody runs more than 127 ticks beyond the last settled one, howeve
     }
     assert "$most, ${s.num() >> 11 > (m >> 11) + 10}" == "127, true"
 }
-// Five players, and each packet takes 300 ms. A new number settles its first tick only when the farthest one has answered, so everybody waits longer after a yes.
+// Five players, and each packet takes 300 ms. A new number settles its first tick only when the farthest one has answered, so everybody waits longer after a yes. How long it all
+// takes hangs on the step in which the room crashes: whether two of them ask at once. So five of these are measured.
 test "patience: after a yes everybody waits longer, so five far players go on sooner" {
-    let l = started(5, Line { way: 18, more: 2 }, 1)
-    l.play(200)
-    l.crash(0)
-    let after: u64 = 0
-    for k in 1..900u64 { l.play(1); if l.whole() && l.holder() is .Some && l.at_place(1).settled > l.at_place(1).term.start { after = k; break } }
-    assert "$after: ${after > 0 && after < 280}" == "$after: true"
+    let waits: Vec<u64> = []
+    for w in 0..5u64 {
+        let l = started(5, Line { way: 18, more: 2 }, 1)
+        l.play(200 + 12 * w)
+        l.crash(0)
+        let after: u64 = 900
+        for k in 1..900u64 { l.play(1); if l.whole() && l.holder() is .Some && l.at_place(1).settled > l.at_place(1).term.start { after = k; break } }
+        waits.push(after)
+    }
+    waits.sort()
+    assert "$waits: ${waits[2] < 280 && waits[4] < 600}" == "$waits: true"
 }
 
 // The chair of E gets another life, and after the last tick that B has of that room it hears of that: E was back at once, or somebody else sits there now. Then the room is gone, and
 // B holds the next one. What the last row shows at that seat was pressed by whoever had the chair before. So the seat is away at once, or empty, until the new one presses something. If
 // B has a tick from after that change as well, E has pressed again since, and this press goes on as after any crash; also when that tick is from another room, which has begun a few ticks
-// before and has closed just as many by now.
+// before and has closed just as many by now. If B gets ticks and the name of the new list in one word, it sees by the ticks which of the two it is: nobody who gets a chair is there at once.
+// Only where the room stood still E can have pressed from the first tick on; then any tick after that list says that the press is E's.
 test "away: a new room repeats no press of whoever had the chair before" {
-    for (case, did) in [("E is back", "away"), ("it is somebody else", "empty"), ("E has pressed since", "here"), ("E has pressed in another room", "here"), ("nothing has changed", "here")] {
+    for (case, did) in [("E is back", "away"), ("it is somebody else", "empty"), ("E has pressed since", "here"), ("E has pressed in another room", "here"), ("the last ticks before it come with its name", "away"), ("and one more tick after it", "here"), ("nothing has changed", "here")] {
         let s = scene(5, 1)
         let (m, t, l, old) = (s.num(), s.first(), net.World.fresh(s.core().list), s.core().list.chairs[4].clone())
         if case != "nothing has changed" {
@@ -411,12 +418,15 @@ test "away: a new room repeats no press of whoever had the chair before" {
         let another = case == "E has pressed in another room"
         let (room, num, first) = if another { (2u64, s.names(m, 2), t - 2) } else { (0u64, m, t) }
         let term: Option<net.Term> = if another { .Some(net.Term { num, line: num, from: s.core().term.line, cut: first, start: first, rule: s.rule([1, 2, 3], 2), before: s.core().term.rule }) } else { .None }
-        let rows: Vec<Vec<net.Seat<Press>>> = if case == "E has pressed since" || another { [s.row(t), s.row(t)] } else { [] }
-        if rows.len() > 0 { rows[0][4] = .Away }
+        let more = case == "and one more tick after it"
+        let late = more || case == "the last ticks before it come with its name"
+        let rows: Vec<Vec<net.Seat<Press>>> = if case == "E has pressed since" || another || late { [s.row(t), s.row(t)] } else { [] }
+        if rows.len() > 0 && !late { rows[0][4] = .Away }
         s.rules(room, net.Word { term, list: l.mark(), sum: s.sum_after(first, rows), rows: rows.clone(), ..s.word(num, first, 0) })
         s.steps(1)
         s.lists(s.peer(room), num, l.mark(), l)
         s.steps(1)
+        if more { rows.push(s.row(t)); s.rules(room, net.Word { list: l.mark(), sum: s.sum_after(first, rows), rows: rows.clone(), ..s.word(num, first, 0) }); s.steps(1) }
         let end = s.first()
         assert s.num() == num && s.life(4) == l.chairs[4].life.to_u64() && end == first + rows.len()
         while s.core().agreed == num { for p in [2 - room, 3] { s.says(p, lost(num, num, end)) }; s.steps(1) }
@@ -424,4 +434,39 @@ test "away: a new room repeats no press of whoever had the chair before" {
         for _ in 0..net.WELCOME + 4 { for p in [2 - room, 3] { s.says(p, lost(mine, num, end)) }; s.steps(1) }
         assert "$case: ${s.first() > end}, ${match s.core().row(end)[4] { .Here(_) => "here", .Away => "away", .Empty => "empty" }}" == "$case: true, $did"
     }
+}
+// The same, but the next room is C's, who has never had that list: by C's, E sits there as before. Then B holds the room. If nobody else has pressed anything at that seat meanwhile, E's
+// last press goes on as after any crash.
+test "away: whoever has their chair again by the list of the next room keeps their last press" {
+    for (meanwhile, did) in [(false, "here"), (true, "away")] {
+        let s = scene(5, 1)
+        let (m, t, before, l, old) = (s.num(), s.first(), net.World.fresh(s.core().list), net.World.fresh(s.core().list), s.life(4))
+        l.sit(4, net.Who { start: 78, ids: l.chairs[4].ids.clone(), name: "" }, old % 127 + 1, 1)
+        l.changes += 1
+        s.rules(0, net.Word { list: l.mark(), ..s.word(m, t, 0) })
+        s.steps(1)
+        s.lists(s.peer(0), m, l.mark(), l)
+        s.steps(1)
+        assert s.life(4) != old
+        let rows: Vec<Vec<net.Seat<Press>>> = if meanwhile { [s.row(t), s.row(t)] } else { [] }
+        if meanwhile { rows[0][4] = .Away; s.rules(0, net.Word { list: l.mark(), sum: s.sum_after(t, rows), rows: rows.clone(), ..s.word(m, t, 0) }); s.steps(1) }
+        let (n, end) = (s.names(m, 2), t + rows.len())
+        s.rules(2, net.Word { term: .Some(net.Term { num: n, line: n, from: s.core().term.line, cut: end, start: end, rule: s.rule([1, 2, 3], 2), before: s.core().term.rule }), list: before.mark(), ..s.word(n, end, 0) })
+        s.steps(1)
+        s.lists(s.peer(2), n, before.mark(), before)
+        s.steps(1)
+        assert s.num() == n && s.life(4) == old && s.first() == end
+        while s.core().agreed == n { for p in [0u64, 3] { s.says(p, lost(n, n, end)) }; s.steps(1) }
+        let mine = s.core().agreed
+        for _ in 0..net.WELCOME + 4 { for p in [0u64, 3] { s.says(p, lost(mine, n, end)) }; s.steps(1) }
+        assert "$meanwhile: ${s.first() > end}, ${match s.core().row(end)[4] { .Here(_) => "here", .Away => "away", .Empty => "empty" }}" == "$meanwhile: true, $did"
+    }
+}
+// What a machine cannot know: a tick from before the world that it was given, or one that is too old to be here. And a program without a player has no seat.
+test "away: whether a seat was there all the time is known only as far as the ticks here go" {
+    let s = scene(3, 1)
+    let t = s.first()
+    s.lab.machines[1].core.floor = t - 5
+    assert s.core().stayed(2, t) && s.core().stayed(2, t - 5) && !s.core().stayed(2, t - 6)
+    assert !s.core().stayed(3, t - 5) && !s.core().stayed(s.core().setup.seats, t)
 }
