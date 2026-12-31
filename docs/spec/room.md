@@ -129,6 +129,8 @@ pub struct Who {
     /// Whether they are where this player wants to go: since the last `dial` they have named a place that is tried for it, or their line leads to
     /// the address that was asked for. Without a `dial` nobody is.
     pub there: bool = false
+    /// Only in what `who(.None)` says, else 0: a number drawn for this start that nobody else ever hears. What a program draws from it nobody can guess.
+    pub secret: u64 = 0
 }
 
 /// Who may come in without having been invited.
@@ -721,6 +723,8 @@ Code: `net/bits.blood`, `net/packet.blood`, `net/term.blood`, `net/list.blood`, 
 
 The numbers that somebody names, the one that they said yes to and the one in which they stand, count while the match goes on only from whoever has a chair. Else whoever was just sent out could stop the match with one packet, by the highest number that there is. In the third row it stays possible for as long as the others need somebody: without that a match whose last holder is gone would stand still although the one who has the word is there. Whoever has to be kept out for good is banned.
 
+Lists have a rule of their own (3.3): while I am stuck the list of somebody whom mine has sent out still counts. They may have come in again since, and hold the room by now. The list of whoever is banned never does, nor one from somebody who never had a chair.
+
 No packet ends a program, makes memory grow, gives away a seat, or lets somebody be somebody else. **What is not defended against:** a member with a tampered program can spoil the match for all, with huge numbers, false `speaks`, last words that nobody said (3.8), or a room that closes ticks too fast. Among friends that is accepted; `kick` and a new match are the answer. A guest without any line to the real machine of a chair can be fooled by one that copies its `start`. And a holder can send a world with a right sum and any numbers in it: so a tick begins by bringing the world's numbers into their bounds (1.9).
 
 ## 3.2 The head: 48 bits, in front of every packet
@@ -737,7 +741,7 @@ A packet of another match is dropped, so that an old match cannot disturb a new 
 - a `KNOCK` with 0, and a `PLAYER` if I hold the room: they are answered (3.3);
 - whatever comes from the match that I am on the way to. If that is my own because I come anew, only last words count for the chair that I had;
 - the answer of my heir in the match that I have just left;
-- while I am stuck, a `STRANGER` from the room (3.3), and the list of a match that came out of mine, or out of the same one as mine (6.8).
+- while I am stuck, a `STRANGER` from the room (3.3), and the list of a match that came out of mine, or out of the same one as mine (6.8). It has the same `kin` as mine then, and whoever is banned by mine shows none.
 
 ## 3.3 Who may say what
 
@@ -769,11 +773,11 @@ A **member** has a chair in my list and says the life that I know there. Whoever
 - the same if it is adrift and knew them with this very life until a newer list came. Then it is `Elsewhere` also when that other PC has left again: nobody is there who could give the chair back, and the others need the word that they give away when they hear it;
 - with the list instead of the reason, adrift or not, if they stand in the guest's own number and do not hear it, and the guest has the newest list and knows everybody in it. The two may never have known each other. Whoever reads only the reason gives their word to somebody who is gone; by the list they give it to whoever sent it.
 
-**Which list counts**, besides the one that the holder sends. `listed` is the mark of the list that I have, `spoken` the one that the newest word has named. The sender and I must both have a chair in it, I with my place, life and start.
+**Which list counts**, besides the one that the holder sends. `listed` is the mark of the list that I have, `spoken` the one that the newest word has named. The sender and I must both have a chair in it, I with my place, life and start. It must have the same `kin` as mine (3.7): whoever never had a chair in this match does not know it, so whatever they make up is no list. And whoever is banned by mine hands on none.
 
 | When | Which list |
 |---|---|
-| At once | The one that is `spoken`, from anybody and under any number: the mark proves it |
+| At once | The one that is `spoken`, from anybody and under any number: the mark proves it, also against whoever was sent out just now (`stamp`, 3.7) |
 | At once, if I know nobody | One of the history right before mine, not older than mine, from somebody who stands in the very number under which it comes and says `listed` |
 | At once, if the others mean somebody unknown | One that this somebody sends under a number of theirs, or under a newer one than mine came: they will go on with the list that they have. See below |
 | Stuck | One from the holder of its number, whom I do not know; or whom I know, if that number lies between two of my yes: I wait for one that never comes |
@@ -814,7 +818,7 @@ A stuck machine with the newest list, who knows everybody in it, also shows it o
 3. **A `STRANGER`** says that my chair is gone. I knock with my next visit and come like anybody else, with a new life. I say goodbye to nobody. It does not count from somebody whom I heard in the last 8 steps and who has said yes to a number of mine: it was sent before that and came late. Nor while I wait to leave, nor while my player is on the way to another place, unless the ways have said that I am at that place already (part 0, point 9): then that place is this match.
 4. My player has not asked for any of this. A refusal is not shown, and it is tried again after 120 steps. Until then I stay in my match, also when the way led into one that I have left before. Only whoever has given all their words away (above) is out for good and knocks on.
 
-The price: whoever has a line to somebody who is stuck can draw them into a match of their own. Over plain UDP alone the two may have no line at all; then the player has to leave and join again.
+The price: whoever was in this match, is not banned and has a line to somebody who is stuck can draw them into a match of their own. Over plain UDP alone the two may have no line at all; then the player has to leave and join again.
 
 ## 3.4 `KNOCK`: 89 bits, 12 bytes
 
@@ -934,10 +938,14 @@ It is refused if the sum is wrong, a value is impossible, a byte is left over, `
 | guests | `u8` | the door, 0 to 3 | above 3 |
 | host | `u8` | the host's place | neither 8 nor a seat |
 | changes | `u8` | one more with each change; after 255 comes 0, and newer means 1 to 127 further on | - |
+| kin | `u64` | drawn by whoever opened the match, and the same in every match that goes on with this one (6.8). Only this list tells it, so only whoever had a chair knows it | - |
+| stamp | `u64` | drawn anew by the holder whenever it sends somebody out. They have the list from before and could reckon the next one, and find another that has the same mark | - |
 | out_of | list of `u32` | the numbers of the last matches that this one came out of, the newest first (6.8) | more than 4 |
 | sent_out | list of `u64` | the starts of the last ones who were sent out (5.7) | more than 8 |
 | chairs | list | one for each seat and the last for a program without a player: life `u8`, taken `bool`, start `u64`, visit `u8`, `line` and `since` `u32` (since when it is held, 4.3), ids, name | not 2 to 9 of them; a life above 127, or 0 where it is taken; more than 3 ids; an id above 80 bytes; a name above 128 |
 | banned | list of `str` | ids | more than 32; one above 80 bytes; an empty one, because everybody who plays their own copy has an empty `owner` |
+
+**What a program draws** (`drawn`) is the lowest 8 bytes of a SHA-256 over what it is for (`kin` or `stamp`), its own `secret`, which nobody else ever hears, its start, and a count: for `kin` how many matches it has opened, for `stamp` its clock. Whoever has seen many of them can reckon none of the others.
 
 `List.sit` and `List.ban` keep to the same limits and leave out an empty id, so nobody else has to look after them. A list with another number of chairs than mine is not taken: the rules count on their number of seats. On the way into a match I take none that gives my player the last chair, or my program without a player a seat.
 
@@ -977,7 +985,7 @@ At 40 ms the last line is 34 and 42, 59, 94 bytes, and the holder of 8 sends 39,
 
 When everybody changes everything in every tick 63 pads fit into a packet, and so many rows with 2, 4 and 8 players: 127, 89, 44 if 16 bits change (a stick), 71, 35, 17 with 48, 58, 29, 14 with 64, and 30, 15, 7 with 128. So with 8 players and 128 bits the guests fall behind above about 100 ms, and `trouble` says so. Up to 48 are fine for everybody.
 
-A world of 27,000 bytes, 1,000 round bodies, is 26 pieces and goes out in 9 steps, 0.15 s. 48,000 bytes: 45 pieces, 0.25 s. 100,000: 93 pieces, 0.52 s. The most, 524,288: 485 pieces, 2.7 s. The usual list of 4 people has 294 bytes, 8 people with two ids each 1,150, the longest possible 6,450, 6 pieces.
+A world of 27,000 bytes, 1,000 round bodies, is 26 pieces and goes out in 9 steps, 0.15 s. 48,000 bytes: 45 pieces, 0.25 s. 100,000: 93 pieces, 0.52 s. The most, 524,288: 485 pieces, 2.7 s. The usual list of 4 people has 310 bytes, 8 people with two ids each 1,166, the longest possible 6,466, 6 pieces.
 
 # 4. Time
 
@@ -1225,7 +1233,7 @@ It knocks as well at whoever is `there` and has said nothing for 60 steps since 
 
 1. **Only whoever is `there` has a say**, by a list, a `NO` or a `STRANGER` (part 0): the ways know since the `dial` that they are at the place that was asked for. Else somebody who only stands at the door could end every way of this player, or lead it into a match of their own. The machine knocks at the others all the same, because the ways may learn a moment later that they are there; in that moment a `NO` that they have said already counts as if it had just come, and whoever has said nothing yet is asked anew. Once a list is complete, whoever has a chair in it counts too. Where a machine goes by itself (3.3) it knocks only at those who speak of that match, and all of them count.
 2. The first match whose list is complete is the one to go to. A chair that it was given elsewhere is free again after 1,200 steps (5.2).
-3. A `NO` is the answer of the place, unless its sender has knocked here in the last 60 steps: then it is somebody who came to this player's own door in the same moment. After the first `NO` everybody else there has 60 steps to answer, and any other reason counts more than `Closed`, which everybody says who plays alone. A `NO` of the match whose world is on its way ends the way at once.
+3. A `NO` is the answer of the place, unless its sender has knocked here in the last 60 steps: then it is somebody who came to this player's own door in the same moment. After the first `NO` everybody else there has 60 steps to answer, and any other reason counts more than `Closed`, which everybody says who plays alone. Once a world is on its way only a `NO` of its own match counts, and ends the way at once: whoever else is `there` may have said theirs long before the ways knew that they are.
 4. If nobody has answered by the last knock: `Out(NoAnswer)`.
 5. If somebody who is `there` and at whom it has knocked sits down in this match meanwhile, the way ends without a word: the friend is here. By the list alone they may have left it long ago. So this machine has just given them a chair, or they have said something in this match since this player set out, and not only their last words. Whoever only stands at the door is not asked any more, or a line to somebody whose program is gone would keep a guest waiting at this player's own door for ten seconds. But whoever else is `there` may still answer first, because a lobby can have two matches. When it was somebody of whom the ways do not know that they are there, everybody else may.
 6. A newcomer who hears nothing more from the other match for 120 steps knocks again. If a machine there says `STRANGER`, or a later list of that room lacks this visit, the chair is gone with the room that gave it: it knocks with the next visit.
@@ -2104,7 +2112,7 @@ The numbers with a name stand in `net/numbers.blood`, and 4.9 has their reasons.
 | Ids of a person | 3, each of 1 to 80 bytes | An empty or longer one is left out, and of more than three the weakest |
 | Name | 128 bytes | Cut at a letter |
 | Bans in a match | 32 | The oldest makes room |
-| List | 6,450 bytes, 6 pieces | The most that 9 chairs, 32 bans and the rest of it can have (3.9) |
+| List | 6,466 bytes, 6 pieces | The most that 9 chairs, 32 bans and the rest of it can have (3.9) |
 | New numbers in one match | 2,097,000 | The match goes on, but nobody can come in and the room cannot move |
 | Length of a match | 2,147,483,647 ticks, 414 days | Nobody can take its world any more, so nobody can join or come back. At 4,294,967,295 ticks, 828 days, the 32 bits of a tick are full. Neither is dealt with: a program without a player begins anew whenever it is empty |
 | Pads from outside | for 128 ticks beyond the last closed one | The rest is ignored |

@@ -130,6 +130,8 @@ pub struct Who {
     /// Whether they are where this player wants to go: since the last `dial` they have named a place that is tried for it, or their line leads to
     /// the address that was asked for. Without a `dial` nobody is.
     pub there: bool = false
+    /// Only in what `who(.None)` says, else 0: a number drawn for this start that nobody else ever hears. What a program draws from it nobody can guess.
+    pub secret: u64 = 0
 }
 
 /// Who may come in without having been invited.

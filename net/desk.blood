@@ -454,10 +454,10 @@ fn Core.astray<W, P, C>(c: Core<W, P, C>) -> bool {
 fn Core.outdated<W, P, C>(c: Core<W, P, C>) -> bool { c.spoken != c.listed || c.astray() }
 /// A piece of such a list. Somebody of this match said yes to whoever sends it, and by their list both of us belong here. Under a number of theirs it is the one of their room. As long as that has not begun it
 /// comes under the number of an older room, and they will go on with it. So it counts as well when the own one is from before that, but it may not be the last one, and this machine goes on saying so.
-fn Core.hear_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, start: u64, x: Piece, bytes: [u8]) {
+fn Core.hear_list<W, P: Copy + Default, C>(mut c: Core<W, P, C>, from: Peer, start: u64, x: Piece, bytes: [u8]) {
     let theirs = x.num & WHO == c.agreed & WHO
     if x.what != 1 || (!theirs && x.num <= c.source) { return () }
-    let .Some(l) = c.read_list(x, bytes) else { return () }
+    let .Some(l) = c.read_list(from, x, bytes) else { return () }
     if !l.has(c.place(), c.life, c.mine.start) || !l.has(owner(c.agreed), owner_life(c.agreed), start) { return () }
     // It goes over into another history with nobody's word (part 5.8).
     let other = c.is_from_another(l)
@@ -477,11 +477,12 @@ fn Core.is_from_another<W, P, C>(c: Core<W, P, C>, l: List) -> bool {
 fn List.has(l: List, place: u64, life: u64, start: u64) -> bool {
     l.chairs.find_index({ x => x.taken && x.start == start && x.life.to_u64() == life }) is .Some(i) && l.place(i) == place
 }
-/// The list, once its last piece is here: only the one that the pieces name, and with as many chairs as here.
-fn Core.read_list<W, P, C>(mut c: Core<W, P, C>, x: Piece, bytes: [u8]) -> Option<List> {
+/// The list, once its last piece is here: only the one that the pieces name, with as many chairs as here, and only one that comes from this match. Whoever is banned here hands on none (part 3.3).
+fn Core.read_list<W, P, C>(mut c: Core<W, P, C>, from: Peer, x: Piece, bytes: [u8]) -> Option<List> {
+    if c.list.puts_out(c.who_of(from)) is .Some(.Banned) { return .None }
     let .Some(all) = c.pages.take(x, bytes, c.clock) else { return .None }
     let .Ok(l) = (try List.of(all)) else { return .None }
-    if l.mark() == x.mark && l.chairs.len() == c.list.chairs.len() { .Some(l) } else { .None }
+    if l.mark() == x.mark && l.chairs.len() == c.list.chairs.len() && l.kin == c.list.kin { .Some(l) } else { .None }
 }
 /// Whether the others have come over into this room: it has settled a tick in its first number. Until then it leaves its list alone.
 /// Whoever comes over while the marks differ counts nobody until the new list is there, and with this room gone by then, nobody could
@@ -632,7 +633,7 @@ fn Core.pack_for<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Cor
 
 // What comes in pieces from the room of this match.
 
-fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>, p: u64, x: Piece, bytes: [u8]) {
+fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>, p: u64, from: Peer, x: Piece, bytes: [u8]) {
     c.others[p].heard = c.clock
     c.top = std.num.max(c.top, x.num)
     if x.num & WHO != (c.others[p].life << 4 | p) { return () }
@@ -642,7 +643,7 @@ fn Core.hear_piece<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
         let newer = c.takes(x.num) && (x.num > c.newest.0 || (x.num == c.newest.0 && is_newer(x.mark, c.spoken))) && !(x.num == c.source && is_newer(c.listed, x.mark))
         if !newer && (x.mark != c.spoken || c.spoken == c.listed) { return () }
         if x.mark == c.listed { c.names_list(x); return () }
-        let .Some(l) = c.read_list(x, bytes) else { return () }
+        let .Some(l) = c.read_list(from, x, bytes) else { return () }
         if c.sits_anew(l) { return () }
         // Then this machine may not stand in the history of that room yet. But a new room begins with the list of the one before, and the last word from there may have named it: then it is
         // the one of this machine's own number.
@@ -804,7 +805,8 @@ fn Core.is_there<W, P, C>(c: Core<W, P, C>, k: u64) -> bool {
 fn Core.turned_down<W, P, C>(mut c: Core<W, P, C>, k: u64, why: Why) {
     c.peers[k].no = .Some(why)
     if !c.is_there(k) { return () }
-    if c.visit.game != 0 { c.refused(why); return () }
+    // Once there is a chair only a no from that match counts: whoever else is at that place may have said theirs before.
+    if c.visit.game != 0 { if c.peers[k].game == c.visit.game { c.refused(why) }; return () }
     // Everybody who plays alone says `Closed`, also somebody who only has a line to this machine. Any other reason says more.
     let (before, since) = c.visit.no ?? (.Closed, c.clock)
     if before is .Closed && c.clock > c.peers[k].asked + TOLD { c.visit.no = .Some((why, since)) }
@@ -831,7 +833,7 @@ fn Core.hear_there<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Defaul
     let .Some(k) = c.peers.find_index({ x => x.peer == from }) else { return () }
     // Only that they have the word ends it. Who sent this player out says that more than once, and the next one may be here before anything was said to them.
     if head.kind == NO && head.game == c.left.0 && c.left.1 == .Some(from) { if head.why == Why.Goodbye.number().to_u64() { c.close_lines() }; return () }
-    if !c.visit.on && head.kind == PIECE { let x = Piece.read(bytes, mut at)?; c.go_along(start, head.game, x, bytes[at / 8..bytes.len()]); return () }
+    if !c.visit.on && head.kind == PIECE { let x = Piece.read(bytes, mut at)?; c.go_along(from, start, head.game, x, bytes[at / 8..bytes.len()]); return () }
     // Only whoever was knocked at, and once there is a chair somewhere only from that match.
     let goal = if c.visit.game != 0 { c.visit.game } else { c.visit.goal }
     if !c.visit.on || c.peers[k].knocks == 0 || (goal != 0 && head.game != goal) { return () }
@@ -909,11 +911,11 @@ fn Core.move_in<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, 
 }
 /// A match of its own at tick `at`, with nobody else in it.
 fn Core.begin_alone<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, guests: u8, at: u64) {
-    let (list, me) = (List.new(c.setup.seats), c.me)
+    c.opened += 1
+    let (list, me) = (List.new(c.setup.seats, drawn(c.mine, "kin", c.opened)), c.me)
     list.guests = guests
     list.host = list.place(me).to_u8()
     list.sit(me, c.mine, 1, 0)
-    c.opened += 1
     c.begin_anew(match_number(c.mine.start, c.opened), list, me, number_above(0, c.place(), 1), at)
 }
 /// Another match, at tick `at`: nothing that was said in the one before counts any more.
@@ -1363,6 +1365,7 @@ fn Core.send_out<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, for_good
         if c.list.sent_out.len() == SENT_OUT { let _ = try c.list.sent_out.remove(0) }
         c.list.sent_out.push(start)
     }
+    c.list.stamp = drawn(c.mine, "stamp", c.clock)
     c.empties(i, if for_good { .Banned } else { .Removed })
 }
 fn Core.empties<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, why: Why) {

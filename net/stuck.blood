@@ -75,8 +75,9 @@ fn Core.hear_unknown<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c:
     if kind != ROOM && kind != PIECE { return false }
     let on = at
     let x = if kind == PIECE { Piece.read(bytes, mut on)? } else { Piece { what: 1, num: take(bytes, mut on, 32)?, mark: 0, index: 0, total: 0 } }
-    if kind == PIECE && x.what == 1 && x.mark == c.listed { c.source = std.num.max(c.source, x.num) }
-    if kind == PIECE && c.is_from_before(start, x) { c.hear_before(x, bytes[on / 8..bytes.len()]); return true }
+    // Whoever has this very list has a chair in it. The mark alone somebody else could guess.
+    if kind == PIECE && x.what == 1 && x.mark == c.listed && c.list.seats(start) { c.source = std.num.max(c.source, x.num) }
+    if kind == PIECE && c.is_from_before(start, x) { c.hear_before(from, x, bytes[on / 8..bytes.len()]); return true }
     // A holder that it knows counts in any case, but not under a number between two that this machine has said yes to (rule 4). Then its list is the only thing
     // that can tell whoever is stuck that somebody else has their chair, or they themselves with another life.
     let beside = kind == PIECE && !c.takes(x.num)
@@ -106,7 +107,7 @@ fn Core.hear_unknown<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c:
         if ours { c.strange = false }
         return false
     }
-    let .Some(l) = c.read_list(x, bytes[on / 8..bytes.len()]) else { return true }
+    let .Some(l) = c.read_list(from, x, bytes[on / 8..bytes.len()]) else { return true }
     let next = next && c.keeps_the_say(l)
     // The room itself, or somebody who hands on the list of a room that is gone: the one that was named, or that of a number of which this machine
     // has heard no word.
@@ -149,7 +150,7 @@ fn Core.keeps_the_say<W, P, C>(c: Core<W, P, C>, l: List) -> bool {
 }
 /// From now on somebody without a chair here is believed about the last words of others (part 6.6), if they and this machine have one on this list.
 fn Core.sat_beside<W, P, C>(mut c: Core<W, P, C>, from: Peer, start: u64, x: Piece, bytes: [u8]) {
-    let .Some(l) = c.read_list(x, bytes) else { return () }
+    let .Some(l) = c.read_list(from, x, bytes) else { return () }
     let .Some(i) = l.chairs.find_index({ s => s.taken && s.start == start }) else { return () }
     let ids = c.who_of(from).ids
     if !l.has(c.place(), c.life, c.mine.start) || !l.chairs[i].ids.any({ id => ids.contains(id) }) { return () }
@@ -163,9 +164,9 @@ fn Core.is_from_before<W, P, C>(c: Core<W, P, C>, start: u64, x: Piece) -> bool 
     c.strange && x.what == 1 && x.num < c.term.num && x.num >= std.num.max(from, c.source) && x.num & WHO == from & WHO && c.others.any({ o => o.start == start && o.said.state == x.num && o.said.listed })
 }
 /// It is not the one of its own number, so the machine goes on saying that it lacks that. But it knows who everybody is.
-fn Core.hear_before<W, P: Copy + Default, C>(mut c: Core<W, P, C>, x: Piece, bytes: [u8]) {
+fn Core.hear_before<W, P: Copy + Default, C>(mut c: Core<W, P, C>, from: Peer, x: Piece, bytes: [u8]) {
     if x.mark == c.listed { c.strange = false; return () }
-    let .Some(l) = c.read_list(x, bytes) else { return () }
+    let .Some(l) = c.read_list(from, x, bytes) else { return () }
     if !l.has(c.place(), c.life, c.mine.start) { return () }
     c.list = l
     c.take_list(x.num, false)
@@ -354,13 +355,13 @@ fn Core.left_alone<W, P: Copy, C>(c: Core<W, P, C>) -> bool {
 /// here, or if both came out of the same one a moment ago: then everybody goes to the one with the lower number. But whoever has no chair here will
 /// not come: they had said goodbye before this match was opened, and that was when they opened theirs. So whoever is in the one with the higher number asks the same
 /// of the other list: if it does not have whoever holds the match here, everybody comes here, and only somebody who is stuck goes all the same.
-fn Core.go_along<W, P, C>(mut c: Core<W, P, C>, start: u64, game: u64, x: Piece, bytes: [u8]) {
-    if x.what != 1 || c.clock < c.trail.again { return () }
+fn Core.go_along<W, P, C>(mut c: Core<W, P, C>, from: Peer, start: u64, game: u64, x: Piece, bytes: [u8]) {
+    if x.what != 1 || c.clock < c.trail.again || c.list.puts_out(c.who_of(from)) is .Some(.Banned) { return () }
     // Nobody goes back into a match out of which their own came. Whoever is stuck there comes along, and of two who knock at each other neither would get in.
     if c.list.out_of.any({ g => g.to_u64() == game }) { return () }
     let .Some(all) = c.visit.pages.take(x, bytes, c.clock) else { return () }
     let .Ok(l) = (try List.of(all)) else { return () }
-    if l.mark() != x.mark || l.chairs.len() != c.list.chairs.len() || !l.seats(c.mine.start) || !l.speaks_for(x.num, start) { return () }
+    if l.mark() != x.mark || l.kin != c.list.kin || l.chairs.len() != c.list.chairs.len() || !l.seats(c.mine.start) || !l.speaks_for(x.num, start) { return () }
     let here = c.game
     if game < here && !c.stuck() && c.list.chairs.any({ s => c.list.speaks_for(c.term.num, s.start) && !l.seats(s.start) }) { return () }
     let goes = if l.out_of.any({ g => g.to_u64() == here }) { c.stuck() } else { (game < here || !c.list.seats(start)) && c.clock < c.trail.entered + TOGETHER && l.out_of.any({ g => c.list.out_of.contains(g) }) }

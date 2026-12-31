@@ -225,3 +225,86 @@ test "part: whoever was sent out a moment ago is still believed when they leave"
     l.play(200)
     assert l.at_place(2).settled > settled + 100
 }
+/// Its list was changed by hand, and is the newest that it has heard of.
+fn net.Core.has_changed(mut c: net.Core<Toy, Press, Heard>) { c.listed = c.list.mark(); c.spoken = c.listed }
+
+// B has heard nobody for a second. Then somebody whom it does not know shows it a list, in which they hold the room under a newer number and B has its chair as before. They came while B was away, so they have the list of this match, and B takes it (0). Whoever never had
+// a chair has never seen what the first room drew for it: they say nothing (1) or anything (2) in its place. And B's own list has banned them (3): then they know it, and it counts for nothing all the same.
+test "part: a list counts only from this match, and from nobody who is banned" {
+    for case in 0..4u64 {
+        let (s, new) = (scene(3, 1), net.Peer { id: 1_005 })
+        if case == 3 { s.lab.machines[1].core.list.ban("key:9"); s.lab.machines[1].core.has_changed() }
+        s.lab.machines[1].news.push(.Came { peer: new, who: who(9, 77) })
+        s.steps(net.TOLD + LONG)
+        let l = net.World.fresh(s.core().list)
+        l.sit(3, who(9, 77), 1, 1)
+        l.changes += 1
+        if case == 1 { l.kin = 0 }
+        if case == 2 { l.kin ^= 1 << 40 }
+        assert s.core().stuck() && l.kin != 0 || case == 1
+        s.lists(new, net.number_above(s.core().top, 3, 1), l.mark(), l)
+        s.steps(1)
+        assert "$case ${s.core().listed == l.mark()}" == "$case ${case == 0}"
+    }
+}
+// Whoever leaves a match and plays on alone draws anew for the match of their own that they are in then, and once more for the next one. Whoever was with them in the last one knows nothing of that.
+test "part: whoever opens a match anew draws anew for it" {
+    let l = started(2, Line {}, 1)
+    let kins: Vec<u64> = [l.at_place(0).list.kin]
+    assert l.machines[1].core.list.kin == kins[0]
+    for _ in 0..2 {
+        l.machines[1].core.leave()
+        l.play(60)
+        assert !kins.contains(l.machines[1].core.list.kin) && l.machines[1].core.list.kin != 0
+        kins.push(l.machines[1].core.list.kin)
+        l.join(1, 0)
+        l.play(100)
+        assert l.machines[1].core.list.kin == kins[0]
+    }
+}
+// B says under which number its own list counts for others as well. C, who sits in it, can tell it a newer one, but nobody without a chair in it, although they have guessed its mark.
+test "part: under which number a list counts only somebody says who is in it" {
+    let (s, new) = (scene(3, 1), net.Peer { id: 1_005 })
+    s.lab.machines[1].news.push(.Came { peer: new, who: who(9, 77) })
+    let (l, was, later) = (net.World.fresh(s.core().list), s.core().source, s.names(s.core().top, 2))
+    s.lists(new, highest(3, 1), l.mark(), l)
+    s.steps(1)
+    assert s.core().source == was
+    s.lists(s.peer(2), later, l.mark(), l)
+    s.steps(1)
+    assert s.core().source == later
+}
+// A sends B out (0) or bans it (1). B has the list from before, and knows what A changes in it: so it can reckon the next one, but for one number that A draws. Without that one its mark is another one.
+test "part: whoever is sent out cannot know the mark of the next list" {
+    for for_good in [false, true] {
+        let l = started(3, Line {}, 1)
+        let next = net.World.fresh(l.at_place(1).list)
+        if for_good { next.ban("key:1"); next.ban("copy:1") } else { next.sent_out.push(l.machines[1].start) }
+        next.chairs[1].taken = false
+        next.changes += 1
+        l.machines[0].core.kick(1, for_good)
+        l.play(3)
+        let real = l.at_place(0).list.mark()
+        assert next.mark() != real
+        next.stamp = l.at_place(0).list.stamp
+        assert next.mark() == real
+    }
+}
+// B's match came out of another one a moment ago, and somebody without a chair in it shows the list of a third one, which came out of the same and has B in it. If they were there B goes along (0). Not when they never were, and do not know what everybody there knows (1), nor
+// when they are banned here (2).
+test "part: a match of somebody who was never here draws nobody away" {
+    for case in 0..3u64 {
+        let (s, new) = (scene(3, 1), net.Peer { id: 1_005 })
+        s.lab.machines[1].news.push(.Came { peer: new, who: who(9, 77) })
+        s.lab.machines[1].core.list.out_of = [55]
+        if case == 2 { s.lab.machines[1].core.list.ban("key:9") }
+        s.lab.machines[1].core.has_changed()
+        s.lab.machines[1].core.trail.entered = s.core().clock
+        let l = net.World.fresh(s.core().list)
+        l.sit(3, who(9, 77), 1, 0)
+        if case == 1 { l.kin = 0 }
+        for bytes in pieces(77_777, net.number_above(0, 3, 1), l) { s.lab.machines[1].news.push(.Packet { from: new, bytes: bytes.clone() }) }
+        s.steps(1)
+        assert "$case ${s.core().visit.on && s.core().visit.goal == 77_777}" == "$case ${case == 0}"
+    }
+}
