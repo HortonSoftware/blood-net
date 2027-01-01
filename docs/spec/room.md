@@ -1229,6 +1229,7 @@ These stand where they are used:
 | `BUSY`, `FETCH` | 50 ms, 256 news | `busy.blood`. Three ticks, of the 2 to 5 that guests are early (part 7). 8 machines on two lines are 960 news a second |
 | `LINES`, `STAYS`, `ROWS` | 8, 64, 960 bytes | `core.blood`. The lines of its history (4.3) and the last stays (5.8) that a machine remembers. Rows or presses in one packet |
 | `OVER` | 64 | `desk.blood`. Lines that are gone for good (7.2) |
+| `LONG` | 180 steps | `desk.blood`. So long somebody is silent who may have left the place where this player seems to be already (5.1). A program that stands still for a moment does so for less. Assumed |
 | `TERMS` | 8 | `stuck.blood`. The last numbers in which it stood (6.6) |
 | `UNKNOWN` | 8 | `agree.blood`. Last words of somebody whom its list does not have (6.6) |
 | `KEEP`, `NEAR`, `STALE` | 0.85, 12, 30 ticks | `picture.blood`, part 8. Assumed, to be judged by eye and ear |
@@ -1249,7 +1250,7 @@ A new `join` ends the one before. Until this is decided no new sign goes up; it 
 
 It knocks as well at whoever is `there` and has said nothing for 60 steps since it set out, also when their newest packet was of this match. They may have left it while no word of theirs came through, and whoever has left does not answer those who speak of that match: without a knock this player would stand still, or read that nobody answers, while their friend waits *(measured)*. A second of silence is enough to tell it from a friend who sleeps for a moment.
 
-When the ways say that this player is at that place already, it is as a rule the place of this match, and the way ends at once. But an address leads to one machine, and that one may have left and opened another match, with the line from before. So if anybody with a line has been silent for three seconds the way goes on until somebody of this match is heard at that place, for two seconds at most, and a machine that is `there` and as silent is knocked at. It takes three seconds, because whoever knocks at the room of the match in which they sit gets another life there.
+When the ways say that this player is at that place already, it is as a rule the place of this match, and the way ends at once. But an address leads to one machine, and that one may have left and opened another match, with the line from before. So if anybody with a line has been silent for three seconds the way goes on for two more, and a machine that is `there` and as silent is knocked at, unless somebody else of this match is heard at that place: a link or a lobby leads to all of them, and one may only sleep. It takes three seconds, because whoever knocks at the room of the match in which they sit gets another life there.
 
 **What answers count:**
 
