@@ -46,10 +46,31 @@ priv fn build(dev: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
     std.sys.Fs.write("$TO/page.css", std.bytes.of_str("$look\n${places()}"))?
     compile("wasm.top.bw_call", "page.wasm", dev)?
     compile("wasm.shows.bw_call", "shows.wasm", dev)?
-    std.sys.Fs.write("$TO/index.html", std.bytes.of_str(whole()?))?
+    let html = whole()?
+    std.sys.Fs.write("$TO/index.html", std.bytes.of_str(html))?
+    let bad = wrong(html, text("$TO/page.css")?)?
+    if bad.len() > 0 { fail Other { what: std.text.join(bad, "\n") } }
     for f in ["index.html", "page.css", "still.png", "still-small.png", "page.wasm", "shows.wasm", "js/blood-boot-prod.min.js", "js/blood-host.min.js", "js/blood-canvas2d.min.js"] {
         let bytes = std.sys.Fs.read("$TO/$f")?
         std.sys.Stdio.eprintln("${bytes.len()} bytes, ${std.compress.gzip.compress_level(bytes, 9).len()} as gzip: $TO/$f")
+    }
+}
+
+/// What blood-web finds wrong with a page: ids, links within it, pictures without words or a size, and what the policy would block. It follows only addresses that begin with a
+/// slash, and none here does, so every file that the page or its style sheet names is looked for here.
+fn wrong(html: str, css: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bad = web.build.check_site_html([("/", html.clone())], std.BTreeSet.new())
+    for name in ["href", "src", "srcset", "data-bw-src"] { missing(html, " $name=\"", "\"", mut bad)? }
+    missing(css, "url(", ")", mut bad)?
+    bad
+}
+/// Looks for the files whose names stand between two such marks.
+priv fn missing(text: str, before: str, after: str, mut bad: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parts = std.text.split(text, before)
+    for i in 1..parts.len() {
+        let name = std.text.split(std.text.split(parts[i], after)[0], "?")[0]
+        if name.starts_with("#") || name.starts_with("https://") { continue }
+        if !std.sys.Fs.exists("$TO/$name")? { bad.push("no file $name") }
     }
 }
 
@@ -98,12 +119,17 @@ priv fn compile(what: str, to: str, dev: bool) needs { std.sys.Env, std.sys.Proc
     if dev { words.push("--dev") } else { words.append_move(["--opt", "3", "--lto", "full"]) }
     call.args = move words
     // Blood reckons some numbers wrong with the vector commands of WebAssembly: github.com/anomalyco/blood/issues/4424.
-    let around: Vec<str> = ["BLOOD_CPU=-mno-simd128"]
-    for e in std.sys.Env.snapshot().unset("BLOOD_CPU").entries_bytes() { around.push("${std.text.from_utf8_lossy(e.key)}=${std.text.from_utf8_lossy(e.value)}") }
-    call.env = .Some(move around)
+    call.env = .Some(around("BLOOD_CPU", "-mno-simd128"))
     call.stdout = .Inherit
     call.stderr = .Inherit
     let _ = std.sys.Process.run(call)?
+}
+
+/// What is around this program, with one more thing in it, for a program that it starts.
+fn around(name: str, value: str) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = ["$name=$value"]
+    for e in std.sys.Env.snapshot().unset(name).entries_bytes() { out.push("${std.text.from_utf8_lossy(e.key)}=${std.text.from_utf8_lossy(e.value)}") }
+    out
 }
 
 /// A knot with a drop, small enough for the tab of a browser.

@@ -1,0 +1,35 @@
+//! `blood run start.branch.main`: puts what `start.main` has built, and nothing else, on the local branch gh-pages, which GitHub Pages serves. It pushes nothing and changes no file.
+namespace start.branch
+
+const BRANCH: str = "refs/heads/gh-pages"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { std.sys.Stdio.eprintln(branch()?); 0u8 } catch {
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("cannot read $path"); 1 }
+            std.sys.Nonzero { .. } => { std.sys.Stdio.eprintln("git refused"); 1 }
+        }
+    }
+}
+fn branch() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    if git("", ["status", "--porcelain", "--", "."])? != "" { return "commit the website first: the page says from which commit it is" }
+    if std.sys.Fs.read("out/page.wasm")?.len() > 1_500_000 { return "out/ has the large form: run start.main without --dev" }
+    // With an index of its own, so that nothing that somebody has staged is touched.
+    let home = git("", ["rev-parse", "--absolute-git-dir"])?
+    let index = "$home/index-of-the-website"
+    let _ = git(index, ["read-tree", "--empty"])?
+    let _ = git(index, ["-C", "out", "--git-dir=$home", "--work-tree=.", "-c", "core.autocrlf=false", "add", "--all", "--force", "."])?
+    let (tree, from, old) = (git(index, ["write-tree"])?, git("", ["rev-parse", "--short", "HEAD"])?, git("", ["for-each-ref", "--format=%(objectname)", BRANCH])?)
+    if old != "" && git("", ["rev-parse", "$old^{tree}"])? == tree { return "gh-pages is up to date" }
+    let words: Vec<str> = ["commit-tree", tree, "-m", "The website, from $from"]
+    if old != "" { words.append_move(["-p", old.clone()]) }
+    let new = git("", words)?
+    let _ = git("", ["update-ref", BRANCH, new.clone(), old])?
+    "gh-pages is now ${new[0..7]}, from $from. Not pushed: git push origin gh-pages"
+}
+fn git(index: str, words: [str]) -> str needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let call = std.sys.command("git")
+    call.args = words.to_vec()
+    if index != "" { call.env = .Some(start.around("GIT_INDEX_FILE", index)) }
+    std.sys.Process.run(call)?.stdout.trim().clone()
+}
