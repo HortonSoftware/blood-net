@@ -101,7 +101,7 @@ When a check fails, its last 40 lines stand below its name.
 
 | Check | Shows |
 |---|---|
-| `accept.refused.main` | "33 of 33 mistakes are refused, word for word": what an author must not write into a world, in `tools/refused`, with the messages in `messages.txt`. And in Floe's rules stands neither `target_os` nor `to_bits` |
+| `accept.refused.main` | "32 of 32 mistakes are refused, word for word": what an author must not write into a world, in `tools/refused`, with the messages in `messages.txt`. And in Floe's rules stands neither `target_os` nor `to_bits` |
 | `blood test --engine vm --tag rules` | the rules of both games and the known match ask no clock, no processor and no chance of the machine |
 | `blood lint --dead accept` | "total: 0 dead (0 lines), 0 only tests use it": no check was written and left out of the list |
 | `floe-tools rounds 10000` | the bots are fair to every seat and corner, and the stronger ones win |
