@@ -11,6 +11,10 @@ pub struct Program {
     pub on: bool = true
     /// Seconds since it started or crashed.
     pub since: f32 = 100.0
+    /// It has found into the match since it started again. Those that a table begins with count from the beginning.
+    pub here: bool = true
+    /// So many steps in a row its room has waited for a word of enough others.
+    waits: u64 = 0
     /// Bytes that it sends in a second. 0 in the first seconds of a table.
     pub rate: u64 = 0
     sent: u64 = 0
@@ -39,6 +43,9 @@ pub linear struct Table<W, P, C> {
 }
 /// How many worlds are kept for the comparison. They are about a tenth of a second old, and nobody is this far behind.
 const KEPT: u64 = 256
+/// From so many steps in a row on, half a second, a room that waits means that the match stands still. Before that the others may only need longer to agree on a new host: with a
+/// ping of 300 ms that takes some steps at every crash of the host.
+pub const STILL: u64 = 30
 
 /// `n` programs start. The one of `first` opens a match, and the others go there. `seats`: what the rules of the game count with, if that is more than `n`.
 pub fn Table.new<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
@@ -73,18 +80,15 @@ pub fn Table.nearest<W, P, C>(t: Table<W, P, C>, k: u64) -> u64 {
     }
     t.programs.len()
 }
-/// Whether the match stands still, because half of its players or more are gone at once.
-pub fn Table.stands<W, P, C>(t: Table<W, P, C>) -> bool {
-    for k in 0..t.programs.len() { if t.programs[k].on && t.rooms[k].status() is .Retrying { return true } }
-    false
-}
+/// Whether the match stands still. It waits when more than half of its players are gone, or half of them and the host with them.
+pub fn Table.stands<W, P, C>(t: Table<W, P, C>) -> bool { t.programs.find_index({ p => p.waits >= STILL }) is .Some(_) }
 /// The number of the match that each program plays in, by its own packets. 0: it has crashed, or has said nothing yet.
 pub fn Table.matches<W, P, C>(t: Table<W, P, C>) -> Vec<u32> { t.cables.with_mutex { mut c => [if p.on { p.game } else { 0u32 } for p in c.programs] } }
 
 /// The program ends in the middle of everything. Nobody is told.
 pub fn Table.crash<W, P, C>(mut t: Table<W, P, C>, k: u64) {
     if !t.programs[k].on { return }
-    t.programs[k] = Program { on: false, since: 0.0 }
+    t.programs[k] = Program { on: false, since: 0.0, here: false }
     t.cables.with_mutex { mut c => c.crashes(k) }
 }
 /// It starts again, as a new program with a new world, and goes to the match that the others play.
@@ -97,7 +101,8 @@ pub fn Table.back<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, 
     let other = if t.holder < n && t.holder != k && t.programs[t.holder].on { t.holder } else { t.nearest(k) }
     provide { cable.Pulled } { std.mem.replace(mut t.rooms[k], room(t.cables, k, t.seats, move world)).close() }
     provide { cable.Plug(t.cables.share(), k) } { if other < n { t.rooms[k].join(cable.place(other)) } else { t.rooms[k].admit(.Everybody) } }
-    t.programs[k] = Program { since: 0.0 }
+    // Whoever opens a new match is in it at once.
+    t.programs[k] = Program { since: 0.0, here: other == n }
 }
 /// "Play on without them", pressed by one player. The others hear of it and come along.
 pub fn Table.play_on<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut t: Table<W, P, C>) {
@@ -112,9 +117,15 @@ pub fn Table.begins<W, P, C>(mut t: Table<W, P, C>, seconds: f32) {
     for p in mut t.programs { p.since += seconds }
     t.cables.with_mutex { mut c => c.goes_on((seconds * 1_000_000_000.0).to_u64()) }
 }
-/// After the steps: who holds the room now, and how much everybody sends.
+/// After the steps: who holds the room now, who is in the match and who waits, and how much everybody sends.
 pub fn Table.ends<W, P, C>(mut t: Table<W, P, C>) {
     t.holder = t.cables.with_mutex { mut c => c.holder() }
+    for k in 0..t.programs.len() {
+        if !t.programs[k].on { continue }
+        let status = t.rooms[k].status()
+        t.programs[k].waits = if status is .Retrying { t.programs[k].waits + 1 } else { 0 }
+        if status is (.Open | .Joined | .Retrying) { t.programs[k].here = true }
+    }
     if t.now - t.counted < 1.0 { return }
     for k in 0..t.programs.len() {
         let sent = t.cables.with_mutex { mut c => c.programs[k].bytes }
