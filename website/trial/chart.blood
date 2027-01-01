@@ -1,0 +1,98 @@
+//! Prints the chart of a match in square dots: a row for each player, and its thirty seconds from left to right.
+namespace trial
+
+/// How high it is, in dots, and how much of that is above the rows, for the words over a match that stands still.
+pub const HIGH: u64 = 130
+const HEAD: u64 = 11
+/// Tones of the press: thin lines, what is bright, and what lies behind.
+const LINE: u8 = 128
+const BRIGHT: u8 = 255
+const FAINT: u8 = 52
+
+/// So many steps of the match in `wide` dots. `at`: the step that somebody points to.
+pub fn Match.chart(m: Match, wide: u64, inks: press.Inks, at: Option<u64>) -> Vec<u8> {
+    let p = press.Plate.new(wide, HIGH)
+    for five in 0..7u64 { let x = std.num.min(five * 5 * SECOND * wide / LONG, wide - 1); for y in HEAD / 3..HIGH / 3 { dot(mut p, x, y * 3, FAINT, 0) } }
+    m.stand_stills(mut p)
+    for k in 0..m.players { m.row(mut p, k) }
+    if at is .Some(step) { bar(mut p, step * wide / LONG, 1, HEAD, HIGH - HEAD, LINE, 0) }
+    p.print(inks, 0, HIGH)
+}
+/// The middle of a row.
+fn Match.middle(m: Match, k: u64) -> u64 { HEAD + (2 * k + 1) * (HIGH - HEAD) / (2 * m.players) }
+
+/// While the match stands still there is a screen of dots behind all rows.
+fn Match.stand_stills(m: Match, mut p: press.Plate) {
+    let (from, free): (Option<u64>, u64) = (.None, 0)
+    for i in 0..=m.past.len() {
+        let stands = i < m.past.len() && m.past[i].stands
+        if stands && from is .None { from = .Some(i) }
+        if stands || from is .None { continue }
+        let (x, end) = ((from ?? 0) * p.wide / LONG, i * p.wide / LONG)
+        from = .None
+        // A match that hangs for a few steps is no news.
+        if end < x + 4 { continue }
+        bar(mut p, x, end - x, HEAD, HIGH - HEAD, FAINT, 0)
+        let left = std.num.min(x, p.wide.saturating_sub(width(STILL)))
+        if left >= free { word(mut p, STILL, left, 2, LINE); free = left + width(STILL) + 4 }
+    }
+}
+const STILL: str = "STANDS STILL"
+
+/// One player: a thin line while the program runs, a thick red one while it is the host, and a cross where it crashed.
+fn Match.row(m: Match, mut p: press.Plate, k: u64) {
+    let (y, from): (u64, u64) = (m.middle(k), 0)
+    for i in 1..=m.past.len() {
+        let was = m.past[i - 1]
+        if i < m.past.len() && m.past[i].on[k] == was.on[k] && (m.past[i].host == k) == (was.host == k) { continue }
+        let (x, end) = (from * p.wide / LONG, i * p.wide / LONG)
+        from = i
+        if !was.on[k] { if x > 0 && end > x + width("CRASH") + 8 { word(mut p, "CRASH", x + 7, y - 2, LINE) }; continue }
+        if was.host == k {
+            for dx in x..std.num.max(end, x + 1) { for dy in 0..5u64 { dot(mut p, dx, y - 2 + dy, 112 + (press.noise(dx.to_f32() * 0.4, (y + dy).to_f32() * 0.4, 5) * 50.0).to_u8(), 255) } }
+            if end > x + width("HOST") + 8 { bar(mut p, x, width("HOST") + 4, y - 4, 9, BRIGHT, 0); word(mut p, "HOST", x + 2, y - 2, 0) }
+        } else { bar(mut p, x, std.num.max(end - x, 1), y, 1, LINE, 0) }
+        if i < m.past.len() && !m.past[i].on[k] { cross(mut p, end, y) }
+    }
+}
+
+fn dot(mut p: press.Plate, x: u64, y: u64, tone: u8, red: u8) {
+    if x < p.wide && y < p.high { p.tone[y * p.wide + x] = tone; p.red[y * p.wide + x] = red }
+}
+fn bar(mut p: press.Plate, x: u64, wide: u64, y: u64, high: u64, tone: u8, red: u8) { for dy in 0..high { for dx in 0..wide { dot(mut p, x + dx, y + dy, tone, red) } } }
+/// Nine dots wide, with a dark edge that keeps it apart from the line.
+fn cross(mut p: press.Plate, x: u64, y: u64) {
+    for dy in 0..9u64 { for dx in 0..9u64 {
+        let (a, b) = (std.num.max(dx, dy) - std.num.min(dx, dy), if dx + dy > 8 { dx + dy - 8 } else { 8 - dx - dy })
+        let off = std.num.min(a, b)
+        if off <= 2 && x + dx >= 4 { dot(mut p, x + dx - 4, y + dy - 4, if off <= 1 && dx > 0 && dx < 8 && dy > 0 && dy < 8 { BRIGHT } else { 0 }, 0) }
+    } }
+}
+
+/// Small capitals, five dots high.
+fn letter(of: u8) -> str {
+    match of {
+        'A' => ".##. #..# #### #..# #..#"
+        'C' => ".### #... #... #... .###"
+        'D' => "###. #..# #..# #..# ###."
+        'H' => "#..# #..# #### #..# #..#"
+        'I' => "# # # # #"
+        'L' => "#... #... #... #... ####"
+        'N' => "#..# ##.# #.## #..# #..#"
+        'O' => ".##. #..# #..# #..# .##."
+        'R' => "###. #..# ###. #.#. #..#"
+        'S' => ".### #... .##. ...# ###."
+        'T' => "### .#. .#. .#. .#."
+        _ => ".. .. .. .. .."
+    }
+}
+fn wide_of(shape: str) -> u64 { (shape.len() - 4) / 5 }
+fn width(word: str) -> u64 { let all: u64 = 0; for c in std.bytes.of_str(word) { all += wide_of(letter(c)) + 1 }; all - 1 }
+fn word(mut p: press.Plate, word: str, left: u64, top: u64, tone: u8) {
+    let x = left
+    for c in std.bytes.of_str(word) {
+        let (shape, wide) = (letter(c), wide_of(letter(c)))
+        for y in 0..5u64 { for dx in 0..wide { if shape.byte(y * (wide + 1) + dx) == '#' { dot(mut p, x + dx, top + y, tone, 0) } } }
+        x += wide + 1
+    }
+}

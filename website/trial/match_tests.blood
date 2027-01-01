@@ -1,0 +1,62 @@
+//! Plays matches by chance without a browser, and proves that the comparison can fail.
+namespace trial
+
+/// Plays the matches `from` up to `to`: each has worlds to compare, and none of them differs.
+fn plays(from: u64, to: u64) needs { std.sys.Stdio } {
+    for number in from..to {
+        let m = Match.new(number)
+        let t = m.opens()
+        while !m.over() { m.step(mut t) }
+        let (compared, differ) = (t.compared, t.differ + m.wrong)
+        t.close()
+        let (stood, alone) = ([1u64 for p in m.past if p.stands].len(), [1u64 for p in m.past if p.running() == 0].len())
+        std.sys.Stdio.eprintln("match $number: ${m.players} players, ${m.line.ms} + ${m.line.more} ms, ${m.line.loss} of 100 lost, ${m.crashes} crashes, ${m.of_hosts} of the host, ${m.late} late, anew ${m.anew}, pressed ${m.pressed}, stood still $stood steps, nobody for $alone, compared $compared, different $differ")
+        assert differ == 0
+        assert compared > 0
+    }
+}
+// Four tests, so that they can run side by side.
+test "random matches: no world differs in 0 to 49" { provide { std.sys.Host } { plays(0, 50) } }
+test "random matches: no world differs in 50 to 99" { provide { std.sys.Host } { plays(50, 100) } }
+test "random matches: no world differs in 100 to 149" { provide { std.sys.Host } { plays(100, 150) } }
+test "random matches: no world differs in 150 to 199" { provide { std.sys.Host } { plays(150, 200) } }
+
+/// The same net, and in one program its rules compute something else from tick 300 on. That program knows it, and its packets do not say so.
+struct Bent { net: twine.World, bent: bool }
+impl net.World for Bent {
+    fn fresh(x: Bent) -> Bent { Bent { net: net.World.fresh(x.net), bent: x.bent } }
+    fn become(mut into: Bent, x: Bent) { net.World.become(mut into.net, x.net); into.bent = x.bent }
+    fn write(x: Bent, mut out: Vec<u8>) { net.World.write(x.net, mut out) }
+    fn read(bytes: [u8], mut at: u64) -> Bent fails { std.Malformed } { Bent { net: net.World.read(bytes, mut at)?, bent: false } }
+    fn differs(here: Bent, there: Bent, mut words: str) -> bool { net.World.differs(here.net, there.net, mut words) }
+    fn shape() -> u64 { net.World.shape<twine.World>() }
+}
+impl net.Rules<twine.Pad, ()> for Bent {
+    fn tick(mut w: Bent, seats: [net.Seat<twine.Pad>], mut cues: Vec<()>) {
+        net.Rules.tick(mut w.net, seats, mut cues)
+        if w.bent && w.net.tick >= 300 { w.net.knots[5].x += 1.0 }
+    }
+}
+/// Three programs, and in the one of the host the rules are bent, or not. What is found in ten seconds.
+fn finds(bent: bool) -> str {
+    let t = table.Table.new(3, 0, cable.Line { ms: 40 }, 1, { => Bent { net: twine.World.new(), bent } })
+    // Only the host keeps its own world. The others get the host's, without the mark.
+    let words = ""
+    for _ in 0..600u64 {
+        t.begins(1.0 / 60.0)
+        for k in 0..3u64 {
+            provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].step(twine.Pad { letter: k.to_u8() + 1, ..twine.Pad.default() }) }
+            t.compares(k, t.rooms[k].sure().net.tick)
+            if found(t, k, words) is .Some(more) { words = more }
+        }
+        t.ends()
+    }
+    let compared = t.compared
+    t.close()
+    assert compared > 500
+    words
+}
+test "the comparison finds a program whose rules compute something else" {
+    assert finds(false) == ""
+    assert finds(true).contains("here and")
+}

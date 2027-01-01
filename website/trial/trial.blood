@@ -1,9 +1,146 @@
-//! Not built yet.
+//! "Try to make two worlds differ": each press plays a whole match by chance in front of the visitor, and every world of it is compared.
 namespace trial
 
-pub struct Show { house: u64 = 0 }
-pub enum Msg { Nothing }
-pub fn app() -> web.App<Show, Msg> { web.App.from("trial", begin, draw, on) }
-priv fn begin(move _nothing: ()) -> Show { Show {} }
-priv fn on(mut _s: Show, move _msg: Msg, mut c: web.Cmds<Msg>) { c.skip_draw() }
-priv fn draw(_s: Show, mut v: web.View<Msg>) { v.p { v => v.text("trial") } }
+pub struct Show {
+    /// The programs of the match. They cannot lie in the state of the page, so they have a box of their own, and this is its number. 0: no match is being played.
+    table: u64 = 0
+    m: Match
+    /// How many matches have begun here, and where the next one takes its chance from.
+    played: u64 = 0
+    dice: std.rand.Rng
+    /// The chart: whether it is in sight, and how many dots wide.
+    seen: bool = false
+    wide: u64 = 0
+    stopped: bool = false
+    calm: bool = false
+    /// So many steps fit into one picture, and the shortest time from one picture to the next so far, in seconds.
+    pace: f32 = 4.0
+    usual: f32 = 0.02
+    owed: f32 = 0.0
+    /// The worlds of this match, and of those before it.
+    compared: u64 = 0
+    differ: u64 = 0
+    all_compared: u64 = 0
+    all_differ: u64 = 0
+    told: f32 = 0.0
+    /// The step of the match that somebody points to.
+    at: Option<u64> = .None
+}
+
+pub enum Msg { Frame(web.FrameEvent), Seen(web.IntersectEvent), Wide(web.ResizeEvent), Play, Stop, Point(web.PointerEvent), Leave }
+
+/// A dot of the chart is so many pixels of the page.
+const DOT: u64 = 2
+/// Steps in a second, if the machine can: the thirty seconds of a match go by in four.
+const QUICK: f32 = 450.0
+
+pub fn app() -> web.App<Show, Msg> { web.App.from("trial", begin, draw, on).on_mount(mounted).listen(listen) }
+priv fn begin(move _nothing: ()) -> Show { Show { m: Match.new(0), dice: std.rand.seeded(0) } }
+priv fn mounted(mut s: Show, env: web.Env, mut c: web.Cmds<Msg>) {
+    s.calm = env.motion != .Full
+    s.dice = std.rand.seeded(env.seed.0)
+    s.opens()
+}
+priv fn listen(s: Show, mut sub: web.Subs<Msg>) {
+    sub.resize("plot", .Select(".plot")) { e => .Wide(e) }
+    sub.intersect("plot", .Select(".plot"), web.IntersectOptions { threshold: 0.3 }) { e => .Seen(e) }
+    if s.table != 0 && s.seen && !s.stopped { sub.animation_frame({ e => .Frame(e) }) }
+}
+
+priv fn on(mut s: Show, move msg: Msg, mut c: web.Cmds<Msg>) {
+    match move msg {
+        .Frame(e) => s.goes_on(mut c, e.dt_ms / 1000.0)
+        .Seen(e) => s.seen = e.visible
+        .Wide(e) => {
+            s.wide = e.width.to_u64() / DOT
+            c.set_style(.Select(".plot canvas"), "width", "${s.wide * DOT}px")
+            s.paint(mut c)
+            c.skip_draw()
+        }
+        .Play => { s.closes(); s.opens(); if !s.calm { s.paint(mut c) } }
+        .Stop => s.stopped = !s.stopped
+        .Point(e) => {
+            let step = if s.wide == 0 { 0 } else { std.f32.max(e.local_x, 0.0).to_u64() / DOT * LONG / s.wide }
+            s.at = if step < s.m.past.len() { .Some(step) } else { .None }
+            if !s.plays() { s.paint(mut c) }
+        }
+        .Leave => { s.at = .None; if !s.plays() { s.paint(mut c) } }
+    }
+}
+
+fn Show.plays(s: Show) -> bool { s.table != 0 }
+/// The next match begins.
+fn Show.opens(mut s: Show) {
+    s.all_compared += s.compared; s.all_differ += s.differ
+    s.m = Match.new(s.dice.below(1_000_000))
+    s.played += 1
+    s.compared = 0; s.differ = 0; s.owed = 0.0; s.stopped = false; s.at = .None
+    match std.hot.try_box_new(s.m.opens()) { .Ok(number) => s.table = number, .Err(back) => (move back).close() }
+}
+fn Show.closes(mut s: Show) {
+    if s.table == 0 { return }
+    std.hot.box_into_inner<table.Table<twine.World, twine.Pad, ()>>(s.table).close()
+    s.table = 0
+}
+
+/// One picture: as many steps as fit into it, and the chart as far as it has come. Without motion the chart waits for the end.
+fn Show.goes_on(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32) {
+    if s.table == 0 { c.skip_draw(); return }
+    s.adapts(seconds)
+    s.owed = std.f32.min(s.owed + QUICK * seconds, s.pace)
+    let m = std.mem.replace(mut s.m, Match.new(0))
+    let (compared, differ) = std.hot.with_box_mut<table.Table<twine.World, twine.Pad, ()>, (u64, u64)>(s.table) { mut t =>
+        for _ in 0..s.owed.to_u64() { if !m.over() { m.step(mut t) } }
+        (t.compared, t.differ + m.wrong)
+    }
+    s.m = m
+    s.owed -= std.f32.floor(s.owed)
+    s.told += seconds
+    if s.m.over() { s.closes() } else if s.told < 0.25 { c.skip_draw() }
+    if s.told >= 0.25 || !s.plays() { s.told = 0.0; s.compared = compared; s.differ = differ }
+    if !s.calm || !s.plays() { s.paint(mut c) }
+}
+/// Nobody can ask for the time in here. But a picture that comes late says that there were too many steps in the one before.
+fn Show.adapts(mut s: Show, seconds: f32) {
+    s.usual = std.f32.max(std.f32.min(s.usual * 1.01, seconds), 0.006)
+    s.pace = if seconds > s.usual * 1.5 { std.f32.max(s.pace * 0.5, 1.0) } else { std.f32.min(s.pace * 1.02 + 0.02, 12.0) }
+}
+fn Show.paint(s: Show, mut c: web.Cmds<Msg>) {
+    if s.wide == 0 { return }
+    let (to, wide) = (web.Canvas2d.new(), s.wide.to_u32())
+    to.size(wide.to_f32(), HIGH.to_f32(), 1.0)
+    to.put_rgba(0, 0, wide, HIGH.to_u32(), s.m.chart(s.wide, press.Inks.new(), s.at))
+    c.canvas2d(".plot canvas", to.to_vec())
+}
+
+priv fn draw(s: Show, mut v: web.View<Msg>) {
+    let (name, told) = ("match ${s.played}: ${s.m.over_what()}", if s.m.over() || s.differ > 0 { s.m.told() } else { "" })
+    let result = "$name $told ${grouped(s.compared)} worlds compared, ${grouped(s.differ)} different."
+    v.p(class: "match") { v => v.text(if s.at is .Some(step) { s.m.tells(step) } else { name }) }
+    v.div(class: "chart") { v =>
+        v.div(class: "names", decorative: true) { v => for k in 0..s.m.players { v.span { v => v.text("player ${k + 1}") } } }
+        v.div(class: "plot", role: "img", label: result) { v =>
+            v.on(web.POINTER_MOVE) { e => .Some(.Point(e)) }
+            v.on(web.POINTER_DOWN) { e => .Some(.Point(e)) }
+            v.on(web.POINTER_LEAVE) { _ => .Some(.Leave) }
+            v.on(web.POINTER_CANCEL) { _ => .Some(.Leave) }
+            v.el("canvas", web.Attrs { decorative: true }) { v => v.attr("width", "1"); v.attr("height", "$HIGH") }
+        }
+        v.div(class: "axis", decorative: true) { v => for five in 0..7u64 { v.span { v => v.text(if five == 0 { "0 s" } else { "${five * 5}" }) } } }
+    }
+    v.div(class: "result") { v =>
+        v.p(class: if s.differ == 0 { "count" } else { "count bad" }) { v => v.text(grouped(s.differ)) }
+        v.div { v =>
+            v.p(class: "big") { v => v.text(if s.differ == 1 { "different world" } else { "different worlds" }) }
+            v.p { v => v.text("of ${grouped(s.compared)} compared in this match") }
+            v.p { v => v.text("all matches here: ${grouped(s.all_differ + s.differ)} of ${grouped(s.all_compared + s.compared)}") }
+        }
+        v.div(class: "press") { v =>
+            v.el("button", web.Attrs { class: "stamp plate" }) { v => v.attr("type", "button"); v.on_click(.Play); v.text("play a random match") }
+            if s.plays() && !s.calm { v.el("button", web.Attrs { class: "pause go" }) { v => v.attr("type", "button"); v.on_click(.Stop); v.text(if s.stopped { "go on" } else { "pause" }) } }
+        }
+    }
+    v.p(class: "told", role: "status") { v => v.text(told) }
+}
+/// 12345 as 12,345.
+fn grouped(n: u64) -> str { if n < 1000 { "$n" } else { let rest = "${n % 1000 + 1000}"; "${grouped(n / 1000)},${rest[1..4]}" } }

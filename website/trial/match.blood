@@ -1,0 +1,150 @@
+//! A match by chance: who plays, over what network, who crashes and when. One number decides all of it, so each match can be played again. Nothing here knows of a browser.
+namespace trial
+
+pub const SEATS: u64 = twine.SEATS
+/// Steps of a match, and of a second.
+pub const LONG: u64 = 30 * SECOND
+pub const SECOND: u64 = 60
+/// Nobody, in the place of a player.
+pub const NOBODY: u64 = SEATS
+const NEVER: u64 = std.u64.MAX
+
+/// At step `at` a program crashes: the host's, or else the `pick`-th of those that run. It starts again `away` steps later.
+@derive(Copy)
+struct Fall { at: u64, host: bool, pick: u64, away: u64 }
+
+/// How things stood after one step. `on`: whose program ran.
+@derive(Copy)
+pub struct Moment { pub on: [bool; 8] = [false; 8], pub host: u64 = NOBODY, pub stands: bool = false }
+
+/// How many programs run.
+pub fn Moment.running(now: Moment) -> u64 { [1u64 for on in now.on if on].len() }
+
+pub struct Match {
+    /// Everything about the match follows from it.
+    pub number: u64
+    pub players: u64
+    pub line: cable.Line
+    /// What has happened so far, step by step.
+    pub past: Vec<Moment> = []
+    pub crashes: u64 = 0
+    pub of_hosts: u64 = 0
+    pub late: u64 = 0
+    /// How often somebody had to press "play on without them".
+    pub pressed: u64 = 0
+    /// How often nobody was left in it, and somebody had to open a new one.
+    pub anew: u64 = 0
+    falls: Vec<Fall> = []
+    /// At which step a program starts that does not run now.
+    comes: [u64; 8] = [NEVER; 8]
+    /// Who has opened the match, and who is the host now. `NOBODY`: that program has crashed.
+    opener: u64
+    host: u64
+    hands: [twine.Pad; 8]
+    /// Worlds that were not the same as the host's, and what the library says about the last one.
+    pub wrong: u64 = 0
+    pub words: str = ""
+    /// Of which tick the world of each was that was compared last.
+    seen: [u32; 8] = [0; 8]
+    /// For how many steps the match stands still by now.
+    stood: u64 = 0
+    dice: std.rand.Rng
+}
+
+pub fn Match.new(number: u64) -> Match {
+    let dice = std.rand.seeded(number)
+    let players = 2 + dice.below(7)
+    let line = cable.Line { ms: 10 + dice.below(141), more: dice.below(61), loss: dice.below(11) }
+    let first = dice.below(players)
+    let m = Match { number, players, line, opener: first, host: first, hands: [twine.Pad.default(); 8], dice }
+    // Not before the third second: if the first one crashes while the others are still on the way, there is no match yet that could go on.
+    for _ in 0..1 + m.dice.below(4) { m.falls.push(Fall { at: m.dice.range_u64(2 * SECOND, LONG), host: m.dice.below(2) == 0, pick: m.dice.next(), away: m.dice.range_u64(2 * SECOND, 8 * SECOND) }) }
+    for k in 0..players { if k != m.opener && m.dice.below(5) == 0 { m.comes[k] = m.dice.range_u64(2 * SECOND, LONG / 2); m.late += 1 } }
+    m
+}
+/// The programs of the match. Whoever comes late does not run yet.
+pub fn Match.opens(m: Match) -> table.Table<twine.World, twine.Pad, ()> {
+    let t = table.Table.new(m.players, m.opener, m.line, m.number, { => twine.World.new() })
+    for k in 0..m.players { if m.comes[k] != NEVER { t.crash(k) } }
+    t
+}
+pub fn Match.over(m: Match) -> bool { m.past.len() >= LONG }
+
+/// One step of all programs, a sixtieth of a second.
+pub fn Match.step(mut m: Match, mut t: table.Table<twine.World, twine.Pad, ()>) {
+    m.falls_and_comes(mut t)
+    t.begins(1.0 / 60.0)
+    for k in 0..m.players {
+        if !t.programs[k].on { continue }
+        m.moves(k)
+        provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].step(m.hands[k]) }
+        let tick = t.rooms[k].sure().tick
+        // While it waits for a word of the host its newest world stays the same, and must not be compared with itself.
+        if tick != m.seen[k] { m.seen[k] = tick; t.compares(k, tick) }
+        if found(t, k, m.words) is .Some(words) { m.words = words; m.wrong += 1 }
+    }
+    t.ends()
+    m.stood = if t.stands() { m.stood + 1 } else { 0 }
+    if m.stood == 2 * SECOND { m.plays_on(mut t) }
+    m.host = m.hosts(t)
+    let now = Moment { host: m.host, stands: t.stands() }
+    for k in 0..m.players { now.on[k] = t.programs[k].on }
+    m.past.push(now)
+}
+
+/// The room compares as well, each tick with the host's. A world that is not the same never becomes sure, so it never comes to `Table.compares`: the room takes the host's
+/// instead, and from the second time in a match on it says which number was wrong. So a program that computes something else shows here.
+fn found<W, P, C>(t: table.Table<W, P, C>, k: u64, before: str) -> Option<str> {
+    let words = t.rooms[k].trouble()
+    if words.starts_with("tick ") && words != before { .Some(words.to_owned()) } else { .None }
+}
+
+fn Match.falls_and_comes(mut m: Match, mut t: table.Table<twine.World, twine.Pad, ()>) {
+    let now = m.past.len()
+    for k in 0..m.players { if m.comes[k] == now { t.back(k, twine.World.new()); m.comes[k] = NEVER; m.gathers(mut t, k) } }
+    for i in 0..m.falls.len() {
+        let (f, run, holds) = (m.falls[i], [k for k in 0..m.players if t.programs[k].on], m.host)
+        if f.at != now || run.len() == 0 { continue }
+        let who = if f.host && holds != NOBODY { holds } else { run[f.pick % run.len()] }
+        t.crash(who)
+        m.comes[who] = now + f.away
+        m.crashes += 1
+        if who == holds { m.of_hosts += 1 }
+        if who == m.opener { m.opener = NOBODY }
+        if who == m.host { m.host = NOBODY }
+        m.gathers(mut t, NOBODY)
+    }
+}
+/// Somebody has gone or come. Only whoever is in the match can let others in. When nobody is any more, one of those who run opens a new one, and the others go there.
+fn Match.gathers(mut m: Match, mut t: table.Table<twine.World, twine.Pad, ()>, came: u64) {
+    let run = [k for k in 0..m.players if t.programs[k].on]
+    let there = [k for k in run if k == m.opener || (t.rooms[k].status() is .Joined | .Retrying)]
+    if run.len() == 0 { return }
+    let to = if there.len() > 0 { there[0] } else { run[0] }
+    if there.len() == 0 {
+        provide { cable.Plug(t.cables.share(), to) } { t.rooms[to].leave(); t.rooms[to].admit(.Everybody) }
+        m.opener = to
+        m.host = to
+        m.anew += 1
+    }
+    for k in run { if k != to && (there.len() == 0 || (k == came && t.holder == m.players)) { provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].join(cable.place(to)) } } }
+}
+/// Who is the host now. Others hand on what it has said to somebody who lacks it, so for a moment one of them seems to be the host: that counts only once the host itself is silent.
+/// And as long as it is alone it has nobody to speak to, and is the host all the same.
+fn Match.hosts(m: Match, t: table.Table<twine.World, twine.Pad, ()>) -> u64 {
+    if t.holder == m.players { return m.host }
+    let silent = m.host == NOBODY || t.cables.with_mutex { mut c => c.now - c.programs[m.host].round > cable.SECOND / 4 }
+    if silent { t.holder } else { m.host }
+}
+/// The first of those who stand still presses "play on without them": that opens a new match with the same world, and the others come along.
+fn Match.plays_on(mut m: Match, mut t: table.Table<twine.World, twine.Pad, ()>) {
+    for k in 0..m.players { if t.programs[k].on && t.rooms[k].status() is .Retrying { m.host = k; break } }
+    t.play_on()
+    m.pressed += 1
+    m.stood = 0
+}
+/// The hand of a player does something else every now and then: somewhere else, and it may brush the net or grip it.
+fn Match.moves(mut m: Match, k: u64) {
+    if m.hands[k].letter != 0 && m.dice.below(40) != 0 { return }
+    m.hands[k] = twine.Pad { letter: k.to_u8() + 1, x: m.dice.below(1_200).to_u16(), y: m.dice.below(400).to_u16(), near: m.dice.below(2) == 0, grip: m.dice.below(3) == 0 }
+}
