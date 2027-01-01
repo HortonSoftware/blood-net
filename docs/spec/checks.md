@@ -146,6 +146,7 @@ A test that never fails proves nothing. So `tools/accept/*.blood` holds bugs: a 
 
 - The words stand exactly once in their file. The test "every bug can be planted, and the test that should find it is there" looks at that in a moment; run it after every change of a line in which a bug is planted.
 - Found means: the test ran and failed. One that does not compile finds nothing. One that is stopped by the clock finds nothing either, unless the bug says `endless: true`.
+- A test that did not even run, or that the clock stopped, has said nothing of the bug: it is asked once more. On a busy PC that happens with a bug and without.
 - A finder needs no program from `out`: the copies have none. So no command of `whole.exe` is a finder.
 - What git does not know is not copied. `git add` a new file first.
 
