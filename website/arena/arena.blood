@@ -15,6 +15,8 @@ pub struct Show {
     /// The visitor: whether their screen has the keys, what they hold down, and for how many seconds their hands still count once they have let go of everything.
     focus: bool = false
     keys: u32 = 0
+    /// What went down since the last picture.
+    struck: u32 = 0
     stick: Option<Thumb> = .None
     thumb: bool = false
     left: f32 = 0.0
@@ -26,6 +28,8 @@ pub struct Show {
     /// Which program crashed last, if it held the room and no other one does yet.
     fell: Option<u64> = .None
     told: f32 = 0.0
+    /// So many seconds have gone by since the last picture.
+    gone: f32 = 0.0
 }
 /// What the words on the page are made of.
 @derive(Copy, Eq)
@@ -37,6 +41,8 @@ struct Thumb { id: i32, x: f32, y: f32, dx: f32 = 0.0, dy: f32 = 0.0 }
 const BEGINNING: f32 = 5.0
 /// So many steps are made for one picture while time goes by at once.
 const AT_ONCE: u64 = 20
+/// A screen that shows more than 100 pictures a second gets every second one: Floe has 60 ticks a second, and no battery has to pay for more.
+const SHORTEST: f32 = 0.01
 /// How long the visitor's hands still count after the keys and after the last touch.
 const AFTER_KEYS: f32 = 2.0
 const AFTER_TOUCH: f32 = 6.0
@@ -80,8 +86,12 @@ priv fn on(mut s: Show, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Frame(e) => s.frame(mut c, e.dt_ms / 1000.0)
         .Seen(e) => s.seen = e.visible
         .Play(kind) => s.play(mut c, kind)
-        .Focus(has) => { if has { s.begins() } else { s.left = AFTER_KEYS }; s.focus = has; s.keys = 0 }
-        .Key(key, down) => { s.keys = if down { s.keys | key } else { s.keys & ~key }; c.prevent_default(); c.skip_draw() }
+        .Focus(has) => { if has { s.begins() } else if s.focus { s.left = AFTER_KEYS }; s.focus = has; s.keys = 0 }
+        .Key(key, down) => {
+            if down { s.struck |= key & ~s.keys; s.keys |= key } else { s.keys &= ~key }
+            c.prevent_default()
+            c.skip_draw()
+        }
         .Escape => { s.focus = false; s.left = 0.0; c.focus_target(.Select(".play"), web.FocusOptions { prevent_scroll: true }) }
         .Steer(e) => { s.begins(); s.stick = .Some(Thumb { id: e.pointer_id, x: e.x, y: e.y }); c.set_pointer_capture(.Select(".steer"), e.pointer_id) }
         .Steers(e) => { if s.stick is .Some(t) && t.id == e.pointer_id { s.stick = .Some(Thumb { dx: e.x - t.x, dy: e.y - t.y, ..t }); s.knob(mut c) }; c.skip_draw() }
@@ -137,7 +147,11 @@ fn whose(k: u64) -> str { if k == YOURS { "your program" } else { "player ${k + 
 fn is_host(k: u64) -> str { if k == YOURS { "you are" } else { "player ${k + 1} is" } }
 
 fn Show.frame(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32) {
+    s.gone += seconds
+    if s.gone < SHORTEST && s.ahead <= 0.0 { c.skip_draw(); return }
+    let gone = std.mem.replace(mut s.gone, 0.0)
     let held = s.held()
+    s.struck = 0
     s.with { mut f => f.held = held }
     if s.ahead > 0.0 {
         for _ in 0..AT_ONCE { s.with { mut f => let _ = f.goes_on(1.0 / 60.0, [false; 4]) } }
@@ -149,10 +163,10 @@ fn Show.frame(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32) {
         return
     }
     s.turn = s.turn % 3 + 1
-    s.paint(mut c, seconds, [true, s.turn == 1, s.turn == 2, s.turn == 3])
+    s.paint(mut c, gone, [true, s.turn == 1, s.turn == 2, s.turn == 3])
     let played = s.plays()
-    s.left = std.f32.max(s.left - seconds, 0.0)
-    s.told += seconds
+    s.left = std.f32.max(s.left - gone, 0.0)
+    s.told += gone
     // The figures change four times a second, or nobody could read them.
     if s.told > 0.25 || s.news() || played != s.plays() { s.told = 0.0; s.tells() } else { c.skip_draw() }
 }
@@ -160,7 +174,7 @@ fn Show.frame(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32) {
 fn Show.held(s: Show) -> Option<Held> {
     if !s.plays() { return .None }
     let stick: Option<(i32, i32)> = if s.stick is .Some(t) { .Some(((t.dx * PER_PIXEL).to_i32(), (t.dy * PER_PIXEL).to_i32())) } else { .None }
-    .Some(Held { keys: s.keys, stick, thumb: s.thumb, glass: !s.focus })
+    .Some(Held { keys: s.keys, struck: s.struck, stick, thumb: s.thumb, glass: !s.focus })
 }
 fn Show.paint(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32, seen: [bool; 4]) {
     let painted = s.with { mut f => f.goes_on(seconds, seen) }
@@ -188,7 +202,7 @@ fn Show.tells(mut s: Show) {
     s.now = w
     for k in 0..PROGRAMS { if w.here[k] && !was.here[k] { s.said = "${whose(k)} is back in the match.${if w.holder < PROGRAMS { " ${is_host(w.holder)} the host." } else { "" }}" } }
     if s.fell is .Some(k) && w.holder < PROGRAMS && w.holder != k { s.said = "${whose(k)} crashed, and was the host. now ${is_host(w.holder)}, and the match goes on."; s.fell = .None }
-    if w.stands && !was.stands { s.said = "half of the players are gone at once. the rest cannot know whether those play on elsewhere, so the match waits." }
+    if w.stands && !was.stands { s.said = "${["none", "one", "two", "three"][[1u64 for on in w.on if !on].len() % 4]} of four players are gone at once. the rest cannot know whether those play on elsewhere, so the match waits." }
 }
 
 priv const KINDS: [str; 4] = ["the penguin", "the fox", "the walrus", "the seal"]
@@ -200,7 +214,8 @@ fn key_of(e: web.KeyEvent, down: bool) -> Option<Msg> {
         "ArrowDown" | "s" | "S" => .Some(.Key(screen.DOWN, down))
         "ArrowLeft" | "a" | "A" => .Some(.Key(screen.LEFT, down))
         "ArrowRight" | "d" | "D" => .Some(.Key(screen.RIGHT, down))
-        " " => .Some(.Key(screen.BUTTON, down))
+        // In Floe's menu it chooses.
+        " " => .Some(.Key(screen.BUTTON | screen.YES, down))
         "Escape" => if down { .Some(.Escape) } else { .None }
         _ => .None
     }
@@ -219,8 +234,9 @@ priv fn draw(s: Show, mut v: web.View<Msg>) {
                     v.on(web.CLICK) { e => .Some(.Play(e.kind)) }
                     canvas(mut v)
                 }
-                if !s.now.here[YOURS] { v.span(class: "stamp") { v => v.text("crashed") } }
-                v.el("button", web.Attrs { class: if s.plays() { "stamp plate play gone" } else { "stamp plate play" } }) { v =>
+                gone(mut v, s, YOURS)
+                // Where the match stands still, Floe's own menu is in this place.
+                v.el("button", web.Attrs { class: if s.plays() || s.now.stands { "stamp plate play gone" } else { "stamp plate play" } }) { v =>
                     v.attr("type", "button")
                     v.on(web.CLICK) { e => .Some(.Play(e.kind)) }
                     v.text("play")
@@ -242,7 +258,7 @@ priv fn draw(s: Show, mut v: web.View<Msg>) {
                 v.on(web.POINTER_UP) { _ => .Some(.Pressed) }
                 v.on(web.POINTER_CANCEL) { _ => .Some(.Pressed) }
                 v.el("i") { _v => }
-                v.span { v => v.text("hold, let go") }
+                v.span { v => v.text("hold, let go: dash") }
             }
         }
         for k in 1..PROGRAMS {
@@ -254,7 +270,7 @@ priv fn draw(s: Show, mut v: web.View<Msg>) {
                     v.attr("data-do", if s.now.on[k] { "crash" } else { "come back" })
                     v.on(web.CLICK) { e => .Some(.Screen(k, e.kind)) }
                     canvas(mut v)
-                    if !s.now.here[k] { v.span(class: "stamp") { v => v.text("crashed") } }
+                    gone(mut v, s, k)
                 }
             }
         }
@@ -299,6 +315,8 @@ fn who(mut v: web.View<Msg>, s: Show, k: u64) {
         if k == s.now.holder { v.span(class: "host") { v => v.text("host") } }
     }
 }
+/// Over the screen of a program that has crashed, until it has found back into the match.
+fn gone(mut v: web.View<Msg>, s: Show, k: u64) { if !s.now.here[k] { v.span(class: "stamp") { v => v.text(if s.now.on[k] { "joins again" } else { "crashed" }) } } }
 fn canvas(mut v: web.View<Msg>) { v.el("canvas", web.Attrs { decorative: true }) { v => v.attr("width", "$WIDE"); v.attr("height", "$HIGH") } }
 fn choice(mut v: web.View<Msg>, name: str, all: [(u64, str)], now: u64, send: (u64, web.PointerKind) -> Msg) {
     v.div(class: "choice") { v =>
