@@ -86,7 +86,7 @@ A `linear` value (a server, a child process, a `Mutex`, a `Shared`, `net.Room`) 
 - `.\b test --exact -k "NAME"` runs one. A test with `(seed: u64)` runs with the seeds 0 to 7. That finds little: `--release --seeds 0:300` runs 300 from 0 on; the second number is how many, not the last one. Look at what random inputs really reach before you trust them.
 - The last line counts: `passed=1 failed=0 skipped=0 refused=0`. `refused` means that it did not compile, or that `--engine vm` does not run it.
 - A test and a function of the same package may not have the same name: `test "target"` beside `fn target` is a `duplicate_definition` *(measured)*.
-- A file called exactly `tests.blood` is a test file, like every one whose name ends in `_tests.blood`, and a build leaves it out of the program *(seen with 0.0.26)*. So a helper that a program needs has another name.
+- A file called exactly `tests.blood` is a test file, like every one whose name ends in `_tests.blood`, and a build leaves it out of the program *(measured)*. So a helper that a program needs has another name.
 - What a test that passes writes is hidden; `--show-output` shows it, also `dbg`. `--engine native` names the line in which a program was ended.
 - `std.sys.Clock.Test` with `std.sys.Clock.TestControl.advance(std.time.nanos(n))` is a clock of your own. Do not provide `std.sys.Host` beside it.
 - `--engine vm` runs a test in Blood's own machine, slower and with a limit of steps. It refuses each test that could reach the clock, chance, a file or the network, also in a branch that never runs: "host effects require native execution".
