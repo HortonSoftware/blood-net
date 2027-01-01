@@ -142,12 +142,12 @@ layer Machine(six: Six, errors: u64, move used: Shared<Mutex<Used>>): std.sys.Ne
     fn socket(family: std.sys.IpFamily, _kind: std.sys.SockKind) -> std.os.Fd fails { std.sys.IoError } {
         if six == .Unplugged || (family == .V6 && six == .Missing) { fail std.sys.io_of(std.os.EAFNOSUPPORT, "") }
         used.with_mutex { mut u => u.open += 1 }
-        std.os.from_raw(if family == .V6 { 6 } else { 4 })
+        std.os.Fd.virtual(if family == .V6 { 6 } else { 4 }) ?? fail std.sys.io_of(std.os.EBADF, "")
     }
     fn set_v6_only(_fd: std.os.Fd, on: bool) fails { std.sys.IoError } { if on || six == .Alone { fail std.sys.io_of(std.os.ENOPROTOOPT, "") } }
     fn bind(fd: std.os.Fd, addr: std.sys.SocketAddr) fails { std.sys.IoError } {
         let no: i32 = match six { .Taken => std.os.EADDRINUSE, .Kept => std.os.EACCES, .Nowhere => std.os.EADDRNOTAVAIL, _ => 0 }
-        if fd.borrow().raw_fd() == 6 && no != 0 { fail std.sys.io_of(no, "") }
+        if fd.borrow().virtual_id() == .Some(6) && no != 0 { fail std.sys.io_of(no, "") }
         used.with_mutex { mut u => u.bound.push(addr.text()) }
     }
     fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd); used.with_mutex { mut u => u.open -= 1 } }
@@ -180,7 +180,7 @@ fn opened(six: Six) -> (u64, u64) {
     let used: Shared<Mutex<Used>> = Shared.new_mutex(Used {})
     defer Shared.release_mutex(move used)
     let kind: u64 = provide { Machine(six, 0, used.share()) } {
-        if move open_socket(4433, "") is .Some(s) { let (k, fd): (u64, i32) = (if s.six { 6 } else { 4 }, s.fd.borrow().raw_fd()); (move s).close(); if fd.to_u64() == k { k } else { 1 } } else { 0 }
+        if move open_socket(4433, "") is .Some(s) { let (k, id): (u32, Option<u32>) = (if s.six { 6 } else { 4 }, s.fd.borrow().virtual_id()); (move s).close(); if id == .Some(k) { k.to_u64() } else { 1 } } else { 0 }
     }
     (kind, used.with_mutex { mut u => u.open })
 }
@@ -302,10 +302,12 @@ layer Kept(key: Vec<u8>): net.Shelf {
     fn get(_name: str) -> Vec<u8> { key.clone() }
     fn put(_name: str, _bytes: [u8]) -> bool { true }
 }
+/// What stands where a socket would be, in a test that has failed already.
+fn no_socket() -> std.os.Fd { loop { if move std.os.Fd.virtual(0) is .Some(fd) { return move fd } } }
 fn socket_at(home: str) -> Socket needs { std.sys.Net } {
     let made: Option<std.os.Fd> = try std.sys.bind_udp(std.sys.SocketAddr.parse(home) ?? far())
     assert made is .Some(_)
-    let fd = if move made is .Some(f) { move f } else { std.os.from_raw(-1) }
+    let fd = if move made is .Some(f) { move f } else { no_socket() }
     let _ = try std.sys.Net.set_nonblocking(fd, true)
     Socket { fd: move fd, six: false }
 }

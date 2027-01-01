@@ -79,7 +79,7 @@ priv fn dial(home: str, mut program: std.sys.IoChild) -> std.sync.Mutex<Line> ne
     for _ in 0..200 {
         let lines = (std.sys.Fs.read_text("$home/DevToolsActivePort") ?? "").lines()
         if lines.len() >= 2 {
-            let wire = try { http.WsConn.connect("ws://127.0.0.1:${lines[0]}${lines[1]}", [], .None, config)? } catch { e => fail Trouble { what: "no line to the browser: $e" } }
+            let wire = try { provide { tls.Disabled } { http.WsConn.connect("ws://127.0.0.1:${lines[0]}${lines[1]}", [], .None, config)? } } catch { e => fail Trouble { what: "no line to the browser: $e" } }
             return std.sync.Mutex.new(Line { wire: move wire, asked: 0, wrong: [], crashed: [] })
         }
         if (std.sys.IoChild.try_wait(mut program) ?? .None) is .Some(how) { fail Trouble { what: "the browser ended right after its start, with $how" } }
@@ -88,12 +88,12 @@ priv fn dial(home: str, mut program: std.sys.IoChild) -> std.sync.Mutex<Line> ne
     fail Trouble { what: "the browser did not start within 10 seconds" }
 }
 
-/// The line to the browser: how many commands went out, what the pages told that nobody has fetched yet, and which pages are no more.
+/// The line to the browser, to this PC only and so without encryption: `tls.Disabled`. How many commands went out, what the pages told that nobody has fetched yet, and which pages are no more.
 priv struct Line { wire: http.WsConn, asked: u64, wrong: Vec<str>, crashed: Vec<str> }
 
 priv fn hang_up(move line: std.sync.Mutex<Line>) needs { std.sys.Clock, std.sys.Net, std.sys.Poll } {
     let Line { wire, .. } = std.sync.Mutex.into_inner(move line)
-    wire.abort()
+    provide { tls.Disabled } { wire.abort() }
 }
 
 /// Sends one command and reads until its answer comes, but no longer than `ms`.
@@ -105,8 +105,8 @@ priv fn talk(mut l: Line, page: str, method: str, params: str, ms: u64) -> std.j
     let to = if page.is_empty() { "" } else { ",\"sessionId\":${quoted(page)}" }
     let late = std.sys.Clock.now() + ms * 1_000_000
     try {
-        l.wire.send_text("{\"id\":${l.asked},\"method\":\"$method\",\"params\":$params$to}", late)?
-        while l.wire.next_event(late)? is .Some(event) {
+        provide { tls.Disabled } { l.wire.send_text("{\"id\":${l.asked},\"method\":\"$method\",\"params\":$params$to}", late)? }
+        while provide { tls.Disabled } { l.wire.next_event(late)? } is .Some(event) {
             let .Message(.Text(text)) = event else { continue }
             let said = std.json.Value.parse(text)?
             let mine = if said.get_view("id") is .Some(id) { id.as_u64() == Option.Some(l.asked) } else { false }

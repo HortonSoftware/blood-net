@@ -26,7 +26,7 @@ fn goal_of(address: str) -> Option<http.Url> {
 /// One step, as far as it goes without waiting. What the server says goes into `events`. `.None`: this road has ended, and nothing of it is left open. `rest`: the addresses of
 /// this name that nobody has tried yet. Until a socket stands, one after the other has its turn: `localhost` has two, and a server listens on one of them. `wall`: for the dates in
 /// certificates.
-fn Road.step(move r: Road, goal: http.Url, mut rest: Looked, mut ws: http.WsClient, mut events: Vec<http.WsEvent>, now: u64, wall: std.time.Timestamp) -> Option<Road> needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+fn Road.step(move r: Road, goal: http.Url, mut rest: Looked, mut ws: http.WsClient, mut events: Vec<http.WsEvent>, now: u64, wall: std.time.Timestamp) -> Option<Road> needs { std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
     match move r {
         .Asking { question } => match move (move question).answer() {
             .Err(question) => .Some(.Asking { question })
@@ -39,8 +39,10 @@ fn Road.step(move r: Road, goal: http.Url, mut rest: Looked, mut ws: http.WsClie
             if !(goal.scheme is .Https) { return (Road.Bare { fd }).step(goal, mut rest, mut ws, mut events, now, wall) }
             let name: Option<tls.ServerName> = try tls.ServerName.parse(goal.host)
             let .Some(server_name) = name else { std.sys.Net.close_quiet(move fd); return .None }
-            let hs = tls.io.Handshake.client_manual(tls.ClientConfig { server_name, roots: rest.roots.clone(), alpn: ["http/1.1"] }, move fd, entropy(), wall)
-            (Road.Shaking { hs }).step(goal, mut rest, mut ws, mut events, now, wall)
+            match move (try tls.io.Handshake.client_manual(tls.ClientConfig { server_name, roots: rest.roots.clone(), alpn: ["http/1.1"] }, move fd, entropy(), wall)) {
+                .Ok(hs) => (Road.Shaking { hs }).step(goal, mut rest, mut ws, mut events, now, wall)
+                .Err(_) => rest.next(now)
+            }
         }
         .Shaking { hs } => match move (try (move hs).advance()) {
             .Ok(.Waiting { hs }) => .Some(.Shaking { hs })
@@ -82,7 +84,7 @@ fn answered(fd: std.os.Fd) -> Option<bool> needs { std.sys.Net, std.sys.Poll } {
 }
 
 /// Sends what waits and reads what has come. `.None`: the road has ended. What came before its end is in `events` all the same.
-priv fn Road.talk(move r: Road, mut ws: http.WsClient, mut events: Vec<http.WsEvent>) -> Option<Road> needs { std.sys.Net, std.sys.Random } {
+priv fn Road.talk(move r: Road, mut ws: http.WsClient, mut events: Vec<http.WsEvent>) -> Option<Road> needs { std.sys.Net, std.sys.Random, tls.Tls } {
     let road = move r
     let (plain, taken, stands): (std.bytes.Bytes, u64, bool) = (std.bytes.Bytes.new(), 0, true)
     while stands && taken < ONE_STEP {
@@ -107,7 +109,7 @@ priv fn Road.talk(move r: Road, mut ws: http.WsClient, mut events: Vec<http.WsEv
     .None
 }
 /// `.None`: nothing more will come. 0: nothing for now.
-fn Road.read(move r: Road, mut into: std.bytes.Bytes) -> (Road, Option<u64>) needs { std.sys.Net } {
+fn Road.read(move r: Road, mut into: std.bytes.Bytes) -> (Road, Option<u64>) needs { std.sys.Net, tls.Tls } {
     match move r {
         .Safe { stream } => { let (next, flow) = (move stream).read(mut into); (.Safe { stream: next }, moved(flow)) }
         .Bare { fd } => {
@@ -118,7 +120,7 @@ fn Road.read(move r: Road, mut into: std.bytes.Bytes) -> (Road, Option<u64>) nee
     }
 }
 /// `.None`: nothing more will go out. 0: nothing for now, the other end or the network is slow.
-fn Road.write(move r: Road, bytes: [u8]) -> (Road, Option<u64>) needs { std.sys.Net } {
+fn Road.write(move r: Road, bytes: [u8]) -> (Road, Option<u64>) needs { std.sys.Net, tls.Tls } {
     match move r {
         .Safe { stream } => { let (next, flow) = (move stream).write(bytes); (.Safe { stream: next }, moved(flow)) }
         .Bare { fd } => { let went = try std.sys.Net.send_vectored2(fd, bytes, b""); (.Bare { fd }, unless_full(went)) }
@@ -132,7 +134,7 @@ priv fn unless_full(moved: Result<u64, std.sys.IoError>) -> Option<u64> { match 
 fn Road.waiting(r: Road) -> u64 { if r is .Safe { stream } { stream.pending_write() } else { 0 } }
 
 /// Ends it at once. `.Some`: a question is still open, and that cannot be ended.
-fn Road.end(move r: Road) -> Option<Asked> needs { std.sys.Net } {
+fn Road.end(move r: Road) -> Option<Asked> needs { std.sys.Net, tls.Tls } {
     match move r {
         .Asking { question } => return .Some(move question)
         .Connecting { fd, .. } => std.sys.Net.close_quiet(move fd)

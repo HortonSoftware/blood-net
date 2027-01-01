@@ -3,7 +3,7 @@ namespace web.wires
 
 /// `port`: where this program is reached directly, 0 for any. `shown`: the address under which pages find it, such as "203.0.113.7": then they come in
 /// over WebTransport. "": they do not. "127.0.0.1": only from this PC, for tests. In `main` of a game on a PC: `web.wires.Live(0, "")`. No call waits.
-pub layer Live(port: u16, shown: str): web.Pipes needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Threads, std.sys.Clock, std.sys.Random } {
+pub layer Live(port: u16, shown: str): web.Pipes needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.sys.Threads, std.sys.Clock, std.sys.Random, tls.Tls } {
     let desk: Mutex<Desk> = open_desk(port, shown)
     defer shut_desk(move desk)
     // The clock is read under the lock, so time never goes back, however many threads call.
@@ -67,9 +67,9 @@ fn new_desk(port: u16, shown: str, wall: std.time.Timestamp) -> Desk needs { std
     if shown != "" { d.open(wall) }
     d
 }
-fn shut_desk(move desk: Mutex<Desk>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } { (move desk).into_inner().close() }
+fn shut_desk(move desk: Mutex<Desk>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } { (move desk).into_inner().close() }
 /// Says goodbye to everybody, for half a second at most, and waits for nothing else.
-fn Desk.close(move d: Desk) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+fn Desk.close(move d: Desk) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let start = std.sys.Clock.now()
     for n in [c.n for c in d.calls if c.n != 0] { d.hang_up(n, start, std.sys.Clock.wall()) }
     for n in [l.n for l in d.lines] { d.drop(n, start) }
@@ -114,7 +114,7 @@ fn greeting(goal: http.Url) -> http.WsClient needs { std.sys.Random } fails { ht
     let host = if goal.port == http.default_port(goal.scheme) { goal.host.clone() } else { "${goal.host}:${goal.port}" }
     http.WsClient.connect(host, goal.target, nonce, [], .None, http.WsClientConfig { max_frame_bytes: LARGEST, max_message_bytes: LARGEST })?
 }
-fn Desk.hang_up(mut d: Desk, n: u32, now: u64, wall: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+fn Desk.hang_up(mut d: Desk, n: u32, now: u64, wall: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
     let .Some(i) = d.calls.find_index({ c => c.n == n }) else { return () }
     if move d.calls.try_remove(i) is .Some(c) {
         let Call { goal, road, ws, .. } = move c
@@ -122,9 +122,9 @@ fn Desk.hang_up(mut d: Desk, n: u32, now: u64, wall: std.time.Timestamp) needs {
         if (try ws.close(.NoStatus, mask())).is_ok() { d.step(Call { n: 0, goal, road, ws, until: now + TO_LEAVE }, now, wall) } else { d.end(move road) }
     }
 }
-fn Desk.end(mut d: Desk, move road: Road) needs { std.sys.Net } { if move (move road).end() is .Some(q) { d.late.push(move q) } }
+fn Desk.end(mut d: Desk, move road: Road) needs { std.sys.Net, tls.Tls } { if move (move road).end() is .Some(q) { d.late.push(move q) } }
 /// One step of this call. If it ends, whoever has its number is told.
-fn Desk.step(mut d: Desk, move c: Call, now: u64, wall: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+fn Desk.step(mut d: Desk, move c: Call, now: u64, wall: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
     let Call { n, goal, road, rest, ws, until } = move c
     let events: Vec<http.WsEvent> = []
     let next = (move road).step(goal, mut rest, mut ws, mut events, now, wall)
@@ -146,13 +146,13 @@ fn Desk.step(mut d: Desk, move c: Call, now: u64, wall: std.time.Timestamp) need
     }
     if n != 0 { d.heard.push_back((.Down(n), [])) }
 }
-fn Desk.tell(mut d: Desk, n: u32, bytes: [u8], now: u64, wall: std.time.Timestamp) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+fn Desk.tell(mut d: Desk, n: u32, bytes: [u8], now: u64, wall: std.time.Timestamp) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
     let .Some(i) = d.calls.find_index({ c => c.n == n }) else { return false }
     if d.calls[i].ws.tx_view().len() + d.calls[i].road.waiting() > CHOKED || (try d.calls[i].ws.send_binary(bytes, mask())).is_err() { return false }
     if move d.calls.try_remove(i) is .Some(c) { d.step(move c, now, wall) }
     d.calls.any({ c => c.n == n })
 }
-fn Desk.next(mut d: Desk, mut into: Vec<u8>, now: u64, wall: std.time.Timestamp) -> Option<web.Heard> needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+fn Desk.next(mut d: Desk, mut into: Vec<u8>, now: u64, wall: std.time.Timestamp) -> Option<web.Heard> needs { std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
     if d.heard.is_empty() && !d.looked {
         d.looked = true
         d.look(now, wall)
@@ -162,7 +162,7 @@ fn Desk.next(mut d: Desk, mut into: Vec<u8>, now: u64, wall: std.time.Timestamp)
     .Some(heard)
 }
 /// Everything goes one step on.
-fn Desk.look(mut d: Desk, now: u64, wall: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+fn Desk.look(mut d: Desk, now: u64, wall: std.time.Timestamp) needs { std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } {
     for _ in 0..d.calls.len() { if move d.calls.try_remove(0) is .Some(c) { d.step(move c, now, wall) } }
     for _ in 0..d.late.len() { if move d.late.try_remove(0) is .Some(q) { if move (move q).answer() is .Err(q) { d.late.push(move q) } } }
     if now >= d.check_at {

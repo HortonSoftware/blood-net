@@ -1,4 +1,4 @@
-# Fetches what this repository is built with into .tools: Blood 0.0.26, and Zig 0.17.0 for the C compiler and the linkers
+# Fetches what this repository is built with into .tools: Blood 0.0.30, and Zig 0.17.0 for the C compiler and the linkers
 # inside it. Installs nothing and changes nothing outside that folder but the library below. Run it as often as you like: what
 # is there stays. With -SteamOnly it makes that library with the Zig that is in the folder already, and fetches nothing.
 param([string]$Into = (Join-Path (Split-Path $PSScriptRoot -Parent) '.tools'), [switch]$SteamOnly)
@@ -34,8 +34,8 @@ $ProgressPreference = 'SilentlyContinue'
 # Blood's version is in the names that the starters look for, so a new one fetches itself. Zig's is not: for a new Zig alone, give the
 # env files and the folder shim other names here and in b and b.cmd, and change forward.c. Else nobody who has the old one gets it.
 $pins = @(
-    @{ Name = 'blood-0.0.26'; Skip = 0; Sum = '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb'
-       From = 'https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip' }
+    @{ Name = 'blood-0.0.30'; Skip = 0; Sum = 'cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec'
+       From = 'https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-windows-x86_64.zip' }
     @{ Name = 'zig-0.17.0'; Skip = 1; Sum = 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428'
        From = 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip' }
 )
