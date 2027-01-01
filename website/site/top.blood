@@ -15,16 +15,17 @@ pub struct Top {
     /// Whether the words stand beside the net, and whether the window is a low one with smaller dots.
     wide: bool = false
     low: bool = false
-    /// What the words on the page were made of last.
+    /// What the words on the page were made of last. `on`: which programs run, `here`: which of them are in the match.
     pub on: [bool; 8] = [true; 8]
+    pub here: [bool; 8] = [true; 8]
     pub holder: u64 = 0
     pub stands: bool = false
     pub compared: u64 = 0
     pub differ: u64 = 0
     pub rate: u64 = 0
     pub said: str = ""
-    /// Which letter fell last, and whether it held the room.
-    fell: Option<(u64, bool)> = .None
+    /// Which letter fell last, if it held the room and no other one does yet.
+    fell: Option<u64> = .None
     told: f32 = 0.0
     pace: Pace = Pace {}
 }
@@ -86,12 +87,13 @@ priv fn on(mut s: Top, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Down(e) => { s.reaches(e, true); c.set_pointer_capture(.Select("#net"), e.pointer_id); c.skip_draw() }
         .Up(e) => { s.reaches(e, false); c.skip_draw() }
         .Leave => { s.with { mut h => h.stage.lets_go() }; c.skip_draw() }
-        .Letter(k) => { if s.on[k] { s.crashes(k) } else { s.with { mut h => h.stage.back(k) }; s.said = "${SAID[k]} starts again, and gets the net from ${the(s.holder)}." }; s.passes(mut c, 2.5) }
+        .Letter(k) => { if s.on[k] { s.crashes(k) } else { s.starts(k) }; s.passes(mut c, 2.5) }
         .Host => { let k = if s.holder < 8 { s.holder } else { first(s.on) }; if k < 8 { s.crashes(k); s.passes(mut c, 2.5) } }
-        .PlayOn => { s.with { mut h => h.stage.table.play_on() }; s.said = "they play on without the others."; s.passes(mut c, 1.5) }
+        .PlayOn => { s.with { mut h => h.stage.table.play_on() }; s.said = "they play on without the others."; s.fell = .None; s.passes(mut c, 1.5) }
         .Stop => s.stopped = !s.stopped
     }
 }
+const COUNT: [str; 9] = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight"]
 const SAID: [str; 8] = ["B", "L", "The first O", "The second O", "D", "N", "E", "T"]
 fn the(k: u64) -> str { if k >= 8 { "the others" } else if k == 2 { "the first O" } else if k == 3 { "the second O" } else { SAID[k].clone() } }
 fn first(on: [bool; 8]) -> u64 { for k in 0..8u64 { if on[k] { return k } }; 8 }
@@ -106,9 +108,17 @@ fn Top.hangs(mut s: Top, mut c: web.Cmds<Msg>) {
 }
 
 fn Top.crashes(mut s: Top, k: u64) {
-    s.fell = .Some((k, k == s.holder))
-    s.with { mut h => h.stage.crash(k) }
-    s.said = if k == s.holder { "${SAID[k]} crashed, and was the host." } else { "${SAID[k]} crashed. the others play on." }
+    let (left, last) = s.with { mut h => h.stage.crash(k); (h.stage.table.running(), h.stage.table.nearest(k)) }
+    s.fell = if k == s.holder && left > 1 { .Some(k) } else { .None }
+    s.said = if left == 0 { "all eight crashed, and nobody is left of this match. the first one back begins a new one." }
+        else if s.stands { "${SAID[k]} crashed as well. the match still waits." }
+        else if left == 1 { "${SAID[k]} crashed. only ${the(last)} is left." }
+        else if k == s.holder { "${SAID[k]} crashed, and was the host." }
+        else { "${SAID[k]} crashed. the others play on." }
+}
+fn Top.starts(mut s: Top, k: u64) {
+    let alone = s.with { mut h => let none = h.stage.table.running() == 0; h.stage.back(k); none }
+    s.said = if alone { "${SAID[k]} starts again, and begins a new match." } else { "${SAID[k]} starts again, and gets the net from ${the(s.holder)}." }
 }
 /// Without motion: so much time goes by at once, and then there is one picture.
 fn Top.passes(mut s: Top, mut c: web.Cmds<Msg>, seconds: f32) {
@@ -120,10 +130,10 @@ fn Top.passes(mut s: Top, mut c: web.Cmds<Msg>, seconds: f32) {
 fn Top.goes_on(mut s: Top, mut c: web.Cmds<Msg>, seconds: f32) {
     s.with { mut h => h.stage.goes_on(seconds) }
     s.told += seconds
-    let (on, holder, stands) = (s.on, s.holder, s.stands)
+    let (on, here, holder, stands) = (s.on, s.here, s.holder, s.stands)
     let news = s.with { mut h =>
         let other = h.stage.table.holder != holder || h.stage.table.stands() != stands
-        for k in 0..8u64 { if h.stage.table.programs[k].on != on[k] { other = true } }
+        for k in 0..8u64 { let p = h.stage.table.programs[k]; if p.on != on[k] || p.here != here[k] { other = true } }
         other
     }
     // The figures change four times a second, or nobody could read them.
@@ -131,18 +141,17 @@ fn Top.goes_on(mut s: Top, mut c: web.Cmds<Msg>, seconds: f32) {
 }
 /// Takes over what the words on the page say.
 fn Top.tells(mut s: Top) {
-    let (on, holder, stands, compared, differ, rate) = s.with { mut h =>
-        let on: [bool; 8] = [false; 8]
+    let (on, here, holder, stands, compared, differ, rate) = s.with { mut h =>
+        let (on, here): ([bool; 8], [bool; 8]) = ([false; 8], [false; 8])
         let (sum, n): (u64, u64) = (0, 0)
-        for k in 0..8u64 { on[k] = h.stage.table.programs[k].on; if on[k] && k != h.stage.table.holder { sum += h.stage.table.programs[k].rate; n += 1 } }
-        (on, h.stage.table.holder, h.stage.table.stands(), h.stage.table.compared, h.stage.table.differ, if n > 0 { sum / n } else { 0 })
+        for k in 0..8u64 { on[k] = h.stage.table.programs[k].on; here[k] = h.stage.table.programs[k].here; if on[k] && k != h.stage.table.holder { sum += h.stage.table.programs[k].rate; n += 1 } }
+        (on, here, h.stage.table.holder, h.stage.table.stands(), h.stage.table.compared, h.stage.table.differ, if n > 0 { sum / n } else { 0 })
     }
-    for k in 0..8u64 { if on[k] && !s.on[k] { s.said = "${SAID[k]} is back, and has the net as the others have it." } }
-    if holder != s.holder && holder < 8 {
-        if s.fell is .Some((k, true)) { s.said = "${SAID[k]} crashed, and was the host. now ${the(holder)} is, and the match goes on."; s.fell = .None }
-    }
-    if stands && !s.stands { s.said = "half of them are gone at once. the rest cannot know whether those play on somewhere, so the match waits." }
-    s.on = on; s.holder = holder; s.stands = stands; s.compared = compared; s.differ = differ; s.rate = rate
+    let there = [1u64 for h in here if h].len()
+    for k in 0..8u64 { if here[k] && !s.here[k] { s.said = if there == 1 { "${SAID[k]} is back, and has begun a new match." } else { "${SAID[k]} is back, and has the net as the others have it." } } }
+    if s.fell is .Some(k) && holder < 8 && holder != k { s.said = "${SAID[k]} crashed, and was the host. now ${the(holder)} is, and the match goes on."; s.fell = .None }
+    if stands && !s.stands { s.said = "${COUNT[8 - there]} of eight are gone. the rest cannot know whether those play on elsewhere, so the match waits." }
+    s.on = on; s.here = here; s.holder = holder; s.stands = stands; s.compared = compared; s.differ = differ; s.rate = rate
 }
 
 fn Top.reaches(mut s: Top, e: web.PointerEvent, grips: bool) {
@@ -176,7 +185,7 @@ priv fn draw(s: Top, mut v: web.View<Msg>) {
     }
     v.div(class: "letters", role: "group", label: "The eight players") { v =>
         for k in 0..8u64 {
-            let (place, label) = ("letter l$k", if s.on[k] { "Crash the game of ${the(k)}" } else { "Start the game of ${the(k)} again" })
+            let (place, label) = ("letter l$k", if s.on[k] { "Crash the program of ${the(k)}" } else { "Start the program of ${the(k)} again" })
             v.el("button", web.Attrs { class: place, label }) { v =>
                 v.attr("type", "button")
                 v.attr("data-do", if s.on[k] { "crash" } else { "come back" })
@@ -196,14 +205,15 @@ priv fn draw(s: Top, mut v: web.View<Msg>) {
                 v.on_click(if s.stands { .PlayOn } else { .Host })
                 v.text(if s.stands { "play on without them" } else { "crash the host" })
             }
-            if !s.calm { v.el("button", web.Attrs { class: "pause go" }) { v => v.attr("type", "button"); v.on_click(.Stop); v.text(if s.stopped { "go on" } else { "pause" }) } }
+            // While the match waits nothing moves that could be stopped, and there is no room for a second button.
+            if !s.calm && !s.stands { v.el("button", web.Attrs { class: "pause go" }) { v => v.attr("type", "button"); v.on_click(.Stop); v.text(if s.stopped { "go on" } else { "pause" }) } }
         }
-        v.p(class: "said", role: "status") { v => v.text(if s.said == "" { "B is the host. press a letter, and the game of that player crashes." } else { s.said }) }
+        v.p(class: "said", role: "status") { v => v.text(if s.said == "" { "B is the host. press a letter, and the program of that player crashes." } else { s.said }) }
         v.el("dl", web.Attrs { class: "figures" }) { v =>
-            figure(mut v, "players", "${[1u64 for o in s.on if o].len()} of 8")
+            figure(mut v, "players", "${[1u64 for h in s.here if h].len()} of 8")
             figure(mut v, "worlds compared", grouped(s.compared))
             figure(mut v, "different", grouped(s.differ))
-            figure(mut v, "a guest sends", if s.rate == 0 { "" } else { "${s.rate / 1000}.${s.rate % 1000 / 100} KB a second" })
+            figure(mut v, "a guest sends", if s.stands { "" } else if s.rate == 0 { "..." } else { "${s.rate / 1000}.${s.rate % 1000 / 100} KB a second" })
         }
     }
 }
