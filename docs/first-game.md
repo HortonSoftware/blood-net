@@ -105,8 +105,8 @@ From the top:
 
 - **`SEATS`** and **`RULES`**: only games in which both are the same can meet.
 - **`Pad`** is what one player holds down: whole numbers and `bool`s, at most 128 bits. It goes out sixty times a second, so a lost packet loses nothing.
-- **`World`** is everything that the rules read and change. It holds numbers, `bool`s, texts, `Vec`s, `Option`s, and structs and enums of these. Each struct of yours gets the line `mark: net.Mark = net.Mark.new()`: with it Blood refuses code that changes a copy by mistake. `World` itself needs the line only if nothing in it has a mark. Here its runners have one; a world of numbers and plain lists, such as a board, gets the line too. It never does harm. A list of plain numbers, such as the cells of a board, has no mark: put `@net.World(value: true)` in front of it, and change it only through the world, `w.cells[3] = 1`. `smooth: 40` makes a number move evenly on every screen; a jump of more than 40 stays a jump.
-- **`tick`** is the rules: one sixtieth of a second, for all players at once. `seats[i]` is `.Here(pad)` for somebody who plays, `.Away` for somebody whose line is down or whose program has done something else for more than a second, `.Empty` for nobody. Between two people a seat is `.Empty` for at least one tick: that is the moment to clear away what the last one left. The rules do not say who has just come. For a match that begins anew as soon as two are there, keep a `bool` in the world that says how it was in the tick before, and compare.
+- **`World`** is everything that the rules read and change. It holds numbers, `bool`s, texts, `Vec`s, `Option`s, and structs and enums of these. Each struct of yours gets the line `mark: net.Mark = net.Mark.new()`: with it Blood refuses code that changes a copy by mistake. `World` itself needs the line only if nothing in it has a mark. Here its runners have one; a world of numbers and plain lists, such as a board, gets the line too. It never does harm. A list of plain numbers, such as the cells of a board, has no mark: put `@net.World(value: true)` in front of it, and change it only through the world, `w.cells[3] = 1`. `smooth: 40` makes a number move evenly on every screen. 40 is the longest way in one tick, in the number's own unit; a longer one stays a jump. If a place counts in sixteenths of a dot, 40 dots are `smooth: 640`.
+- **`tick`** is the rules: one sixtieth of a second, for all players at once. `seats[i]` is `.Here(pad)` for somebody who plays, `.Away` for somebody whose line is down or whose program has done something else for more than a second, `.Empty` for nobody; `!(seats[i] is .Empty)` asks whether anybody has it. Between two people a seat is `.Empty` for at least one tick: that is the moment to clear away what the last one left. The rules do not say who has just come. For a match that begins anew as soon as two are there, keep a `bool` in the world that says how it was in the tick before, and compare.
 - **`Game.frame`** is one picture. Ask `hands` once in it and hand the answer on, because a press is told only once. `room.step(pad)` takes in what came and runs the ticks that are due. `room.world()` is what you paint. Painting never changes the world.
 - **`room`** is the match. `invite` opens the door to people who were invited, and `doors` then has a link for them. `join` takes a link. `leave` goes out and plays on alone. `play_on` goes on without people whose line is down. Somebody new gets the lowest free seat, and a program that has just started sits on seat 0. So in a first match the one who invites has seat 0 and the one who joins seat 1. Later that can be otherwise, because whoever leaves keeps the number of their seat. Who opened the match has `host` in `room.players()`, and once they have left, somebody who is still there has it.
 
@@ -171,12 +171,11 @@ test "two players meet, and both see the same" {
     }
 }
 
-/// One tick for a full table: two people press something, a third one's line is down, and nobody has the other seats.
+/// The seats in one tick: two people press something, and nobody has the others.
 fn table(one: Pad, two: Pad) -> Vec<net.Seat<Pad>> {
     let seats: Vec<net.Seat<Pad>> = Vec.filled(SEATS, .Empty)
     seats[0] = .Here(one)
     seats[1] = .Here(two)
-    if SEATS > 2 { seats[2] = .Away }
     seats
 }
 // Run it as `.\b test --engine vm --tag rules`: then Blood refuses it if the rules take the time, chance or anything else from outside.
@@ -197,7 +196,8 @@ test "rules: no world and no press ends a tick" (seed: u64, mut t: std.Tape) {
         let (from, many): (u64, u64) = (t.pick(bytes.len()), 1 << t.pick(4))
         for i in from..std.num.min(from + many, bytes.len()) { bytes[i] = if i + 1 == from + many { last } else { inner } }
         w = net.World.read<World>(bytes, mut at) ?? net.World.fresh(w) // what is no world never comes this far
-        let seats = table(press(mut t), press(mut t))
+        // On each seat, by chance, is nobody, somebody whose line is down, or somebody who presses anything.
+        let seats: Vec<net.Seat<Pad>> = [match t.pick(8) { 0 => .Empty, 1 => .Away, _ => .Here(press(mut t)) } for _ in 0..SEATS]
         for _ in 0..10 { w.tick(seats, mut []) }
     }
 }
@@ -273,7 +273,7 @@ The last line counts: `passed=3 failed=0`. What it calls `refused` did not even 
 
 - **two players meet, and both see the same** plays what you did in part 4, with two players in one program, real packets and no window. Nobody sees or hears it.
 - **rules: a tick takes nothing but its world and the presses** plays ten seconds. Type `.\b test games/mine --engine vm --tag rules` as well: then Blood refuses rules that take the time, chance or anything else from outside, also where the first check cannot see it.
-- **rules: no world and no press ends a tick** writes wild numbers into matches that run. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program. If it fails, Blood writes a very long line of numbers, by which it finds the same match again. Do not read it: type `.\b test games/mine --engine native`, that names the line of your game. With `--seeds 0:300` behind it, it tries 300 matches instead of eight, and skips the other two tests.
+- **rules: no world and no press ends a tick** writes wild numbers into matches that run, and on each seat is, by chance, a player, `.Away` or nobody. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program. If it fails, Blood writes a very long line of numbers, by which it finds the same match again. Do not read it: type `.\b test games/mine --engine native`, that names the line of your game. With `--seeds 0:300` behind it, it tries 300 matches instead of eight, and skips the other two tests.
 
 Keep all three in your own game. The last one fits every game as it is. In the first one `blue(..) > 50` is "the disc of the second player is there", and `x: 127` is what that player then does: take something that your game knows. If anything in your game moves by itself, a clock for example, `sum(one) != before` is true although nobody has pressed anything. Then count what only this press brings, as `blue` counts dots: the tiles in that player's colour, for example. The test compares the two pictures above the foot, so paint nothing there that only one of the two sees. In the second one, change what is pressed and what must have come of it.
 
@@ -344,12 +344,14 @@ To show first who has won, keep a number of ticks in the world that counts down,
 fn beep() -> Vec<i16> { [(((n * 1_760 / 48_000) % 2 * 2 - 1) * (4_800 - n)).to_i16() for n in 0..4_800i32] }
 ```
 
-`Cue` takes the place of `()` in `net.Rules<Pad, ()>`, `Vec<()>` and `net.Room<World, Pad, ()>`, and `_cues` becomes `cues`. In `tick`: `cues.push(.Caught { who: i.to_u8() })`. In `Game` another field, `pub mixer: screen.Mixer = screen.Mixer.new([beep()])`. In `frame`, behind `room.step`, the own star loud and those of the others soft:
+`Cue` takes the place of `()` in `net.Rules<Pad, ()>`, `Vec<()>` and `net.Room<World, Pad, ()>`, and `_cues` becomes `cues`. In `tick`: `cues.push(.Caught { who: i.to_u8() })`. A function of your own that pushes cues, `fn World.catch_star(mut w: World, i: u64, mut cues: Vec<Cue>)`, is called `w.catch_star(i, mut cues)`. In `Game` another field, `pub mixer: screen.Mixer = screen.Mixer.new([beep()])`. In `frame`, behind `room.step`, the own star loud and those of the others soft:
 
 ```
 for c in room.cues() { match c { .Caught { who } => g.mixer.play(0, if who.to_u64() == room.me() { 256 } else { 90 }) } }
 g.mixer.send()
 ```
+
+A test gives `tick` a list of its own and compares: `let cues: Vec<Cue> = []`, `w.tick(seats, mut cues)`, `assert cues == [.Caught { who: 0 }]`.
 
 **A press that happens once**, such as a move in a board game. What `step` gets is held down: between two ticks only the last one counts. A click, `up` or Enter that goes straight into the pad is lost now and then. So hold it down until the world that is sure has it, together with a number that says for which world it was meant. Here whoever clicks puts the star there. In `Pad` `put: u16, after: u8`; in `World` `puts: u8`, which counts such clicks; in `Game` `pub put: u16 = 0, pub after: u8 = 0`. In `tick`, behind the two lines that move the runner:
 
@@ -413,7 +415,7 @@ fn far(a: i32, b: i32) -> i32 { (a - b).abs() }
 fn World.move_on(mut w: World) { }   // called as w.move_on(); mut: it changes w
 struct Star { x: i32, y: i32 }       // Star { x: 1, y: 2 }, star.x
 enum Kind { Gold, Bomb { size: u32 } }
-match kind { .Gold => 1, .Bomb { size } => size }
+match kind { .Gold => 1, .Bomb { size } => size }   // .Bomb { size: _ } if the size does not matter
 if seats[i] is .Here(pad) { }        // only if it is that, and pad is what is in it
 let .Here(pad) = seats[i] else { continue }
 while a > 0 { a -= 1 }               // also loop { }, break, continue, return
@@ -424,7 +426,7 @@ test "a name" { assert far(1, 3) == 2 }
 ```
 
 - `pub` is for other packages. Without it a name is for this package. There is no `import`: write `screen.ink(..)`, the package's name in front.
-- A number that is written alone takes the type that is wanted where it stands; if nothing there says which, write `0u32`. A fraction is an `f32` and always has a dot: `2.0`. Everything else is turned by hand: `.to_i32()`, `.to_f32()`. What does not fit is cut off without a word, `300i32.to_i8()` is 44, so clamp it first.
+- A number that is written alone takes the type that is wanted where it stands; if nothing there says which, write `0u32`. A fraction is an `f32` and always has a dot: `2.0`. For it there are `std.f32.sqrt(x)`, `sin`, `cos`, `atan2(y, x)` and more. Everything else is turned by hand: `.to_i32()`, `.to_f32()`. What does not fit is cut off without a word, `300i32.to_i8()` is 44, so clamp it first.
 - All of Blood: `.tools\blood-0.0.30\share\blood\skill\SKILL.md`, the folder `references` beside it, and `std.sig`, which has every function of the library.
 
 ## A repository of your own
