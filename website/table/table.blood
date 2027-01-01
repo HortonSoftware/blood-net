@@ -14,6 +14,8 @@ pub struct Program {
     /// Bytes that it sends in a second.
     pub rate: u64 = 0
     sent: u64 = 0
+    /// Of which tick the world was that was compared last.
+    tick: u32 = 0
 }
 
 pub linear struct Table<W, P, C> {
@@ -25,6 +27,8 @@ pub linear struct Table<W, P, C> {
     /// Worlds of one tick that two programs have reckoned, and how many of them were not the same.
     pub compared: u64
     pub differ: u64
+    /// What the library says about the last one that was not the same: the tick, and which number in the world.
+    pub words: str
     /// For the last ticks: in which match, which one, and what its world came to.
     sums: Vec<(u32, u32, u64)>
     /// Seconds since it began.
@@ -44,7 +48,7 @@ pub fn Table.new<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P
     for k in 0..n { rooms.push_linear(room(cables, k, all, fresh())) }
     provide { cable.Plug(cables.share(), first) } { rooms[first].admit(.Everybody) }
     for k in 0..n { if k != first { provide { cable.Plug(cables.share(), k) } { rooms[k].join(cable.place(first)) } } }
-    Table { cables, rooms, programs: [Program {} for _ in 0..n], holder: first, compared: 0, differ: 0, sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, counted: 0.0, seats: all }
+    Table { cables, rooms, programs: [Program {} for _ in 0..n], holder: first, compared: 0, differ: 0, words: "", sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, counted: 0.0, seats: all }
 }
 /// A program starts, and its player is alone for now.
 fn room<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
@@ -122,8 +126,15 @@ pub fn Table.ends<W, P, C>(mut t: Table<W, P, C>) {
 
 /// The world of `k` that is sure, of this tick, against the one that another program of the same match has reckoned for it.
 pub fn Table.compares<W: net.World, P, C>(mut t: Table<W, P, C>, k: u64, tick: u32) {
-    let game = t.cables.with_mutex { mut c => c.programs[k].game }
-    if game == 0 || !(t.rooms[k].status() is .Open | .Joined) { return }
+    // The library compares as well, each tick with the host's. A world that is not the same never becomes sure: the room takes the host's instead, and from the second time in a
+    // match on it says so. That is where a program shows that computes something else.
+    let words = t.rooms[k].trouble()
+    if words.starts_with("tick ") && words != t.words { t.words = words.to_owned(); t.differ += 1 }
+    // While a room waits for a word of the host its world stays the same, and nobody has reckoned that one a second time.
+    if tick == t.programs[k].tick || !(t.rooms[k].status() is .Joined) { return }
+    t.programs[k].tick = tick
+    // Not by its packets: for half a second after "play on without them" they are still last words to the old match. What a room notes for the next start is always where it stands.
+    let game = t.cables.with_mutex { mut c => c.programs[k].past.game.to_u32() }
     let (at, sum) = (tick.to_u64() % KEPT, sum_of<W>(t.rooms[k].sure()))
     if t.sums[at].0 != game || t.sums[at].1 != tick { t.sums[at] = (game, tick, sum); return }
     t.compared += 1
