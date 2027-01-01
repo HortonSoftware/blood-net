@@ -1053,7 +1053,7 @@ What the small game does, and why. An author copies it, so each of these is a pa
 
 | File | Shows |
 |---|---|
-| `games/stars/stars_tests.blood` | the pattern for everybody's own tests. "two players meet, and both see the same": two players in one program, over real UDP on 127.0.0.1 on a port that the system picked, without a window; Enter, the copied link pasted, the arrow to the right until the other one sees it, and then both have shown the same field. One test of the rules with the tag `rules`. One that writes wild numbers over the bytes of a running match: it knows no field, so it fits every game as it is, and it also fails when a world is larger than 524,288 bytes |
+| `games/stars/stars_tests.blood` | the pattern for everybody's own tests. "two players meet, and both see the same": two players in one program, over real UDP on 127.0.0.1 on a port that the system picked, without a window; Enter, the copied link pasted, the arrow to the right until the other one sees it, and then both have shown the same field. One test of the rules with the tag `rules`. One that writes wild numbers over the bytes of a running match, with a player, somebody `.Away` or nobody on each seat: it knows no field, so it fits every game as it is, and it also fails when a world is larger than 524,288 bytes |
 | `games/stars_more/more_tests.blood` | the pattern for a test of a rule of one's own: a button, an end, a click that counts once, a save, a sound, the end of inviting, and what the foot says while there is no link |
 | `tools/accept/guide_tests.blood` | five files of `games/stars` and `games/stars_pc` stand word for word in `first-game.md`, two of `games/stars_friends` in `going-on.md`. Each line of code in "7. Make it yours" is a line of `games/stars_more/more.blood`. Every link in the README and the guides that is not on the web leads to a file |
 
@@ -1070,11 +1070,15 @@ games\stranger, and its program into games\stranger_pc. It has to have a test wi
 You may read README.md, docs\first-game.md, docs\going-on.md, the files of code that they name, and what Blood brings along in .tools.
 Do not read docs\spec, docs\DECISIONS.md or PLAN.md, and do not look anything up on the web. If you get stuck, do not work around it
 silently: write it down.
-Build it, start its tests, and write games\stranger\NOTES.md: first the SHA-256 of README.md and of docs\first-game.md with \n at the end
-of every line, then every place where you had to guess, look elsewhere, or do something in another way than the text says.
+Build it, start its tests, and write games\stranger\NOTES.md. Below its title stand two lines with the SHA-256 of the texts that you made the
+game from, with \n at the end of every line:
+- `README.md`: `<sum>`
+- `docs/first-game.md`: `<sum>`
+No other checksum stands in the notes. If one of the texts changes while you work, do not put in the new sum: say so and stop. Then, each part
+under a heading "## ", comes every place where you had to guess, look elsewhere, or do something in another way than the text says.
 ```
 
-- **What counts**: `b run accept.stranger.main` (`tools/accept/stranger.blood`). The checksums in `NOTES.md` are those of the two texts as they are now, in small letters or capitals; `stranger.pc.main` builds; its test passes once, and at least 30 of its lines are its own ([checks.md, part 4](checks.md#4-what-proves-which-piece)). If one of the two texts has changed since, somebody new has to go by it.
+- **What counts**: `b run accept.stranger.main` (`tools/accept/stranger.blood`). The two lines at the top of `NOTES.md` have the checksums of the two texts as they are now, in small letters or capitals, and no other checksum stands in it; `stranger.pc.main` builds; its test passes once, and at least 30 of its lines are its own ([checks.md, part 4](checks.md#4-what-proves-which-piece)). If one of the two texts has changed since, somebody new has to go by it.
 - Every note is read. A place where they had to guess is mended, also if they got through.
 - They start no window: another person may sit at this PC. The test shows that two players meet.
 
