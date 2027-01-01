@@ -1474,7 +1474,7 @@ A page in Chrome 159 and in Edge 159 joins a program written in Blood over WebTr
 ### What there is
 
 - **Blood itself** has no road to it on Windows: its package `quic` calls a C file that has no branch for Windows (issue 3970 of Blood), and `http.h3` knows neither the settings nor the streams of WebTransport *(read)*. Neither is used.
-- **`bquic` 0.4.0**, MIT, is QUIC, HTTP/3 and WebTransport written in Blood alone. It is taken as published, unchanged, from Git by its tag (`webtransport/package.blood`).
+- **`bquic` 0.4.1**, MIT, is QUIC, HTTP/3 and WebTransport written in Blood alone. It is taken as published, unchanged, from Git by its tag (`webtransport/package.blood`).
 - **`webtransport`**, ours, holds many pages on one UDP socket. It has no socket, no clock and no chance of its own.
 
 Nobody from outside has looked through `bquic` or Blood's TLS yet *(read: their own words)*.
