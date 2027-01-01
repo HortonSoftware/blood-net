@@ -1,5 +1,66 @@
-//! The cord that runs down the page, with a knot beside each heading. It hangs on below the net, so the blood in it gets more on the way.
+//! The cord that runs down the page, with a knot beside each heading. In a wide window it hangs from the net, and the blood in it gets more on the way.
 namespace sign
+
+/// The piece of it that is in the picture at the top: from a knot at the left edge of the net down to where the page goes on with it. It swings when the net moves.
+pub struct Loose {
+    /// Where it leaves the picture, in dots from the left, which row of the net holds it, and half its width.
+    x: f32, row: u64, thick: f32
+    at: Vec<(f32, f32)> = []
+    was: Vec<(f32, f32)> = []
+}
+const PARTS: u64 = 12
+/// In the style sheet the cord of the page is 304 pixels to the right of where the name begins, and 16 pixels wide. `low`: a dot is one and a half pixels there, not two.
+pub fn Loose.new(low: bool) -> Loose { if low { Loose { x: 122.67, row: 4, thick: 2.67 } } else { Loose { x: 172.0, row: 6, thick: 2.0 } } }
+/// One sixtieth of a second goes by, and it is in the picture.
+pub fn Loose.swings(mut l: Loose, mut c: Scene, high: u64) {
+    let from = c.knots[twine.START[l.row]].0
+    let (top, foot) = ((from.x, from.y), (l.x, high.to_f32()))
+    if l.at.len() == 0 { l.at = [(press.mix(top.0, foot.0, k.to_f32() / PARTS.to_f32()), press.mix(top.1, foot.1, k.to_f32() / PARTS.to_f32())) for k in 0..=PARTS]; l.was = l.at.clone() }
+    for k in 1..PARTS {
+        let (now, old) = (l.at[k], l.was[k])
+        l.at[k] = (now.0 + (now.0 - old.0) * 0.96, now.1 + (now.1 - old.1) * 0.96)
+        l.was[k] = now
+    }
+    // The cord below pulls at it: it is as long as it has to be and no longer, and swings about the line between its two ends.
+    let (wx, wy) = (foot.0 - top.0, foot.1 - top.1)
+    let long = std.f32.sqrt(wx * wx + wy * wy) / PARTS.to_f32()
+    for _ in 0..8u64 {
+        l.at[0] = top
+        l.at[PARTS] = foot
+        for k in 0..PARTS {
+            let (a, b) = (l.at[k], l.at[k + 1])
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+            let far = std.f32.sqrt(dx * dx + dy * dy)
+            if far < 0.01 { continue }
+            let pull = (far - long) / far * 0.5
+            l.at[k] = (a.0 + dx * pull, a.1 + dy * pull)
+            l.at[k + 1] = (b.0 - dx * pull, b.1 - dy * pull)
+        }
+    }
+    l.at[0] = top
+    l.at[PARTS] = foot
+    c.loose = [l.clone()]
+}
+/// How far to the right its middle is in this row of dots.
+fn Loose.middle(l: Loose, y: f32) -> Option<f32> {
+    for k in 0..PARTS { let (a, b) = (l.at[k], l.at[k + 1]); if y >= a.1 && y < b.1 { return .Some(press.mix(a.0, b.0, (y - a.1) / (b.1 - a.1))) } }
+    .None
+}
+/// The last rows of the picture fade, and this does not: below them the page goes on with it.
+fn Sign.loose(s: Sign, mut out: Vec<u8>, l: Loose) {
+    if l.at.len() == 0 { return }
+    let (top, wet) = (l.at[0], soaked(l.row, 0))
+    // The net has fallen nearly to the edge.
+    if top.1 > s.sheet.high.to_f32() - 12.0 { return }
+    for y in std.f32.max(top.1, 0.0).to_u64()..s.sheet.high {
+        let .Some(mid) = l.middle(y.to_f32() + 0.5) else { continue }
+        for x in (mid - l.thick).to_i64()..=(mid + l.thick).to_i64() {
+            let n = (x.to_f32() + 0.5 - mid) / l.thick
+            if n >= -1.0 && n <= 1.0 && x >= 0 && x < s.sheet.wide.to_i64() { s.sure_dot(mut out, x, y.to_i64(), byte(strand(n, y)), byte(wet * (1.0 - press.ramp(y.to_f32(), top.1, top.1 + 60.0)))) }
+        }
+    }
+    s.knot(mut out, Spot { x: top.0, y: top.1, z: 40.0 }, wet)
+}
 
 /// How many dots a piece of it is wide and high. One piece joins the next: the twist of the rope comes again after 5 dots, and the screen after 4.
 pub const CORD: (u64, u64) = (8, 20)
@@ -8,16 +69,16 @@ pub const KNOT: u64 = 16
 /// A piece of it. `wet`: how much blood is in it, from 0 to 1.
 pub fn cord(wet: f32) -> Vec<u8> {
     let (out, inks) = (Vec<u8>.with_capacity(CORD.0 * CORD.1 * 4), press.Inks.new())
-    for y in 0..CORD.1 { for x in 0..CORD.0 { push(mut out, inks, x, y, strand(x.to_f32() + 0.5 - CORD.0.to_f32() * 0.5, y), wet) } }
+    for y in 0..CORD.1 { for x in 0..CORD.0 { push(mut out, inks, x, y, strand((x.to_f32() + 0.5 - CORD.0.to_f32() * 0.5) / 2.0, y), wet) } }
     out
 }
-/// A knot in the middle of a square, with the cord above it and below.
-pub fn knot(wet: f32) -> Vec<u8> {
+/// A knot in the middle of a square, with the cord below it, and above it if it does not begin here.
+pub fn knot(wet: f32, begins: bool) -> Vec<u8> {
     let (out, inks, mid, size) = (Vec<u8>.with_capacity(KNOT * KNOT * 4), press.Inks.new(), KNOT.to_f32() * 0.5, 5.6f32)
     for y in 0..KNOT { for x in 0..KNOT {
         let (dx, dy) = ((x.to_f32() + 0.5 - mid) / size, (y.to_f32() + 0.5 - mid) / size)
         let far = dx * dx + dy * dy
-        let tone = if far > 1.0 { strand(x.to_f32() + 0.5 - mid, y) } else {
+        let tone = if far > 1.0 { if begins && dy < 0.0 { 0.0 } else { strand((x.to_f32() + 0.5 - mid) / 2.0, y) } } else {
             let light = dx * LIGHT.0 + dy * LIGHT.1 + std.f32.sqrt(1.0 - far) * LIGHT.2
             // Two turns of the rope lie across it.
             let turn = (dx * 0.8 + dy) * 1.7
@@ -28,9 +89,8 @@ pub fn knot(wet: f32) -> Vec<u8> {
     } }
     out
 }
-/// How light the rope is so far from its middle.
-fn strand(x: f32, y: u64) -> f32 {
-    let n = x / 2.0
+/// How light the rope is between its two edges, -1 and 1.
+fn strand(n: f32, y: u64) -> f32 {
     if n < -1.0 || n > 1.0 { return 0.0 }
     let turn = (y % 5).to_f32() * 0.2 + n * 0.42 + 1.0
     let light = std.f32.max(-n * 0.5 + std.f32.sqrt(1.0 - n * n) * LIGHT.2, 0.0)
