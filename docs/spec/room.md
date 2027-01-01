@@ -525,11 +525,12 @@ Names and "is their line down" belong on the screen and not into the world. A ga
 ```blood
 /// Who may come in from now on: `Nobody`, `Invited`, `Friends` or `Everybody`. A match begins with `Nobody`, and with `Invited`
 /// in a page that was loaded anew while its player waited for others. It opens for those who were `Invited` by itself if its
-/// player has opened a link and nobody is there: then they wait there. Whoever has or had a seat always finds back to it, also
-/// through a shut door: only `ban` keeps them out. One exception: at a plain address `Nobody` also keeps out whoever has left
-/// or was removed. Only the `host` of the match can do this. Called again with what already holds it leaves the door as it is.
-/// But it always ends a search, takes a refusal off the screen, and whoever still waits to leave is out at once. So call it
-/// when this player decides something, not in every picture.
+/// player has opened a link and nobody is there: then they wait there. A shut door is for strangers. Whoever has or had a seat
+/// gets back to it as a rule, but do not build on that: once they have left, somebody else may sit there, a page remembers only
+/// the last match that it was in, and at a plain address they are strangers again. To keep somebody out there is `ban`. Only the
+/// `host` of the match can do this. Called again with what already holds it leaves the door as it is. But it always ends a
+/// search, takes a refusal off the screen, and whoever still waits to leave is out at once. So call it when this player decides
+/// something, not in every picture.
 pub fn Room.admit‹B›(mut r: Room<W, P, C>, guests: Guests) needs { Net }
 /// Invites one of the `friends` by their id. Without one it opens the window in which this player picks, if there is such a
 /// window. While the door lets somebody in, guests may invite as well. A door that lets nobody in is opened only by an
@@ -551,8 +552,8 @@ pub fn Room.leave‹B›(mut r: Room<W, P, C>) needs { Net }
 /// by themselves, and those who are missing keep their seats. At any other time it does nothing, so a press that comes a moment
 /// after the line is back does no harm.
 pub fn Room.play_on‹B›(mut r: Room<W, P, C>) needs { Net }
-/// Sends whoever has this seat out of the match and frees it. They may come back, also through a shut door: see `admit` and
-/// `ban`. Only the `host` of the match can do that; for others, and for their own seat, nothing happens.
+/// Sends whoever has this seat out of the match and frees it. They may come back, as a rule also through a shut door: see
+/// `admit` and `ban`. Only the `host` of the match can do that; for others, and for their own seat, nothing happens.
 pub fn Room.kick‹B›(mut r: Room<W, P, C>, seat: u64) needs { Net }
 /// Like `kick`, and they cannot come back into this match. Keep the `Player.id` to know them again in the next one.
 pub fn Room.ban‹B›(mut r: Room<W, P, C>, seat: u64) needs { Net }
@@ -562,7 +563,7 @@ None of them fails or waits. What comes of it is in `status`.
 
 **A game has to offer `play_on` while `status()` is `Retrying`**, beside "Leave the match". No room plays on by itself as long as the others might still be playing (6.8), so without it the players stand on the ice until the line is back.
 
-**No door opens and nobody moves against the player's will.** An accepted invitation, "Join Game" and an opened link are the player's own acts. By itself a door opens only if this player had opened it before their page was loaded anew, or if they have opened a link and nobody is there. Whoever shuts their door has it shut, but for those who have been in this match before: only a ban keeps them out (5.3). At a plain address `Nobody` also keeps out whoever has left or was sent out: there the way turns them away before the room hears of them (`ways.md`).
+**No door opens and nobody moves against the player's will.** An accepted invitation, "Join Game" and an opened link are the player's own acts. By itself a door opens only if this player had opened it before their page was loaded anew, or if they have opened a link and nobody is there. Whoever shuts their door has it shut, but for those who have been in this match before. They get back in as a rule (5.3), and what keeps them out is a ban.
 
 ## 1.7 Lists for a menu
 
@@ -1274,7 +1275,7 @@ Such a way leads to nobody else, and nobody has to wait for it, but for one case
 
 Unless this machine is stuck, none of this holds for whoever names this match in their knock: they come by themselves (3.3) and want in here and nowhere else. They get their chair at once, as long as this machine has none in another match, and its own way goes on, unless it was to them. Else they waited up to 40 seconds because the room's player had asked for a place where nobody was *(measured)*.
 
-**The limit.** Three friends who each press Join on another one within two seconds may end in two matches: in about a quarter of the orders that were tried, whatever rule stood here *(measured)*. One of them presses once more, and they are together. With four or more who come from several matches it is worse. Each waits for everybody at that place who may still let them in, and that includes guests, who never answer. So when all of them press in the same second it happens that nobody gets to anybody, and they read "Nobody answered." *(measured)*. Then one after the other has to press, not all at once again.
+**The limit.** Three friends who each press Join on another one within two seconds may end in two matches: in about a quarter of the orders that were tried, whatever rule stood here *(measured)*. One of them presses once more, and they are together. With four or more who come from several matches it is worse. Each waits for everybody at that place who may still let them in, and that includes guests, who never answer. So when all of them press in the same second it happens that nobody gets to anybody, and they read "Nobody answered." *(measured)*. Then one after the other has to press, each only when the one before is in: when two of four pressed one to three seconds after the other two, one of them still stayed alone in 3 of 8 tries *(measured)*.
 
 **The answer.** Only the holder answers a knock, and none that names another match. The others keep silent: as a rule a newcomer has a line to every machine of the match, first to the one in `Sign.host`. Whoever comes by the address of a guest has none to the holder. So a guest at whom somebody knocks for 180 steps says so in its packets, and the room comes to that door (6.5). Only if the knock says that this is where their player wants to go (3.4). Whoever has a line to everybody knocks at everybody, but takes an answer only from there: a friend who came back to four others by the address of one of them sent the room from door to door, and it came to the right one when they had given up *(measured)*. Not if they were given a chair here in the last 180: they may only not have heard it yet. Whoever has a chair for longer and still knocks can do nothing with it. They left while nothing got through and have set out once more since, or the list comes from a machine of which their ways do not know that it is `there`; without an answer at this door they read "Nobody answered." each time *(measured)*. When the door is `Nobody` all of that holds only for somebody who has a seat here, or had one. Not if the same one has knocked there in the last 1,200 steps while the room was there and could answer: then they have heard it, or there is no answer for them, and it would be the same once more. A holder that is stuck lets knocks go on for 68 steps before it answers, and 60 longer for each stuck machine at a lower place and each that said goodbye a moment ago: if the match runs somewhere else after all, that room answers first (6.8). The rows are in the order in which the holder looks, and the first that fits decides; the numbers are only names.
 
@@ -1322,7 +1323,7 @@ With 1,000 bodies the world is there after 13 to 17 steps, and the newcomer's pr
 
 ## 5.3 Coming back
 
-A chair belongs to a person, by the `start` of their program or any one of their ids. So whoever comes back gets their old seat, over any way, as long as the match goes on, also when the door is `Nobody`. Whoever signs Steam in to another account in mid-match has two numbers there: for a chair only the present one counts, for a ban both ([ways.md](ways.md#under-another-number)). Once a second the holder takes over what the ways know of somebody by then, another id or a name. A way that is down just now takes no id away.
+A chair belongs to a person, by the `start` of their program or any one of their ids. So whoever comes back gets their old seat as long as the match goes on and nobody else has been given it, also when the door is `Nobody`. Whoever still has it gets it over any way. Whoever has left or was sent out may be turned away before the room hears of them: at a plain address they are strangers once their line has ended, and a page shows only the ticket of the last match that it was in ([ways.md](ways.md)). Whoever signs Steam in to another account in mid-match has two numbers there: for a chair only the present one counts, for a ban both ([ways.md](ways.md#under-another-number)). Once a second the holder takes over what the ways know of somebody by then, another id or a name. A way that is down just now takes no id away.
 
 - **The line was down, the program ran on.** The same start: nothing to do, also when the ways give them another `Peer` after a minute of silence. It has kept what it promised. It gets the rows it missed or a world (4.8). In between its seat was `Here` with the last press for 60 ticks and then `Away`.
 - **The program was started again, or they left and came back.** Another start, or a later visit of the same one: the chair gets it and a new life. For the rule it is somebody new, because it has forgotten what it promised; the old life drops out when the holder asks again. The world is sent as to a newcomer. A game that was started again at the same PC is never told that it plays at another place, whatever list the room goes on with (3.3).
@@ -1359,7 +1360,7 @@ If the holder does not have that tick any more, it sends its newest world, and `
 
 **Another build.** Another format of the packets: line 1 of 5.1. The same format but other fields: line 2. The same fields but other rules: nobody can see it at the door; 5.6 finds it at the first tick that comes out differently.
 
-**Sent out** (`kick`). Only the host can. If they are a guest, the wish goes in their packets (`order`) until the list shows it, so a crash of the holder does not lose it. The holder frees the chair, takes the life out of the rule with the next number, and sends `NO` with `Removed`: "You were removed from this match." The seat is `Empty` from the next tick on. They play on alone and may come back, also when the door is `Nobody`, but not at a plain address then (`ways.md`).
+**Sent out** (`kick`). Only the host can. If they are a guest, the wish goes in their packets (`order`) until the list shows it, so a crash of the holder does not lose it. The holder frees the chair, takes the life out of the rule with the next number, and sends `NO` with `Removed`: "You were removed from this match." The seat is `Empty` from the next tick on. They play on alone and may come back, as a rule also when the door is `Nobody` (5.3).
 
 - The `NO` is said every 20 steps for 960 steps (3.8), then the line is closed with the same reason, which counts like the `NO`, but only for the match of which whoever closes it spoke last, or if they never spoke at all: the same two may have met in another match since. It stays open for longer while this machine is on its way itself, and as long as the match may need the word of whoever is out: their last words would find no way back.
 - **Whoever was sent out while their line was down** reads the same when it is back, whoever holds the room by then, and has no seat until their player asks for one. So the list keeps the starts of the last eight who were sent out, each with the visit on which they were (`sent_out`), until they sit down here again, and the holder answers them with `Removed` instead of `STRANGER`. A machine that finds back by itself (3.3) names the match in its knock, and a player who asks for a place does not. Without this they stood still for good *(measured)*. A player may have asked and got a chair, and their machine has to find back by itself a moment later, to a room that has only the older list. So each knock also says for which visit the player asked last (`wanted`): whoever asked after they were sent out gets in.

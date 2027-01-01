@@ -61,7 +61,7 @@ Games with heavy physics or hidden information need another way, in which the ro
 
 Each of these was weighed. A rule against it would make something else worse, or none was found. But for the last one it helps to press Join, Leave or "Play on without them" once more, or to open the newest link.
 
-- Three friends who press Join on each other within two seconds can end in two matches. When four or more press in the same second, nobody may get to anybody. Then one after the other has to press, not all at once again.
+- Three friends who press Join on each other within two seconds can end in two matches. When four or more press in the same second, nobody may get to anybody. Then one after the other has to press, each only when the one before is in.
 - When both sides of a broken match press "Play on without them", they become one match again by themselves only within ten seconds after that. Later they stay two until somebody joins the other side, and a friend who comes by the old link may land on the side that they did not mean.
 - Two who each wait alone, and each keep a seat for somebody who went without a goodbye, do not meet by themselves, also when they are in one lobby.
 - Whoever knocks for ten seconds at a match that stands still, or whose host is on the way to another one, reads "Nobody answered." A page asks on by itself.
@@ -69,6 +69,6 @@ Each of these was weighed. A rule against it would make something else worse, or
 - When the game with the room falls over in a match of three, the two who are left need a press if one of them sat down, or was back after more than a second without a line, less than a second before.
 - The last word of somebody who leaves is lost when the only one who has heard it crashes, leaves or is sent out in the same moment. If too few are left then, they stand still until one of them presses.
 - Whoever goes from a match with others into one in which somebody was banned earlier has a new plain address from then on. A friend with the old one reads that this match is only for people who were invited.
-- After a ban only the newest link leads back to a match that everybody has left.
+- After a ban only the newest link leads back to a match that everybody has left. At an older one each waits alone, or meets whoever was banned, in a new match that knows nothing of the ban.
 - Whoever was banned while their line was down, and comes back while the match stands still, reads why only once it goes on.
 - **A changed game.** Somebody in the match can spoil it for all, and whoever has left it or was sent out can do so while it stands still. The answer is to ban them, and a new match. On a server without a player only its program can ban ([going-on.md](going-on.md#a-room-without-a-player)). A ban holds from the moment on in which a machine has the list that says so: when the host's own game is lost within that fraction of a second, whoever was banned has to be banned once more. What stands against everybody else: [who may say what](spec/room.md#31-rules-for-every-packet).
