@@ -2378,6 +2378,7 @@ It knows the truth: from what each holder closes it keeps the rows of every hist
 | A machine whose game is busy closes no tick for more than 8 steps although it may, or says nothing for more than 56 | a busy game held up the others |
 | A cue of the player's own press in a settled tick was heard twice, or never although it was known in time, also when only a new room put it into that tick (8.4) | a cue was heard N times |
 | `trouble()` says something | trouble without a cause |
+| The sum of a guest's world is not the room's, even once. The guest takes the room's world then and says nothing (5.6), so nobody else would see it | a world differed without a cause |
 | A packet above 1,100 bytes, or two of one kind from one machine to another in one step | too much was sent |
 | At the end somebody who runs is in no match that goes on: in the last 100 steps they got fewer than 50 ticks, or a tick that they had before that is not settled yet | stands still for good |
 | In the quiet end the holder begins a fourth number with the same rule and the same chief | asks without end |
