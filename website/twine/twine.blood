@@ -1,0 +1,154 @@
+/// The game at the top of the page. Eight players, one for each letter of the name, hold one net. Whoever is away lets go of it, and the others still hold it.
+/// A length is a pixel of the page at a width of 1200: x to the right from the first letter, y down from the letters' foot, z towards whoever looks.
+namespace twine
+
+pub const SEATS: u64 = 8
+/// Knots in the top row, rows, and knots in all. It runs down to one knot.
+pub const TOP: u64 = 25
+pub const ROWS: u64 = 13
+pub const KNOTS: u64 = 175
+/// Of each row: how many half meshes from the left it begins, how many knots it has, and which number its first one has.
+pub const FIRST: [u64; 13] = [0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 24]
+pub const COUNT: [u64; 13] = [25, 24, 21, 20, 17, 16, 13, 12, 9, 8, 5, 4, 1]
+pub const START: [u64; 13] = [0, 25, 49, 70, 90, 107, 123, 136, 148, 157, 165, 170, 174]
+/// From one knot to the next, along the sides where a row is shorter by two, and from a letter's foot to the top row.
+const MESH: f32 = 39.0
+const SIDE: f32 = 78.0
+const CORD: f32 = 22.0
+
+/// Where the cords of the top row come from: three below each letter. The sixteenth knot hangs below the gap between the two words and has none.
+pub const HOOK_X: [f32; 25] = [
+    23.6, 70.8, 117.9, 172.4, 211.4, 250.4, 305.0, 352.4, 399.8, 458.6, 506.0, 553.4, 612.2, 659.4, 706.7, 760.4, 814.0, 861.2, 908.3, 963.2, 1002.9, 1042.6, 1094.9, 1136.9, 1178.9
+]
+/// Whose cord that is. 255: nobody's.
+pub const HOOK_OF: [u8; 25] = [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 255, 5, 5, 5, 6, 6, 6, 7, 7, 7]
+
+/// What a player holds down: which letter they are, from 1 on, where their hand is, and whether it grips the net there or only brushes it.
+@derive(Copy, Eq, Default, net.Pad)
+pub struct Pad { pub letter: u8, pub x: u16, pub y: u16, pub near: bool, pub grip: bool }
+
+/// Where it is, and where it was a tick ago.
+@derive(Copy, net.World)
+@net.World(value: true)
+pub struct Knot { pub x: f32, pub y: f32, pub z: f32, pub px: f32, pub py: f32, pub pz: f32 }
+
+@derive(Copy, net.World)
+@net.World(value: true)
+pub struct Hand { pub x: f32 = 0.0, pub y: f32 = 0.0, pub near: bool = false, pub knot: u16 = 0 }
+
+@derive(net.World)
+pub struct World {
+    pub tick: u32 = 0
+    @net.World(value: true) pub knots: Vec<Knot>
+    /// How long each cord is now. 0: nobody holds it.
+    @net.World(value: true) pub cords: Vec<f32>
+    /// Which letters have been here, a bit for each. The cords of the others are tied.
+    pub been: u8 = 0
+    /// One for each letter. `knot`: the one that it has gripped, and one more; 0: none.
+    @net.World(value: true) pub hands: Vec<Hand>
+    pub mark: net.Mark = net.Mark.new()
+}
+
+/// The left one of the two knots that the knot `j` of row `row` hangs on. The other one is the next.
+pub fn above(row: u64, j: u64) -> u64 { START[row - 1] + (FIRST[row] - 1 - FIRST[row - 1]) / 2 + j }
+
+pub fn World.new() -> World {
+    let knots = Vec<Knot>.with_capacity(KNOTS)
+    for row in 0..ROWS { for j in 0..COUNT[row] {
+        let (x, y) = if row == 0 { (HOOK_X[j], CORD) } else { ((knots[above(row, j)].x + knots[above(row, j) + 1].x) * 0.5, CORD + row.to_f32() * 30.0) }
+        knots.push(Knot { x, y, z: 0.0, px: x, py: y, pz: 0.0 })
+    } }
+    World { knots, cords: [if HOOK_OF[j] == 255 { 0.0 } else { CORD } for j in 0..TOP], hands: [Hand {} for _ in 0..SEATS] }
+}
+
+impl net.Rules<Pad, ()> for World {
+    fn tick(mut w: World, seats: [net.Seat<Pad>], mut _cues: Vec<()>) {
+        let pads: Vec<Option<Pad>> = [.None for _ in 0..SEATS]
+        // Who sits where depends on who came first, so everybody says which letter they are.
+        for s in seats { if s is .Here(pad) { let k = pad.letter.to_u64(); if k > 0 && k <= SEATS { pads[k - 1] = .Some(pad) } } }
+        w.moves(pads)
+    }
+}
+/// One tick. `pads`: what the player of each letter holds down, and nothing for whoever is away.
+pub fn World.moves(mut w: World, pads: [Option<Pad>]) {
+    if w.knots.len() != KNOTS || w.cords.len() != TOP || w.hands.len() != SEATS { w = World.new() }
+    w.tick = w.tick.wrapping_add(1)
+    w.falls()
+    for seat in 0..SEATS { w.touches(seat, pads[seat] ?? Pad.default()) }
+    for k in 0..SEATS { if pads[k] is .Some(_) { w.been = w.been | (1u8 << k.to_u8()) } }
+    for j in 0..TOP { if HOOK_OF[j] != 255 {
+        let k = HOOK_OF[j].to_u64()
+        w.cords[j] = w.cord(j, pads[k] is .Some(_) || w.been >> k.to_u8() & 1 == 0)
+    } }
+    for _ in 0..4 { w.pulls() }
+}
+
+/// Every knot goes on as it went, a little slower, falls, and sways in a breeze that runs along the net.
+fn World.falls(mut w: World) {
+    let t = (w.tick % 62_832).to_f32() * 0.02
+    for row in 0..ROWS { for j in 0..COUNT[row] {
+        let k = w.knots[START[row] + j]
+        let air = std.f32.sin(t + (FIRST[row] + 2 * j).to_f32() * 0.25) * 0.02
+        w.knots[START[row] + j] = Knot { x: bound(k.x + (k.x - k.px) * 0.99 + air * 0.4), y: bound(k.y + (k.y - k.py) * 0.99 + 0.32), z: bound(k.z + (k.z - k.pz) * 0.985 + air), px: k.x, py: k.y, pz: k.z }
+    } }
+}
+/// A world can come from somebody else's machine, so no number in it is trusted.
+fn bound(x: f32) -> f32 { std.f32.clamp(x, -4000.0, 4000.0) }
+
+/// A hand that brushes the net takes it along. One that grips holds the nearest knot until it lets go.
+fn World.touches(mut w: World, seat: u64, pad: Pad) {
+    let (old, x, y) = (w.hands[seat], pad.x.to_f32(), pad.y.to_f32())
+    let hand = Hand { x, y, near: pad.near, knot: 0 }
+    if pad.grip { hand.knot = if old.knot > 0 && old.knot.to_u64() <= KNOTS { old.knot } else { w.nearest(x, y) } }
+    w.hands[seat] = hand
+    if hand.knot > 0 {
+        let k = w.knots[hand.knot.to_u64() - 1]
+        let to = Knot { x: k.x + (x - k.x) * 0.4, y: k.y + (y - k.y) * 0.4, z: k.z + (60.0 - k.z) * 0.2, ..k }
+        w.knots[hand.knot.to_u64() - 1] = Knot { px: to.x - (x - k.x) * 0.1, py: to.y - (y - k.y) * 0.1, pz: to.z, ..to }
+    } else if pad.near && old.near {
+        let (dx, dy) = (std.f32.clamp(x - old.x, -40.0, 40.0) * 0.16, std.f32.clamp(y - old.y, -40.0, 40.0) * 0.16)
+        for k in mut w.knots {
+            let far = (k.x - x) * (k.x - x) + (k.y - y) * (k.y - y)
+            if far < 8_100.0 { let part = 1.0 - far / 8_100.0; k.x += dx * part; k.y += dy * part; k.z -= part * 0.5 }
+        }
+    }
+}
+fn World.nearest(w: World, x: f32, y: f32) -> u16 {
+    let (best, most): (u64, f32) = (0, 22_500.0)
+    for i in 0..KNOTS { let k = w.knots[i]; let far = (k.x - x) * (k.x - x) + (k.y - y) * (k.y - y); if far < most { best = i + 1; most = far } }
+    best.to_u16()
+}
+
+/// How long the cord is from now on. Somebody who comes back takes it up where the net hangs now, and draws it in.
+fn World.cord(w: World, j: u64, held: bool) -> f32 {
+    if !held { return 0.0 }
+    let (now, k) = (w.cords[j], w.knots[j])
+    if now > 0.0 { return std.f32.max(CORD, now - 6.0) }
+    std.f32.max(CORD, std.f32.sqrt((k.x - HOOK_X[j]) * (k.x - HOOK_X[j]) + k.y * k.y + k.z * k.z))
+}
+
+/// What is farther apart than its piece of rope draws together: first the cords, then the net from the top down, with the rope along its two sides.
+fn World.pulls(mut w: World) {
+    for j in 0..TOP {
+        if w.cords[j] <= 0.0 { continue }
+        let k = w.knots[j]
+        let (dx, far) = (k.x - HOOK_X[j], (k.x - HOOK_X[j]) * (k.x - HOOK_X[j]) + k.y * k.y + k.z * k.z)
+        if far > w.cords[j] * w.cords[j] { let part = w.cords[j] / std.f32.sqrt(far); w.knots[j] = Knot { x: HOOK_X[j] + dx * part, y: k.y * part, z: k.z * part, ..k } }
+    }
+    for j in 1..TOP { w.link(j - 1, j, (HOOK_X[j] - HOOK_X[j - 1]) * 1.05) }
+    for row in 1..ROWS {
+        let (up, here) = (above(row, 0), START[row])
+        for j in 0..COUNT[row] { w.link(up + j, here + j, MESH); w.link(up + j + 1, here + j, MESH) }
+        if row % 2 == 0 { w.link(START[row - 1], here, SIDE); w.link(here - 1, here + COUNT[row] - 1, SIDE) }
+    }
+}
+@inline(always)
+fn World.link(mut w: World, i: u64, k: u64, long: f32) {
+    let (a, b) = (w.knots[i], w.knots[k])
+    let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z)
+    let far = dx * dx + dy * dy + dz * dz
+    if far <= long * long { return }
+    let part = (1.0 - long / std.f32.sqrt(far)) * 0.5
+    w.knots[i].x = a.x + dx * part; w.knots[i].y = a.y + dy * part; w.knots[i].z = a.z + dz * part
+    w.knots[k].x = b.x - dx * part; w.knots[k].y = b.y - dy * part; w.knots[k].z = b.z - dz * part
+}

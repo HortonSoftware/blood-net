@@ -1,0 +1,48 @@
+//! Pictures as PNG files.
+namespace press
+
+/// A picture of `wide` dots a row, red, green, blue and how solid for each, as a PNG file with a list of its colours, of which it has at most sixteen: half a byte
+/// for each dot.
+pub fn png(pixels: [u8], wide: u64) -> Vec<u8> {
+    let (colours, high): (Vec<[u8; 4]>, u64) = ([], pixels.len() / 4 / wide)
+    let rows = Vec.with_capacity<u8>(high * (1 + wide / 2))
+    let last: Vec<u8> = Vec.filled((wide + 1) / 2, 0)
+    for y in 0..high {
+        let row: Vec<u8> = []
+        for x in 0..wide {
+            let at = (y * wide + x) * 4
+            let c: [u8; 4] = [pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3]]
+            let n = colours.find_index { o => o == c } ?? colours.len()
+            if n == colours.len() { colours.push(c) }
+            if x % 2 == 0 { row.push(n.to_u8() << 4) } else { row[x / 2] = row[x / 2] | n.to_u8() }
+        }
+        // Each row begins with a byte that says how it is packed: 2, as the difference to the row above.
+        rows.push(2)
+        for i in 0..row.len() { rows.push(row[i].wrapping_sub(last[i])) }
+        last = move row
+    }
+    let head = std.bytes.Bytes.new()
+    head.push_u32_be(wide.to_u32())
+    head.push_u32_be(high.to_u32())
+    head.push_bytes(b"\x04\x03\x00\x00\x00")
+    let (inks, solid): (Vec<u8>, Vec<u8>) = ([], [])
+    for c in colours {
+        for b in c[0..3] { inks.push(b) }
+        solid.push(c[3])
+    }
+    let file = std.bytes.Bytes.new()
+    file.push_bytes(b"\x89PNG\r\n\x1a\n")
+    chunk(mut file, "IHDR", head)
+    chunk(mut file, "PLTE", inks)
+    chunk(mut file, "tRNS", solid)
+    chunk(mut file, "IDAT", std.compress.deflate.deflate_zlib_level(rows, 9))
+    chunk(mut file, "IEND", [])
+    file.into_vec()
+}
+fn chunk(mut file: std.bytes.Bytes, name: str, data: [u8]) {
+    file.push_u32_be(data.len().to_u32())
+    let from = file.len()
+    file.push_str(name)
+    file.push_bytes(data)
+    file.push_u32_be(std.hash.crc32(file.view_of()[from..]))
+}

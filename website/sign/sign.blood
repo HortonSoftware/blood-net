@@ -1,0 +1,278 @@
+//! The name of the library, and below it the net that its eight letters hold, printed in dots. The build prints one still picture with this, the page one after the other.
+namespace sign
+
+/// How large a picture is, in dots, and where the name stands in it: left and right of it and above it there is room for its light. `per`: dots for each pixel of the world of
+/// the net, which is as wide as the name. `thick`: half a rope.
+@derive(Copy)
+pub struct Sheet { pub wide: u64, pub high: u64, pub left: f32, pub head: f32, pub per: f32, pub thick: f32 }
+/// For a computer, where a dot is two pixels of the page, and for a phone, where it is one.
+pub const LARGE: Sheet = Sheet { wide: 640, high: 410, left: 20.0, head: 20.0, per: 0.5, thick: 1.4 }
+pub const SMALL: Sheet = Sheet { wide: 376, high: 268, left: 8.0, head: 14.0, per: 0.3, thick: 1.0 }
+/// Where the light comes from: the upper left, and from in front.
+const LIGHT: (f32, f32, f32) = (-0.42, -0.62, 0.66)
+const NOBODY: u8 = 255
+
+/// A knot in dots of the picture, and how near it is to whoever looks.
+@derive(Copy)
+pub struct Spot { pub x: f32, pub y: f32, pub z: f32 }
+/// A piece of rope from one knot to another. `wet`: how much blood is in it, from 0 to 1, at its two ends.
+@derive(Copy)
+pub struct Rope { pub from: Spot, pub to: Spot, pub thick: f32, pub wet: f32, pub wetter: f32 }
+/// A drop of blood that falls.
+@derive(Copy)
+pub struct Drop { pub x: f32, pub y: f32, pub fast: f32 }
+/// A player's hand, with the letter of whose it is.
+@derive(Copy)
+pub struct Hand { pub x: f32, pub y: f32, pub who: u8, pub grips: bool }
+
+/// What there is to see at one moment.
+pub struct Scene {
+    pub ropes: Vec<Rope> = []
+    pub knots: Vec<(Spot, f32)> = []
+    pub drops: Vec<Drop> = []
+    pub hands: Vec<Hand> = []
+    /// How full of blood each letter is: 1 while its program runs, 0 when it has crashed. It sinks and rises. `time`: seconds, for the waves on it.
+    pub time: f32 = 0.0
+    pub lit: [f32; 8] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+    /// Whose letter glows, and how much: the one that holds the room. 8: nobody's.
+    pub holder: u64 = 8
+    pub beat: f32 = 0.0
+}
+
+pub struct Sign {
+    pub sheet: Sheet
+    letters: Vec<press.Letter>
+    /// For each dot: whose letter covers it, how light that is there while it is lit and while it is not, and the grain of the wall.
+    who: Vec<u8>, face: Vec<u8>, dull: Vec<u8>, wall: Vec<u8>
+    /// The wall and the letters as they are printed: how light each dot is, and red, green, blue and 255 for it. Only what changes there is printed anew.
+    tone: Vec<u8>, bed: Vec<u8>
+    /// How full each letter was then, and how much it glowed. 255: not printed yet.
+    as_of: [(u8, u8); 8]
+    inks: press.Inks
+    /// Where the letters stand.
+    pub foot: f32
+    /// Small letters for the hands.
+    tags: Vec<Vec<bool>>
+}
+const NAME: str = "BLOOD NET"
+const TAG: (u64, u64) = (9, 11)
+
+pub fn Sign.new(sheet: Sheet) -> Sign {
+    let (wide, high) = (sheet.wide, sheet.high)
+    let line = press.Line { words: NAME, left: sheet.left, right: wide.to_f32() - sheet.left, top: sheet.head, apart: 11.4 * sheet.per, space: 60.0 * sheet.per }
+    let (letters, foot, n) = (line.set(), line.foot(), wide * high)
+    let (who, face, dull, wall): (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) = (Vec.filled(n, NOBODY), Vec.filled(n, 0), Vec.filled(n, 0), Vec.filled(n, 0))
+    for y in sheet.head.to_u64() - 2..foot.to_u64() + 3 { for x in 0..wide {
+        let (fx, fy) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+        // The edge wanders by a dot, like that of a worn stamp.
+        let (u, v) = (press.noise(fx * 0.16, fy * 0.16, 21) - 0.5, press.noise(fx * 0.16, fy * 0.16, 22) - 0.5)
+        for k in 0..letters.len() {
+            let l = letters[k]
+            if fx < l.left - 2.0 || fx > l.right + 2.0 { continue }
+            if press.within(letters[k..k + 1], fx + u * 2.0, fy + v * 2.0) { who[y * wide + x] = k.to_u8() }
+        }
+    } }
+    for y in 2..foot.to_u64() + 4 { for x in 2..wide - 2 {
+        let (i, fx, fy) = (y * wide + x, x.to_f32(), y.to_f32())
+        if who[i] == NOBODY { continue }
+        let (cloud, grain) = (press.noise(fx * 0.035, fy * 0.035, 23), press.noise(fx * 0.5, fy * 0.5, 24))
+        let (near, far) = (who[(y - 1) * wide + x - 1] == NOBODY || who[(y - 1) * wide + x] == NOBODY, who[(y - 2) * wide + x - 2] == NOBODY)
+        let under = who[(y + 1) * wide + x + 1] == NOBODY || who[(y + 2) * wide + x + 2] == NOBODY
+        // A sheen that runs down to the right over the whole name.
+        let way = (fx - sheet.left + (fy - sheet.head) * 0.55) / sheet.per * 0.5 + 20.0
+        let sheen = press.ramp(way, 60.0, 130.0) * (1.0 - press.ramp(way, 150.0, 260.0)) + 0.7 * press.ramp(way, 430.0, 480.0) * (1.0 - press.ramp(way, 490.0, 590.0))
+        let tone = 0.38 + cloud * 0.14 + grain * 0.06 + sheen * 0.13 - press.ramp(fy, sheet.head, foot) * 0.05
+        let off = 0.05 + cloud * 0.05 + grain * 0.03
+        if near { tone = 0.86 + grain * 0.1; off = 0.27 } else if far { tone += 0.16; off = 0.12 } else if under { tone = 0.24 + grain * 0.04; off = 0.02 }
+        face[i] = byte(tone)
+        dull[i] = byte(off)
+    } }
+    for y in 0..high { for x in 0..wide {
+        // As wide as the net is at this height, so that there are no dots behind the words beside its tip.
+        let down = (y.to_f32() - foot) / (high.to_f32() - foot)
+        let half = wide.to_f32() * 0.5 * if down > 0.0 { 0.86 - 0.62 * down } else { 0.86 + 0.2 * down }
+        let side = std.f32.abs(x.to_f32() + 0.5 - wide.to_f32() * 0.5) / half
+        let (cloud, grain) = (press.noise(x.to_f32() * 0.022, y.to_f32() * 0.022, 31), press.noise(x.to_f32() * 0.3, y.to_f32() * 0.3, 32))
+        let light = (1.0 - press.ramp(side + cloud * 0.5 - 0.25, 0.1, 1.0)) * (if down > 0.0 { 1.0 - press.ramp(down, 0.35, 1.0) } else { 1.0 - press.ramp(-down, 0.0, 0.62) }) * (0.13 + cloud * 0.10 + grain * 0.06)
+        // Without chance in it, little light would be rows of single dots with a hard edge.
+        let dust = (press.chance(x.to_i32(), y.to_i32(), 33) - 0.5) * 0.16 * press.ramp(light, 0.0, 0.05)
+        wall[y * wide + x] = byte(light + dust)
+    } }
+    let tags = [tag("BLOODNET"[k..k + 1]) for k in 0..8u64]
+    Sign { sheet, letters, who, face, dull, wall, tone: Vec.filled(n, 0), bed: Vec.filled(n * 4, 255), as_of: [(255, 255); 8], inks: press.Inks.new(), foot, tags }
+}
+fn byte(tone: f32) -> u8 { (std.f32.clamp(tone, 0.0, 1.0) * 255.0).to_u8() }
+fn tag(word: str) -> Vec<bool> {
+    let line = press.Line { words: word.clone(), left: 0.0, right: 6.2, top: 0.0, apart: 0.0, space: 0.0 }
+    let (letter, k) = (line.set(), 9.0 / line.foot())
+    let out: Vec<bool> = []
+    for y in 0..TAG.1 { for x in 0..TAG.0 { out.push(press.within(letter, (x.to_f32() - 1.3) / 1.0, (y.to_f32() - 0.5) / k)) } }
+    out
+}
+
+/// Where the cord at `x` begins: at the lowest ink above the net, for some letters do not reach down to the line there.
+pub fn Sign.start(s: Sign, x: f32) -> f32 {
+    let (col, y) = (std.num.min(x.to_u64(), s.sheet.wide - 1), s.foot.to_u64() + 2)
+    while y > 1 { if s.who[y * s.sheet.wide + col] != NOBODY { return y.to_f32() }; y -= 1 }
+    s.foot
+}
+/// The letter at a place of the picture, its box and not only its ink.
+pub fn Sign.letter_at(s: Sign, x: f32, y: f32) -> Option<u64> {
+    if y < s.sheet.head - 4.0 || y > s.foot + 2.0 { return .None }
+    for k in 0..s.letters.len() { if x >= s.letters[k].left - 3.0 && x <= s.letters[k].right + 3.0 { return .Some(k) } }
+    .None
+}
+/// From where to where a letter stands.
+pub fn Sign.sides(s: Sign, k: u64) -> (f32, f32) { (s.letters[k].left, s.letters[k].right) }
+
+/// Prints a moment: red, green, blue and 255 for each dot, row by row.
+pub fn Sign.print(mut s: Sign, scene: Scene) -> Vec<u8> {
+    s.prints_bed(scene)
+    let out = s.bed.clone()
+    for r in scene.ropes { s.shadow(mut out, r) }
+    for r in scene.ropes { s.rope(mut out, r) }
+    for k in scene.knots { s.knot(mut out, k.0, k.1) }
+    for d in scene.drops { s.drop(mut out, d) }
+    s.fades(mut out)
+    for h in scene.hands { s.hand(mut out, h) }
+    out
+}
+
+/// So far around a letter its light falls on the wall.
+const GLOW: f32 = 44.0
+/// Prints the wall and the letters anew where something has changed on them.
+fn Sign.prints_bed(mut s: Sign, scene: Scene) {
+    // The glow goes up and down in six steps, or the letter that has it would be printed anew for every picture.
+    let beat = std.f32.floor(scene.beat * 6.0) / 6.0
+    for k in 0..s.letters.len() {
+        let now = ((scene.lit[k] * 250.0).to_u8(), if k == scene.holder { 1 + (beat * 6.0).to_u8() } else { 0u8 })
+        // The top of the blood in it has waves.
+        if now == s.as_of[k] && (now.0 == 0 || now.0 == 250) { continue }
+        let first = s.as_of[k].0 == 255
+        s.as_of[k] = now
+        let (left, right) = if first { (0u64, s.sheet.wide) } else { (std.f32.max(s.letters[k].left - GLOW, 0.0).to_u64(), std.num.min((s.letters[k].right + GLOW).to_u64(), s.sheet.wide)) }
+        for y in 0..if first { s.sheet.high } else { std.num.min((s.foot + GLOW).to_u64(), s.sheet.high) } { for x in left..right { s.print_bed(x, y, scene, beat) } }
+    }
+}
+@inline(always)
+fn Sign.print_bed(mut s: Sign, x: u64, y: u64, scene: Scene, beat: f32) {
+    let (i, fx, fy) = (y * s.sheet.wide + x, x.to_f32(), y.to_f32())
+    let k = s.who[i].to_u64()
+    let tone = if k < 8 { s.face[i].to_f32() } else { s.wall[i].to_f32() }
+    if k < 8 {
+        let full = scene.lit[k]
+        if full < 1.0 {
+            // How many dots this one is above the blood, whose top is not quite still.
+            let over = (s.foot - fy) - (s.foot - s.sheet.head + 4.0) * full + std.f32.sin(fx * 0.22 + scene.time * 7.0) * 1.3
+            if over > 0.0 || full <= 0.0 { tone = s.dull[i].to_f32() } else if over > -2.0 { tone = 235.0 }
+        }
+        if k == scene.holder { tone += beat * (8.0 + tone * 0.12) }
+    } else if scene.holder < s.letters.len() {
+        let l = s.letters[scene.holder]
+        let (dx, dy) = (std.f32.max(std.f32.max(l.left + 8.0 - fx, fx - l.right + 8.0), 0.0), std.f32.max(std.f32.max(s.sheet.head + 10.0 - fy, fy - s.foot + 10.0), 0.0))
+        let near = 1.0 - std.f32.sqrt(dx * dx + dy * dy) / GLOW
+        // It ends before the picture does.
+        if near > 0.0 { tone += near * near * (64.0 + beat * 52.0) * press.ramp(fx, 0.0, s.sheet.left) * press.ramp(s.sheet.wide.to_f32() - fx, 0.0, s.sheet.left) * press.ramp(fy, 0.0, s.sheet.head) * (0.55 + 0.9 * press.chance(x.to_i32(), y.to_i32(), 34)) }
+    }
+    s.tone[i] = std.f32.clamp(tone, 0.0, 255.0).to_u8()
+    let c = s.inks.of(x, y, s.tone[i], 255)
+    s.bed[i * 4] = c[0]
+    s.bed[i * 4 + 1] = c[1]
+    s.bed[i * 4 + 2] = c[2]
+}
+@inline(always)
+fn Sign.dot(s: Sign, mut out: Vec<u8>, x: i64, y: i64, tone: u8, red: u8) {
+    if x < 0 || y < 0 || x >= s.sheet.wide.to_i64() || y >= s.sheet.high.to_i64() { return }
+    let (i, c) = ((y.to_u64() * s.sheet.wide + x.to_u64()) * 4, s.inks.of(x.to_u64(), y.to_u64(), tone, red))
+    out[i] = c[0]
+    out[i + 1] = c[1]
+    out[i + 2] = c[2]
+}
+/// The last rows lose dot after dot, so a net that hangs out of the picture has no cut edge.
+const FADE: u64 = 26
+fn Sign.fades(s: Sign, mut out: Vec<u8>) {
+    for y in s.sheet.high - FADE..s.sheet.high { for x in 0..s.sheet.wide {
+        if press.chance(x.to_i32(), y.to_i32(), 35) * FADE.to_f32() >= (s.sheet.high - y).to_f32() { s.dot(mut out, x.to_i64(), y.to_i64(), s.tone[y * s.sheet.wide + x], 255) }
+    } }
+}
+
+/// The dots that a rope covers: for each one how far it is across it, from -1 to 1, and how far along it in dots.
+@inline(always)
+fn across(r: Rope, thick: f32, dx: f32, dy: f32, paint: (i64, i64, f32, f32) -> ()) {
+    let (wx, wy) = (r.to.x - r.from.x, r.to.y - r.from.y)
+    let long = std.f32.sqrt(wx * wx + wy * wy)
+    if long < 0.01 { return }
+    let (ux, uy) = (wx / long, wy / long)
+    let flat = std.f32.abs(ux) > std.f32.abs(uy)
+    let (from, to) = if flat { (std.f32.min(r.from.x, r.to.x), std.f32.max(r.from.x, r.to.x)) } else { (std.f32.min(r.from.y, r.to.y), std.f32.max(r.from.y, r.to.y)) }
+    let half = thick / std.f32.max(if flat { std.f32.abs(ux) } else { std.f32.abs(uy) }, 0.5)
+    for a in std.f32.floor(from).to_i64()..std.f32.ceil(to).to_i64() {
+        let fa = a.to_f32() + 0.5
+        let mid = if flat { r.from.y + (fa - r.from.x) * uy / ux } else { r.from.x + (fa - r.from.y) * ux / uy }
+        for b in std.f32.floor(mid - half).to_i64()..std.f32.ceil(mid + half).to_i64() {
+            let (px, py) = if flat { (fa, b.to_f32() + 0.5) } else { (b.to_f32() + 0.5, fa) }
+            let (ox, oy) = (px - r.from.x, py - r.from.y)
+            let n = (ox * -uy + oy * ux) / thick
+            if n < -1.0 || n > 1.0 { continue }
+            paint((px + dx).to_i64(), (py + dy).to_i64(), n, ox * ux + oy * uy)
+        }
+    }
+}
+/// It falls on the wall and not on the letters.
+fn Sign.shadow(s: Sign, mut out: Vec<u8>, r: Rope) {
+    across(r, r.thick + 0.9, 7.0, 10.0) { x, y, _, _ =>
+        if x >= 0 && y >= 0 && x < s.sheet.wide.to_i64() && y < s.sheet.high.to_i64() {
+            let i = y.to_u64() * s.sheet.wide + x.to_u64()
+            if s.who[i] == NOBODY { s.dot(mut out, x, y, s.tone[i] / 5, 255) }
+        }
+    }
+}
+/// A twisted rope, lit from the upper left.
+fn Sign.rope(s: Sign, mut out: Vec<u8>, r: Rope) {
+    let (wx, wy) = (r.to.x - r.from.x, r.to.y - r.from.y)
+    let long = std.f32.max(std.f32.sqrt(wx * wx + wy * wy), 0.01)
+    let side = (-wy * LIGHT.0 + wx * LIGHT.1) / long
+    across(r, r.thick, 0.0, 0.0) { x, y, n, along =>
+        let light = n * side + std.f32.sqrt(1.0 - n * n) * LIGHT.2
+        let turn = along * 0.21 + n * 0.42
+        let groove = if turn - std.f32.floor(turn) < 0.3 { 0.62 } else { 1.0 }
+        s.dot(mut out, x, y, byte((0.20 + std.f32.max(light, 0.0) * 0.72) * groove), byte(press.mix(r.wet, r.wetter, std.f32.clamp(along / long, 0.0, 1.0))))
+    }
+}
+fn Sign.knot(s: Sign, mut out: Vec<u8>, at: Spot, wet: f32) {
+    let size = 2.5 + at.z * 0.02
+    for y in std.f32.floor(at.y - size).to_i64()..=std.f32.ceil(at.y + size).to_i64() { for x in std.f32.floor(at.x - size).to_i64()..=std.f32.ceil(at.x + size).to_i64() {
+        let (dx, dy) = ((x.to_f32() + 0.5 - at.x) / size, (y.to_f32() + 0.5 - at.y) / size)
+        let far = dx * dx + dy * dy
+        if far > 1.0 { continue }
+        let light = dx * LIGHT.0 + dy * LIGHT.1 + std.f32.sqrt(1.0 - far) * LIGHT.2
+        s.dot(mut out, x, y, byte(0.16 + std.f32.max(light, 0.0) * 0.9), byte(wet))
+    } }
+}
+fn Sign.drop(s: Sign, mut out: Vec<u8>, d: Drop) {
+    // Longer the faster it falls.
+    let long = std.f32.min(2.0 + d.fast * 1.2, 7.0)
+    for y in (d.y - long).to_i64()..=(d.y + 1.5).to_i64() { for x in (d.x - 2.0).to_i64()..=(d.x + 2.0).to_i64() {
+        let (fy, fx) = (y.to_f32() + 0.5 - d.y, x.to_f32() + 0.5 - d.x)
+        let half = if fy > 0.0 { std.f32.sqrt(std.f32.max(1.0 - fy * fy / 3.2, 0.0)) * 1.7 } else { (1.0 + fy / long) * 1.7 }
+        if std.f32.abs(fx) > half { continue }
+        s.dot(mut out, x, y, byte(if fx < -0.3 && fy < 0.4 && fy > -1.6 { 0.95 } else { 0.5 }), 255)
+    } }
+}
+
+/// An arrow, black around it: `X` is black, `#` is light.
+const ARROW: [str; 14] = [
+    "X.........", "XX........", "X#X.......", "X##X......", "X###X.....", "X####X....", "X#####X...", "X######X..", "X#######X.", "X####XXXX.", "X##X##X...", "X#X.X##X..", "XX..X##X..", ".....XX..."
+]
+fn Sign.hand(s: Sign, mut out: Vec<u8>, h: Hand) {
+    let (left, top) = (h.x.to_i64(), h.y.to_i64())
+    for y in 0..ARROW.len() { for x in 0..ARROW[y].len() {
+        let c = ARROW[y].byte(x)
+        if c != '.' { s.dot(mut out, left + x.to_i64(), top + y.to_i64(), if c == '#' { 255 } else { 0 }, 0) }
+    } }
+    if h.who.to_u64() >= s.tags.len() { return }
+    for y in 0..TAG.1 + 2 { for x in 0..TAG.0 {
+        let ink = y > 0 && y <= TAG.1 && s.tags[h.who.to_u64()][(y - 1) * TAG.0 + x]
+        s.dot(mut out, left + 10 + x.to_i64(), top + 9 + y.to_i64(), if ink { 0 } else { 140 }, 255)
+    } }
+}

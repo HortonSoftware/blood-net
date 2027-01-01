@@ -1,0 +1,176 @@
+//! The top of the page: the name, whose letters are eight running programs in one match, and the net that they hold.
+namespace site
+
+/// What lasts from one picture to the next. The rooms in it cannot lie in the state of the page, so it has a box of its own, and the state has its number.
+linear struct House { stage: stage.Stage, sign: sign.Sign }
+
+pub struct Top {
+    /// 0: nothing runs yet.
+    house: u64 = 0
+    /// Whether the picture is in sight, whether somebody has stopped it, and whether nothing may move at all.
+    seen: bool = true
+    pub stopped: bool = false
+    calm: bool = false
+    small: bool = false
+    /// What the words on the page were made of last.
+    pub on: [bool; 8] = [true; 8]
+    pub holder: u64 = 0
+    pub stands: bool = false
+    pub compared: u64 = 0
+    pub differ: u64 = 0
+    pub rate: u64 = 0
+    pub said: str = ""
+    /// Which letter fell last, and whether it held the room.
+    fell: Option<(u64, bool)> = .None
+    told: f32 = 0.0
+}
+
+pub enum Msg { Frame(web.FrameEvent), Seen(web.IntersectEvent), Small(bool), Move(web.PointerEvent), Down(web.PointerEvent), Up(web.PointerEvent), Leave, Letter(u64), Host, PlayOn, Stop }
+
+pub fn top() -> web.App<Top, Msg> { web.App.from("top", begin, draw, on).on_mount(mounted).listen(listen) }
+
+priv fn begin(move _nothing: ()) -> Top { Top {} }
+
+priv fn mounted(mut s: Top, env: web.Env, mut c: web.Cmds<Msg>) {
+    s.calm = env.motion != .Full
+    match std.hot.try_box_new(House { stage: stage.Stage.new(env.seed.0 ^ env.seed.1), sign: sign.Sign.new(sign.LARGE) }) { .Ok(number) => s.house = number, .Err(back) => { (move back).close(); return } }
+    if s.calm { s.passes(mut c, 3.0) }
+}
+priv fn House.close(move h: House) { let House { stage, .. } = move h; stage.close() }
+
+priv fn listen(s: Top, mut sub: web.Subs<Msg>) {
+    sub.intersect("top", .Root, web.IntersectOptions { root_margin: "100px" }) { e => .Seen(e) }
+    sub.media("(max-width: 667px)") { small => .Small(small) }
+    if s.house != 0 && s.seen && !s.stopped && !s.calm { sub.animation_frame({ e => .Frame(e) }) }
+}
+
+priv fn on(mut s: Top, move msg: Msg, mut c: web.Cmds<Msg>) {
+    if s.house == 0 { c.skip_draw(); return }
+    match move msg {
+        .Frame(e) => { s.goes_on(mut c, e.dt_ms / 1000.0); s.paint(mut c); return }
+        .Seen(e) => s.seen = e.visible
+        .Small(small) => if small != s.small {
+            s.small = small
+            s.with { mut h => h.sign = sign.Sign.new(if small { sign.SMALL } else { sign.LARGE }) }
+            s.paint(mut c)
+        }
+        .Move(e) => { s.reaches(e, e.buttons & 1 == 1); c.skip_draw() }
+        .Down(e) => { s.reaches(e, true); c.set_pointer_capture(.Select("#net"), e.pointer_id); c.skip_draw() }
+        .Up(e) => { s.reaches(e, false); c.skip_draw() }
+        .Leave => { s.with { mut h => h.stage.lets_go() }; c.skip_draw() }
+        .Letter(k) => { if s.on[k] { s.crashes(k) } else { s.with { mut h => h.stage.back(k) }; s.said = "${SAID[k]} starts again, and gets the net from ${the(s.holder)}." }; s.passes(mut c, 2.5) }
+        .Host => { let k = if s.holder < 8 { s.holder } else { first(s.on) }; if k < 8 { s.crashes(k); s.passes(mut c, 2.5) } }
+        .PlayOn => { s.with { mut h => h.stage.table.play_on() }; s.said = "they play on without the others."; s.passes(mut c, 1.5) }
+        .Stop => s.stopped = !s.stopped
+    }
+}
+const SAID: [str; 8] = ["B", "L", "The first O", "The second O", "D", "N", "E", "T"]
+fn the(k: u64) -> str { if k >= 8 { "the others" } else if k == 2 { "the first O" } else if k == 3 { "the second O" } else { SAID[k].clone() } }
+fn first(on: [bool; 8]) -> u64 { for k in 0..8u64 { if on[k] { return k } }; 8 }
+
+fn Top.with<R>(mut s: Top, f: (mut House) -> R) -> R { std.hot.with_box_mut<House, R>(s.house, f) }
+
+fn Top.crashes(mut s: Top, k: u64) {
+    s.fell = .Some((k, k == s.holder))
+    s.with { mut h => h.stage.crash(k) }
+    s.said = if k == s.holder { "${SAID[k]} crashed, and was the host." } else { "${SAID[k]} crashed. the others play on." }
+}
+/// Without motion: so much time goes by at once, and then there is one picture.
+fn Top.passes(mut s: Top, mut c: web.Cmds<Msg>, seconds: f32) {
+    if !s.calm { return }
+    for _ in 0..(seconds * 60.0).to_u64() { s.with { mut h => h.stage.goes_on(1.0 / 60.0) } }
+    s.tells()
+    s.paint(mut c)
+}
+fn Top.goes_on(mut s: Top, mut c: web.Cmds<Msg>, seconds: f32) {
+    s.with { mut h => h.stage.goes_on(seconds) }
+    s.told += seconds
+    let (on, holder, stands) = (s.on, s.holder, s.stands)
+    let news = s.with { mut h =>
+        let other = h.stage.table.holder != holder || h.stage.table.stands() != stands
+        for k in 0..8u64 { if h.stage.table.programs[k].on != on[k] { other = true } }
+        other
+    }
+    // The figures change four times a second, or nobody could read them.
+    if news || s.told > 0.25 { s.told = 0.0; s.tells() } else { c.skip_draw() }
+}
+/// Takes over what the words on the page say.
+fn Top.tells(mut s: Top) {
+    let (on, holder, stands, compared, differ, rate) = s.with { mut h =>
+        let on: [bool; 8] = [false; 8]
+        let (sum, n): (u64, u64) = (0, 0)
+        for k in 0..8u64 { on[k] = h.stage.table.programs[k].on; if on[k] && k != h.stage.table.holder { sum += h.stage.table.programs[k].rate; n += 1 } }
+        (on, h.stage.table.holder, h.stage.table.stands(), h.stage.table.compared, h.stage.table.differ, if n > 0 { sum / n } else { 0 })
+    }
+    for k in 0..8u64 { if on[k] && !s.on[k] { s.said = "${SAID[k]} is back, and has the net as the others have it." } }
+    if holder != s.holder && holder < 8 {
+        if s.fell is .Some((k, true)) { s.said = "${SAID[k]} crashed, and was the host. now ${the(holder)} is, and the match goes on."; s.fell = .None }
+    }
+    if stands && !s.stands { s.said = "half of them are gone at once. the rest cannot know whether those play on somewhere, so the match waits." }
+    s.on = on; s.holder = holder; s.stands = stands; s.compared = compared; s.differ = differ; s.rate = rate
+}
+
+fn Top.reaches(mut s: Top, e: web.PointerEvent, grips: bool) {
+    if e.width < 1.0 || e.height < 1.0 { return }
+    s.with { mut h =>
+        let (x, y) = h.sign.world(e.local_x / e.width * h.sign.sheet.wide.to_f32(), e.local_y / e.height * h.sign.sheet.high.to_f32())
+        if y > -10.0 { h.stage.reaches(x, y, grips) } else { h.stage.lets_go() }
+    }
+}
+fn Top.paint(mut s: Top, mut c: web.Cmds<Msg>) {
+    let to = s.with { mut h =>
+        let scene = h.stage.scene(h.sign)
+        let (wide, high) = (h.sign.sheet.wide.to_u32(), h.sign.sheet.high.to_u32())
+        let to = web.Canvas2d.new()
+        to.size(wide.to_f32(), high.to_f32(), 1.0)
+        to.put_rgba(0, 0, wide, high, h.sign.print(scene))
+        to.to_vec()
+    }
+    c.canvas2d("#net canvas", to)
+}
+
+priv fn draw(s: Top, mut v: web.View<Msg>) {
+    v.div(id: "net") { v =>
+        v.on(web.POINTER_MOVE) { e => .Some(.Move(e)) }
+        v.on(web.POINTER_DOWN) { e => .Some(.Down(e)) }
+        v.on(web.POINTER_UP) { e => .Some(.Up(e)) }
+        v.on(web.POINTER_LEAVE) { _ => .Some(.Leave) }
+        v.on(web.POINTER_CANCEL) { _ => .Some(.Leave) }
+        v.el("canvas", web.Attrs { decorative: true }) { v => v.attr("width", "${sign.LARGE.wide}"); v.attr("height", "${sign.LARGE.high}") }
+    }
+    v.div(class: "letters", role: "group", label: "The eight players") { v =>
+        for k in 0..8u64 {
+            let (place, label) = ("letter l$k", if s.on[k] { "Crash the game of ${the(k)}" } else { "Start the game of ${the(k)} again" })
+            v.el("button", web.Attrs { class: place, label }) { v =>
+                v.attr("type", "button")
+                v.attr("data-do", if s.on[k] { "crash" } else { "come back" })
+                if k == s.holder { v.attr("data-host", "host") }
+                v.on_click(.Letter(k))
+            }
+        }
+    }
+    v.div(class: "lead") { v =>
+        v.p { v => v.text("multiplayer for games written in Blood. when the host crashes, "); v.span(class: "stamp") { v => v.text("the match goes on") }; v.text(".") }
+        v.p { v => v.text("each letter here is a player with a copy of the game. they hold up the net together.") }
+    }
+    v.div(class: "state") { v =>
+        v.p { v =>
+            v.el("button", web.Attrs { class: "stamp plate" }) { v =>
+                v.attr("type", "button")
+                v.on_click(if s.stands { .PlayOn } else { .Host })
+                v.text(if s.stands { "play on without them" } else { "crash the host" })
+            }
+        }
+        v.p(class: "said", role: "status") { v => v.text(if s.said == "" { "B is the host. press a letter, and the game of that player crashes." } else { s.said }) }
+        v.el("dl", web.Attrs { class: "figures" }) { v =>
+            figure(mut v, "players", "${[1u64 for o in s.on if o].len()} of 8")
+            figure(mut v, "worlds compared", grouped(s.compared))
+            figure(mut v, "different", grouped(s.differ))
+            figure(mut v, "each sends", "${s.rate / 1000}.${s.rate % 1000 / 100} KB a second")
+        }
+        if !s.calm { v.el("button", web.Attrs { class: "pause go" }) { v => v.attr("type", "button"); v.on_click(.Stop); v.text(if s.stopped { "go on" } else { "pause" }) } }
+    }
+}
+fn figure(mut v: web.View<Msg>, name: str, value: str) { v.div { v => v.el("dt") { v => v.text(name) }; v.el("dd") { v => v.text(value) } } }
+/// 12345 as 12,345.
+pub fn grouped(n: u64) -> str { if n < 1000 { "$n" } else { let rest = "${n % 1000 + 1000}"; "${grouped(n / 1000)},${rest[1..4]}" } }

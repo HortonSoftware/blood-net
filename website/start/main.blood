@@ -1,0 +1,122 @@
+//! `blood run start.main`: draws the pictures, compiles the moving parts to WebAssembly, writes index.html, and puts all of it into out/ beside what is in site/files.
+namespace start
+
+priv const ADDRESS: str = "https://hortonsoftware.github.io/blood-net/"
+priv const ABOUT: str = "A multiplayer library for games written in Blood. If the host crashes, the match goes on. Steam, browsers and plain addresses play in one match."
+priv const POLICY: str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+priv const TO: str = "out"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { build(std.os.args().contains("--dev"))?; 0u8 } catch {
+            std.sys.IoError { path, .. } => say("cannot read or write $path")
+            std.sys.Nonzero { .. } => say("the moving parts did not compile")
+            Other { what } => say(what)
+        }
+    }
+}
+priv fn say(what: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(what)
+    1
+}
+
+/// Two files that have to be the same are not.
+struct Other { what: str }
+
+priv fn build(dev: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, Other } {
+    if text("stars/stars.blood")? != text("../games/stars/stars.blood")? { fail Other { what: "stars/stars.blood is not ../games/stars/stars.blood any more: copy it again" } }
+    copy("site/files", TO)?
+    // Without this file GitHub Pages would put the page through a program of its own.
+    std.sys.Fs.write("$TO/.nojekyll", [])?
+    std.sys.Fs.write("$TO/favicon.svg", std.bytes.of_str(ICON))?
+    std.sys.Fs.write("$TO/still.png", still(sign.LARGE))?
+    std.sys.Fs.write("$TO/still-small.png", still(sign.SMALL))?
+    // The cord gets redder from section to section.
+    for k in 0..4u64 {
+        std.sys.Fs.write("$TO/cord-$k.png", press.png(sign.cord(k.to_f32() / 3.0), sign.CORD.0))?
+        std.sys.Fs.write("$TO/knot-$k.png", press.png(sign.knot(k.to_f32() / 3.0), sign.KNOT))?
+    }
+    let look = text("site/files/page.css")?
+    for show in ["arena", "pair", "trial"] { look = "$look\n${text("$show/look.css")?}" }
+    std.sys.Fs.write("$TO/page.css", std.bytes.of_str("$look\n${places()}"))?
+    compile("wasm.top.bw_call", "page.wasm", dev)?
+    compile("wasm.shows.bw_call", "shows.wasm", dev)?
+    std.sys.Fs.write("$TO/index.html", std.bytes.of_str(whole()?))?
+    for f in ["index.html", "page.css", "still.png", "still-small.png", "page.wasm", "shows.wasm", "js/blood-boot-prod.min.js", "js/blood-host.min.js", "js/blood-canvas2d.min.js"] {
+        let bytes = std.sys.Fs.read("$TO/$f")?
+        std.sys.Stdio.eprintln("${bytes.len()} bytes, ${std.compress.gzip.compress_level(bytes, 9).len()} as gzip: $TO/$f")
+    }
+}
+
+/// The top of the page before anything moves: the net has come to rest.
+priv fn still(sheet: sign.Sheet) -> Vec<u8> {
+    let (w, s) = (twine.World.new(), sign.Sign.new(sheet))
+    for _ in 0..400u64 { w.moves([.Some(twine.Pad.default()) for _ in 0..twine.SEATS]) }
+    let scene = s.scene([s.spot(k.x, k.y, k.z) for k in w.knots], w.cords)
+    press.png(s.print(scene), sheet.wide)
+}
+
+/// Where the letters of the name are: each of them is a button, and the style sheet cannot know how wide they come out.
+priv fn places() -> str {
+    let (large, small) = (sign.Sign.new(sign.LARGE), sign.Sign.new(sign.SMALL))
+    "/* Where the letters are, in dots: from sign.Sheet. */\n${at(large)}@media (max-width: 667px) {\n:root { --sheet-wide: ${sign.SMALL.wide}; --sheet-high: ${sign.SMALL.high} }\n${at(small)}}\n"
+}
+priv fn at(s: sign.Sign) -> str {
+    let to = ":root { --name-top: ${s.sheet.head}; --name-foot: ${s.foot} }\n"
+    for k in 0..s.letters.len() { let l = s.letters[k]; to.push(".l$k { left: calc(${l.left} * var(--dot)); width: calc(${l.right - l.left} * var(--dot)) }\n") }
+    to
+}
+
+/// Everything in a folder and the folders in it.
+priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for e in std.sys.Fs.list(from)? {
+        if e.kind is .Dir { copy("$from/${e.name}", "$to/${e.name}")? } else { let _ = std.sys.Fs.copy_file("$from/${e.name}", "$to/${e.name}")? }
+    }
+}
+
+/// This program runs out of one store of Blood's, so the compiler it starts gets another.
+priv fn compile(what: str, to: str, dev: bool) needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let call = std.sys.command("blood")
+    let words: Vec<str> = ["--db", ".cache/db-$to", "build", what.clone(), "-o", "$TO/$to", "--emit", "cdylib", "--target", "wasm32-unknown-unknown"]
+    if dev { words.push("--dev") } else { words.append_move(["--opt", "3", "--lto", "full"]) }
+    call.args = move words
+    // Blood reckons some numbers wrong with the vector commands of WebAssembly: github.com/anomalyco/blood/issues/4424.
+    let around: Vec<str> = ["BLOOD_CPU=-mno-simd128"]
+    for e in std.sys.Env.snapshot().unset("BLOOD_CPU").entries_bytes() { around.push("${std.text.from_utf8_lossy(e.key)}=${std.text.from_utf8_lossy(e.value)}") }
+    call.env = .Some(move around)
+    call.stdout = .Inherit
+    call.stderr = .Inherit
+    let _ = std.sys.Process.run(call)?
+}
+
+/// A knot with a drop, small enough for the tab of a browser.
+priv const ICON: str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\"><path d=\"M3 3l26 26M29 3L3 29\" stroke=\"#f2f2f2\" stroke-width=\"4\"/><path d=\"M16 7c5 7 8 10.500 8 14.500a8 8 0 0 1-16 0C8 17.500 11 14 16 7z\" fill=\"#e2203c\" stroke=\"#0a0a0a\" stroke-width=\"2\"/></svg>\n"
+
+/// The address of a file of the page. Its contents are in it, so a browser never puts an old file and a new one together.
+fn file(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let mark = std.hash.blake3(std.sys.Fs.read("$TO/$name")?)
+    "$name?${web.hex_encode(mark[0..4])}"
+}
+
+fn text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) }
+
+priv fn whole() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parts = Parts { top: file("page.wasm")?, shows: file("shows.wasm")?, game: text("../games/stars/stars.blood")?, program: text("../games/stars_friends/main.blood")? }
+    let head = web.Head {
+        title: "Blood Net: multiplayer for games in Blood"
+        description: ABOUT
+        canonical: ADDRESS
+        icons: web.Icons { svg: "favicon.svg" }
+        color_scheme: "dark"
+        theme_color: "#0a0a0a"
+        styles: [file("page.css")?]
+        preload_fonts: ["fonts/openmono-kinky-400.woff2"]
+        more: [
+            web.Head.Tag { kind: "meta", attrs: [("http-equiv", "Content-Security-Policy"), ("content", POLICY)] }
+            web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-canvas2d.min.js")?)] }
+            web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-boot-prod.min.js")?)] }
+        ]
+    }
+    web.page(head) { v => page(parts, mut v) }
+}

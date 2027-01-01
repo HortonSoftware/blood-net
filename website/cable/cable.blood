@@ -1,0 +1,191 @@
+/// A made-up network for players who all live in one page: no service, no thread, and the page moves the clock. It keeps every promise that `net.Net` makes to a room
+/// (docs/spec/room.md, part 0), so each room on it is the real one. The page may turn how long a packet takes, how many get lost, which line is cut, and whose program runs.
+namespace cable
+
+/// One direction between two players: so many ms, up to `more` on top, and so many lost of every 100. `cut`: nothing gets through, and nobody is told.
+@derive(Copy, Eq, Show)
+pub struct Line { pub ms: u64 = 30, pub more: u64 = 0, pub loss: u64 = 0, pub cut: bool = false }
+
+/// A packet on its way. `kind`: what it is, by its own head: `PRESSES`, `ROUND`, and anything else for coming and going.
+pub struct Flight { pub from: u64, pub to: u64, pub sent: u64, pub due: u64, pub kind: u8, pub bytes: Vec<u8>, peer: u64, over: Option<net.Why> = .None }
+/// A player says what they hold down.
+pub const PRESSES: u8 = 2
+/// Whoever holds the room says which presses counted in which tick.
+pub const ROUND: u8 = 3
+
+/// A player's program. `packets`, `bytes`: what it has sent since it started. `round`: when it last spoke as the one that holds the room. `game`: the number of the match that
+/// it plays in, as its packets say it; 0 before the first one.
+pub struct Program {
+    pub on: bool = false, pub packets: u64 = 0, pub bytes: u64 = 0, pub round: u64 = 0, pub game: u32 = 0
+    start: u64 = 0, sign: net.Sign = net.Sign {}, past: net.Past = net.Past {}, aim: Option<u64> = .None, news: Vec<net.News> = [], ends: Vec<End> = []
+}
+/// What a program knows of its line to another one: under which number, which start of theirs it leads to, and when anything could come through last.
+@derive(Copy)
+struct End { peer: u64 = 0, start: u64 = 0, up: bool = false, gone: bool = true, alive: u64 = 0, tried: u64 = 0, there: bool = false }
+
+pub struct Cables {
+    /// Nanoseconds.
+    pub now: u64 = SECOND
+    /// From `a` to `b`: `lines[a * n + b]`.
+    pub lines: Vec<Line>
+    pub flying: Vec<Flight> = []
+    pub programs: Vec<Program>
+    n: u64, starts: u64 = 0, met: u64 = 0, dice: std.rand.Rng
+}
+pub const MILLI: u64 = 1_000_000
+pub const SECOND: u64 = 1_000_000_000
+
+/// For `n` players, whose programs do not run yet.
+pub fn Cables.new(n: u64, line: Line, seed: u64) -> Shared<Mutex<Cables>> {
+    Shared.new_mutex(Cables { lines: Vec.filled(n * n, line), programs: [Program {} for _ in 0..n], n, dice: std.rand.seeded(seed) })
+}
+/// The program of `me` starts, also once more: as a new one that knows only what the one before has noted. Open its room after this.
+pub fn Cables.starts(mut c: Cables, me: u64) {
+    c.starts += 1
+    c.programs[me] = Program { on: true, start: (me + 1 << 32) + c.starts, past: c.programs[me].past, ends: [End {} for _ in 0..c.n] }
+    c.flying.retain({ f => f.to != me })
+}
+/// It ends in the middle of everything. Nobody is told: the others find out by the silence.
+pub fn Cables.crashes(mut c: Cables, me: u64) { c.programs[me].on = false }
+/// The place of a player, for `Room.join`.
+pub fn place(who: u64) -> str { "player:$who" }
+fn id(who: u64) -> str { "key:$who" }
+
+/// So many ns go by.
+pub fn Cables.goes_on(mut c: Cables, ns: u64) {
+    c.now += ns
+    for a in 0..c.n { for b in 0..c.n { if a != b && c.programs[a].on { c.minds(a, b) } } }
+}
+/// The line from `a` to `b` as `a` sees it. After ten seconds of silence it is gone, and a new one is tried once a second; after a minute so are they.
+fn Cables.minds(mut c: Cables, a: u64, b: u64) {
+    let (e, runs) = (c.programs[a].ends[b], c.programs[b].on)
+    if e.up && runs && e.start == c.programs[b].start && !c.lines[a * c.n + b].cut && !c.lines[b * c.n + a].cut { c.programs[a].ends[b].alive = c.now; return }
+    if e.up && c.now - e.alive > 10 * SECOND { c.programs[a].ends[b].up = false; c.programs[a].news.push(.Lost(net.Peer { id: e.peer })) }
+    if !e.gone && !e.up && c.now - e.alive > 60 * SECOND { c.programs[a].ends[b].gone = true; c.programs[a].news.push(.Left(net.Peer { id: e.peer }, .Silent)) }
+    if e.up || !runs || c.now - e.tried < SECOND || !c.belongs(a, b) { return }
+    c.programs[a].ends[b].tried = c.now
+    c.meets(a, b)
+}
+/// Whether the ways would look for a line between them: one wants to go to the other, or both sit in one match.
+fn Cables.belongs(c: Cables, a: u64, b: u64) -> bool {
+    let wants = c.programs[a].aim == .Some(b) || c.programs[b].aim == .Some(a)
+    wants || (c.programs[a].sign.seated.contains(id(b)) && c.programs[b].sign.seated.contains(id(a)))
+}
+/// Both get a line to each other, if none stands between these two starts and nothing is cut.
+fn Cables.meets(mut c: Cables, a: u64, b: u64) {
+    if a == b || !c.programs[a].on || !c.programs[b].on || c.lines[a * c.n + b].cut || c.lines[b * c.n + a].cut { return }
+    for (x, y) in [(a, b), (b, a)] {
+        let (e, start) = (c.programs[x].ends[y], c.programs[y].start)
+        if e.up && e.start == start { continue }
+        if !e.gone && e.start != start { c.programs[x].news.push(.Left(net.Peer { id: e.peer }, .Silent)) }
+        c.met += 1
+        c.programs[x].ends[y] = End { peer: c.met, start, up: true, gone: false, alive: c.now, tried: c.now, there: e.there }
+        c.programs[x].news.push(.Came(net.Peer { id: c.met }))
+    }
+}
+/// Which of the programs that run holds the room: the one that spoke as its holder within the last tenth of a second. `n`: nobody at the moment.
+pub fn Cables.holder(c: Cables) -> u64 {
+    let (best, at) = (c.n, c.now - SECOND / 10)
+    for k in 0..c.n { if c.programs[k].on && c.programs[k].round > at { best = k; at = c.programs[k].round } }
+    best
+}
+/// Under which number `me` knows whom.
+fn Cables.whom(c: Cables, me: u64, peer: net.Peer) -> Option<u64> {
+    for k in 0..c.programs[me].ends.len() { if peer.id != 0 && c.programs[me].ends[k].peer == peer.id { return .Some(k) } }
+    .None
+}
+
+fn Cables.dials(mut c: Cables, me: u64, where_: str) -> bool {
+    for k in 0..c.n {
+        if where_ != place(k) || k == me { continue }
+        c.programs[me].aim = .Some(k)
+        for e in mut c.programs[me].ends { e.there = false }
+        c.meets(me, k)
+        // And everybody who sits there with them, or is on the way there as well.
+        for other in 0..c.n { if other != me && (c.belongs(k, other)) { c.meets(me, other) } }
+        return true
+    }
+    false
+}
+/// Whether `k` is where `me` wants to go: it is the one whose place was named, or sits in one match with them and is not on its way out.
+fn Cables.is_there(c: Cables, me: u64, k: u64) -> bool {
+    let .Some(a) = c.programs[me].aim else { return false }
+    k == a || (c.programs[k].aim is .None && c.programs[a].sign.seated.contains(id(k)))
+}
+fn Cables.sends(mut c: Cables, me: u64, to: net.Peer, bytes: [u8]) -> bool {
+    let .Some(k) = c.whom(me, to) else { return false }
+    if !c.programs[me].ends[k].up { return false }
+    let (line, kind) = (c.lines[me * c.n + k], if bytes.len() > 1 { bytes[1] & 7 } else { 0 })
+    c.programs[me].packets += 1
+    c.programs[me].bytes += bytes.len()
+    if kind == ROUND { c.programs[me].round = c.now }
+    if (kind == ROUND || kind == PRESSES) && bytes.len() > 6 { c.programs[me].game = std.bytes.load_u32_le(bytes, 2) }
+    if line.cut || c.dice.below(100) < line.loss || !c.programs[k].on { return true }
+    let due = c.now + (line.ms + c.dice.below(line.more + 1)) * MILLI
+    c.flying.push(Flight { from: me, to: k, sent: c.now, due, kind, bytes: bytes.to_vec(), peer: c.programs[k].ends[me].peer })
+    true
+}
+fn Cables.comes(mut c: Cables, me: u64, mut into: Vec<u8>) -> Option<net.News> {
+    if c.programs[me].news.len() > 0 { return .Some(c.programs[me].news.remove(0) catch { NotFound => return .None }) }
+    loop {
+        let first: Option<u64> = .None
+        for i in 0..c.flying.len() { if c.flying[i].to == me && c.flying[i].due <= c.now && (first is .None || c.flying[first ?? 0].due > c.flying[i].due) { first = .Some(i) } }
+        let .Some(i) = first else { return .None }
+        let f = c.flying.remove(i) catch { NotFound => return .None }
+        let e = c.programs[me].ends[f.from]
+        // It came over a line that this side has closed meanwhile.
+        if !e.up || e.peer != f.peer { continue }
+        if f.over is .Some(why) { c.programs[me].ends[f.from].up = false; c.programs[me].ends[f.from].gone = true; return .Some(.Left(net.Peer { id: e.peer }, why)) }
+        into.clear()
+        into.append_cloned(f.bytes)
+        return .Some(.Packet(net.Peer { id: e.peer }))
+    }
+}
+fn Cables.parts(mut c: Cables, me: u64, peer: net.Peer, why: net.Why) {
+    let .Some(k) = c.whom(me, peer) else { return }
+    let (e, line) = (c.programs[me].ends[k], c.lines[me * c.n + k])
+    if e.up && !line.cut { c.flying.push(Flight { from: me, to: k, sent: c.now, due: c.now + (line.ms + line.more) * MILLI, kind: 7, bytes: [], peer: c.programs[k].ends[me].peer, over: .Some(why) }) }
+    c.programs[me].ends[k].up = false
+    c.programs[me].ends[k].gone = true
+}
+fn Cables.who(mut c: Cables, me: u64, peer: Option<net.Peer>) -> net.Who {
+    let .Some(p) = peer else { return net.Who { start: c.programs[me].start, ids: [id(me)], secret: c.dice.next(), past: c.programs[me].past } }
+    let .Some(k) = c.whom(me, p) else { return net.Who {} }
+    if c.is_there(me, k) { c.programs[me].ends[k].there = true }
+    net.Who { start: c.programs[me].ends[k].start, ids: [id(k)], there: c.programs[me].ends[k].there }
+}
+
+/// The network as the program of `me` has it. It stands alone in `provide`, in the place of `net.Lines` and all ways below.
+pub layer Plug(move cables: Shared<Mutex<Cables>>, me: u64): net.Net {
+    fn now() -> u64 { cables.with_mutex { mut c => c.now } }
+    fn open(sign: net.Sign) { cables.with_mutex { mut c => c.programs[me].sign = sign.clone(); c.programs[me].aim = .None; for e in mut c.programs[me].ends { e.there = false } } }
+    fn dial(place: str) -> bool { cables.with_mutex { mut c => c.dials(me, place) } }
+    fn wish() -> Option<str> { .None }
+    fn shut(why: net.Why) { cables.with_mutex { mut c => for k in 0..c.n { let peer = c.programs[me].ends[k].peer; c.parts(me, net.Peer { id: peer }, why) } } }
+    fn send(to: net.Peer, bytes: [u8]) -> bool { cables.with_mutex { mut c => c.sends(me, to, bytes) } }
+    fn next(mut into: Vec<u8>) -> Option<net.News> { cables.with_mutex { mut c => c.comes(me, mut into) } }
+    fn part(peer: net.Peer, why: net.Why) { cables.with_mutex { mut c => c.parts(me, peer, why) } }
+    fn who(peer: Option<net.Peer>) -> net.Who { cables.with_mutex { mut c => c.who(me, peer) } }
+    fn note(past: net.Past) -> bool { cables.with_mutex { mut c => c.programs[me].past = past }; true }
+    fn doors() -> Vec<net.Door> { [] }
+    fn invite(_friend: str) {}
+    fn friends() -> Vec<net.Friend> { [] }
+    fn rooms() -> Vec<net.Found> { [] }
+}
+/// A program whose plug is pulled: whatever it still says goes nowhere. To put a room away whose program has crashed, without a goodbye.
+pub layer Pulled: net.Net {
+    fn now() -> u64 { 0 }
+    fn open(_sign: net.Sign) {}
+    fn dial(_place: str) -> bool { false }
+    fn wish() -> Option<str> { .None }
+    fn shut(_why: net.Why) {}
+    fn send(_to: net.Peer, _bytes: [u8]) -> bool { false }
+    fn next(mut _into: Vec<u8>) -> Option<net.News> { .None }
+    fn part(_peer: net.Peer, _why: net.Why) {}
+    fn who(_peer: Option<net.Peer>) -> net.Who { net.Who {} }
+    fn note(_past: net.Past) -> bool { true }
+    fn doors() -> Vec<net.Door> { [] }
+    fn invite(_friend: str) {}
+    fn friends() -> Vec<net.Friend> { [] }
+    fn rooms() -> Vec<net.Found> { [] }
+}

@@ -1,0 +1,136 @@
+//! Several programs of one game in one page. Each has a room of the library of its own, and only packets go from one to the other. Nothing here knows of a browser, so a
+//! test can play it.
+//!
+//! One picture of the page: `t.begins(seconds)`, then for each program that runs `provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].step(pad) }` and
+//! `t.compares(k, t.rooms[k].sure().tick)`, and then `t.ends()`.
+namespace table
+
+/// What the page knows of one program.
+@derive(Copy)
+pub struct Program {
+    pub on: bool = true
+    /// Seconds since it started or crashed.
+    pub since: f32 = 100.0
+    /// Bytes that it sends in a second.
+    pub rate: u64 = 0
+    sent: u64 = 0
+}
+
+pub linear struct Table<W, P, C> {
+    pub cables: Shared<Mutex<cable.Cables>>
+    pub rooms: Vec<net.Room<W, P, C>>
+    pub programs: Vec<Program>
+    /// Which one holds the room. `programs.len()`: nobody at the moment.
+    pub holder: u64
+    /// Worlds of one tick that two programs have reckoned, and how many of them were not the same.
+    pub compared: u64
+    pub differ: u64
+    /// For the last ticks: in which match, which one, and what its world came to.
+    sums: Vec<(u32, u32, u64)>
+    /// Seconds since it began.
+    pub now: f32
+    counted: f32
+}
+/// How many worlds are kept for the comparison. They are about a tenth of a second old, and nobody is this far behind.
+const KEPT: u64 = 256
+
+/// `n` programs start. The one of `first` opens a match, and the others go there.
+pub fn Table.new<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
+    n: u64, first: u64, line: cable.Line, seed: u64, fresh: () -> W
+) -> Table<W, P, C> {
+    let (cables, rooms) = (cable.Cables.new(n, line, seed), Vec<net.Room<W, P, C>>.new_linear())
+    for k in 0..n { rooms.push_linear(room(cables, k, n, fresh())) }
+    provide { cable.Plug(cables.share(), first) } { rooms[first].admit(.Everybody) }
+    for k in 0..n { if k != first { provide { cable.Plug(cables.share(), k) } { rooms[k].join(cable.place(first)) } } }
+    Table { cables, rooms, programs: [Program {} for _ in 0..n], holder: first, compared: 0, differ: 0, sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, counted: 0.0 }
+}
+/// A program starts, and its player is alone for now.
+fn room<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
+    cables: Shared<Mutex<cable.Cables>>, k: u64, n: u64, move world: W
+) -> net.Room<W, P, C> {
+    cables.with_mutex { mut c => c.starts(k) }
+    provide { cable.Plug(cables.share(), k) } { net.open(move world, seats: n) }
+}
+pub fn Table.close<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: Copy + std.Portable + std.Storable>(move t: Table<W, P, C>) {
+    let Table { cables, rooms, .. } = move t
+    Vec.drain_with(move rooms) { move r => provide { cable.Pulled } { r.close() } }
+    Shared.release_mutex(move cables)
+}
+
+/// How many programs run.
+pub fn Table.running<W, P, C>(t: Table<W, P, C>) -> u64 { [1u64 for p in t.programs if p.on].len() }
+/// The program that runs, nearest to `k`. `programs.len()`: none does.
+pub fn Table.nearest<W, P, C>(t: Table<W, P, C>, k: u64) -> u64 {
+    for far in 0..t.programs.len() {
+        if k >= far && t.programs[k - far].on { return k - far }
+        if k + far < t.programs.len() && t.programs[k + far].on { return k + far }
+    }
+    t.programs.len()
+}
+/// Whether the match stands still, because half of its players or more are gone at once.
+pub fn Table.stands<W, P, C>(t: Table<W, P, C>) -> bool {
+    for k in 0..t.programs.len() { if t.programs[k].on && t.rooms[k].status() is .Retrying { return true } }
+    false
+}
+/// The number of the match that each program plays in, by its own packets. 0: it has crashed, or has said nothing yet.
+pub fn Table.matches<W, P, C>(t: Table<W, P, C>) -> Vec<u32> { t.cables.with_mutex { mut c => [if p.on { p.game } else { 0u32 } for p in c.programs] } }
+
+/// The program ends in the middle of everything. Nobody is told.
+pub fn Table.crash<W, P, C>(mut t: Table<W, P, C>, k: u64) {
+    if !t.programs[k].on { return }
+    t.programs[k] = Program { on: false, since: 0.0 }
+    t.cables.with_mutex { mut c => c.crashes(k) }
+}
+/// It starts again, as a new program with a new world, and goes to the match that the others play.
+pub fn Table.back<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
+    mut t: Table<W, P, C>, k: u64, move world: W
+) {
+    if t.programs[k].on { return }
+    let n = t.programs.len()
+    // Whoever holds the room is in the match for certain. Somebody else may be on the way there as well.
+    let other = if t.holder < n && t.holder != k && t.programs[t.holder].on { t.holder } else { t.nearest(k) }
+    provide { cable.Pulled } { std.mem.replace(mut t.rooms[k], room(t.cables, k, n, move world)).close() }
+    provide { cable.Plug(t.cables.share(), k) } { if other < n { t.rooms[k].join(cable.place(other)) } else { t.rooms[k].admit(.Everybody) } }
+    t.programs[k] = Program { since: 0.0 }
+}
+/// "Play on without them", pressed by one player. The others hear of it and come along.
+pub fn Table.play_on<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut t: Table<W, P, C>) {
+    for k in 0..t.programs.len() { if t.programs[k].on && t.rooms[k].status() is .Retrying { provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].play_on() }; return } }
+}
+/// Every line between two players from now on.
+pub fn Table.line<W, P, C>(mut t: Table<W, P, C>, line: cable.Line) { t.cables.with_mutex { mut c => for l in mut c.lines { l = line } } }
+
+/// So many seconds go by, before the programs make their steps.
+pub fn Table.begins<W, P, C>(mut t: Table<W, P, C>, seconds: f32) {
+    t.now += seconds
+    for p in mut t.programs { p.since += seconds }
+    t.cables.with_mutex { mut c => c.goes_on((seconds * 1_000_000_000.0).to_u64()) }
+}
+/// After the steps: who holds the room now, and how much everybody sends.
+pub fn Table.ends<W, P, C>(mut t: Table<W, P, C>) {
+    t.holder = t.cables.with_mutex { mut c => c.holder() }
+    if t.now - t.counted < 1.0 { return }
+    for k in 0..t.programs.len() {
+        let sent = t.cables.with_mutex { mut c => c.programs[k].bytes }
+        t.programs[k].rate = (sent.saturating_sub(t.programs[k].sent).to_f32() / (t.now - t.counted)).to_u64()
+        t.programs[k].sent = sent
+    }
+    t.counted = t.now
+}
+
+/// The world of `k` that is sure, of this tick, against the one that another program of the same match has reckoned for it.
+pub fn Table.compares<W: net.World, P, C>(mut t: Table<W, P, C>, k: u64, tick: u32) {
+    let game = t.cables.with_mutex { mut c => c.programs[k].game }
+    if game == 0 || !(t.rooms[k].status() is .Open | .Joined) { return }
+    let (at, sum) = (tick.to_u64() % KEPT, sum_of<W>(t.rooms[k].sure()))
+    if t.sums[at].0 != game || t.sums[at].1 != tick { t.sums[at] = (game, tick, sum); return }
+    t.compared += 1
+    if t.sums[at].2 != sum { t.differ += 1 }
+}
+fn sum_of<W: net.World>(w: W) -> u64 {
+    let (bytes, sum): (Vec<u8>, u64) = ([], 14_695_981_039_346_656_037)
+    net.World.write(w, mut bytes)
+    while bytes.len() % 8 != 0 { bytes.push(0) }
+    for at in 0..bytes.len() / 8 { sum = (sum ^ std.bytes.load_u64_le(bytes, at * 8)).wrapping_mul(1_099_511_628_211) }
+    sum
+}

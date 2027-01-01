@@ -1,0 +1,178 @@
+//! Eight programs in one page, one for each letter of the name, and together they hold a net. Nothing here knows of a browser, so a test can play it.
+namespace stage
+
+pub const LETTERS: u64 = twine.SEATS
+pub const NAMES: [str; 8] = ["B", "L", "O", "O", "D", "N", "E", "T"]
+/// The line between any two of them: so many ms, up to so many more, and so many packets lost of every 100.
+pub const LINE: cable.Line = cable.Line { ms: 25, more: 15, loss: 2 }
+/// After so many seconds a program that has crashed starts again by itself.
+const AGAIN: f32 = 14.0
+/// What a letter's player does while nobody else moves their hand: it reaches for a knot, pulls, and lets go. `at`: seconds since it began, below 0 until then.
+@derive(Copy)
+struct Act { at: f32 = -1.0, x: f32 = 0.0, y: f32 = 0.0, to_x: f32 = 0.0, to_y: f32 = 0.0, pull_x: f32 = 0.0, pull_y: f32 = 0.0, sweeps: bool = false }
+/// The middle one of each letter's cords.
+const MIDDLE: [u64; 8] = [1, 4, 7, 10, 13, 17, 20, 23]
+const REACH: f32 = 0.55
+const PULL: f32 = 0.75
+const ENDS: f32 = 1.7
+
+/// The hand of whoever looks at the page. `letter`: which one it plays for. 8: nobody's.
+@derive(Copy)
+struct Mine { letter: u64 = 8, x: f32 = 0.0, y: f32 = 0.0, grips: bool = false }
+
+pub linear struct Stage {
+    pub table: table.Table<twine.World, twine.Pad, ()>
+    acts: [Act; 8]
+    mine: Mine
+    drops: Vec<Drip>
+    /// So many seconds until the next one falls.
+    drip: f32
+    dice: std.rand.Rng
+}
+
+/// All eight start, the first one opens a match, and the others go there.
+pub fn Stage.new(seed: u64) -> Stage {
+    let dice = std.rand.seeded(seed)
+    let acts: [Act; 8] = [Act {}; 8]
+    for k in 0..LETTERS { acts[k].at = -2.0 - dice.unit_f32() * 9.0 }
+    Stage { table: table.Table.new(LETTERS, 0, LINE, seed, { => twine.World.new() }), acts, mine: Mine {}, drops: [], drip: 2.0, dice }
+}
+pub fn Stage.close(move s: Stage) { let Stage { table, .. } = move s; table.close() }
+
+/// The program of a letter ends in the middle of everything. Nobody is told.
+pub fn Stage.crash(mut s: Stage, k: u64) {
+    s.table.crash(k)
+    if s.mine.letter == k { s.mine = Mine {} }
+}
+/// It starts again and goes to the match that the others play.
+pub fn Stage.back(mut s: Stage, k: u64) {
+    s.table.back(k, twine.World.new())
+    s.acts[k].at = -3.0 - s.dice.unit_f32() * 6.0
+}
+
+/// The hand of whoever looks at the page is over the net: a place of the world. It plays for the nearest letter that runs, and as long as it grips for the same one.
+pub fn Stage.reaches(mut s: Stage, x: f32, y: f32, grips: bool) {
+    let k = if s.mine.letter < LETTERS && (s.mine.grips || grips) { s.mine.letter } else { s.table.nearest(letter_over(x)) }
+    s.mine = Mine { letter: k, x, y, grips }
+}
+pub fn Stage.lets_go(mut s: Stage) { s.mine = Mine {} }
+/// The letter above a place of the net.
+pub fn letter_over(x: f32) -> u64 {
+    let (best, most): (u64, f32) = (0, 9_999.0)
+    for j in 0..twine.TOP { if twine.HOOK_OF[j] != 255 && std.f32.abs(twine.HOOK_X[j] - x) < most { best = twine.HOOK_OF[j].to_u64(); most = std.f32.abs(twine.HOOK_X[j] - x) } }
+    best
+}
+
+/// So many seconds go by: each program makes one step, as it would in each picture.
+pub fn Stage.goes_on(mut s: Stage, seconds: f32) {
+    let dt = std.f32.clamp(seconds, 0.0, 0.25)
+    s.table.begins(dt)
+    for k in 0..LETTERS {
+        if !s.table.programs[k].on {
+            if s.table.programs[k].since > AGAIN && s.table.running() > 0 { s.back(k) }
+            continue
+        }
+        s.plays(k, dt)
+        let pad = s.pad(k)
+        provide { cable.Plug(s.table.cables.share(), k) } { s.table.rooms[k].step(pad) }
+        s.table.compares(k, s.table.rooms[k].sure().tick)
+    }
+    s.table.ends()
+    s.drips(dt)
+}
+
+/// The player of a letter does something now and then, and never more than two of them at once.
+fn Stage.plays(mut s: Stage, k: u64, dt: f32) {
+    let a = s.acts[k]
+    let busy = [1u64 for o in s.acts if o.at >= 0.0].len()
+    if a.at < 0.0 && a.at + dt >= 0.0 {
+        if busy >= 2 || s.table.stands() { s.acts[k].at = -0.5 - s.dice.unit_f32() * 3.0; return }
+        // A knot of the net that is not far from the letter.
+        let x = twine.HOOK_X[MIDDLE[k]]
+        let to = s.table.rooms[k].world().knots[40 + s.dice.below(twine.KNOTS - 45)]
+        for _ in 0..12 { if std.f32.abs(to.x - x) > 260.0 { to = s.table.rooms[k].world().knots[40 + s.dice.below(twine.KNOTS - 45)] } }
+        let side = if s.dice.below(2) == 0 { -1.0 } else { 1.0 }
+        s.acts[k] = Act { at: 0.0, x, y: 20.0, to_x: to.x, to_y: to.y, pull_x: side * (40.0 + s.dice.unit_f32() * 70.0), pull_y: 30.0 + s.dice.unit_f32() * 60.0, sweeps: s.dice.below(3) == 0 }
+        return
+    }
+    s.acts[k].at = a.at + dt
+    if a.at > ENDS { s.acts[k].at = -4.0 - s.dice.unit_f32() * 10.0 }
+}
+/// Where the hand of an act is, and whether it grips.
+fn Act.hand(a: Act) -> (f32, f32, bool) {
+    let (near, pulled) = (press.ramp(a.at, 0.0, REACH), press.ramp(a.at, REACH, REACH + PULL * 0.7))
+    let off = press.ramp(a.at, REACH + PULL, ENDS)
+    (press.mix(press.mix(a.x, a.to_x, near) + a.pull_x * pulled, a.x, off), press.mix(press.mix(a.y, a.to_y, near) + a.pull_y * pulled, a.y, off), a.at > REACH && a.at < REACH + PULL)
+}
+fn Stage.pad(s: Stage, k: u64) -> twine.Pad {
+    let letter = k.to_u8() + 1
+    if s.mine.letter == k { return twine.Pad { letter, x: whole(s.mine.x), y: whole(s.mine.y), near: true, grip: s.mine.grips } }
+    let a = s.acts[k]
+    if a.at < 0.0 { return twine.Pad { letter, ..twine.Pad.default() } }
+    let (x, y, grips) = a.hand()
+    twine.Pad { letter, x: whole(x), y: whole(y), near: a.sweeps || grips, grip: grips && !a.sweeps }
+}
+
+fn whole(x: f32) -> u16 { std.f32.clamp(x, 0.0, 1_300.0).to_u16() }
+
+/// Blood gathers at the tip and at the lower edge, and falls.
+fn Stage.drips(mut s: Stage, dt: f32) {
+    for d in mut s.drops { d.fast += dt * 900.0; d.y += d.fast * dt }
+    s.drops.retain({ d => d.y < 1_000.0 })
+    s.drip -= dt
+    if s.drip > 0.0 { return }
+    s.drip = 1.4 + s.dice.unit_f32() * 3.0
+    // Mostly the tip. Otherwise a knot of the last rows.
+    let (k, n) = (if s.table.holder < LETTERS { s.table.holder } else { s.table.nearest(0) }, if s.dice.below(3) == 0 { twine.KNOTS - 1 - s.dice.below(10) } else { twine.KNOTS - 1 })
+    if k < LETTERS { let knot = s.table.rooms[k].world().knots[n]; s.drops.push(Drip { x: knot.x, y: knot.y + 8.0, fast: 0.0 }) }
+}
+/// A drop of blood that falls, in pixels of the world.
+@derive(Copy)
+struct Drip { x: f32, y: f32, fast: f32 }
+
+/// How full of blood a letter is. It runs out over the second in which the others wait for a word of its program, and comes back when that does.
+fn Stage.fills(s: Stage, k: u64) -> f32 {
+    let p = s.table.programs[k]
+    if p.on { press.ramp(p.since, 0.0, 0.7) } else { 1.0 - press.ramp(p.since, 0.0, 1.0) }
+}
+/// Twice a second and a bit, like a heart.
+fn heart(t: f32) -> f32 {
+    let at = t - std.f32.floor(t)
+    press.ramp(at, 0.0, 0.07) * (1.0 - press.ramp(at, 0.08, 0.24)) + 0.65 * press.ramp(at, 0.24, 0.31) * (1.0 - press.ramp(at, 0.32, 0.56))
+}
+
+/// What there is to see. Each letter's piece of the net is the one in its own program; the piece of a letter that has crashed comes from the nearest one that runs.
+pub fn Stage.scene(s: Stage, on: sign.Sign) -> sign.Scene {
+    let whose: [u64; 8] = [8; 8]
+    for k in 0..LETTERS { whose[k] = s.table.nearest(k); if whose[k] == LETTERS { whose[k] = k } }
+    let (at, cords): (Vec<sign.Spot>, Vec<f32>) = ([], [])
+    for row in 0..twine.ROWS { for j in 0..twine.COUNT[row] {
+        let i = twine.START[row] + j
+        let n = s.table.rooms[whose[zone(row, j)]].world().knots[i]
+        at.push(on.spot(n.x, n.y, n.z))
+    } }
+    for j in 0..twine.TOP { cords.push(s.table.rooms[whose[zone(0, j)]].world().cords[j]) }
+    let c = on.scene(at, cords)
+    for d in s.drops { let p = on.spot(d.x, d.y, 0.0); c.drops.push(sign.Drop { x: p.x, y: p.y, fast: d.fast / 120.0 }) }
+    for k in 0..LETTERS {
+        c.lit[k] = s.fills(k)
+        let a = s.acts[k]
+        if !s.table.programs[k].on || a.at < 0.0 || s.mine.letter == k { continue }
+        let (x, y, grips) = a.hand()
+        let h = on.spot(x, y, 0.0)
+        // The net pulls back, so a hand that grips is where its knot is.
+        let w = s.table.rooms[k].world()
+        if grips && !a.sweeps && w.hands[k].knot > 0 { let n = w.knots[w.hands[k].knot.to_u64() - 1]; h = on.spot(n.x, n.y, n.z) }
+        c.hands.push(sign.Hand { x: h.x, y: h.y, who: k.to_u8(), grips })
+    }
+    if s.mine.letter < LETTERS { let h = on.spot(s.mine.x, s.mine.y, 0.0); c.hands.push(sign.Hand { x: h.x, y: h.y, who: s.mine.letter.to_u8(), grips: s.mine.grips }) }
+    c.time = s.table.now
+    c.holder = s.table.holder
+    c.beat = heart(s.table.now * 1.05)
+    c
+}
+/// Which letter a knot hangs below.
+fn zone(row: u64, j: u64) -> u64 {
+    let of = twine.HOOK_OF[(twine.FIRST[row] + 2 * j) / 2]
+    if of == 255 { 4 } else { of.to_u64() }
+}

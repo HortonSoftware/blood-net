@@ -1,0 +1,77 @@
+namespace bench
+
+fn sum_of(w: twine.World) -> u64 {
+    let bytes: Vec<u8> = []
+    net.World.write(w, mut bytes)
+    let h: u64 = 14_695_981_039_346_656_037
+    for b in bytes { h = (h ^ b.to_u64()).wrapping_mul(1_099_511_628_211) }
+    h
+}
+
+/// `bench.main STEPS CRASH EVERY`: from step CRASH on, whoever holds the room crashes, every EVERY steps, until two are left.
+pub fn main() needs { std.sys.Env } {
+
+
+    provide { std.sys.Host } {
+        let words = std.os.args()
+        let (steps, crash, every) = (given(words, 0, 1_800), given(words, 1, 600), given(words, 2, 100_000))
+        let n = twine.SEATS
+        let cables = cable.Cables.new(n, cable.Line { ms: 30, more: 10, loss: 2 }, 1)
+        let rooms: Vec<net.Room<twine.World, twine.Pad, ()>> = Vec.new_linear()
+        for i in 0..n {
+            cables.with_mutex { mut c => c.starts(i) }
+            provide { cable.Plug(cables.share(), i) } { rooms.push_linear(net.open(twine.World.new(), seats: n)) }
+        }
+        provide { cable.Plug(cables.share(), 0) } { rooms[0].admit(.Everybody) }
+        for i in 1..n { provide { cable.Plug(cables.share(), i) } { rooms[i].join(cable.place(0)) } }
+        let (spent, worst, off): (u64, u64, Vec<bool>) = (0, 0, Vec.filled(n, false))
+        // By room: tick, sum, and how many sat in the match.
+        let sums: Vec<Vec<(u32, u64, u64)>> = [[] for _ in 0..n]
+        let (stood, longest, last): (Vec<u64>, Vec<u64>, Vec<u32>) = (Vec.filled(n, 0), Vec.filled(n, 0), Vec.filled(n, 0))
+        for step: u64 in 0..steps {
+            cables.with_mutex { mut c => c.goes_on(16_666_667) }
+            if step >= crash && (step - crash) % every == 0 && (step - crash) / every < n - 2 {
+                let holder = cables.with_mutex { mut c => holds(c, off) }
+                off[holder] = true
+                cables.with_mutex { mut c => c.crashes(holder) }
+                say("step $step: $holder crashes, it held the room\n")
+            }
+            let t = std.perf.now_ns()
+            for i in 0..n {
+                if off[i] { continue }
+                let near = step % 300 < 40 && (step / 300) % 8 == i
+                let pad = twine.Pad { letter: i.to_u8() + 1, x: (100 + 140 * i + step % 300 * 2).to_u16(), y: 150, near, grip: false }
+                provide { cable.Plug(cables.share(), i) } { rooms[i].step(pad) }
+            }
+            let took = std.perf.now_ns() - t
+            spent += took
+            worst = std.num.max(worst, took)
+            for i in 0..n { if !off[i] {
+                let w = rooms[i].sure()
+                if w.tick % 8 == 0 { sums[i].push((w.tick, sum_of(w), rooms[i].players().len())) }
+                let now = rooms[i].world().tick
+                if now == last[i] { stood[i] += 1; longest[i] = std.num.max(longest[i], stood[i]) } else { stood[i] = 0 }
+                last[i] = now
+            } }
+            if step % 120 == 0 {
+                let words = "step $step, holder ${cables.with_mutex { mut c => holds(c, off) }}:"
+                for i in 0..n { if off[i] { words.push(" -") } else { words.push(" ${rooms[i].world().tick}/${rooms[i].sure().tick}/${[1u64 for p in rooms[i].players() if p.here].len()} ${rooms[i].status()}") } }
+                say("$words\n")
+            }
+        }
+        let (same, differ, early): (u64, u64, u64) = (0, 0, 0)
+        for i in 1..n { for x in sums[i] { for y in sums[i - 1] { if x.0 == y.0 { if x.2 < 2 || y.2 < 2 { early += 1 } else if x.1 == y.1 { same += 1 } else { differ += 1; if differ < 9 { say("differ: rooms ${i - 1} and $i at ${x.0}, ${y.2} and ${x.2} players\n") } } } } } }
+        say("rooms: ${spent / steps / 1000} us a picture, the longest ${worst / 1000} us. same: $same, differ: $differ, before they had met: $early. pictures that stood still at a stretch: $longest\n")
+        for i in 0..n { say("  $i sent ${cables.with_mutex { mut c => c.programs[i].bytes }} bytes in ${cables.with_mutex { mut c => c.programs[i].packets }} packets\n") }
+        Vec.drain_with(move rooms) { move room => provide { cable.Pulled } { room.close() } }
+        Shared.release_mutex(move cables)
+    }
+}
+/// Who of those that still run spoke last as the one who holds the room.
+fn holds(c: cable.Cables, off: [bool]) -> u64 {
+    let (best, at): (u64, u64) = (0, 0)
+    for k in 0..off.len() { if !off[k] && c.programs[k].round > at { best = k; at = c.programs[k].round } }
+    best
+}
+fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(text) }
+fn given(words: [str], i: u64, or: u64) -> u64 { if words.len() > i { words[i].parse_u64() ?? or } else { or } }

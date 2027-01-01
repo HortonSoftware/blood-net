@@ -1,0 +1,73 @@
+//! Blood code as the page shows it: the lines of a real file of this repository, in colours.
+namespace start
+
+const KEYWORDS: [str; 31] = [
+    "as", "break", "catch", "const", "continue", "defer", "else", "enum", "fails", "false", "fn", "for", "if", "impl", "in", "is", "layer", "let", "linear", "loop", "match", "move", "mut"
+    "namespace", "needs", "provide", "pub", "return", "service", "struct", "true"
+]
+/// A part of the code that can light up: it begins with `word` and goes on to the end of what is written there. `whole`: the line that has the word in it.
+struct Mark { word: str, class: str, whole: bool = false }
+
+/// The lines `from` to `to` of a text, counted from 1. The line 7 has the id `name-7`.
+fn code(mut v: web.View<()>, name: str, text: str, from: u64, to: u64, marks: [Mark]) {
+    let lines = text.split("\n")
+    v.el("pre", web.Attrs { class: "code" }) { v => v.el("code") { v =>
+        for n in from - 1..std.num.min(to, lines.len()) {
+            let line = lines[n].trim_end()
+            // A line that is too long goes on a little further in than it begins.
+            let inside = std.num.min(line.len() - line.trim_start().len(), 24) / 4 * 4
+            let (id, class) = ("$name-${n + 1}", "ln in-$inside")
+            if marks.find_index({ m => m.whole && line.contains(m.word) }) is .Some(k) { class.push(" ${marks[k].class}") }
+            v.span(id: id, class: class) { v => marked(mut v, line, marks) }
+        }
+    } }
+}
+priv fn marked(mut v: web.View<()>, line: str, marks: [Mark]) {
+    let (at, plain): (u64, u64) = (0, 0)
+    while at < line.len() {
+        let m = if at > 0 && letter(line.byte(at - 1)) { Option<u64>.None } else { marks.find_index({ m => !m.whole && line[at..].starts_with(m.word) }) }
+        let .Some(k) = m else { at += 1; while at < line.len() && line.byte(at) & 0xC0 == 0x80 { at += 1 }; continue }
+        let (end, depth): (u64, i64) = (at, 0)
+        while end < line.len() && !(depth == 0 && (line.byte(end) == ',' || line.byte(end) == ' ')) {
+            if line.byte(end) == '(' { depth += 1 } else if line.byte(end) == ')' { depth -= 1 }
+            end += 1
+        }
+        colours(mut v, line[plain..at])
+        v.el("b", web.Attrs { class: marks[k].class }) { v => colours(mut v, line[at..end]) }
+        at = end
+        plain = end
+    }
+    colours(mut v, line[plain..])
+}
+priv fn colours(mut v: web.View<()>, line: str) {
+    let (at, n, plain, named): (u64, u64, u64, bool) = (0, line.len(), 0, false)
+    while at < n {
+        let c = line.byte(at)
+        if c == '/' && at + 1 < n && line.byte(at + 1) == '/' { said(mut v, "", line[plain..at].clone()); said(mut v, "c", line[at..n].clone()); return }
+        let (end, class) = (at, "")
+        if c == '"' {
+            end = at + 1
+            while end < n && line.byte(end) != '"' { end += if line.byte(end) == '\\' { 2u64 } else { 1u64 } }
+            end = std.num.min(end + 1, n)
+            class = "s"
+        } else if letter(c) {
+            while end < n && (letter(line.byte(end)) || digit(line.byte(end))) { end += 1 }
+            let word = line[at..end]
+            if is_keyword(word) { class = "k"; named = word == "fn" || word == "struct" || word == "namespace" } else if named { class = "f"; named = false }
+        } else if digit(c) {
+            while end < n && (letter(line.byte(end)) || digit(line.byte(end))) { end += 1 }
+            class = "n"
+        } else { at += 1; continue }
+        // What has no colour of its own waits for the next that has one.
+        if class == "" { at = end; continue }
+        said(mut v, "", line[plain..at].clone())
+        said(mut v, class, line[at..end].clone())
+        at = end
+        plain = end
+    }
+    said(mut v, "", line[plain..n].clone())
+}
+priv fn is_keyword(word: str) -> bool { for k in KEYWORDS { if k == word { return true } }; false }
+priv fn said(mut v: web.View<()>, class: str, move text: str) { if text.len() == 0 { return }; if class == "" { v.text(text) } else { v.el("i", web.Attrs { class }) { v => v.text(text) } } }
+priv fn letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
