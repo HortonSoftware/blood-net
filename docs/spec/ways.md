@@ -1,6 +1,6 @@
 # Ways to other players
 
-Everything below the room: the service `net.Net`, and Steam, browsers, plain UDP and WebTransport under it, with the programs that belong to them. The room itself is in [room.md](room.md), the game in [game.md](game.md), how one works here and what proves what in [checks.md](checks.md). Written for Blood 0.0.26.
+Everything below the room: the service `net.Net`, and Steam, browsers, plain UDP and WebTransport under it, with the programs that belong to them. The room itself is in [room.md](room.md), the game in [game.md](game.md), how one works here and what proves what in [checks.md](checks.md). Written for Blood 0.0.30.
 
 **How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)* or *(assumed)*. Everything without a mark is a decision. Every signature stands in its file with a comment; only `net.Net` stands here as well. Where this text and a file differ in a name or a signature, the file is right. Where they differ in a rule, one of the two has a fault. Numbers and sentences in quotes are exact: code and tests use them as they stand here.
 
@@ -96,8 +96,8 @@ Rules for every way:
 3. **Time and chance come only from `std.sys.Clock` and `std.sys.Random`.** Sending comes only from the lower half.
 4. **Whatever comes from outside is checked before it is used.** A sum that overflows, an index out of range and a slice past the end each end the program. Every function that reads bytes or text gives `.None` or `false` for anything it does not know. That holds for `Hello.read`, `Badge.read`, `Ask.read`, `Answer.read`, `udp.Word.read`, `card_of`, `sdp_of`, `code_in`, `place_in`, `wish_in`, every `read` in `steam.valve` and `Seal.unwrap`.
 5. **What fails in one way is told at its door and stays there.** A way in trouble answers `send` with `false`, tells `Shut` for its lines, and hands calls down as before.
-6. **In `main` the braces of `provide` hold the call of a named function.** A closure right there that asks a service itself is refused as soon as a layer starts a thread: "a dedicated thread cannot reach a layer with state" *(measured)*.
-7. **A layer with a parameter or with state starts no thread that uses what the layer was given.** `blood check` lets it pass, `blood test` and `blood build` refuse it with "captures a non-Portable value" *(measured)*. So whoever writes such a layer builds one test of it at once. The way out: the thread gets a layer of its own, as `web.wires.Live` gives its thread `Dns.Live` and `TlsRoots.Live`. A made-up `Dns` under that layer is therefore never asked.
+6. **In `main` the braces of `provide` hold the call of a named function.** So `main` shows the ways at one glance, and what runs on them stands below.
+7. **A layer with a parameter or with state starts no thread that uses what the layer was given.** `blood check` refuses it: "a dedicated thread cannot reach a layer with state" *(measured)*. The way out: the thread gets a layer of its own, as `web.wires.Live` gives its thread `Dns.Live` and `TlsRoots.Live`. A made-up `Dns` under that layer is therefore never asked.
 
 ## 1 The seam
 
@@ -1546,7 +1546,7 @@ floe-server [--rooms 4] [--port 4433] [--address 203.0.113.7] [--meeting https:/
 | `house.plan(std.os.args())` | reads the command line into a `Plan`, or says in a sentence what is wrong with it |
 | `plan.own_folder()`, `own_port()`, `page_port()` | what belongs to one room |
 | `house.keep(plan, 480)` | the parent: it starts and restarts the rooms. 480 is the number of the game on Steam, given without its name: Blood refuses `app: 480` there |
-| `house.hold(plan) { mut life => play(mut life) }` | what a child does: it holds one room as long as it lives. `play` is a function of its own: Blood 0.0.26 refuses `net.play` right inside the block of `hold`. It needs `std.sys.Threads` and `std.sys.Process` as well, for the thread that finds a room standing still |
+| `house.hold(plan) { mut life => play(mut life) }` | what a child does: it holds one room as long as it lives. `play` is a function of its own: Blood 0.0.30 refuses `net.play` right inside the block of `hold`. It needs `std.sys.Threads` and `std.sys.Process` as well, for the thread that finds a room standing still |
 | `house.Console.Live`, `house.Windows` | what a server has from the system: Ctrl+C, the lines that it writes, how much memory it holds. In the outer `provide` of `main`. A package that uses `house` says `Dep { name: "house", allow_ffi: true }` |
 | `life.goes_on(players)` | waits until the next tick is due. `false`: Ctrl+C was pressed, or nobody is here and this process holds more than 512 MB |
 | `life.tell(room.doors())` | writes down how others get in, only the lines that have changed |

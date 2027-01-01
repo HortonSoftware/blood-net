@@ -1,6 +1,6 @@
 # Floe: the game, the screen and the guide
 
-Everything above the room: the game Floe, the service `Screen` with a window, a page and a stand-in for tests, the menus and their words, the sounds, the tests of the whole, and the guide for newcomers. The room is in [room.md](room.md), the ways to other players are in [ways.md](ways.md), how one works here and what proves what is in [checks.md](checks.md). Written for Blood 0.0.26.
+Everything above the room: the game Floe, the service `Screen` with a window, a page and a stand-in for tests, the menus and their words, the sounds, the tests of the whole, and the guide for newcomers. The room is in [room.md](room.md), the ways to other players are in [ways.md](ways.md), how one works here and what proves what is in [checks.md](checks.md). Written for Blood 0.0.30.
 
 **How to read it.** A claim that carries weight says how it is known: *(measured)*, *(read: where)*, *(computed)* or *(assumed)*. Measured was on one Windows 11 desktop PC and, where it is about pages, in Chrome 159, in December 2026. *(read: Microsoft)* is learn.microsoft.com, *(read: MDN)* is developer.mozilla.org. Everything without a mark is a decision. Numbers and texts in quotes are exact: code and tests use them as they stand here.
 
@@ -1105,7 +1105,7 @@ of every line, then every place where you had to guess, look elsewhere, or do so
 **Notices.** The letters, the animals, the sounds and the tune are ours, written for this game. `rules.stir` mixes a number as SplitMix64 does, a public recipe of three lines whose author gave it to everybody. What goes out with others' work in it:
 
 - **`floe.exe` and the other programs**: WebRTC, P-256, `bquic`, the root certificates and Blood come in through the ways and stand in `THIRD_PARTY.md`. The piece of Microsoft's C runtime that `libvcruntime` puts in (5.2) has a line there, which names the programs that hold it. Valve's DLL lies in no repository.
-- **A page** holds Blood's library and runtime, and pieces of musl and FDLIBM with them. So `floe.tools.main -- page` puts `notices.txt` into `out/page` and `out/stars`: `LICENSE` and `THIRD_PARTY.md` of this repository, then `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` of `.tools/blood-0.0.26`, one after the other. The meeting server hands it out, and `index.html` names it.
+- **A page** holds Blood's library and runtime, and pieces of musl and FDLIBM with them. So `floe.tools.main -- page` puts `notices.txt` into `out/page` and `out/stars`: `LICENSE` and `THIRD_PARTY.md` of this repository, then `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` of `.tools/blood-0.0.30`, one after the other. The meeting server hands it out, and `index.html` names it.
 
 No grant and no package from outside is needed for any of this in `workspace.blood`.
 

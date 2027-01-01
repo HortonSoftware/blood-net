@@ -427,7 +427,7 @@ test "a name" { assert far(1, 3) == 2 }
 
 - `pub` is for other packages. Without it a name is for this package. There is no `import`: write `screen.ink(..)`, the package's name in front.
 - A number that is written alone takes the type that is wanted where it stands; if nothing there says which, write `0u32`. A fraction is an `f32` and always has a dot: `2.0`. Everything else is turned by hand: `.to_i32()`, `.to_f32()`. What does not fit is cut off without a word, `300i32.to_i8()` is 44, so clamp it first.
-- All of Blood: `.tools\blood-0.0.26\share\blood\skill\SKILL.md`, the folder `references` beside it, and `std.sig`, which has every function of the library.
+- All of Blood: `.tools\blood-0.0.30\share\blood\skill\SKILL.md`, the folder `references` beside it, and `std.sig`, which has every function of the library.
 
 ## A repository of your own
 
@@ -444,7 +444,7 @@ C:\games\my-game\blood-net\      this repository
 
 ```
 Workspace {
-    toolchain: "0.0.26"
+    toolchain: "0.0.30"
     members: ["mine", "mine_pc", "blood-net/net", "blood-net/udp", "blood-net/screen", "blood-net/window"]
 }
 ```

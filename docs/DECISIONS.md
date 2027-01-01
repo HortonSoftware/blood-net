@@ -42,7 +42,7 @@ Games with heavy physics or hidden information need another way, in which the ro
 
 22. **Time, chance and the network come only from services.** So a test plays minutes in made-up time, and every match can be played again from its number.
 23. **The compiler guards the rules of a game:** no clock, no files, no network inside a tick, and no change to a silent copy (`net.Mark`). What it lets through, tests look for.
-24. **Browser builds use `BLOOD_CPU=-mno-simd128`.** Without it Blood 0.0.26 computes some whole-number loops wrongly in WebAssembly (Blood issue 4424). The page checks itself and keeps its door shut if the flag is missing.
+24. **Browser builds use `BLOOD_CPU=-mno-simd128`.** Without it Blood 0.0.30 computes some whole-number loops wrongly in WebAssembly (Blood issue 4424). The page checks itself and keeps its door shut if the flag is missing.
 25. **The version of Blood is pinned.** A new one comes in only after the known match gives the same result.
 
 ## The game

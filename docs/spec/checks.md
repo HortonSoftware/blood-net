@@ -156,7 +156,7 @@ A test that never fails proves nothing. So `tools/accept/*.blood` holds bugs: a 
 
 | What | From | SHA-256 |
 |---|---|---|
-| Blood 0.0.26 | github.com/anomalyco/blood | `99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb` |
+| Blood 0.0.30 | github.com/anomalyco/blood | `cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec` |
 | Zig 0.17.0, as C compiler and linker | ziglang.org | `b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428` |
 
 - **What has to be there:** 64-bit Windows 10 or 11, Git, and Microsoft's C++ build tools with the Windows SDK. If something is missing, the message names the `winget` command.

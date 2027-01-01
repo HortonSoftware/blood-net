@@ -46,7 +46,7 @@ The last one says where the page is, and runs until you press Ctrl+C. Open the p
 - Blood itself refuses rules that look at the clock, draw chance from the machine, read a file, or lose a change in a copy. And sixty times a second each machine compares a sum of its world with the one that holds the room: if two of them ever compute differently, the game can say when, and in which number of the world.
 - Steam, browsers and plain UDP are layers that the `main` of a game names. The game knows none of them, and a test puts others in their place.
 
-[docs/DECISIONS.md](docs/DECISIONS.md) says what was decided and why. The details are in [the room](docs/spec/room.md), [the ways to other players](docs/spec/ways.md) and [the game](docs/spec/game.md). [Working here](docs/spec/checks.md) has the commands and the tests, and [Blood 0.0.26](docs/blood.md) what that language refuses, and what to write instead.
+[docs/DECISIONS.md](docs/DECISIONS.md) says what was decided and why. The details are in [the room](docs/spec/room.md), [the ways to other players](docs/spec/ways.md) and [the game](docs/spec/game.md). [Working here](docs/spec/checks.md) has the commands and the tests, and [Blood 0.0.30](docs/blood.md) what that language refuses, and what to write instead.
 
 ## What is in it
 
@@ -68,7 +68,7 @@ The last one says where the page is, and runs until you press Ctrl+C. Open the p
 - **A crash of the game that holds the room** does not end the match while more than half of the players are left and reach each other. If nobody is farther away than a fifth of a second there and back, hardly anybody sees it. At a third of a second the picture stands still for about that long, at six tenths for one to three seconds. If only half of them or fewer are left, such as one of two, the match stands still, and the game can offer "Play on without them". After a goodbye it always goes on, also with two.
 - **Three or more players who are all more than half a second apart**, there and back, play in slow motion: at seven tenths at about four fifths of the speed, at eight tenths at two thirds.
 - **Windows and browsers**, nothing else: Chrome and Edge from 108 on, Firefox from 101 on, Safari and iOS from 16 on. A phone plays in its browser.
-- **Blood is pre-alpha and changes a lot.** This repository pins version 0.0.26. Nobody has audited Blood's cryptography, on which every line between two players rests. Only what a program for Windows says to the meeting server goes through AWS-LC instead.
+- **Blood is pre-alpha and changes a lot.** This repository pins version 0.0.30. Nobody has audited Blood's cryptography, on which every line between two players rests. Only what a program for Windows says to the meeting server goes through AWS-LC instead.
 - **A program for Windows needs a processor with AVX2**, unless you build it [for all others](docs/going-on.md#giving-it-away).
 - **Windows is wary of programs that nobody has signed.** Windows Defender has taken freshly built programs for malware here, wrongly. If a program is missing after it was built, build it again; if that happens once more, allow it under Windows Security, Protection history.
 

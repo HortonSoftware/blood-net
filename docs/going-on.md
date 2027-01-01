@@ -143,7 +143,7 @@ All machines run your rules, and nothing but the presses goes over the line. So 
 
 ## Giving it away
 
-- `.\b build` makes the version for others. Beside the program go `LICENSE` and `THIRD_PARTY.md` of this repository, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` of `.tools\blood-0.0.26`, and for Steam Valve's file.
+- `.\b build` makes the version for others. Beside the program go `LICENSE` and `THIRD_PARTY.md` of this repository, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` of `.tools\blood-0.0.30`, and for Steam Valve's file.
 - A program with an icon and a name: `windows: Windows { icon: "mine.ico", product: "Mine", description: "Mine", copyright: "Your name" }` in its `package.blood`.
 - It needs a processor with AVX2. For PCs without it type `$env:BLOOD_CPU = "generic"` before you build.
 - Nobody has signed it, so Windows warns whoever starts it for the first time.
