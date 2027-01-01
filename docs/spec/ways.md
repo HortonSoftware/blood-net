@@ -1357,6 +1357,7 @@ So the page's own script starts a worker that posts every 16 ms, and runs a fram
 
 An address that fails in step 3 or 4 is like one that says nothing: the next one is tried. One that takes the call and then stays silent holds it until the end: with a limit of 3 s there, too, somebody on a very slow network would never get in. After 10 s without step 5: `Down`, and `web.Live` calls again later. `http.WsConn` is not used: in a loop that does not wait it showed none of 900 answers *(measured)*.
 
+- **AWS-LC and the roots.** It reads all roots anew for each address that it begins to encrypt with, in the game's own turn: 5 ms with 117 roots in a test build *(measured)*. And a root that Blood reads and AWS-LC refuses would stop every call on that PC; the player would only see that the server cannot be reached. None is known: those of one PC and the 117 that Blood takes from Mozilla's list all went through *(measured)*.
 - **Why the two kinds take turns.** A PC may have an IPv6 address that leads nowhere. With four of them in front of a good IPv4 one no call ever got through: 3 s each, 10 s for all, and every call begins with the first *(measured)*.
 - **Step 1 can take seconds.** Without a network Windows gives up after 11 s *(measured)*. Nobody waits for it, not even the end of the program. A look-up that is under way serves the next call to the same server.
 - **The end** waits for goodbyes, at most half a second, and then goes.
