@@ -160,7 +160,7 @@ A test that never fails proves nothing. So `tools/accept/*.blood` holds bugs: a 
 | Zig 0.17.0, as C compiler and linker | ziglang.org | `b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428` |
 
 - **What has to be there:** 64-bit Windows 10 or 11, Git, and Microsoft's C++ build tools with the Windows SDK. If something is missing, the message names the `winget` command.
-- **Zig in clang's place:** Blood calls `clang`, `lld-link` and `wasm-ld`. In `.tools/shim` lie three small programs with these names, made from `tools/forward.c`. They call Zig, and end it when they are ended.
+- **Zig in clang's place:** Blood calls `clang`, `lld-link` and `wasm-ld`. In `.tools/shim` lie three small programs with these names, made from `tools/forward.c`. They call Zig, and end it when they are ended. Beside them lies a copy of Windows' own `tar.exe`: Blood unpacks AWS-LC with the first `tar` it finds, and the one of Git Bash cannot read a `.zip`.
 - **Steam's import library** is made from our own list of names, `tools/steam/steam_api64.def`, and again when that list has changed. No file of Valve's is needed to build.
 - **Several clones, one set of tools:** `BLOOD_NET_TOOLS` names the folder. If it is set and nothing is there, that is an error; nothing is fetched.
 - **What the starter sets:** `BLOOD_CPU=-mno-simd128` for `--target wasm32`, and the two minutes of part 1.

@@ -88,6 +88,9 @@ if (-not (Test-Path (Join-Path $shim 'wasm-ld.exe'))) {
     foreach ($name in 'lld-link.exe', 'wasm-ld.exe') { Copy-Item (Join-Path $shim 'clang.exe') (Join-Path $shim $name) }
 }
 
+# Blood unpacks a .zip with tar, and the tar of Git Bash cannot: Windows' own stands before it.
+if (-not (Test-Path (Join-Path $shim 'tar.exe'))) { Copy-Item "$env:SystemRoot\System32\tar.exe" (Join-Path $shim 'tar.exe') }
+
 New-SteamLibrary $Into
 
 # What the two starters, b and b.cmd, read before they start Blood. The names carry the version, so a new one fetches itself. The

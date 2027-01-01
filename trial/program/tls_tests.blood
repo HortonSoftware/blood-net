@@ -1,0 +1,78 @@
+/// The TLS that the programs of this repository bring along, AWS-LC. It is C, and a test may only provide it in a package that names it, which `web.wires` is
+/// not: there the same way is tried with Blood's own TLS. Both ends stand in this test, and the names and certificates are made up.
+namespace trial.program
+
+priv const ERA: tls.CertValidity = tls.CertValidity { not_before: std.time.Timestamp { ns: 1_700_000_000_000_000_000 }, not_after: std.time.Timestamp { ns: 4_000_000_000_000_000_000 } }
+priv fn secret(n: u8) -> [u8; 32] { let s: [u8; 32] = [n; 32]; s }
+priv fn root_of(n: u8) -> Vec<u8> fails { tls.CertWriteError } { tls.cert_ca_p256(tls.CertAuthority { common_name: "Test Root $n", key: secret(n), serial: [n; 16], validity: ERA })? }
+
+/// One end of a line: it is being encrypted, it stands, or why there is none.
+priv linear enum End { Waits { hs: tls.io.Handshake }, Stands { stream: tls.io.Stream }, Gone { why: str } }
+priv fn End.step(move e: End) -> End needs { std.sys.Net, tls.Tls } {
+    match move e {
+        .Waits { hs } => match move (try (move hs).advance()) { .Ok(.Waiting { hs }) => .Waits { hs }, .Ok(.Open { stream }) => .Stands { stream }, .Err(why) => .Gone { why: "$why" } }
+        other => move other
+    }
+}
+priv fn End.say(move e: End, words: str) -> End needs { std.sys.Net, tls.Tls } {
+    match move e { .Stands { stream } => { let (next, _) = (move stream).write(std.bytes.of_str(words)); .Stands { stream: next } }, other => move other }
+}
+priv fn End.hear(move e: End) -> (End, str) needs { std.sys.Net, tls.Tls } {
+    match move e {
+        .Stands { stream } => {
+            let (s, heard) = (move stream, std.bytes.Bytes.new())
+            for _ in 0..800 {
+                let (next, _) = (move s).read(mut heard)
+                s = move next
+                if heard.len() > 0 { break }
+                nap()
+            }
+            (.Stands { stream: s }, std.text.from_utf8_lossy(heard))
+        }
+        other => (move other, "")
+    }
+}
+priv fn End.close(move e: End) needs { std.sys.Net, tls.Tls } { match move e { .Waits { hs } => (move hs).close(), .Stands { stream } => (move stream).close(), .Gone { .. } => {} } }
+priv fn nap() { let _ = std.sync.WaitFlag.new().wait_timeout(1_000_000) }
+
+/// A game that trusts root `trusted` calls "play.example.org", and a server with a certificate for `name` from root 1 answers. What each has heard from the other, or
+/// why the game does not want it.
+priv fn call(trusted: u8, name: str) -> str needs { std.sys.Net, tls.Tls } fails { std.sys.IoError, tls.Error, tls.CertWriteError, tls.ServerConfigError, tls.CertRejected, tls.BadServerName } {
+    let roots = tls.TrustStore.new()
+    roots.insert_der(root_of(trusted)?)?
+    let config = tls.ClientConfig { server_name: tls.ServerName.parse("play.example.org")?, roots: move roots, alpn: ["http/1.1"] }
+    let shown = tls.ServerIdentity { chain: [tls.cert_leaf_p256(name, ERA, root_of(1)?, secret(1), secret(77), [5; 16])?], key: tls.ServerKey.p256(secret(77))?, names: [name.clone()] }
+    let server = tls.Tls.open_server(tls.ServerConfig { identities: [move shown], fallback: .Some(0), alpn: ["http/1.1"] })?
+    defer tls.Tls.close_server(move server)
+    let door = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move door)
+    let out = std.sys.Net.connect(std.sys.SocketAddr.localhost(std.sys.Net.local_port(door)?), .None)?
+    let _ = try std.sys.Net.set_nonblocking(out, true)
+    let game: End = .Waits { hs: tls.io.Handshake.client_manual(move config, move out, secret(3), std.time.Timestamp { ns: 1_800_000_000_000_000_000 })? }
+    defer (move game).close()
+    let came = std.sys.Net.accept(door)?
+    let _ = try std.sys.Net.set_nonblocking(came, true)
+    let there: End = .Waits { hs: tls.io.Handshake.server_manual(server, move came, secret(4))? }
+    defer (move there).close()
+    for _ in 0..800 {
+        game = (move game).step()
+        there = (move there).step()
+        if game is .Gone { why } { return why.clone() }
+        if game is .Stands { .. } && there is .Stands { .. } { break }
+        nap()
+    }
+    game = (move game).say("here I am")
+    let (back, heard) = (move there).hear()
+    there = (move back).say("welcome")
+    let (end, answer) = (move game).hear()
+    game = move end
+    "$heard, $answer"
+}
+
+test "a game and a server speak TLS by AWS-LC, and only with a certificate for that name from a root that the game trusts, on 127.0.0.1" {
+    provide { std.sys.Host, tls.awslc.Sys, tls.awslc.Live } {
+        assert call(1, "play.example.org")? == "here I am, welcome"
+        assert call(2, "play.example.org")? == "Error.Cert { fault: CertError.UnknownIssuer, depth: 0 }"
+        assert call(1, "other.example.org")? == "Error.Cert { fault: CertError.NameMismatch, depth: 0 }"
+    }
+}

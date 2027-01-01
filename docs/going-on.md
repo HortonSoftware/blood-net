@@ -15,7 +15,7 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "net" }, Dep { name: "steam", allow_ffi: true }, Dep { name: "steam.session", allow_ffi: true }, Dep { name: "udp" }, Dep { name: "web" }
-        Dep { name: "web.wires", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }, Dep { name: "window", allow_ffi: true }, Dep { name: "mine" }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }, Dep { name: "web.wires", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }, Dep { name: "window", allow_ffi: true }, Dep { name: "mine" }
     ]
     ffi: Ffi { windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
 }
@@ -34,11 +34,13 @@ const APP: u32 = 480
 pub fn main() needs { std.sys.Env, std.sys.Stdio } {
     provide {
         std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Folder(net.folder("mine")), net.Ways.None
-        udp.Live(udp.asked_port(), ""), web.wires.Live(0, ""), web.Live(web.at(MEETING))
+        udp.Live(udp.asked_port(), ""), tls.awslc.Sys, tls.awslc.Live, web.wires.Live(0, ""), web.Live(web.at(MEETING))
         steam.session.Real(steam.session.leave()), steam.Valve, steam.Live(APP), net.Lines(net.game("mine", mine.RULES))
     } { provide { window.Windows, window.Live("Mine") } { mine.play() } }
 }
 ```
+
+The two layers `tls.awslc` are AWS-LC, the TLS with which the program talks to your meeting server. Blood fetches it with the first build and links it in, so nobody has to install anything.
 
 It has no black window beside it any more. If it ends by itself, `start out\mine.exe -RedirectStandardError out\why.txt` writes down what went wrong.
 

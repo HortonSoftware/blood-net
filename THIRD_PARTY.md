@@ -11,6 +11,7 @@ blood-net that holds one of them passes on its notice: this file is all it takes
 | The four sample messages of RFC 5769 | `vendor/rtc/stun_tests.blood`, never in a game | Copyright (c) 2010 IETF Trust and the persons identified as the document authors | Simplified BSD, below |
 | QUIC, HTTP/3 and WebTransport | `bquic`, fetched from https://github.com/deepso7/bquic at tag `v0.4.1`, commit `f4cda26be2167f39a2c97dc558dc78478321ba63`, linked into every program that lets pages in over WebTransport; parts of it come from [Blood](https://github.com/anomalyco/blood) | Copyright (c) 2026 Deepso; Copyright (c) 2026 Anomaly | MIT, below |
 | Blood's standard library, runtime and packages | fetched by `tools/setup.ps1`, linked into every program that is built here | Copyright (c) 2026 Anomaly | MIT, below; the parts others made are named in `.tools/blood-0.0.26/THIRD-PARTY-NOTICES.md`, which belongs beside every game you give away |
+| [AWS-LC](https://github.com/aws/aws-lc) 5.19.0, the TLS with which a program for Windows talks to the meeting server | `tls.awslc` of Blood, which fetches it ready-made from https://github.com/anomalyco/awslc, version `v5.19.0-1`, and compares its SHA-256. It is linked into every program that names this package, and never into a page | Copyright Amazon.com, Inc. or its affiliates; Google Inc.; The OpenSSL Project; Eric Young; the others named below | Apache License 2.0, ISC, BSD and MIT, below |
 | The eight root certificates by which a game on a PC knows the meeting server | `web/wires/ask.blood`, as text: ISRG Root X1 and X2 from https://letsencrypt.org/certs/, YE and YR from https://letsencrypt.org/certs/gen-y/, GTS Root R1 and R4 from https://pki.goog/repo/certs/, SSL.com TLS ECC and RSA Root CA 2022 from https://repo-certs.ssl.com/repo/certs/ | Internet Security Research Group (Let's Encrypt); Google Trust Services; SSL Corporation | given out to be trusted. None of https://letsencrypt.org/certificates/, https://pki.goog/repository/ and https://www.ssl.com/repository/ asks for a notice |
 | Microsoft's runtime for programs in C | `libvcruntime`, from the C++ build tools of whoever builds, linked into a program whose package names it, so that it starts on a Windows without `VCRUNTIME140.dll` | Copyright (c) Microsoft Corporation | The terms of Microsoft's C++ build tools, which whoever builds has agreed to |
 | Zig 0.17.0, for the compiler and linkers inside it | fetched by `tools/setup.ps1`, used to build, not in this repository. A program that is built with it may hold small pieces of its runtime `compiler_rt` | Copyright (c) Zig contributors; LLVM project | MIT, below; what comes from LLVM: Apache License 2.0 with LLVM exceptions, which asks for no notice in a program that was built with it |
@@ -252,3 +253,206 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
    END OF TERMS AND CONDITIONS
 ```
+
+## AWS-LC
+
+What AWS-LC says about its parts and their authors, word for word. Left out is what it uses only for its own tests, and the texts of the Apache License 2.0 and
+the MIT License, which stand above.
+
+````
+AWS Libcrypto (AWS-LC)
+
+AWS-LC is a fork of BoringSSL, which is itself a fork of OpenSSL.
+Content from these and other sources retains their original licensing,
+as described below. New files from AWS-LC are made available under the Apache-2.0 license OR the ISC
+license. These licenses are reproduced at the bottom of this file.
+
+```
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: Apache-2.0 OR ISC
+```
+
+
+================================================================================
+BoringSSL
+================================================================================
+
+BoringSSL is a Google-maintained fork of OpenSSL. Historically, code
+authored by Google for BoringSSL was licensed under the ISC License.
+BoringSSL has since relicensed upstream to Apache License 2.0. Existing
+AWS-LC code originating from BoringSSL retains its ISC license, while
+newer code taken from BoringSSL is licensed under Apache License 2.0.
+
+```
+Copyright (c) 2014-2024 Google Inc.
+SPDX-License-Identifier: ISC
+```
+
+Additional individual contributions to BoringSSL-derived code are
+covered under the ISC license:
+
+  - Brian Smith (Copyright 2016)
+  - Robert Nagy (Copyright 2022)
+  - Arm Ltd (Copyright 2020)
+
+```
+Copyright (c) 2025-2026 Google Inc.
+SPDX-License-Identifier: Apache-2.0
+```
+
+================================================================================
+OpenSSL
+================================================================================
+
+Code derived from the OpenSSL project is licensed under the
+Apache License, Version 2.0.
+
+```
+Copyright (c) 1998-2011 The OpenSSL Project. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+```
+
+Some OpenSSL-derived files also carry the original SSLeay copyright:
+
+```
+Copyright (c) 1995-1998 Eric Young (eay@cryptsoft.com). All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+```
+
+Portions of OpenSSL-derived code include contributions from:
+
+  - Sun Microsystems, Inc. (Copyright 2002)
+  - Nokia (Copyright 2005)
+  - Intel Corporation (Copyright 2012-2021)
+
+These contributions are covered under the Apache-2.0 license.
+
+================================================================================
+mlkem-native
+================================================================================
+
+Code from the mlkem-native project is licensed under Apache License 2.0 or MIT or ISC.
+
+```
+Copyright (c) The mlkem-native project authors.
+SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT
+```
+
+================================================================================
+mldsa-native
+================================================================================
+
+Code from the mldsa-native project is licensed under Apache License 2.0 or MIT or ISC
+
+```
+Copyright (c) The mldsa-native project authors.
+SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT
+```
+
+================================================================================
+slhdsa-c
+================================================================================
+
+The SLH-DSA implementation in crypto/fipsmodule/slh_dsa is a port of the
+slhdsa-c project, which is licensed under Apache License 2.0 or MIT or ISC.
+
+```
+Copyright (c) The slhdsa-c project authors.
+SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT
+```
+
+================================================================================
+Third-Party Libraries (compiled into libcrypto/libssl)
+================================================================================
+
+Fiat Cryptography
+-----------------
+Synthesizing Correct-by-Construction Code for Cryptographic Primitives.
+See third_party/fiat/LICENSE.
+
+```
+Copyright (c) 2015-2020 the fiat-crypto authors.
+SPDX-License-Identifier: MIT
+```
+
+s2n-bignum
+----------
+Integer arithmetic routines for cryptography.
+See third_party/s2n-bignum/s2n-bignum-imported/LICENSE.
+
+```
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+SPDX-License-Identifier: Apache-2.0 OR ISC OR MIT-0
+```
+
+Note: ML-KEM/SHA3 code within s2n-bignum is licensed as
+Apache-2.0 OR ISC OR MIT (with attribution), sourced from the
+mlkem-native project.
+
+Jitter Entropy RNG
+-------------------
+CPU Jitter Random Number Generator Library.
+See third_party/jitterentropy/jitterentropy-library/LICENSE.
+
+The Jitter Entropy library is dual-licensed under a BSD-style license
+and the GNU General Public License Version 2. Amazon expressly elects
+to distribute the package under the 3-Clause BSD License and NOT under
+GNU General Public License Version 2.
+
+```
+Copyright (C) 2017 - 2025, Stephan Mueller <smueller@chronox.de>.
+SPDX-License-Identifier: BSD-3-Clause
+```
+
+Keccak / AES Reference Implementations
+---------------------------------------
+Public domain (CC0) contributions.
+https://creativecommons.org/public-domain/cc0
+
+Code from sources and by authors listed in comments on top of the respective files.
+
+
+ISC License
+-----------
+Permission to use, copy, modify, and/or distribute this software for
+any purpose with or without fee is hereby granted, provided that the
+above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL
+DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR
+PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+BSD 3-Clause License
+--------------------
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived
+   from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````

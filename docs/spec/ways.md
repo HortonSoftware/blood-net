@@ -45,7 +45,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
     provide {
         std.sys.Host, std.sys.Threads.Live, std.tasks.PoolTasks, net.Shelf.Folder(net.folder("floe")), net.Ways.None
         udp.Live(udp.asked_port(), "")
-        web.wires.Live(0, ""), web.Live(web.at("https://play.example.org"))
+        tls.awslc.Sys, tls.awslc.Live, web.wires.Live(0, ""), web.Live(web.at("https://play.example.org"))
         steam.session.Real(steam.session.leave()), steam.Valve, steam.Live(480)
         net.Lines(net.game("floe", 3))
     } { provide { window.Windows, window.Live("Floe") } { floe.play() } }
@@ -76,7 +76,7 @@ pub fn main() -> u8 needs { net.Ways, std.sys.Env, std.sys.Stdio } {
         provide {
             net.Shelf.Folder(plan.own_folder())
             udp.Live(plan.own_port(), plan.address)
-            web.wires.Live(plan.page_port(), plan.address), web.Live(web.at(plan.meeting))
+            tls.awslc.Sys, tls.awslc.Live, web.wires.Live(plan.page_port(), plan.address), web.Live(web.at(plan.meeting))
             steam.session.Real(leave), steam.Valve, steam.Serve(480, "Floe")
             net.Lines(net.game("floe", 3))
         } { house.hold(plan) { mut life => play(mut life) } }
@@ -1345,7 +1345,7 @@ So the page's own script starts a worker that posts every 16 ms, and runs a fram
 
 ### A game on a PC reaches the meeting server
 
-`web.wires.Live(0, "")`, out of Blood's own packages.
+`web.wires.Live(0, "")`, out of Blood's own packages. Which TLS it speaks says the program, with a layer for `tls.Tls`. Every program here that reaches others takes AWS-LC, which others have looked through: `tls.awslc.Sys, tls.awslc.Live`. It is C, so `main` has to provide it, and the package names `tls.awslc` with `allow_ffi: true`. Blood fetches it ready-made, compares its SHA-256 and links it in; such a program is 1.7 MB larger and asks for no DLL that a bare Windows lacks *(measured)*. `web.wires` itself names no C, so that whoever takes it need not allow any. Its tests run with `tls.Unaudited`, Blood's own, and so does `floe.whole`, which only talks to 127.0.0.1 without TLS; `trial/program/tls_tests.blood` holds AWS-LC itself. The fifteen tests of `web.wires` that deal with TLS and the meeting server pass with AWS-LC at both ends too *(measured)*.
 
 | Step | With | At most |
 |---|---|---|
@@ -1477,7 +1477,7 @@ A page in Chrome 159 and in Edge 159 joins a program written in Blood over WebTr
 - **`bquic` 0.4.1**, MIT, is QUIC, HTTP/3 and WebTransport written in Blood alone. It is taken as published, unchanged, from Git by its tag (`webtransport/package.blood`).
 - **`webtransport`**, ours, holds many pages on one UDP socket. It has no socket, no clock and no chance of its own.
 
-Nobody from outside has looked through `bquic` or Blood's TLS yet *(read: their own words)*.
+Nobody from outside has looked through `bquic` or Blood's TLS yet *(read: their own words)*. AWS-LC cannot stand in here: `bquic` calls the code of Blood's `tls` directly and asks no `tls.Tls`, and a line over QUIC needs the keys, not a stream.
 
 `webtransport/host.blood`: `Host.new(entropy, wall, word, most)` makes one, `Host.link(place)` is all that a page needs to come in. `take` gets what came from the socket (`is_ours` says which packets), `flush` gives what is to be sent, in every step and after every `send`. `mail` tells who came with which pass (`Came`), their packets, and who left. `drop` ends a line without a word, and that goes out with the next `flush`; `wipe` ends all. The numbers that `mail` gives to guests have gaps: every connection has one, also one that was refused, and such a one stays for up to 5 s.
 
@@ -1776,7 +1776,7 @@ Then everybody closes their game. `Valve.broken` is empty, `clean` is true for a
 
 What each package is stands in [The whole](#0-the-whole). Here what holds for all of them.
 
-- **`workspace.blood`** names every member. One grant stands: `http` to `schedule`. Whoever needs `tls` or `tls.io` names it itself. Whoever has `webtransport` among its `deps` allows `.Fs`, because `tls` declares it; nothing there reads a file.
+- **`workspace.blood`** names every member. One grant stands: `http` to `schedule`. Whoever needs `tls`, `tls.io` or `tls.awslc` names it itself. Whoever has `webtransport` among its `deps` allows `.Fs`, because `tls` declares it; nothing there reads a file.
 - **`tools/setup.ps1`** also makes `steam/session/vendor/steam_api64.lib` with `zig dlltool`. **`b`** sets `BLOOD_CPU=-mno-simd128` for every build for browsers.
 - If `blood pkg lock` stops with an empty message, `mkdir -p refs/heads refs/tags` in the cached Git mirrors helps *(measured)*.
 - **`THIRD_PARTY.md`** has a row for everything that somebody else made, also for `bquic` and for the eight root certificates in `web/wires/ask.blood`. `accept.clean.main` misses one that is not there.
