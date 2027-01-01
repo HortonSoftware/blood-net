@@ -10,15 +10,15 @@ const NO: u64 = 1
 const PLAYER: u64 = 2
 const ROOM: u64 = 3
 const PIECE: u64 = 4
-/// "I do not know you. Knock." Only for somebody who speaks like a member and is none.
+/// "I do not know you. Knock." Only for somebody who speaks like a member and is none. With what the program before this one has noted: it may have been one of them.
 const STRANGER: u64 = 5
 /// The last words of somebody who has left, from somebody else who heard them.
 const PASSED: u64 = 6
 
 /// `why` is a `Why.number` in a packet of the kind `NO`, else 0. `game` is the number of the match, drawn anew for every match;
-/// 0 in a knock at a match whose number is not known yet.
-@derive(Copy, Eq) struct Head { kind: u64, why: u64, game: u64 }
-fn Head.write(h: Head, mut w: Bits) { w.put(FORMAT, 8); w.put(h.kind, 3); w.put(h.why, 5); w.put(h.game, 32) }
+/// 0 in a knock at a match whose number is not known yet. `visit`, only in a `NO`: which visit it is about, by the knock or by the chair. 0 if that is not known.
+@derive(Copy, Eq) struct Head { kind: u64, why: u64, game: u64, visit: u64 = 0 }
+fn Head.write(h: Head, mut w: Bits) { w.put(FORMAT, 8); w.put(h.kind, 3); w.put(h.why, 5); w.put(h.game, 32); if h.kind == NO { w.put(h.visit, 8) } }
 /// `.None`: another format. The one who gets it answers `NO` with `OlderGame` or `NewerGame`, which every format understands.
 fn Head.read(src: [u8], mut at: u64) -> Option<Head> fails { std.Malformed } {
     let format = take(src, mut at, 8)?
@@ -26,20 +26,38 @@ fn Head.read(src: [u8], mut at: u64) -> Option<Head> fails { std.Malformed } {
     if format != FORMAT { return if kind == NO { .Some(Head { kind, why, game: 0 }) } else { .None } }
     if kind > PASSED || src.len() > PACKET { fail std.Malformed { at: 1 } }
     let game = take(src, mut at, 32)?
-    if kind == NO || kind == STRANGER { ends(src, at)? }
-    .Some(Head { kind, why, game })
+    let visit: u64 = 0
+    if kind == NO { visit = take(src, mut at, 8)?; ends(src, at)? }
+    .Some(Head { kind, why, game, visit })
 }
+
+/// What the program before this one has noted, as it stands at the end of a knock and of "I do not know you": one bit if that is nothing.
+fn Past.write(p: Past, mut w: Bits) {
+    w.flag(p.game != 0)
+    if p.game != 0 { w.put(p.game, 32); w.put(p.num, 32); w.put(p.me, 11); w.put(p.with, 63) }
+}
+fn Past.read(src: [u8], mut at: u64) -> Past fails { std.Malformed } {
+    let said = flag(src, mut at)?
+    let p = Past {}
+    if said {
+        p = Past { game: take(src, mut at, 32)?, num: take(src, mut at, 32)?, me: take(src, mut at, 11)?, with: take(src, mut at, 63)? }
+        if !p.may_be() { fail std.Malformed { at: at / 8 } }
+    }
+    ends(src, at)?
+    p
+}
+/// Whether a program can have noted this about a match.
+fn Past.may_be(p: Past) -> bool { p.game > 0 && p.game <= low(32) && p.num > 0 && p.num <= low(32) && p.me <= WHO && owner(p.me) < PLACES && owner_life(p.me) > 0 && p.with <= low(63) }
 
 /// "May I come in?" Every 20 steps, until the list comes or a `NO`. `shape` is the same in every build with the same fields in
 /// `World` and `Pad`. `house`: a program without a player, which gets the ninth place and no seat. `visit` grows with every match
 /// that this start of the program goes to: whoever left and comes back has forgotten what they promised, and a knock from before
-/// that arrives late must not give them a chair again.
-@derive(Copy, Eq) struct Knock { shape: u64, house: bool, visit: u64 }
-fn Knock.write(k: Knock, mut w: Bits) { w.put(k.shape, 32); w.flag(k.house); w.put(k.visit, 8) }
+/// that arrives late must not give them a chair again. `wanted`: the last visit for which their player has asked, 0 for none. After that their
+/// machine has come by itself. `past`: what their program before this one has noted.
+@derive(Copy, Eq) struct Knock { shape: u64, house: bool, visit: u64, wanted: u64 = 0, past: Past = Past {} }
+fn Knock.write(k: Knock, mut w: Bits) { w.put(k.shape, 32); w.flag(k.house); w.put(k.visit, 8); w.put(k.wanted, 8); k.past.write(mut w) }
 fn Knock.read(src: [u8], mut at: u64) -> Knock fails { std.Malformed } {
-    let k = Knock { shape: take(src, mut at, 32)?, house: flag(src, mut at)?, visit: take(src, mut at, 8)? }
-    ends(src, at)?
-    k
+    Knock { shape: take(src, mut at, 32)?, house: flag(src, mut at)?, visit: take(src, mut at, 8)?, wanted: take(src, mut at, 8)?, past: Past.read(src, mut at)? }
 }
 
 /// What somebody lacks: the world before tick `at`, 0 for the newest, and what they have of the one that is coming: its tick,

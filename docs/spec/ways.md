@@ -113,6 +113,12 @@ pub const PACKET: u64 = 1_100
 @derive(Copy, Eq, Show)
 pub struct Peer { pub id: u64 }
 
+/// What a program notes for the next one that this player starts here, about the last match in which they had company: its number, the number of the room
+/// in which the program stood last, its place and its life there as a number names them, and who else may go on from there, one life for each place. The
+/// ways keep it and read nothing in it. `game` 0: nothing is noted.
+@derive(Copy, Eq, Show)
+pub struct Past { pub game: u64 = 0, pub num: u64 = 0, pub me: u64 = 0, pub with: u64 = 0 }
+
 /// Who somebody is, by the word of the ways and never of a packet.
 pub struct Who {
     /// The number of this start of their program. Another start is another number, also on the same PC. The upper 32 bits come from the
@@ -132,6 +138,8 @@ pub struct Who {
     pub there: bool = false
     /// Only in what `who(.None)` says, else 0: a number drawn for this start that nobody else ever hears. What a program draws from it nobody can guess.
     pub secret: u64 = 0
+    /// Only in what `who(.None)` says, else empty: what the program before this start has noted last.
+    pub past: Past = Past {}
 }
 
 /// Who may come in without having been invited.
@@ -245,6 +253,9 @@ pub shareable service Net default Net.Alone {
     fn part(peer: Peer, why: Why);
     /// `.None` asks for this player. A number that is not there, or not any more, is nobody: an empty `Who`, with start 0.
     fn who(peer: Option<Peer>) -> Who;
+    /// Keeps this for the next start of the program here, in place of what was noted before. When it comes back it is written down, even if the program ends
+    /// in the next moment. `false`: it could not be written, and the next start will find what was there before.
+    fn note(past: Past) -> bool;
     fn doors() -> Vec<Door>;
     /// Invites one friend, by their id. "": opens the window in which Steam lets this player pick.
     fn invite(friend: str);
@@ -265,6 +276,7 @@ pub layer Net.Alone: Net needs { std.sys.Clock } {
     fn next(mut _into: Vec<u8>) -> Option<News> { .None }
     fn part(_peer: Peer, _why: Why) {}
     fn who(_peer: Option<Peer>) -> Who { Who {} }
+    fn note(_past: Past) -> bool { true }
     fn doors() -> Vec<Door> { [] }
     fn invite(_friend: str) {}
     fn friends() -> Vec<Friend> { [] }
@@ -421,7 +433,7 @@ Silence does not count for these 30 s, they begin anew afterwards: the page of w
 
 ### What is kept on a machine
 
-`net/shelf.blood`. The service `Shelf` has `get(name)` and `put(name, bytes)`, at most 65,536 bytes for an entry. In a game it is `net.Shelf.Folder(net.folder("floe"))`, files in this player's own folder; in a test `net.Shelf.Forget`. A game keeps its save here as well (`Room.sure`). A name is lower-case letters and "-".
+`net/shelf.blood`. The service `Shelf` has `get(name)`, `put(name, bytes)` and `keep(name, bytes)`, at most 65,536 bytes for an entry. `put` writes a new file and gives it the name of the old one, so there is always a whole one. `keep` is for what must not be an older one after the PC itself has gone down: it writes in place, and comes back once the disk says that it has the bytes. What is half written when the power goes has to say so itself. In a game it is `net.Shelf.Folder(net.folder("floe"))`, files in this player's own folder; in a test `net.Shelf.Forget`. A game keeps its save here as well (`Room.sure`). A name is lower-case letters and "-".
 
 The same file has `net.draw(n)`, random bytes, and the code that people read aloud and type: `net.new_code()` makes one, `net.code_in(typed)` reads it, also in lower case, with spaces and with "-". Ten letters out of 23 (without I, L and O) and the digits 2 to 9: 820 million million of them.
 
@@ -430,11 +442,12 @@ The same file has `net.draw(n)`, random bytes, and the code that people read alo
 | `net-key` | 32 | proves who this player is. The upper half of `Who.start` comes from it, over every way |
 | `net-ticket` | 10 + 32, or one more | the code of the match's room on the meeting server and the ticket for it, so that a page that was loaded again gets back in. After a `dial` the new one is written only once it has led in. It is written, too, while nobody holds the way's lock, and before the call that changed it is over: the page may be gone in the next moment. One byte more: others had a seat in that match, so its room is not that of this player alone |
 | `net-last` | text | `1767052800 steam:109775241000000001 web:ABCDEFGHJK 203.0.113.7:4433`: when it was written, in seconds since 1970, and where the match can be found |
+| `net-was` | text | `305419896 8208 17 16385 5809376302298485491`: how this program stood in its last match with company, for the next one that is started here. The match, the number, its place and life, who else may go on ([room.md, 6.8](room.md#68-when-too-few-are-left-a-new-match)), and a sum over the four (`mixed` as in room.md 3.4, begun with 21). Written with `keep` whenever one of them changes. Without a right sum nothing is noted |
 | `net-secret` | 32 | only of the meeting server |
 
 A game takes any other name, and its own never begins with `net-`. Else its save would be written over once a minute, or its player would be a stranger everywhere after the next start.
 
-Banned people are remembered by the game, by their `Player.id`. In a page the same two functions go to `localStorage`, and in a second tab to `sessionStorage` ([The page's JavaScript](#the-pages-javascript)).
+Banned people are remembered by the game, by their `Player.id`. In a page all of them go to `localStorage`, and in a second tab to `sessionStorage`. A browser writes that down when it likes, and `keep` cannot hurry it ([The page's JavaScript](#the-pages-javascript)).
 
 A lock file, `in-use`, belongs to the first program that opens the folder. A second one beside it is another player with a key for this one time. All its ways get the same key, because what it puts there stays until it ends: a room knows somebody by their key ([room.md](room.md) 3.1). If the first one crashes, the system lets go of the lock.
 

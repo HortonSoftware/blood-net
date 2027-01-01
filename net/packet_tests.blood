@@ -11,6 +11,7 @@ fn up_to(most: u64, mut t: std.Tape) -> u64 { match t.pick(4) { 0 => 0, 1 => mos
 fn a_byte(mut t: std.Tape) -> u8 { t.pick(256).to_u8() }
 fn a_life(mut t: std.Tape) -> u64 { 1 + up_to(126, mut t) }
 fn a_number(mut t: std.Tape) -> u64 { up_to(LAST_COUNT, mut t) << 11 | a_life(mut t) << 4 | up_to(HOUSE, mut t) }
+fn a_past(mut t: std.Tape) -> Past { if t.bool() { Past { game: 1 + up_to(low(32) - 1, mut t), num: 1 + up_to(low(32) - 1, mut t), me: a_life(mut t) << 4 | up_to(HOUSE, mut t), with: any_of(63, mut t) } } else { Past {} } }
 fn a_rule(mut t: std.Tape) -> Rule {
     // Everybody, the chief alone, or some.
     let (r, who) = (Rule { members: 0, chief: up_to(HOUSE, mut t) }, t.pick(5))
@@ -98,7 +99,7 @@ fn a_list(mut t: std.Tape) -> List {
     l.kin = any_of(64, mut t)
     l.stamp = any_of(64, mut t)
     l.out_of = [any_of(32, mut t).to_u32() for _ in 0..up_to(4, mut t)]
-    l.sent_out = [any_of(64, mut t) for _ in 0..up_to(8, mut t)]
+    l.sent_out = [Sent { start: any_of(64, mut t), visit: any_of(8, mut t).to_u8() } for _ in 0..up_to(8, mut t)]
     l.banned = ["b${a_text(79, mut t)}" for _ in 0..up_to(32, mut t)]
     l
 }
@@ -145,15 +146,18 @@ test "packets: the room's word is read back the same" (seed: u64, mut t: std.Tap
 }
 
 test "packets: a head, a knock and a piece are read back the same" (seed: u64, mut t: std.Tape) {
-    let h = Head { kind: t.pick(7), why: t.pick(32), game: any_of(32, mut t) }
-    let k = Knock { shape: any_of(32, mut t), house: t.bool(), visit: any_of(8, mut t) }
+    let kind = t.pick(7)
+    // Only a refusal names a visit.
+    let h = Head { kind, why: t.pick(32), game: any_of(32, mut t), visit: if kind == NO { any_of(8, mut t) } else { 0 } }
+    let k = Knock { shape: any_of(32, mut t), house: t.bool(), visit: any_of(8, mut t), wanted: any_of(8, mut t), past: a_past(mut t) }
     let p = a_piece(mut t)
     let (a, b, c, at): (Bits, Bits, Bits, u64) = (Bits.new(), Bits.new(), Bits.new(), 0)
     h.write(mut a)
-    assert Head.read(a.finish(), mut at)? == .Some(h) && at == 48
+    assert Head.read(a.finish(), mut at)? == .Some(h) && at == (if kind == NO { 56 } else { 48 })
     at = 0
     k.write(mut b)
-    assert Knock.read(b.finish(), mut at)? == k
+    let knock = b.finish()
+    assert Knock.read(knock, mut at)? == k && knock.len() == (if k.past.game == 0 { 7 } else { 24 })
     at = 0
     p.write(mut c)
     let bytes = c.finish()
@@ -198,11 +202,20 @@ test "packets: their bytes are those of format 1" {
         life: 77, num: 10_289, state: 10_289, hears: 5, adrift: false, heir: .None, speaks: 0, fit: 3, listed: true, order: .None, want: .None, first: 123_456, pads: []
     }
     let word: Word<net.lab.Press> = Word { num: 10_289, term: .None, list: 0xabcdef, first: 1_001, margin: 255, lag: 255, sum: 0xdeadbeef, rows: [] }
-    assert std.enc.hex_str(after_head(NO, 6, 0x12345678).finish()) == "013178563412"
-    assert std.enc.hex_str(after_head(STRANGER, 0, 0xffffffff).finish()) == "0105ffffffff"
-    let knock = after_head(KNOCK, 0, 0)
-    Knock { shape: 0x89abcdef, house: true, visit: 200 }.write(mut knock)
-    assert std.enc.hex_str(knock.finish()) == "010000000000efcdab899101"
+    assert std.enc.hex_str(after_head(NO, 6, 0x12345678).finish()) == "01317856341200"
+    let no = Bits.new()
+    Head { kind: NO, why: 6, game: 0x12345678, visit: 200 }.write(mut no)
+    assert std.enc.hex_str(no.finish()) == "013178563412c8"
+    let past = Past { game: 0x12345678, num: 10_289, me: 77 << 4 | 2, with: one(0, 3) | one(8, 101) }
+    let (known, unknown, knock, again) = (after_head(STRANGER, 0, 0xffffffff), after_head(STRANGER, 0, 0xffffffff), after_head(KNOCK, 0, 0), after_head(KNOCK, 0, 0))
+    Past {}.write(mut unknown)
+    assert std.enc.hex_str(unknown.finish()) == "0105ffffffff00"
+    past.write(mut known)
+    assert std.enc.hex_str(known.finish()) == "0105fffffffff1ac682462500000a4390000000000005006"
+    Knock { shape: 0x89abcdef, house: true, visit: 200, wanted: 73 }.write(mut knock)
+    assert std.enc.hex_str(knock.finish()) == "010000000000efcdab89919300"
+    Knock { shape: 0x89abcdef, house: true, visit: 200, wanted: 73, past }.write(mut again)
+    assert std.enc.hex_str(again.finish()) == "010000000000efcdab899193e259d148c4a000004873000000000000a00c"
     let quiet = after_head(PLAYER, 0, 7)
     said.write(mut quiet)
     assert std.enc.hex_str(quiet.finish()) == "010207000000cd1814008005e0008907000000"
@@ -247,14 +260,14 @@ test "packets: their bytes are those of format 1" {
 }
 test "packets: the bytes of a list and of a world are those of format 1" {
     let l = List {
-        guests: 2, host: 1, changes: 7, kin: 0x1112_1314_1516_1718, stamp: 0x2122_2324_2526_2728, out_of: [0x12345678, 9], sent_out: [0x0A0B], banned: ["key:cd"]
+        guests: 2, host: 1, changes: 7, kin: 0x1112_1314_1516_1718, stamp: 0x2122_2324_2526_2728, out_of: [0x12345678, 9], sent_out: [Sent { start: 0x0A0B, visit: 200 }], banned: ["key:cd"]
         chairs: [
             Chair { life: 5, taken: true, start: 0x0102_0304_0506_0708, visit: 3, line: 8_208, since: 1_801, ids: ["steam:7", "key:ab"], name: "Ada" }, Chair { life: 127, taken: false, start: 9, visit: 255, ids: [], name: "" }
             Chair { life: 0, taken: false, start: 0, visit: 0, ids: [], name: "" }
         ]
     }
-    assert std.enc.hex_str(bytes_of(l)) == "02010718171615141312112827262524232221020000007856341209000000010000000b0a00000000000003000000050108070605040302010310200000090700000200000007000000737465616d3a37060000006b65793a6162030000004164617f000900000000000000ff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000060000006b65793a6364"
-    assert l.mark() == 0x7_54e9
+    assert std.enc.hex_str(bytes_of(l)) == "02010718171615141312112827262524232221020000007856341209000000010000000b0a000000000000c803000000050108070605040302010310200000090700000200000007000000737465616d3a37060000006b65793a6162030000004164617f000900000000000000ff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000060000006b65793a6364"
+    assert l.mark() == 0x7_c6b5
     let term = Term {
         num: 10_289, line: 8_208, from: 0, cut: 900, start: 1_000, rule: Rule { members: one(0, 1) | one(1, 3), chief: 1 }
         before: Rule { members: one(0, 1) | one(1, 3) | one(8, 2), chief: 8 }
@@ -358,17 +371,32 @@ test "packets: one that goes on after its end is refused" {
         assert !reads_said(a) && !reads_word(b) && !reads_knock(c)
     }
     assert !reads_said(said[0..said.len() - 1]) && !reads_word(word[0..word.len() - 1]) && !reads_knock(known[0..known.len() - 1])
-    // No and "I do not know you" are nothing but a head; after the other kinds something follows. Nothing is longer than 1,100 bytes.
+    // No is nothing but a head; after the other kinds something follows. Nothing is longer than 1,100 bytes.
     for kind in 0..8u64 {
         let bytes = after_head(kind, 0, 7).finish()
         assert reads_head(bytes) == (kind < 7)
         bytes.push(0)
-        assert reads_head(bytes) == (kind != NO && kind != STRANGER && kind < 7)
+        assert reads_head(bytes) == (kind != NO && kind < 7)
         while bytes.len() < 1_100 { bytes.push(0) }
-        assert reads_head(bytes) == (kind != NO && kind != STRANGER && kind < 7)
+        assert reads_head(bytes) == (kind != NO && kind < 7)
         bytes.push(0)
         assert !reads_head(bytes)
     }
+}
+
+fn reads_past(bytes: [u8]) -> bool { let at: u64 = 0; (try Past.read(bytes, mut at)).is_ok() }
+fn past_bytes(p: Past) -> Vec<u8> { let w = Bits.new(); w.flag(true); w.put(p.game, 32); w.put(p.num, 32); w.put(p.me, 11); w.put(p.with, 63); w.finish() }
+test "packets: a note that no program can have written is refused" {
+    let past = Past { game: 1, num: 1, me: 1 << 4 | HOUSE, with: 0 }
+    assert reads_past(past_bytes(past)) && reads_past(past_bytes(Past { game: low(32), num: low(32), me: 127 << 4, with: low(63) }))
+    for wrong in [Past { game: 0, ..past }, Past { num: 0, ..past }, Past { me: HOUSE, ..past }, Past { me: 1 << 4 | 9, ..past }] { assert !reads_past(past_bytes(wrong)) }
+    // What stands on the disk may be any number.
+    for wrong in [Past { game: 1 << 32, ..past }, Past { num: 1 << 32, ..past }, Past { me: 1 << 11 | past.me, ..past }, Past { with: 1 << 63, ..past }] { assert past.may_be() && !wrong.may_be() }
+    let (nothing, w) = (Bits.new(), past_bytes(past))
+    Past {}.write(mut nothing)
+    assert nothing.finish() == [0] && reads_past([0]) && !reads_past([2]) && !reads_past([0, 0]) && !reads_past(w[0..w.len() - 1])
+    w.push(0)
+    assert !reads_past(w)
 }
 
 test "packets: a refusal is understood in every format, and nothing else of another one" {
@@ -449,7 +477,7 @@ test "list: what is written is read back the same, and one that cannot be is ref
             13 => w.chairs = []
             14 => w.out_of = [1, 2, 3, 4, 5]
             15 => w.banned = ["a", ""]
-            16 => w.sent_out = Vec.filled(9, 7)
+            16 => w.sent_out = Vec.filled(9, Sent { start: 7, visit: 1 })
             _ => w.guests = 255
         }
         assert (try List.of(bytes_of(w))).is_err()
@@ -542,8 +570,9 @@ fn lives_with_list(l: List, mut t: std.Tape) {
 fn hostile_packets<P: Pad + Copy + Default>(mut t: std.Tape) {
     let (w, before): (Bits, Vec<Seat<P>>) = (Bits.new(), a_row(1 + up_to(7, mut t), mut t))
     let kind = t.pick(7)
-    Head { kind, why: t.pick(32), game: any_of(32, mut t) }.write(mut w)
-    if kind == KNOCK { Knock { shape: any_of(32, mut t), house: t.bool(), visit: any_of(8, mut t) }.write(mut w) }
+    Head { kind, why: t.pick(32), game: any_of(32, mut t), visit: any_of(8, mut t) }.write(mut w)
+    if kind == KNOCK { Knock { shape: any_of(32, mut t), house: t.bool(), visit: any_of(8, mut t), wanted: any_of(8, mut t), past: a_past(mut t) }.write(mut w) }
+    if kind == STRANGER { a_past(mut t).write(mut w) }
     if kind == PLAYER { a_said<P>(mut t).write(mut w) }
     if kind == PASSED { Passed { place: up_to(HOUSE, mut t), start: any_of(64, mut t), said: a_said<P>(mut t) }.write(mut w) }
     if kind == ROOM { a_word(before, mut t).write(before, mut w) }
@@ -557,6 +586,9 @@ fn hostile_packets<P: Pad + Copy + Default>(mut t: std.Tape) {
         let _ = try Head.read(bytes, mut at)
         at = from
         let _ = try Knock.read(bytes, mut at)
+        at = from
+        let past = Past.read(bytes, mut at) ?? a_past(mut t)
+        assert past == Past {} || past.may_be()
         at = from
         let _ = try Passed.read<P>(bytes, mut at)
         at = from

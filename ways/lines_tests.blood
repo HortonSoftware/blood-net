@@ -33,7 +33,7 @@ struct Met { peer: net.Peer, who: net.Who, program: u64, run: u64 = 0, stands: b
 /// What the rooms of these programs have agreed on. Here nobody has to find it out: that is not what is tested. `house`: the program without a player that has opened it, whoever holds
 /// the room now. `full`: the room says so to everybody new, though its sign does not.
 struct Party { host: u64 = 0, house: u64 = 0, seated: Vec<u64> = [], guests: net.Guests = .Invited, seats: u64 = 4, banned: Vec<str> = [], full: bool = false }
-enum Act { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut(net.Why), Links, Start, Send(net.Peer, u64) }
+enum Act { Turn, Open(net.Sign), Dial(str), Part(net.Peer, net.Why), Shut(net.Why), Links, Start, Send(net.Peer, u64), Note(net.Past), Noted }
 
 const STEAM: u64 = 0
 const WEB: u64 = 1
@@ -48,6 +48,13 @@ layer Drawer(move kept: Shared<Mutex<Map<str, Vec<u8>>>>, move table: Shared<Mut
     fn get(name: str) -> Vec<u8> { kept.with_mutex { mut k => k.get_cloned(name) ?? [] } }
     fn put(name: str, bytes: [u8]) -> bool {
         let free = name == "net-key" || table.try_with_mutex { mut _t => true } is .Some(_)
+        // What a program has noted for the next one has to be on the disk before anybody hears of it.
+        if name == "net-was" { kept.with_mutex { mut k => k.insert("late", [1]) } }
+        kept.with_mutex { mut k => k.insert(name.clone(), bytes.to_vec()); if !free { k.insert("waits", [1]) } }
+        true
+    }
+    fn keep(name: str, bytes: [u8]) -> bool {
+        let free = table.try_with_mutex { mut _t => true } is .Some(_)
         kept.with_mutex { mut k => k.insert(name.clone(), bytes.to_vec()); if !free { k.insert("waits", [1]) } }
         true
     }
@@ -67,7 +74,7 @@ fn Stage.end(move s: Stage) needs { Bare } {
     for me in 1..s.homes.len() { if s.homes[me].runs { let _ = s.does(me, .Shut(.Goodbye)); s.homes[me].runs = false } }
     s.wait(500)
     for r in s.roads { let (broken, empty) = r.with_mutex { mut x => (x.broken.clone(), x.is_empty()) }; assert s.sure(broken.is_empty() && empty, "broken $broken, and nothing is left: $empty") }
-    for h in s.homes { assert s.sure(h.wrong.is_empty() && !h.has("waits"), "${h.wrong}, and the lines waited for the shelf: ${h.has("waits")}") }
+    for h in s.homes { assert s.sure(h.wrong.is_empty() && !h.has("waits") && !h.has("late"), "${h.wrong}, the lines waited for the shelf: ${h.has("waits")}, and a note may come too late: ${h.has("late")}") }
     let Stage { town, roads, homes, .. } = move s
     for r in move roads { Shared.release_mutex(move r) }
     for h in move homes { let Home { table, shelf, .. } = move h; Shared.release_mutex(move table); Shared.release_mutex(move shelf) }
@@ -119,6 +126,8 @@ fn Stage.acts(mut s: Stage, me: u64, act: Act) -> Vec<str> needs { net.Net } {
         .Shut(why) => { s.on_the_way(me, false); net.Net.shut(why); s.homes[me].run += 1; s.homes[me].met = []; s.homes[me].sign = ""; s.homes[me].out = 0; s.homes[me].goodbye = 0 }
         .Links => for d in net.Net.doors() { said.push(d.link.clone()) }
         .Start => said.push("${net.Net.who(.None).start}")
+        .Note(past) => if net.Net.note(past) { said.push("yes") }
+        .Noted => said.push("${net.Net.who(.None).past}")
         .Send(peer, bytes) => { let all: Vec<u8> = Vec.filled(bytes, 9); if net.Net.send(peer, all[..]) { said.push("yes") } }
     }
     said
@@ -2153,6 +2162,42 @@ test "nothing is written to the shelf while the lines are locked" {
         assert s.homes[2].has("net-last")
         let _ = s.does(2, .Shut(.Goodbye))
         assert !s.homes[2].has("net-last") && !s.homes[1].has("waits") && !s.homes[2].has("waits")
+        (move s).end()
+    }
+}
+
+test "what a room notes is told to the next start of the program and to nobody else" {
+    provide { Bare } {
+        let s = Stage.of_two()
+        let (past, nothing) = (net.Past { game: 4_294_967_295, num: 10_289, me: 1_234, with: 9_223_372_036_854_775_807 }, "${net.Past {}}")
+        assert s.does(2, .Noted) == [nothing.clone()] && s.does(2, .Note(past)) == ["yes"] && s.does(2, .Noted) == [nothing.clone()]
+        // Also to the one after that, if this one notes nothing.
+        for _ in 0..2 { s.dies(2); s.starts(2); assert s.does(2, .Noted) == ["$past"] }
+        s.joins([2], 1, STEAM)
+        s.wait(2_000)
+        assert s.homes[1].met.len() > 0 && s.homes[1].met.all({ m => m.who.past == net.Past {} })
+        // A second room in the same program is another start.
+        let other = net.Past { num: 4_294_967_295, ..past }
+        assert s.does(2, .Note(other)) == ["yes"] && s.does(2, .Noted) == ["$past"]
+        let _ = s.does(2, .Shut(.Goodbye))
+        assert s.does(2, .Noted) == ["$other"]
+        s.is_alone(2, .Nobody)
+        // Whatever else stands there is nothing.
+        let good = net.Past { game: 1, num: 2_049, me: 17, with: 12 }
+        let whole = good.words()
+        let all = [(whole.clone(), true), ("$whole 0", false), ("", false), ("1 2049 17 12", false), ("1 2049 17 12 5", false), ("1 -5 17 12 ${good.sum()}", false), ("1  17 12 ${good.sum()}", false)].to_vec()
+        for n in 1..whole.len() { all.push((whole[0..n].clone(), false)) }
+        for p in [net.Past { game: 0, ..good }, net.Past { num: 0, ..good }, net.Past { me: 1, ..good }, net.Past { me: 25, ..good }, net.Past { game: 1 << 32, ..good }, net.Past { with: 1 << 63, ..good }] { all.push((p.words(), false)) }
+        // A part of an older one is between: any one of the four is another than the sum was made of.
+        for p in [net.Past { game: 3, ..good }, net.Past { num: 4_097, ..good }, net.Past { me: 33, ..good }, net.Past { with: 13, ..good }] { all.push(("${p.game} ${p.num} ${p.me} ${p.with} ${good.sum()}", false)); all.push((p.words(), true)) }
+        for (text, is_good) in all {
+            s.dies(2)
+            let bytes: Vec<u8> = [b for b in std.bytes.of_str(text)]
+            s.homes[2].shelf.with_mutex { mut m => m.insert("net-was", bytes.clone()) }
+            s.starts(2)
+            let noted = s.does(2, .Noted)
+            assert "$text: $noted" == "$text: ${[if is_good { "${net.Past.of(bytes)}" } else { nothing.clone() }].to_vec()}"
+        }
         (move s).end()
     }
 }

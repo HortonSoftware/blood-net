@@ -44,6 +44,8 @@ struct Desk {
     asked: Vec<u64> = []
     /// What the ways bring of this player's wishes.
     wishes: Vec<str> = []
+    /// Nothing can be written down.
+    full: bool = false
 }
 fn held_up(desk: Shared<Mutex<Desk>>, call: str) needs { std.sys.Clock } {
     let slow = Shared.with_mutex(desk) { mut d =>
@@ -74,6 +76,7 @@ layer Net.OnDesk(move desk: Shared<Mutex<Desk>>): Net needs { std.sys.Clock } {
     }
     fn part(peer: Peer, why: Why) { Shared.with_mutex(desk) { mut d => d.did.push("part ${peer.id} ${why.number()}") } }
     fn who(peer: Option<Peer>) -> Who { Who { start: if peer is .Some(p) { if p.id == 66 { 0 } else { p.id + 1_000 } } else { 7 } } }
+    fn note(past: Past) -> bool { held_up(desk, "note"); Shared.with_mutex(desk) { mut d => d.did.push("note ${past.me}"); !d.full } }
     fn doors() -> Vec<Door> { [] }
     fn invite(_friend: str) {}
     fn friends() -> Vec<Friend> { [] }
@@ -247,6 +250,59 @@ test "wish: a door that opens by itself leaves standing what the player reads" {
     } } }
     Shared.release_mutex(move desk)
     assert before && after && !later && did.contains("open Guests.Invited")
+}
+/// Somebody else has a chair here from now on, and somebody is to be told something.
+fn has_company(room: Room<net.lab.Toy, net.lab.Press, net.lab.Heard>) {
+    Shared.with_mutex(room.core) { mut c => c.list.sit(1, Who { start: 9 }, 5, 1); c.errands.push(.Send { to: Peer { id: 5 }, bytes: [1] }) }
+}
+/// What was noted and said so far.
+fn noted_and_said(desk: Shared<Mutex<Desk>>) -> Vec<str> { Shared.with_mutex(desk) { mut d => [x.clone() for x in d.did if x.starts_with("note ") || x.starts_with("send ")] } }
+// The second thread writes it, because a disk may take its time. What the game wants to say meanwhile waits for that, but not for long, and the game itself never does.
+test "busy: what the next program has to know is written down before anybody hears of it" {
+    for (slow, full) in [(false, false), (true, false), (false, true)] {
+        let desk = Shared.new_mutex(Desk { slow: if slow { ["note"] } else { [] }, full })
+        let all: Vec<Vec<str>> = []
+        provide { std.tasks.SimClock, std.tasks.Tasks.Deterministic } { provide { Net.OnDesk(desk.share()) } { play(net.lab.Toy.new(4)) { mut room =>
+            pass(std.time.millis(4))
+            has_company(room)
+            for k in 0..100 {
+                // Three steps later somebody else has a say. What is held back since the first change does not wait longer for that.
+                if k == 3 && slow { Shared.with_mutex(room.core) { mut c => c.term.rule.members |= one(4, 9) } }
+                let before = Net.now()
+                room.step(net.lab.Press.default())
+                assert Net.now() == before
+                all.push(noted_and_said(desk))
+                pass(std.time.nanos(TICK))
+            }
+        } } }
+        Shared.release_mutex(move desk)
+        // The disk is held up for half a second here, and that is 30 ticks.
+        let (note, send): (str, str) = ("note 16", "send 1 to 5")
+        let none: Vec<str> = []
+        assert all[0] == none
+        if slow { assert all[HOLD - 1] == none && all[HOLD] == [send.clone()] && all[25] == [send.clone()] && all[99] == [send, note.clone(), note] }
+        else { assert all[1] == [note.clone(), send.clone()] && all[TOLD - 5] == all[1] && all[99] == (if full { [note.clone(), send, note] } else { [note, send] }) }
+    }
+}
+// Also when it is said between two steps, by an order of the game (1). When nothing can be written down it tries that again after a second (2).
+test "busy: without a second thread the game writes it down itself" {
+    for how in 0..3u64 {
+        let desk = Shared.new_mutex(Desk { slow: ["note"], full: how == 2 })
+        let (did, later): (Vec<str>, Vec<str>) = ([], [])
+        provide { std.tasks.SimClock } { provide { Net.OnDesk(desk.share()) } {
+            // As in a page.
+            let room: Room<net.lab.Toy, net.lab.Press, net.lab.Heard> = open(net.lab.Toy.new(4))
+            has_company(room)
+            if how == 1 { room.admit(.Nobody) } else { room.step(net.lab.Press.default()) }
+            did = noted_and_said(desk)
+            for _ in 0..TOLD + 5 { pass(std.time.nanos(TICK)); room.step(net.lab.Press.default()) }
+            later = noted_and_said(desk)
+            room.close()
+        } }
+        Shared.release_mutex(move desk)
+        let (note, send): (str, str) = ("note 16", "send 1 to 5")
+        assert did == [note.clone(), send.clone()] && later == (if how == 2 { [note.clone(), send, note] } else { [note, send] })
+    }
 }
 test "busy: the stand-in comes after 50 ms and then every 8" {
     let desk = Shared.new_mutex(Desk {})

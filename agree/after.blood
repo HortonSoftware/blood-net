@@ -1,0 +1,134 @@
+/// What comes after somebody has opened a new match without a press (6.8). A story goes on by chance, and hardly ever does the right things in the right order. Here every way on is tried.
+namespace agree
+
+/// So many states in which somebody has left or started again, and so many endings: ways in which somebody opened a new match in one of these and left the old one. `large`: endings after which more
+/// can happen than was looked at.
+struct Ends { states: u64 = 0, ends: u64 = 0, large: u64 = 0 }
+fn Ends.add(mut e: Ends, o: Ends) { e.states += o.states; e.ends += o.ends; e.large += o.large }
+/// Whether that is too little for so many stories: two of them have one ending at least, and hardly any is too large.
+fn Ends.lacks(e: Ends, stories: u64) -> Option<str> {
+    if stories > 0 && e.ends >= stories / 2 && e.large <= e.ends / 1_000 { .None } else { .Some("too little to see: ${e.ends} endings of $stories stories, and ${e.large} of them too large") }
+}
+/// So many states after one ending are looked at.
+const MOST_AFTER: u64 = 20_000
+/// So many are remembered, so that hardly any is looked at twice.
+const REMEMBERED: u64 = 50_000
+
+/// Everybody who is still there takes each word that is for them.
+fn Agree.all_take(m: Agree, s: State) -> State {
+    let (n, more) = (s, true)
+    while more {
+        more = false
+        for who: u8 in 0..m.players { for of: u8 in 0..m.players { if m.next(n, .Take { who, of }) is .Some(after) { n = after; more = true } } }
+    }
+    n
+}
+/// What those who are still there may do next, as far as it can bring the match further. One more number is enough for that, and two more ticks in each room. Whoever begins a room is best alone in its
+/// rule, and best names themselves.
+fn Agree.further(m: Agree, s: State, from: State) -> Vec<Act> {
+    let (out, fresh): (Vec<Act>, bool) = ([], true)
+    for term: u8 in 0..6 {
+        let (t, was) = (s.terms[term.to_u64()], from.terms[term.to_u64()])
+        if t.phase == 0 { continue }
+        if was.phase == 0 { fresh = false }
+        if t.phase == 1 { out.push(.Begin { term, rule: bit(t.owner) }); out.push(.Begin { term, rule: 0 }) }
+        else if t.top < (if was.phase == 2 { was.top } else { t.start }) + 2 { out.push(.Close { term }) }
+        for who: u8 in 0..m.players { out.push(.Hear { who, term }); out.push(.Yes { who, term }) }
+    }
+    for who: u8 in 0..m.players {
+        for to: u8 in 0..m.players { if s.here(to) { out.push(.Give { who, to }) } }
+        let term = s.who[who.to_u64()].agreed + 1
+        while term < 6 && s.terms[term.to_u64()].phase != 0 { term += 1 }
+        if fresh && term < 6 { out.push(.Name { who, owner: who, term }) }
+    }
+    out
+}
+/// How the match goes on after `from`, if it can, and how many states were looked at for that.
+fn Agree.way_on(m: Agree, from: State) -> (Option<Vec<Act>>, u64) {
+    let all = Agree { ticks: 15, leaves: 5, fold: false, ..m }
+    let first = all.all_take(from)
+    let (seen, states, before, how): (Set<State>, Vec<State>, Vec<u64>, Vec<Act>) = (Set.new<State>(), [first], [0], [.Say { who: 0 }])
+    seen.insert(first)
+    let at: u64 = 0
+    while at < states.len() && states.len() < MOST_AFTER {
+        let s = states[at]
+        for a in all.further(s, from) {
+            let .Some(once) = all.next(s, a) else { continue }
+            let after = all.all_take(once)
+            if !seen.insert(after) { continue }
+            states.push(after)
+            before.push(at)
+            how.push(a)
+            if !after.goes_on(from) { continue }
+            let (way, k): (Vec<Act>, u64) = ([], states.len() - 1)
+            while k > 0 { way.push(how[k]); k = before[k] }
+            way.reverse()
+            return (.Some(way), states.len())
+        }
+        at += 1
+    }
+    (.None, states.len())
+}
+
+/// Everything that `who` may know of the others by now. Its list may lack any of them, so here nobody is on it.
+fn Agree.may_know(m: Agree, s: State, who: u8) -> Vec<Known> {
+    let out: Vec<Known> = [Known { chairs: 0 }]
+    for i: u8 in 0..m.players {
+        if i == who { continue }
+        for k in out.clone() {
+            if s.here(i) { out.push(Known { near: k.near | bit(i), ..k }); continue }
+            out.push(Known { again: k.again | bit(i), ..k })
+            if s.left(i) { out.push(Known { heard: k.heard | bit(i), ..k }); out.push(Known { heard: k.heard | bit(i), again: k.again | bit(i), ..k }) }
+        }
+    }
+    // Whoever has a word of somebody has heard their last words, or those of somebody who had it from them.
+    let held = s.who[who.to_u64()].held
+    out.retain { k =>
+        let from = k.heard
+        for i: u8 in 0..5 { if k.heard & bit(i) != 0 { from |= s.who[i.to_u64()].says().held } }
+        held & (255 - from) == 0
+    }
+    out
+}
+/// Everybody who may open a new match in this state by anything that they may know, and whomever they may name with their last words. `acts`: how it came to that.
+fn Agree.ends(m: Agree, s: State, acts: [Act], mut done: Set<State>, mut e: Ends) fails { Wrong } {
+    e.states += 1
+    for who: u8 in 0..m.players {
+        if !s.here(who) { continue }
+        for k in m.may_know(s, who) {
+            // Whoever is the last one names somebody who is gone. The others name somebody who has started again, if they must.
+            let named = if s.lost(k) != 0 { s.lost(k) } else { m.all() & (255 - bit(who)) }
+            if !s.over(m, who, k) { named = if [0u8, 1, 2, 3, 4, 5].any({ term => s.alone(m, who, term, k) }) { k.heard | k.again } else { 0 } }
+            for to: u8 in 0..m.players {
+                let after = s
+                after.who[who.to_u64()].heir = to + 1
+                if named & bit(to) == 0 || !done.insert(after) { continue }
+                e.ends += 1
+                let (way, many) = m.way_on(after)
+                if many >= MOST_AFTER { e.large += 1 }
+                let .Some(so) = way else { continue }
+                let all = acts.to_vec()
+                all.push(.Give { who, to })
+                all.append_move(so)
+                fail wrong("$who knows ${std.text.show(k)} and has opened a new match, and the old one goes on", all)
+            }
+        }
+    }
+}
+
+/// The endings of the stories with the numbers `from` to `from + count - 1`. Each stops somewhere, and there it is looked at.
+fn Agree.endings(m: Agree, from: u64, count: u64, sharp: bool) -> Ends fails { Wrong } {
+    let (e, seen, done): (Ends, Set<State>, Set<State>) = (Ends {}, Set.new<State>(), Set.new<State>())
+    for seed in from..from + count {
+        let t = m.begins_story(seed, sharp)
+        t.again = 1 + t.r.below(3)
+        t.stops = 1 + t.r.below(120)
+        t.goes(sharp)?
+        // Mostly nobody has left yet.
+        if t.s.who.all({ p => p.heir == 0 }) || !seen.insert(t.s) { continue }
+        match try m.ends(t.s, t.acts, mut done, mut e) { .Ok(_) => {}, .Err(w) => fail Wrong { what: "story $seed: ${w.what}" } }
+        if seen.len() >= REMEMBERED { seen = Set.new<State>() }
+        if done.len() >= REMEMBERED { done = Set.new<State>() }
+    }
+    e
+}

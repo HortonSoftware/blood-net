@@ -1,5 +1,5 @@
-/// `agree.main`: the proof that there are never two matches, for the acceptance run. Every case of five small matches, then ten
-/// million random stories of a larger one, and two million sharper ones with five players, in which one leaves after the other.
+/// `agree.main`: the proof that there are never two matches, for the acceptance run. Every case of five small matches, then millions of endings, after each of which every way on
+/// is tried, then ten million random stories of a larger match, and two million sharper ones with five players, in which one leaves after the other.
 namespace agree
 
 /// So many states take 4 GB. With one more the checker makes its table twice as large, and few machines have so much to spare.
@@ -23,6 +23,12 @@ const STORIES: u64 = 1_000_000 // for each of them
 const PARTINGS: u64 = 200_000 // for each of them
 const LARGE: Agree = Agree { players: 4, numbers: 5, ticks: 4, leaves: 3, fold: false }
 const LARGER: Agree = Agree { players: 5, numbers: 5, ticks: 5, leaves: 3, fold: false }
+/// The stories of which the endings are looked at, whether they are the sharper ones, and how many of them for each of the workers. They leave one number over for whoever goes on afterwards.
+const ENDINGS: [(Agree, bool, u64); 3] = [
+    (Agree { numbers: 4, ..LARGE }, false, 1_000_000),
+    (Agree { numbers: 4, ..LARGE }, true, 400_000),
+    (Agree { numbers: 4, ..LARGER }, true, 100_000),
+]
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
@@ -36,24 +42,35 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 fn proof() -> str needs { std.tasks.Tasks } fails { Wrong } {
     let cases: Vec<u64> = []
     for (m, _) in WALKS { cases.push(m.every_case(MOST)?) }
+    let ended: Vec<Ends> = []
+    for (m, sharp, many) in ENDINGS {
+        let all = Ends {}
+        let rounds = std.tasks.for_n_bounded(WORKERS, WORKERS) { w => try m.endings(w * many, many, sharp) }
+        for round in move rounds { all.add((move round)?) }
+        ended.push(all)
+    }
     let (told, five) = (Told {}, Told {})
     let rounds = std.tasks.for_n_bounded(WORKERS, WORKERS) { w => try LARGE.stories(w * STORIES, STORIES, false) }
     for round in move rounds { told.add((move round)?) }
     let partings = std.tasks.for_n_bounded(WORKERS, WORKERS) { w => try LARGER.stories(w * PARTINGS, PARTINGS, true) }
     for round in move partings { five.add((move round)?) }
-    proven(cases, told, five)?
+    proven(cases, ended, told, five)?
 }
 
 /// The last line. Whoever has looked at too little has proven nothing, though nothing went wrong.
-fn proven(cases: [u64], told: Told, five: Told) -> str fails { Wrong } {
-    let (three, four): (u64, u64) = (0, 0)
+fn proven(cases: [u64], ended: [Ends], told: Told, five: Told) -> str fails { Wrong } {
+    let (three, four, all): (u64, u64, Ends) = (0, 0, Ends {})
     for i in 0..WALKS.len() {
         let (m, least) = WALKS[i]
         if cases[i] < least { fail Wrong { what: "too little to see: ${cases[i]} cases with ${m.players} players and ${m.numbers} numbers" } }
         if m.players == 3 { three += cases[i] } else { four += cases[i] }
     }
+    for i in 0..ENDINGS.len() {
+        if ended[i].lacks(WORKERS * ENDINGS[i].2) is .Some(what) { fail Wrong { what } }
+        all.add(ended[i])
+    }
     if told.lacks(LEAST) is .Some(what) { fail Wrong { what } }
     if five.lacks(LEAST_OF_FIVE) is .Some(what) { fail Wrong { what: "with five players $what" } }
-    let first = "never two matches in all $three cases with three players, in all $four with four, and in ${told.stories} random stories with four players and ${five.stories} with five"
+    let first = "never two matches in all $three cases with three players, in all $four with four, after ${all.ends} endings with every way on, and in ${told.stories} random stories with four players and ${five.stories} with five"
     "$first: ${told.line()}. With five: ${five.line()}"
 }

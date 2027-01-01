@@ -10,23 +10,46 @@ struct Known { chairs: u8 = 31, near: u8 = 0, heard: u8 = 0, again: u8 = 0 }
 /// Everybody in the match.
 fn Agree.all(m: Agree) -> u8 { ((1u16 << m.players) - 1).to_u8() }
 
-/// Whether `who` may do so because nobody else is left. It has heard a word of room `term`, the newest that it knows of. The text asks for more than is needed
-/// here: so has to have left whomever somebody said yes to last.
-fn State.alone(s: State, m: Agree, who: u8, term: u8, k: Known) -> bool {
-    let (me, t, gone) = (s.who[who.to_u64()], s.terms[term.to_u64()], k.heard | k.again | bit(who))
-    // Everybody else with a say or a chair has to have left. Whoever was sent out may not have heard it. They may have words that this one does not know of, or
-    // still go on by the rule before. And whoever has only a chair may have such words too.
-    if me.heir != 0 || t.phase != 2 || term < me.term || (t.both() | (k.chairs & m.all())) & (255 - gone) != 0 { return false }
-    // Whoever left stood in no newer room, and nobody who may still be there is to have their word.
+/// What whoever has started their game again still knows of the old program, because that has written it down: the last room in which it stood, and who could go on with that one. No room is newer
+/// than a goodbye, and whoever was to have the word is one of them. That it said yes to a newer one does not matter: nobody ever had the first tick of that one from it.
+fn State.note(s: State, i: u8) -> (u8, u8) {
+    let p = s.who[i.to_u64()]
+    let t = s.terms[p.term.to_u64()]
+    let with = if t.in_force() { t.rule } else { t.both() }
+    if s.left(i) { (255, with | bit(p.heir - 1)) } else { (p.term, with) }
+}
+/// Whether those in `again` can say that nobody but them, `who` and those in `left` may go on in a room that is newer than `term`.
+fn State.told(s: State, who: u8, term: u8, again: u8, left: u8) -> bool {
     for i: u8 in 0..5 {
-        let p = s.who[i.to_u64()]
-        if k.heard & bit(i) != 0 && (!s.left(i) || p.term > term || gone & bit(p.heir - 1) == 0) { return false }
+        if again & bit(i) == 0 { continue }
+        let (num, with) = s.note(i)
+        if num > term && with & (255 - (again | left | bit(who))) != 0 { return false }
     }
     true
 }
 
-/// Whether `who` may do so because enough can never come together again: some have started their game again, and of everybody else it knows how they stand.
-/// The code asks only those who have a say in its room or played there. Whoever got one later may go on without it: 6.8 says so, and leaves it open.
+/// Whether `who` may do so because nobody else is left. It has heard a word of room `term`, the newest that it knows of. The text asks for more than is needed
+/// here: so has to have left whomever one of those who left said yes to last.
+fn State.alone(s: State, m: Agree, who: u8, term: u8, k: Known) -> bool {
+    let (me, t, gone) = (s.who[who.to_u64()], s.terms[term.to_u64()], k.heard | k.again | bit(who))
+    // Everybody else with a say or a chair has to have left. Whoever was sent out may not have heard it. They may have words that this one does not know of, or
+    // still go on by the rule before. And whoever has only a chair may have such words too.
+    // `who` leaves the old match as well. Its last words are for whomever it said yes to last, or for whoever has a say where it stands itself.
+    let all = t.both() | s.terms[me.term.to_u64()].rule | bit(s.terms[me.agreed.to_u64()].owner) | (k.chairs & m.all())
+    if me.heir != 0 || t.phase != 2 || term < me.term || all & (255 - gone) != 0 { return false }
+    // Whoever left stood in no newer room, and nobody who may still be there is to have their word: neither the one whom they named nor, if that one has left without it, anybody with a say where they stood. After
+    // somebody who stood in a newer room nobody takes it (`without`), so of what is for `who` itself only what comes from its own room or a newer one matters.
+    for i: u8 in 0..5 {
+        let p = s.who[i.to_u64()]
+        if k.heard & bit(i) == 0 { continue }
+        if !s.left(i) || p.term > term || gone & bit(p.heir - 1) == 0 { return false }
+        if (p.heir - 1 != who || p.term >= me.term) && s.terms[p.term.to_u64()].rule & (255 - gone) != 0 { return false }
+    }
+    s.told(who, term, k.again & (255 - k.heard), k.heard)
+}
+
+/// Whether `who` may do so because enough can never come together again: some have started their game again, and of everybody else with a say in its room or a chair by its list it
+/// knows how they stand. Whoever got a say later may go on without it, and only those who have started again can tell of them.
 fn State.over(s: State, m: Agree, who: u8, k: Known) -> bool {
     let me = s.who[who.to_u64()]
     let (t, all) = (s.terms[me.term.to_u64()], m.all())
@@ -41,28 +64,34 @@ fn State.over(s: State, m: Agree, who: u8, k: Known) -> bool {
             if p.term < me.term { older |= bit(i) | says.held }
         }
         // Whoever has left is not there any more, but their word may be. It is gone only if whoever was to have it has started again without a goodbye.
-        if k.heard & bit(i) != 0 && k.again & bit(p.heir - 1) & (255 - k.heard) == 0 { words |= bit(i) | says.held }
+        if k.heard & bit(i) != 0 && s.lost(k) & bit(p.heir - 1) == 0 { words |= bit(i) | says.held }
     }
     let gone = (k.again | k.heard) & (255 - words)
-    if me.heir != 0 || all & (255 - (known | gone)) != 0 { return false }
+    if me.heir != 0 || (t.both() | (k.chairs & all)) & (255 - (known | gone)) != 0 { return false }
+    if !s.told(who, me.term, k.again & (255 - k.heard), 0) { return false }
     for i: u8 in 0..5 {
         let p = s.who[i.to_u64()]
+        // The word of somebody who left may be with one of whom nobody here knows anything.
+        if k.heard & bit(i) != 0 && bit(p.heir - 1) & (255 - (known | k.again)) != 0 { return false }
         if older != 0 && k.heard & bit(i) != 0 && me.held & bit(i) == 0 && p.term < me.term { older |= bit(i) | p.says().held }
+        // As long as nothing is settled here, whoever has a say where they stood may go on there, and may take the word of somebody who left.
+        if !t.in_force() && k.heard & bit(i) != 0 && s.terms[p.term.to_u64()].rule & (255 - (known | gone)) != 0 { return false }
     }
-    // Who may have had a tick of this room. Somebody may have heard them say so. If anybody here has one, they can still give it to everybody else.
-    let (there, here) = (all & (255 - gone), k.near | bit(who))
-    let has = [i for i: u8 in 0..5 if here & bit(i) != 0 && s.who[i.to_u64()].term == me.term && s.who[i.to_u64()].tick > t.start]
-    let might = t.both() & (255 - here)
-    let counts = has.len() > 0 || (enough(t.rule, t.chief, might) && enough(t.before, t.old_chief, might))
+    // Whether anybody has had a tick of this room: then everybody may still get it, also from somebody who is not there any more. Whoever has started again and stood in it may have had one.
+    let there = all & (255 - gone)
+    let has = [i for i: u8 in 0..5 if (k.near | k.heard | bit(who)) & bit(i) != 0 && s.who[i.to_u64()].term == me.term && s.who[i.to_u64()].tick > t.start]
+    let had = [i for i: u8 in 0..5 if k.again & (255 - k.heard) & bit(i) != 0 && s.note(i).0 >= me.term]
+    let counts = has.len() > 0 || had.len() > 0
     if enough(t.rule, t.chief, there) && (counts || enough(t.before, t.old_chief, there)) { return false }
-    // Whoever stands in an older room never had a tick of this one, and may go on as if it had never been.
-    !enough(t.rule, t.chief, older) && !enough(t.before, t.old_chief, older)
+    // Whoever stands in an older room never had a tick of this one, and may go on as if it had never been. So the word of `who` must be lost for them.
+    !(older != 0 && s.lost(k) == 0) && !enough(t.rule, t.chief, older) && !enough(t.before, t.old_chief, older)
 }
 
-/// Whether anybody who is still here can tell `who` something new of room `term`. Whoever has left has said all that they had to say by now (6.8).
-fn State.may_tell(s: State, who: u8, term: u8) -> bool {
-    let me = s.who[who.to_u64()]
-    s.who.any({ p => p.heir == 0 && p.term == term && (me.term < term || p.tick > me.tick) })
+/// Whoever has started again and had not said goodbye. What is for them nobody else ever takes.
+fn State.lost(s: State, k: Known) -> u8 {
+    let out: u8 = 0
+    for i: u8 in 0..5 { if k.again & (255 - k.heard) & bit(i) != 0 && !s.left(i) { out |= bit(i) } }
+    out
 }
 
 /// Whether a tick is settled that was closed after the match was like `then`.
@@ -89,34 +118,28 @@ fn Story.looks(mut t: Story) {
     if t.r.below(if ended { 6 } else { 16 }) > 0 { return () }
     let (who, term, to) = (t.anybody(), t.r.below(t.m.numbers.to_u64() + 1).to_u8(), t.anybody())
     let k = t.knows(who, term)
-    if t.s.alone(t.m, who, term, k) { t.gone = .Some((who, t.s)); t.told.alone = 1; return () }
-    if !ended || who == to || !t.s.over(t.m, who, k) { return () }
-    t.gone = .Some((who, t.s))
-    // It has waited for a second with them at its door (6.8).
-    t.quiet = true
-    t.told.over = 1
-    // Its own word is for somebody who has started again. So it is gone, and nobody can go on with it.
-    let lost = [i for i: u8 in 0..5 if k.again & (255 - k.heard) & bit(i) != 0]
-    if lost.len() > 0 { to = lost[to.to_u64() % lost.len()] }
+    if t.s.alone(t.m, who, term, k) {
+        t.gone = .Some((who, t.s))
+        t.told.alone = 1
+        // Its last words name whoever it said yes to last, and all of those are gone. Or nobody is there who would hear them.
+        let named = [i for i: u8 in 0..5 if (k.heard | k.again) & bit(i) != 0]
+        if named.len() == 0 || t.r.below(4) == 0 { return () }
+        to = named[to.to_u64() % named.len()]
+    } else {
+        if !ended || who == to || !t.s.over(t.m, who, k) { return () }
+        t.gone = .Some((who, t.s))
+        t.told.over = 1
+        // Its own word is for somebody who has started again. So it is gone, and nobody can go on with it.
+        let lost = [i for i: u8 in 0..5 if t.s.lost(k) & bit(i) != 0]
+        if lost.len() > 0 { to = lost[to.to_u64() % lost.len()] }
+    }
     t.s.who[who.to_u64()].heir = to + 1
     t.m.leaves = 5
     t.acts.push(.Give { who, to })
 }
-/// Whether `other`, player 1 or 3, is certain to have the chair of both by the list of `who`: it began a room with their yes, and whoever has left before cannot have come since.
-fn Story.sits(t: Story, who: u8, other: u8) -> bool {
-    let one = 4 - other
-    for n: u8 in 1..6 {
-        let x = t.s.terms[n.to_u64()]
-        if x.phase == 2 && x.owner == who && x.yes & bit(other) != 0 && t.s.left(one) && t.s.who[one.to_u64()].term < n { return true }
-    }
-    false
-}
-/// What `who` may know by now. Mostly that is everything. Whoever starts again after a goodbye knocks with that goodbye still on its way, so it is heard as well.
+/// What `who` may know by now. Mostly that is everything. By its list any of the others may have no chair: they came later, or have had one before. The words of whoever has left may never have come.
 fn Story.knows(mut t: Story, who: u8, term: u8) -> Known {
-    let k = Known {}
-    // Players 1 and 3 had one chair, and by its list one of them has it. If the other one got a say since, in a newer room, that is what 6.8 leaves open.
-    let other: u8 = if who == 1 || (who != 3 && t.r.below(2) == 0) { 3 } else { 1 }
-    if !t.s.terms[term.to_u64() + 1..6].any({ x => x.phase == 2 && x.rule & bit(other) != 0 }) && !t.sits(who, other) { k.chairs = 255 - bit(other) }
+    let k = Known { chairs: t.r.below(32).to_u8() }
     let (deaf, twice) = (t.r.below(32) & t.r.below(32) & t.r.below(32), t.r.below(32) & t.r.below(32))
     for i: u8 in 0..t.m.players {
         let (it, missed) = (bit(i), deaf & bit(i).to_u64() != 0)
@@ -125,7 +148,7 @@ fn Story.knows(mut t: Story, who: u8, term: u8) -> Known {
         else if !t.s.left(i) { k.again |= it }
         else {
             if twice & it.to_u64() != 0 { k.again |= it }
-            if !missed || k.again & it != 0 { k.heard |= it }
+            if !missed { k.heard |= it }
         }
     }
     k

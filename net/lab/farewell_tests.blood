@@ -8,7 +8,13 @@ layer InLab(move lab: Shared<Mutex<Lab<Toy, Press, Heard>>>, i: u64, start: u64)
     fn dial(_place: str) -> bool { false }
     fn wish() -> Option<str> { .None }
     fn shut(_why: net.Why) {}
-    fn send(to: net.Peer, bytes: [u8]) -> bool { Shared.with_mutex(lab) { mut l => if l.whom(i, to) is .Some(k) { l.send(i, k, bytes.to_vec()); true } else { false } } }
+    /// Nobody hears last words before they are noted: the next program of this player has to know of them.
+    fn send(to: net.Peer, bytes: [u8]) -> bool {
+        Shared.with_mutex(lab) { mut l =>
+            assert !is_goodbye(bytes) || l.machines[i].past.num == net.PARTED
+            if l.whom(i, to) is .Some(k) { l.send(i, k, bytes.to_vec()); true } else { false }
+        }
+    }
     fn next(mut into: Vec<u8>) -> Option<net.News> {
         let now = start + std.sys.Clock.now()
         let come: Option<(net.Peer, Flight)> = Shared.with_mutex(lab) { mut l =>
@@ -28,6 +34,7 @@ layer InLab(move lab: Shared<Mutex<Lab<Toy, Press, Heard>>>, i: u64, start: u64)
     }
     fn part(peer: net.Peer, why: net.Why) { Shared.with_mutex(lab) { mut l => if l.whom(i, peer) is .Some(k) { l.part(i, k, why) } } }
     fn who(_peer: Option<net.Peer>) -> net.Who { net.Who {} }
+    fn note(past: net.Past) -> bool { Shared.with_mutex(lab) { mut l => l.machines[i].past = past }; true }
     fn doors() -> Vec<net.Door> { [] }
     fn invite(_friend: str) {}
     fn friends() -> Vec<net.Friend> { [] }
@@ -45,6 +52,8 @@ fn gathered(n: u64, line: Line, seed: u64) -> Lab<Toy, Press, Heard> {
 fn Lab.closes(move l: Lab<Toy, Press, Heard>, i: u64) -> (Lab<Toy, Press, Heard>, u64) needs { std.sys.Clock, std.tasks.Tasks } {
     let core = std.mem.replace(mut l.machines[i].core, net.Core.new(Toy.new(8), net.Setup { seats: 8 }, net.Who { start: 99 }, 0))
     l.crash(i)
+    // Its second thread was there until now, and whatever had to be noted was for that one.
+    core.helped = true
     let (start, before) = (l.step * net.TICK, std.sys.Clock.now())
     let (core, lab): (Shared<Mutex<net.Core<Toy, Press, Heard>>>, Shared<Mutex<Lab<Toy, Press, Heard>>>) = (Shared.new_mutex(core), Shared.new_mutex(l))
     provide { InLab(lab.share(), i, start - before) } { net.farewell(core) }
@@ -133,6 +142,9 @@ test "goodbye: whoever leaves two matches in one step says its last words in bot
     while l.at_place(1).game == old { l.play(1) }
     assert l.at_place(1).status is .Out(.Banned) && l.at_place(1).left.0 == l.at_place(0).game
     assert l.flying.count({ f => f.from == 1 && f.to == 2 && f.over is .None && kind(f.bytes) == net.PLAYER }) == 2
+    // And what it notes is about the one that it has left last, in which it was for no more than this step.
+    let past = l.machines[1].past
+    assert past.game == l.at_place(0).game && past.num == net.PARTED && past.me & 15 == 1 && net.life_of(past.with, 0) == l.at_place(0).life
     l.play(60)
     assert l.at_place(2).game == old && l.at_place(2).room && !l.at_place(2).stuck() && l.at_place(2).confirmed + 30 > l.step
 }

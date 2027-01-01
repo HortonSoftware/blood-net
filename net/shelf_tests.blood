@@ -47,6 +47,7 @@ test "what cannot be read for a moment is not written over" {
         }
         provide { Held("home/floe/save", 1), Shelf.Folder("home/floe") } {
             assert player() == first && Shelf.get("save").is_empty() && !Shelf.put("save", [2]) && Shelf.get("save") == [2]
+            assert !Shelf.keep("save", [4]) && Shelf.get("save") == [4]
         }
         // Once it was read, it is ours again.
         provide { Held("home/floe/save", 1), Shelf.Folder("home/floe") } {
@@ -86,6 +87,36 @@ test "what could not be written at first gives way to what could" {
         }
         provide { Shelf.Folder("home/floe") } { assert Shelf.get("save") == [2] }
     }
+}
+
+/// A disk that writes down what it is asked for. `full`: it takes no bytes.
+layer Watched(move asked: Shared<Mutex<Vec<str>>>, full: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } { asked.with_mutex { mut a => a.push("open $path") }; std.sys.Fs.open(path, how)? }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } { if full { fail std.sys.io_of(std.os.ENOSPC, "") }; asked.with_mutex { mut a => a.push("write ${bytes.len()}") }; std.sys.Fs.write_all(fd, bytes)? }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } { asked.with_mutex { mut a => a.push("sync ${how is .Stable}") }; std.sys.Fs.sync(fd, how)? }
+    ..
+}
+// What has to be the newest one also after the power went is written in place, and the disk has to say that it has it.
+test "what is kept for good is on the disk when `keep` comes back" {
+    provide { std.sys.MemFs } {
+        for full in [false, true] {
+            let asked: Shared<Mutex<Vec<str>>> = Shared.new_mutex([])
+            defer Shared.release_mutex(move asked)
+            provide { Shelf.Folder("home/floe") } { assert Shelf.put("net-was", [1]) }
+            let written = provide { Watched(asked.share(), full), Shelf.Folder("home/floe") } { let w = Shelf.keep("net-was", [2, 3]); assert Shelf.get("net-was") == [2, 3]; w }
+            let all = asked.with_mutex { mut a => a.clone() }
+            let one = all.find_index({ a => a == "open home/floe/net-was" }) ?? 0
+            assert written == !full && (full || (all[one + 1] == "write 2" && all[one + 2] == "sync true"))
+            provide { Shelf.Folder("home/floe") } { assert Shelf.get("net-was") == (if full { [] } else { [2, 3] }) }
+        }
+        // Like `put` it takes no more than an entry may have, and nothing of a second program goes into the folder.
+        provide { Shelf.Folder("home/floe") } {
+            assert !Shelf.keep("much", Vec.filled<u8>(65_537, 1)) && Shelf.get("much").is_empty()
+            provide { Shelf.Folder("home/floe") } { assert !Shelf.keep("net-was", [4]) && Shelf.get("net-was") == [4] }
+            assert Shelf.get("net-was") != [4]
+        }
+    }
+    assert provide { Shelf.Forget } { Shelf.keep("net-was", [1]) && Shelf.get("net-was") == [1] }
 }
 
 test "the shelf keeps 64 KB under one name and no more" {

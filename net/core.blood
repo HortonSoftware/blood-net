@@ -13,8 +13,9 @@ struct View<W, C> { world: W, sure: W, cues: Vec<C>, me: u64, players: Vec<Playe
 /// Somebody with a line, as the ways know them now. `game`: which match their newest packet was about, 0 while none has come, and `spoke`: when it came. How often this
 /// machine has knocked there on its way to another match, when last, and the no that it got. When they knocked here last, and since when they
 /// have done so without a longer break. `house`: as a program without a player. `here`: at this match, or at whichever is here. `begun`: the highest number under which they spoke as a room of this
-/// match that is not known here, or stand in it as a player without a chair in this list. `visit` and `sat`: with which visit they last had a chair by a list here, and when.
-struct Near { peer: Peer, who: Who, game: u64 = 0, knocks: u64 = 0, knocked: u64 = 0, no: Option<Why> = .None, asked: u64 = 0, asks: u64 = 0, house: bool = false, here: bool = false, begun: u64 = 0, visit: u64 = 0, sat: u64 = 0, spoke: u64 = 0 }
+/// match that is not known here, or stand in it as a player without a chair in this list. `visit` and `sat`: with which visit they last had a chair by a list here, and when. `past`: what they say that
+/// their program before this one has noted.
+struct Near { peer: Peer, who: Who, game: u64 = 0, knocks: u64 = 0, knocked: u64 = 0, no: Option<Why> = .None, asked: u64 = 0, asks: u64 = 0, house: bool = false, here: bool = false, begun: u64 = 0, visit: u64 = 0, sat: u64 = 0, spoke: u64 = 0, past: Past = Past {}, met: u64 = 0 }
 
 /// What this machine knows of whoever has a place: what they said last, and when. Times are steps of `clock`, 0 is long ago.
 struct Other<P> {
@@ -33,6 +34,8 @@ struct Other<P> {
     /// So many packets in a row said less than that, and so many were last words.
     doubt: u64
     parted: u64
+    /// They have closed their line with a goodbye. Whatever comes over a new one was said after it.
+    shut: bool = false
     want: Option<Want>
     /// What they pressed: at `t % RING` the tick after t, so that an old one is known for what it is, and the press. `upto` is the first
     /// tick for which none is here, `pressed` the last one that was closed with a new one.
@@ -49,6 +52,10 @@ struct Other<P> {
 
 /// Somebody whose chair has somebody else by now, and who still has a say in the rule or in the one before: what was known of them, as in `Other`.
 struct Former<P> { place: u64, start: u64, ids: Vec<str>, said: Said<P>, parted: u64, heard: u64, by: u64 = 0 }
+
+/// The last note for the next program of this player, whether it is written down, and when that was tried.
+@derive(Copy)
+struct Noted { past: Past = Past {}, written: bool = true, at: u64 = 0 }
 
 /// How long the room of `who` paused, a little more than that, and when it went on after the last such pause (part 4.6).
 @derive(Copy)
@@ -167,9 +174,10 @@ struct Core<W, P, C> {
     pieces: u64
     /// What the door remembers (`desk.blood`).
     porter: Porter
-    /// The way to another match, and how many times it has set out for one. And what helps it to find back (`stuck.blood`).
+    /// The way to another match, how many times it has set out for one, and which of these times its player had asked for it last and it came there. And what helps it to find back (`stuck.blood`).
     visit: Visit
     visits: u64
+    wanted: u64
     trail: Trail
     hidden: bool
     /// It runs in a browser. Rather a program holds the room than a page.
@@ -197,6 +205,11 @@ struct Core<W, P, C> {
     turns: Vec<Vec<u8>>
     farewell: u64
     left: (u64, Option<Peer>)
+    /// What the next program of this player has to know, and since when that is more than what was noted last (`stuck.blood`). `helped`: a second thread writes it down (`busy.blood`).
+    past: Past = Past {}
+    owed: u64 = 0
+    noted: Noted = Noted {}
+    helped: bool = false
     ear: Ear<C>
     eye: Eye<W>
 }
@@ -229,7 +242,7 @@ fn Core.new<W: World + std.Storable, P: Pad + Copy + Default, C: Copy>(move worl
         confirmed: 0, settled: 0, sure, pad: nothing, due: now, lean: 0, clock: DAWN, beat: now, called: now, asked: now, peers: [], over: [], game: match_number(start, 1), opened: 1, stays: [],
         list, listed, spoken: listed, root: num, strange: false, lines: [(num, 0, 0)], term: Term.first(num, 0), agreed: num, least: num, top: num, promised: 0, tries: 0, room: true, began: 0, lately: LATELY, held: 0,
         mark: rank(num, 0), since: DAWN, pause: Pause {}, was: [Other.new<P>(0) for _ in 0..PLACES], adrift: false, lost: 0, height: (0, 0), moved: DAWN, others: [Other.new<P>(0) for _ in 0..PLACES], former: [], given: [], lent: [], margin: .None, gains: [], paced: 0, newest: (0, 0),
-        lacks: false, wrong: .None, copy, wrongs: [], parts: Parts.none(), pages: Parts.none(), packs: [], pieces: 0, porter: Porter.new(set.seats + 1), visit: Visit.new(false, 0, 0), visits: 0, trail: Trail.new(0), hidden: false, page: std.os.target() is .Wasm, seek: false, status: .Alone, out: .None, trouble: "",
+        lacks: false, wrong: .None, copy, wrongs: [], parts: Parts.none(), pages: Parts.none(), packs: [], pieces: 0, porter: Porter.new(set.seats + 1), visit: Visit.new(false, 0, 0), visits: 0, wanted: 0, trail: Trail.new(0), hidden: false, page: std.os.target() is .Wasm, seek: false, status: .Alone, out: .None, trouble: "",
         first, errands: [], doorway: Doorway {}, shown: (listed + 1, 0, false), leaving: (0, 0), parting: [], guessed: 0, turns: [], farewell: 0, left: (0, .None), ear: Ear { told: [], done: 0 }, eye: Eye { tick: 0, part: 0.0, last, fresh: true },
     }
 }
@@ -342,9 +355,12 @@ fn Core.hear<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
     if seat is .None && c.list.chairs.any({ x => x.start == start && x.life > 0 }) { return () }
     let .Some(head) = known else { c.other_build(from, start, bytes[0].to_u64()); return () }
     if head.kind == KNOCK { c.knocked(from, start, head.game, Knock.read(bytes, mut at)?); return () }
+    if head.kind == STRANGER { let past = Past.read(bytes, mut at)?; for x in mut c.peers { if x.peer == from { x.past = past } } }
     c.speaks_of(from, head.game)
     if c.outsider(from, start, head, bytes, at)? { return () }
-    if head.kind == STRANGER && (!c.visit.on || c.visit.home) { c.hear_stranger(start, head.game); return () }
+    // Whoever speaks of a visit before this one does not know of it. That says no more than that this player is a stranger to them.
+    let unknown = head.kind == STRANGER || (head.kind == NO && is_over(head.visit, c.list.chairs[c.me].visit.to_u64()))
+    if unknown && (!c.visit.on || c.visit.home) { c.hear_stranger(start, head.game); return () }
     // What comes from the match that this machine is on the way to. That may be its own. Then last words count all the same: it may be the only one who hears them (part 6.6).
     if head.game != c.game || (c.comes_anew() && !(head.kind == PLAYER && says_goodbye<P>(bytes, at)?)) { c.hear_there(from, start, head, bytes, mut at)?; return () }
     if c.hear_unknown(from, start, head.kind, bytes, at)? { return () }
@@ -366,7 +382,7 @@ fn Core.hear<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
             c.hear_word(p, x)
         }
         PIECE => { let x = Piece.read(bytes, mut at)?; c.hear_piece(p, from, x, bytes[at / 8..bytes.len()]) }
-        NO => c.hear_no(p, Why.from(head.why.to_u8()))
+        NO => c.hear_no(p, Why.from(head.why.to_u8()), head.visit)
         PASSED => { let x: Passed<P> = Passed.read(bytes, mut at)?; c.hear_passed(x, p) }
         _ => ()
     }
@@ -376,7 +392,7 @@ fn Core.hear<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + st
 fn Core.hear_other<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default + std.Storable, C: Copy>(mut c: Core<W, P, C>, from: Peer, start: u64, head: Head, bytes: [u8], mut at: u64) fails { std.Malformed } {
     match head.kind {
         PLAYER => { let x: Said<P> = Said.read(bytes, mut at)?; c.hear_former(PLACES, from, start, x) }
-        NO => c.hear_no(PLACES, Why.from(head.why.to_u8()))
+        NO => c.hear_no(PLACES, Why.from(head.why.to_u8()), head.visit)
         ROOM => { let x: Word<P> = Word.read(bytes, mut at, { _ => .None })?; c.hear_term(from, start, x) }
         PASSED => { let x: Passed<P> = Passed.read(bytes, mut at)?; c.keeps(x.place, x.start, c.who_of(from).ids, start, x.said) }
         _ => ()

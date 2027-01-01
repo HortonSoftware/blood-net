@@ -17,6 +17,8 @@ pub struct Table {
     start: u64 = 0, given: u64 = 0
     /// What only this program knows, 0 until somebody asks for it.
     secret: u64 = 0
+    /// What the program before this start has noted.
+    past: Past = Past {}
     age: u64 = 0, last: u64 = 0
     /// When the lines, and when everything else is looked after again.
     soon: u64 = 0, later: u64 = 0
@@ -198,6 +200,7 @@ pub layer Lines(move table: Shared<Mutex<Table>>): Net needs { Ways, Shelf, std.
     fn next(mut into: Vec<u8>) -> Option<News> { next_of(table, pen, mut into) }
     fn part(peer: Peer, why: Why) { table.with_mutex { mut t => t.part(peer, why) } }
     fn who(peer: Option<Peer>) -> Who { table.with_mutex { mut t => t.who(peer) } }
+    fn note(past: Past) -> bool { pen.with { mut _p => Shelf.keep("net-was", std.bytes.of_str(past.words())) } }
     fn doors() -> Vec<Door> { Ways.doors() }
     fn invite(friend: str) { Ways.invite(friend) }
     fn friends() -> Vec<Friend> { Ways.friends() }
@@ -507,12 +510,12 @@ fn Table.send(mut t: Table, to: Peer, bytes: [u8]) -> bool needs { Ways } {
     for k in mut t.lines { if k.peer == to.id && k.taken != 0 && Ways.send(k.line, packet.view_of()) { k.spoke = now; out = true } }
     out
 }
-/// The number of this start: never 0, and another one after `shut`. The room asks for it before its first `next`.
-fn Table.own_start(mut t: Table) -> u64 needs { Shelf, std.sys.Random } { if t.start == 0 { t.start = new_start() }; t.start }
+/// The number of this start: never 0, and another one after `shut`. The room asks for it before its first `next`. What stands on the shelf by then is from the start before.
+fn Table.own_start(mut t: Table) -> u64 needs { Shelf, std.sys.Random } { if t.start == 0 { t.start = new_start(); t.past = Past.of(Shelf.get("net-was")) }; t.start }
 fn Table.who(mut t: Table, peer: Option<Peer>) -> Who needs { Ways, Shelf, std.sys.Random } {
     let .Some(p) = peer else {
         if t.secret == 0 { t.secret = draw_number() }
-        let me = Who { start: t.own_start(), secret: t.secret }
+        let me = Who { start: t.own_start(), secret: t.secret, past: t.past }
         for x in Ways.proof(.None) { me.add(x) }
         return me
     }
@@ -859,6 +862,17 @@ fn Table.shut(mut t: Table, why: Why) needs { Ways } {
     Ways.shut(why)
     let to_write: Option<str> = if !t.read || !t.kept.is_empty() { .Some("") } else { .None }
     t = Table { game: t.game.clone(), rules: t.rules, given: t.given, age: t.age, last: t.last, read: true, to_write }
+}
+/// As it stands on the shelf ("net-was"), with a sum behind it: only a piece of it may be there. What is not whole, or no program can have noted, is nothing.
+fn Past.words(p: Past) -> str { "${p.game} ${p.num} ${p.me} ${p.with} ${p.sum()}" }
+fn Past.sum(p: Past) -> u64 { mixed(mixed(mixed(mixed(21, p.game), p.num), p.me), p.with) }
+fn Past.of(bytes: [u8]) -> Past {
+    let text: Option<str> = try bytes.to_str()
+    let all: Vec<u64> = []
+    for word in (text ?? "").split(" ") { let n: Option<u64> = try std.num.parse_u64(word); all.push(n ?? 0) }
+    if all.len() != 5 { return Past {} }
+    let p = Past { game: all[0], num: all[1], me: all[2], with: all[3] }
+    if p.may_be() && p.sum() == all[4] { p } else { Past {} }
 }
 /// Once in each start of the program: where its match was, if it ended without a goodbye not long ago.
 fn Table.recall(mut t: Table, wall: std.time.Timestamp) needs { Shelf } {

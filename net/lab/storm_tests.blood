@@ -397,8 +397,16 @@ test "referee: a program without a player that sends out the last one has done i
         s.kick(0, 1, if good { "the host bans somebody" } else { "the host sends somebody out" })
         assert s.until(3) == "" && s.l.machines[0].core.opened == 2
         assert s.until(200) == "" && s.l.machines[1].core.game == game && s.l.machines[1].core.status is .Retrying
-        s.r.gone = [Gone { game, word: word_of(s.l.machines[0].core), start: s.l.machines[0].start, reached: Vec.filled(s.l.n, 2), ..s.r.gone[0].clone() }]
+        s.r.gone = [Gone { machine: 0, game, word: word_of(s.l.machines[0].core), start: s.l.machines[0].start, reached: Vec.filled(s.l.n, 2), ..s.r.gone[0].clone() }]
         assert (try s.r.in_time(s.l, 1)) is .Err(_) != good
+        // Once that program is gone nobody can tell them any more, and it did not owe them its word. It did if nobody had sent them out, or another stay of theirs.
+        s.crash(0)
+        let order = s.r.orders[0].clone()
+        assert order.free && s.r.gone[0].heir == 0 && (try s.r.in_time(s.l, 1)) is .Ok(_)
+        for other in [Sent { free: false, ..order.clone() }, Sent { good: false, life: order.life + 1, ..order.clone() }, Sent { game: game + 1, ..order.clone() }] {
+            s.r.orders = [other.clone()]
+            assert (try s.r.in_time(s.l, 1)) is .Err(_)
+        }
     }
 }
 test "referee: a press that the room did not take" {
@@ -1178,6 +1186,23 @@ test "referee: an order of the host that nobody carries out, and somebody counts
         s.kick(0, 2, "the host sends somebody out")
         assert s.until(300) == "" && !s.l.machines[0].core.room && s.ends() == ""
     }
+}
+// A is the host, and B has had the room since A slept for a while. A bans B, and B hands the room over with its last words. Its player asks for that place at once. What they say there about it is an answer, although
+// it comes from just the one to whom B has given its word.
+test "door: whoever held the room and was banned reads it also at whoever has the room after them" {
+    let s = calm(3)
+    s.sleep(0, 150, false)
+    assert s.until(220) == "" && s.l.machines[1].core.room
+    let game = s.l.machines[1].core.game
+    s.kick(0, 1, "the host bans somebody")
+    while s.l.machines[1].core.game == game { assert s.until(1) == "" }
+    let .Some(to) = s.l.machines[1].core.left.1 else { assert false }
+    let .Some(j) = [0u64, 2].find_index({ j => s.l.machines[1].known[j].1 == to.id }) else { assert false }
+    s.join(1, [0u64, 2][j])
+    let read = false
+    // They need another line first: B has closed the old ones with its goodbye.
+    for _ in 0..500 { assert s.until(1) == ""; if s.l.machines[1].core.status is .Out(.Banned) { read = true } }
+    assert read
 }
 test "referee: somebody banned who has a seat" {
     for lost in [false, true] {

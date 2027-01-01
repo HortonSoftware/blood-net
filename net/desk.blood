@@ -39,9 +39,9 @@ struct Pack { tick: u64, num: u64, bytes: Vec<u8> }
 struct Visit { on: bool, count: u64, since: u64, no: Option<(Why, u64)>, game: u64, list: List, listed: u64, spoken: u64, me: u64, pages: Parts, parts: Parts, goal: u64 = 0, own: bool = false, home: bool = false, num: u64 = 0 }
 fn Visit.new(on: bool, count: u64, since: u64) -> Visit { Visit { on, count, since, no: .None, game: 0, list: List.new(1), listed: 0, spoken: 0, me: 0, pages: Parts.none(), parts: Parts.none() } }
 
-/// What somebody without a seat was told: why, or only that they have to knock. Since when, when for the last time, and about which match. `out`: that they have their chair no more. As long as their line
-/// is there they may not have heard it.
-struct Answer { peer: Peer, why: Option<Why>, since: u64, last: u64, game: u64 = 0, out: bool = false }
+/// What somebody without a seat was told: why, or only that they have to knock. Since when, when for the last time, and about which match and which visit there. `out`: that they have their chair no more. As long as
+/// their line is there they may not have heard it.
+struct Answer { peer: Peer, why: Option<Why>, since: u64, last: u64, game: u64 = 0, visit: u64 = 0, out: bool = false }
 /// What the door remembers beside the list. None of it travels.
 struct Porter {
     answers: Vec<Answer>
@@ -57,6 +57,8 @@ struct Porter {
     /// For each place the last step in which it was not heard well, and how often this machine had to take over because whoever held the room there had fallen silent.
     gaps: Vec<u64>
     losses: Vec<u64>
+    /// Since when this machine answers at the door as the room that began at `.0`: the others have come over.
+    ready: (u64, u64)
     /// For which knock this machine has given the room away, because its own player sits down there: whose, and on which visit.
     moved: Option<(Peer, u64)> = .None
     /// So many steps in a row nobody with a seat was heard. A sleep is one step.
@@ -73,7 +75,7 @@ struct Porter {
     cut: bool = false
     cuts: u64 = 0
 }
-fn Porter.new(chairs: u64) -> Porter { Porter { answers: [], chairs: Vec.filled(chairs, (0, 0)), wants: [], open: false, gaps: Vec.filled(PLACES, 0), losses: Vec.filled(PLACES, 0), quiet: 0, changed: 0, before: (0, List.new(1)) } }
+fn Porter.new(chairs: u64) -> Porter { Porter { answers: [], chairs: Vec.filled(chairs, (0, 0)), wants: [], open: false, gaps: Vec.filled(PLACES, 0), losses: Vec.filled(PLACES, 0), quiet: 0, changed: 0, before: (0, List.new(1)), ready: (0, 0) } }
 
 // Who has a line.
 
@@ -124,9 +126,10 @@ fn Core.gone<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     if peer.id == 0 { if c.stuck() && why is .Removed | .Banned | .Elsewhere { c.quit(); c.turn_away(why) }; return () }
     if !(why is .Goodbye | .Silent | .WayDown | .Busy) && c.peers.find_index({ x => x.peer == peer }) is .Some(k) {
         if c.visit.on && c.leads_away(k) && c.peers[k].knocks > 0 { c.turned_down(k, why) }
-        else if c.seat_of(peer) is .Some(i) && c.list.chairs[i].taken { c.hear_no(c.list.place(i), why) }
+        // Whoever spoke of another match last means that one.
+        else if (c.peers[k].game == 0 || c.peers[k].game == c.game) && c.seat_of(peer) is .Some(i) && c.list.chairs[i].taken { c.hear_no(c.list.place(i), why, 0) }
     }
-    if why is .Goodbye && c.seat_of(peer) is .Some(i) { c.others[c.list.place(i)].parted = 2 }
+    if why is .Goodbye && c.seat_of(peer) is .Some(i) { let p = c.list.place(i); c.others[p].parted = 2; c.others[p].shut = true }
     c.forgets(peer)
 }
 /// This machine closes the line to somebody. For the ways a goodbye also means that it has left their match.
@@ -174,41 +177,46 @@ fn Core.knocked<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     if c.clock > c.peers[n].asked + TOLD { c.peers[n].asks = c.clock }
     c.peers[n].asked = c.clock
     c.peers[n].house = k.house
+    c.peers[n].past = k.past
     c.peers[n].here = game == 0 || game == c.game
     if !c.room || !c.peers[n].here { return () }
+    // Whatever comes of it, they had the room at this door.
+    if c.may_change() && !c.holds_back(n, game != 0) { c.peers[n].met = c.clock }
     let (who, seats) = (c.peers[n].who.clone(), c.setup.seats)
     if c.seat_of(from) is .Some(i) {
         let (p, visit) = (c.list.place(i), c.list.chairs[i].visit.to_u64())
-        if k.visit == visit && c.list.chairs[i].taken && c.others[p].told + KNOCK_AGAIN <= c.clock { c.send_list(p, from) }
+        // They were still leaving when somebody here let them in again, and may know nothing of it. So their goodbye has ended that stay, and they go on with the same visit.
+        let shut = c.others[p].shut
+        if k.visit == visit && c.list.chairs[i].taken && !shut && c.others[p].told + KNOCK_AGAIN <= c.clock { c.send_list(p, from) }
         // The visit that has ended, or a knock from before it that comes late.
-        if !is_after(k.visit, visit) { return () }
+        if !is_after(k.visit, visit) && !shut { return () }
     } else if c.clock < c.peers[n].sat + COME && !is_after(k.visit, c.peers[n].visit) {
         // By now somebody else has the chair that they had with it. If that is their player at another machine, a knock from before must not throw them out there.
-        if c.plays_elsewhere(who) is .Some(why) { c.answer(from, .Some(why)) }
+        if c.plays_elsewhere(who) is .Some(why) { c.answer(from, .Some(why), k.visit) }
         return ()
     }
     if c.holds_back(n, game != 0) { return () }
     // It has asked them as well, but they came by themselves. So its own way goes on, unless it is to them.
     if game != 0 && !c.is_there(n) { c.peers[n].knocks = 0 }
-    if k.shape != c.shape() { c.answer(from, .Some(.Differs)); return () }
-    if c.list.bars(who) { c.answer(from, .Some(.Banned)); return () }
-    // They were sent out and have not heard it. Only a player who asks for this place names no match.
-    if game != 0 && c.list.sent_out.contains(start) { c.answer(from, .Some(.Removed)); return () }
+    if k.shape != c.shape() { c.answer(from, .Some(.Differs), k.visit); return () }
+    if c.list.bars(who) { c.answer(from, .Some(.Banned), k.visit); return () }
+    // They were sent out and have not heard it: their machine comes by itself, and its player has not asked since. Only a player who asks for this place names no match.
+    if game != 0 && c.list.sent(start) is .Some(sent) && (k.wanted == 0 || !is_after(k.wanted, sent)) { c.answer(from, .Some(.Removed), k.visit); return () }
     // A new room leaves its list alone until the others have come over, and one that stands still that of another room.
     if !c.may_change() { return () }
     // They would need the world.
-    if c.clock < c.porter.heavy && !c.list.seats(who.start) { c.answer(from, .Some(.Closed)); return () }
+    if c.clock < c.porter.heavy && !c.list.seats(who.start) { c.answer(from, .Some(.Closed), k.visit); return () }
     // Without those who are missing it stands still. Then whoever has started their game again has to wait like somebody new, or they would sit there and wait for good.
     if c.list.chair_of(who, k.house) is .Some(i) { if !c.hears_none() || !c.stuck() { c.comes_back(i, who, k.visit, from) }; return () }
     // The last chair is no seat. It belongs to the program without a player that opened the match, and nobody can check whether somebody is one.
     // Nor does anybody new come in when no number is left: they could never get a say.
-    if c.list.guests == 0 || k.house || !is_number(number_above(c.top, c.place(), c.life)) { c.answer(from, .Some(.Closed)); return () }
+    if c.list.guests == 0 || k.house || !is_number(number_above(c.top, c.place(), c.life)) { c.answer(from, .Some(.Closed), k.visit); return () }
     // Nobody new sits down beside those who are all missing: either one of them calls again, or it begins again for whoever asks (part 6.8).
     if c.hears_none() { return () }
     let free = c.list.chairs.find_index({ x => !x.taken }) ?? seats
     if free < seats { c.sit(free, who, k.visit, from) }
     else if c.longest_away() is .Some(i) { c.sit(i, who, k.visit, from) }
-    else { c.answer(from, .Some(.Full)) }
+    else { c.answer(from, .Some(.Full), k.visit) }
 }
 /// The seat of whoever has been away the longest, if that is more than five minutes.
 fn Core.longest_away<W, P, C>(c: Core<W, P, C>) -> Option<u64> {
@@ -244,15 +252,16 @@ fn Core.comes_back<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: C
     // the next one cannot hear them.
     if i == c.me {
         let once = c.agreed == c.term.num && c.porter.moved == .Some((from, visit))
-        if once || !c.hand_over(false) { c.answer(from, .Some(.Elsewhere)) } else if c.agreed != c.term.num { c.porter.moved = .Some((from, visit)) }
+        if once || !c.hand_over(false) { c.answer(from, .Some(.Elsewhere), visit) } else if c.agreed != c.term.num { c.porter.moved = .Some((from, visit)) }
         return ()
     }
     // Each time costs a life of this chair and a new list for everybody. An honest program waits this long before it knocks once more. Whoever has just
     // taken over the room has given nobody a chair yet: the holder's player may be waiting for it at another machine.
     let since = c.others[c.list.place(i)].seated
     if since != c.began && c.clock < since + KNOCK_AGAIN { return () }
-    // Started again on the same PC: nobody will speak with the word of the old one any more.
-    if started_again(c.list.chairs[i].start, who.start) { c.trail.ends(one(c.list.place(i), c.list.chairs[i].life.to_u64())) }
+    // Started again on the same PC: nobody will speak with the word of the old one any more. How it stood only its own note says. If that is about another match since, or there is none, it may have gone on here with others.
+    let (it, past) = (one(c.list.place(i), c.list.chairs[i].life.to_u64()), if c.peers.find_index({ x => x.peer == from }) is .Some(n) { c.peers[n].past } else { Past {} })
+    if started_again(c.list.chairs[i].start, who.start) && past.game == c.game { c.trail.ends(Ended { it, past }) }
     c.sit(i, who, visit, from)
 }
 /// The chair of a person: by the start of their program, else by the strongest id that they have proven, and one that is taken before one that is
@@ -276,7 +285,7 @@ fn List.bars(l: List, who: Who) -> bool { l.banned.contains(who.owner) || who.id
 /// Somebody whose program speaks another format. A `NO` is understood by all of them. Whoever has a chair here speaks this one, so that was only a
 /// packet that arrived damaged.
 fn Core.other_build<W, P, C>(mut c: Core<W, P, C>, from: Peer, start: u64, format: u64) {
-    if c.room && !c.list.seats(start) { c.answer(from, .Some(if format > FORMAT { .NewerGame } else { .OlderGame })) }
+    if c.room && !c.list.seats(start) { c.answer(from, .Some(if format > FORMAT { .NewerGame } else { .OlderGame }), 0) }
 }
 /// Whether this comes from somebody who speaks like a member and has no chair here: they slept and the match went on without them, or were sent out and
 /// have not heard it yet. The room tells them, also when they speak of another match. Only last words out of a chair that is free by now still count.
@@ -294,10 +303,10 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
         if head.game != c.game || (if c.adrift { !had_it } else { c.outdated() }) || !x.adrift || x.heir is .Some(_) { return false }
         if c.porter.answers.any({ a => a.peer == from && a.last + GREET > c.clock }) { return false }
         let who = c.who_of(from)
-        let why: Option<Why> = if c.list.bars(who) { .Some(.Banned) } else if c.list.sent_out.contains(start) { .Some(.Removed) } else { c.plays_elsewhere(who) }
+        let why: Option<Why> = if c.list.bars(who) { .Some(.Banned) } else if c.list.sent(start) is .Some(_) { .Some(.Removed) } else { c.plays_elsewhere(who) }
         // Their chair went to another machine of theirs, and that one has left again. A room would give it back, but nobody holds it.
         if why is .None && c.adrift && c.list.chair_of(who, false) is .Some(i) && c.list.chairs[i].start != start && !started_again(c.list.chairs[i].start, start) { why = .Some(.Elsewhere) }
-        if why is .Some(_) { if shows { c.shows_list(from) } else { c.answer(from, why) } }
+        if why is .Some(_) { if shows { c.shows_list(from) } else { c.answer(from, why, c.list.sent(start) ?? c.sat_on(from)) } }
         return false
     }
     // Whoever is in the match that this machine has left hears that it has left, also when an old packet of theirs speaks of another one: they may stand still without its word, and somebody
@@ -306,12 +315,13 @@ fn Core.outsider<W, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, from: Peer
     let (why, about): (Option<Why>, u64) = if c.porter.answers.find_index({ x => x.peer == from }) is .Some(k) { (c.porter.answers[k].why, c.porter.answers[k].game) } else { (.None, c.game) }
     // The match was full, or closed. That may be over by now, so they knock again, and their line stays.
     if why is .Some(x) && !(x is .Removed | .Banned | .Elsewhere) { why = .None }
-    if why is .None { why = if c.list.sent_out.contains(start) { .Some(.Removed) } else { c.plays_elsewhere(c.who_of(from)) } }
+    if why is .None { why = if c.list.sent(start) is .Some(_) { .Some(.Removed) } else { c.plays_elsewhere(c.who_of(from)) } }
+    let sent = c.list.sent(start)
     // Its new match knows nothing of whoever was sent out of the one before and has not heard it yet.
-    if why is .None && head.game == c.porter.before.0 { why = c.porter.before.1.puts_out(c.who_of(from)); about = head.game }
+    if why is .None && head.game == c.porter.before.0 { why = c.porter.before.1.puts_out(c.who_of(from)); about = head.game; sent = c.porter.before.1.sent(start) }
     // A room that is stuck may be the one that knows too little: this may be somebody who came after it was cut off. But whoever has a word that it needs has to see that they are out.
     // A program without a player begins again as soon as it has sent out the last one. They read a no only about the match that they are in.
-    if why is .Some(_) || !c.stuck() { c.tells(from, why, if why is .Some(_) && about == head.game { about } else { c.game }, why is .Some(_)) } else if head.game == c.game && c.is_needed(from, start, x) { c.shows_list(from) }
+    if why is .Some(_) || !c.stuck() { c.tells(from, why, if why is .Some(_) && about == head.game { about } else { c.game }, sent ?? c.sat_on(from), why is .Some(_)) } else if head.game == c.game && c.is_needed(from, start, x) { c.shows_list(from) }
     true
 }
 /// Somebody who is out by the list here gets it, so that they see that for themselves. Once in a step: after a sleep all their packets are here at once.
@@ -321,7 +331,7 @@ fn Core.shows_list<W, P, C>(mut c: Core<W, P, C>, from: Peer) {
 fn Core.who_of<W, P, C>(c: Core<W, P, C>, peer: Peer) -> Who { if c.peers.find_index({ x => x.peer == peer }) is .Some(n) { c.peers[n].who.clone() } else { Who {} } }
 /// Why somebody without a chair is out by this list: banned, sent out, or another machine of theirs had that chair after them.
 fn List.puts_out(l: List, who: Who) -> Option<Why> {
-    if l.seats(who.start) { .None } else if l.bars(who) { .Some(.Banned) } else if l.sent_out.contains(who.start) { .Some(.Removed) } else if l.chair_of(who, false) is .Some(i) && l.chairs[i].start != who.start && !started_again(l.chairs[i].start, who.start) { .Some(.Elsewhere) } else { .None }
+    if l.seats(who.start) { .None } else if l.bars(who) { .Some(.Banned) } else if l.sent(who.start) is .Some(_) { .Some(.Removed) } else if l.chair_of(who, false) is .Some(i) && l.chairs[i].start != who.start && !started_again(l.chairs[i].start, who.start) { .Some(.Elsewhere) } else { .None }
 }
 /// By now this person plays on at another machine. This one must not throw them out there. But when they have started their game again at the same PC nothing else of theirs runs, and it is the list here that is old.
 fn Core.plays_elsewhere<W, P, C>(c: Core<W, P, C>, who: Who) -> Option<Why> { if c.list.chair_of(who, false) is .Some(i) && c.list.chairs[i].taken && !started_again(c.list.chairs[i].start, who.start) { .Some(.Elsewhere) } else { .None } }
@@ -333,22 +343,27 @@ fn Core.wipes<W, P, C>(mut c: Core<W, P, C>, i: u64) {
     c.list.chairs[i].visit = 0
 }
 /// Tells somebody without a chair why, or only that they have to knock. At most once in 20 steps, whatever they send.
-fn Core.answer<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>) { c.tells(to, why, c.game, false) }
-fn Core.tells<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>, game: u64, out: bool) {
+fn Core.answer<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>, visit: u64) { c.tells(to, why, c.game, visit, false) }
+fn Core.tells<W, P, C>(mut c: Core<W, P, C>, to: Peer, why: Option<Why>, game: u64, visit: u64, out: bool) {
     let k = c.porter.answers.find_index({ x => x.peer == to }) ?? c.porter.answers.len()
     if k == STRANGERS { c.forget(0); k -= 1 }
     if k == c.porter.answers.len() { c.porter.answers.push(Answer { peer: to, why, since: c.clock, last: 0, game }) }
-    if c.porter.answers[k].last + KNOCK_AGAIN > c.clock { return () }
-    if c.porter.answers[k].why is .None { c.porter.answers[k].since = c.clock }
-    c.porter.answers[k].why = why
-    c.porter.answers[k].game = game
-    c.porter.answers[k].out = out
-    c.porter.answers[k].last = c.clock
+    // They have asked on another visit since. What is said again and again about the one before would take every turn from that answer.
+    let (said, now) = (c.porter.answers[k].clone(), c.clock)
+    let (waits, newer) = (said.last + KNOCK_AGAIN > now, is_over(said.visit, visit))
+    if waits && !newer { return () }
+    c.porter.answers[k] = Answer { peer: to, why, since: if newer || said.why is .None { now } else { said.since }, last: if waits { said.last } else { now }, game, visit, out }
+    if waits { return () }
     let w = Bits.new()
     let (kind, number): (u64, u64) = if why is .Some(x) { (NO, x.number().to_u64()) } else { (STRANGER, 0) }
-    Head { kind, why: number, game }.write(mut w)
+    Head { kind, why: number, game, visit }.write(mut w)
+    if why is .None { c.mine.past.write(mut w) }
     c.send(to, w)
 }
+/// On which visit whoever is at the end of this line had their chair here last, 0 if that is not known.
+fn Core.sat_on<W, P, C>(c: Core<W, P, C>, peer: Peer) -> u64 { if c.peers.find_index({ x => x.peer == peer }) is .Some(k) { c.peers[k].visit } else { 0 } }
+/// Whether a `NO` speaks of a visit before this one, as a late packet does. Whoever has left and is on the way back, or here again, has heard it or does not care any more.
+fn is_over(told: u64, visit: u64) -> bool { told != 0 && visit != 0 && is_after(visit, told) }
 /// Whether the match here may need the word of somebody who has no chair any more and has not given it yet: they may not have heard that they are out. One packet of last words is not enough.
 /// Once something is settled under this number the rule before it does not matter any more (part 6.3, rule 5).
 fn Core.waits_for<W, P: Copy, C>(c: Core<W, P, C>, who: Peer) -> bool {
@@ -387,7 +402,7 @@ fn Core.sit<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, who: Who, vis
     if c.list.chairs[i].life == 0 { c.list.chairs[i].life = (mixed(who.start, visit) % 127).to_u8() }
     let life = c.list.next_life(i, c.place(), lives)
     if life == 0 { return () }
-    c.list.sent_out.retain { x => x != who.start }
+    c.list.sent_out.retain { x => x.start != who.start }
     let old = c.list.chairs[i].clone()
     let back = old.start == who.start || by_now(old.ids).any({ id => by_now(who.ids).contains(id) })
     c.list.sit(i, who, life, visit, c.term.line.to_u32(), (c.confirmed << 1 | (if back { 0 } else { 1 })).to_u32())
@@ -478,9 +493,12 @@ fn Core.is_from_another<W, P, C>(c: Core<W, P, C>, l: List) -> bool {
 fn List.has(l: List, place: u64, life: u64, start: u64) -> bool {
     l.chairs.find_index({ x => x.taken && x.start == start && x.life.to_u64() == life }) is .Some(i) && l.place(i) == place
 }
-/// The list, once its last piece is here: only the one that the pieces name, with as many chairs as here, and only one that comes from this match. Whoever is banned here hands on none (part 3.3).
+/// The list, once its last piece is here: only the one that the pieces name, with as many chairs as here, and only one that comes from this match. Whoever is banned here hands on none (part 3.3). But they
+/// may have got the room before anybody there had heard of it. Once this machine has said yes to their number it needs their list, and there the host sends them out once more.
 fn Core.read_list<W, P, C>(mut c: Core<W, P, C>, from: Peer, x: Piece, bytes: [u8]) -> Option<List> {
-    if c.list.puts_out(c.who_of(from)) is .Some(.Banned) { return .None }
+    let (p, life) = (owner(c.agreed), owner_life(c.agreed))
+    let room = x.num == c.agreed && c.others[p].life == life && c.start_of(from) == .Some(c.others[p].start)
+    if !room && c.list.puts_out(c.who_of(from)) is .Some(.Banned) { return .None }
     let .Some(all) = c.pages.take(x, bytes, c.clock) else { return .None }
     let .Ok(l) = (try List.of(all)) else { return .None }
     if l.mark() == x.mark && l.chairs.len() == c.list.chairs.len() && l.kin == c.list.kin { .Some(l) } else { .None }
@@ -500,19 +518,25 @@ fn Core.tidy<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W,
     let terms: Vec<u64> = [t.num for t in c.trail.terms]
     terms.push(c.term.num)
     c.former.retain { f => (rule.of(one(f.place, f.said.life)) | before.of(one(f.place, f.said.life))) != 0 || (f.parted >= 2 && f.said.heir is .Some(_) && terms.contains(f.said.state)) }
+    c.trail.ended = [e for e in c.trail.ended if !c.has_come_after(e.place(), life_of(e.it, e.place()))]
     // Whoever is out may be asleep, or cannot be heard, and when they speak again this machine may be gone, and nobody else who knows it. So they are told without having said anything.
-    if c.room { for x in c.porter.answers.clone() { if x.out { c.tells(x.peer, x.why, x.game, true) } } }
+    if c.room { for x in c.porter.answers.clone() { if x.out { c.tells(x.peer, x.why, x.game, x.visit, true) } } }
     // After two seconds everybody at the door has heard why. Whoever is out may hear nothing for longer, and closes the line half a second after they have read it. But not while this machine is on its way
     // itself: it may be the place where it wants to go. And not as long as their word may be needed: the closed line would be the first that they hear, and their last words would find no way back.
     if !c.visit.on && c.porter.answers.find_index({ x => now >= x.since + (if x.out { 8 * REFUSE } else { REFUSE }) && !c.waits_for(x.peer) }) is .Some(k) { c.forget(k) }
     // What this player wanted is over once somebody else has the say, also if it comes back to them.
     if !c.hosts() { c.porter.wants.clear(); c.porter.bans.clear() }
     c.obey()
-    // Once somebody else has their chair a knock from before can still come.
-    for x in mut c.peers { for s in c.list.chairs { if s.taken && s.start == x.who.start { x.visit = s.visit.to_u64(); x.sat = now } } }
+    // Once somebody else has their chair a knock from before can still come. But none over a line that has come after they closed the last one with a goodbye.
+    for i in 0..c.list.chairs.len() {
+        let (start, visit) = (c.list.chairs[i].start, c.list.chairs[i].visit.to_u64())
+        if !c.list.chairs[i].taken || c.others[c.list.place(i)].shut { continue }
+        for x in mut c.peers { if x.who.start == start { x.visit = visit; x.sat = now } }
+    }
     let last = c.row(c.confirmed + KEPT - 1)
     c.watch(last)
     if c.begins_again() || !c.room || !c.may_change() { return () }
+    if c.porter.ready.0 != c.began { c.porter.ready = (c.began, now) }
     let new = false
     for i in 0..c.list.chairs.len() {
         let o = c.others[c.list.place(i)]
@@ -832,13 +856,13 @@ fn Core.may_open<W, P, C>(c: Core<W, P, C>, k: u64) -> bool {
 /// A packet of another match: from the one that this machine is on the way to, or the answer of the one that it has left.
 fn Core.hear_there<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, C: Copy>(mut c: Core<W, P, C>, from: Peer, start: u64, head: Head, bytes: [u8], mut at: u64) fails { std.Malformed } {
     let .Some(k) = c.peers.find_index({ x => x.peer == from }) else { return () }
-    // Only that they have the word ends it. Who sent this player out says that more than once, and the next one may be here before anything was said to them.
-    if head.kind == NO && head.game == c.left.0 && c.left.1 == .Some(from) { if head.why == Why.Goodbye.number().to_u64() { c.close_lines() }; return () }
+    // Only that they have the word ends it. Who sent this player out says that more than once, and the next one may be here before anything was said to them. What they say about this very visit is an answer.
+    if head.kind == NO && head.game == c.left.0 && c.left.1 == .Some(from) && !(c.visit.on && head.visit == c.visit.count) { if head.why == Why.Goodbye.number().to_u64() { c.close_lines() }; return () }
     if !c.visit.on && head.kind == PIECE { let x = Piece.read(bytes, mut at)?; c.go_along(from, start, head.game, x, bytes[at / 8..bytes.len()]); return () }
     // Only whoever was knocked at, and once there is a chair somewhere only from that match.
     let goal = if c.visit.game != 0 { c.visit.game } else { c.visit.goal }
     if !c.visit.on || c.peers[k].knocks == 0 || (goal != 0 && head.game != goal) { return () }
-    if head.kind == NO { c.turned_down(k, Why.from(head.why.to_u8())); return () }
+    if head.kind == NO { if !is_over(head.visit, c.visit.count) { c.turned_down(k, Why.from(head.why.to_u8())) }; return () }
     if !c.is_there(k) { return () }
     // That chair is gone again: the room is with somebody by now who has never heard of it.
     if head.kind == STRANGER && c.visit.game != 0 { c.set_out(); return () }
@@ -891,6 +915,7 @@ fn Core.move_in<W: World + Rules<P, C> + std.Storable, P: Pad + Copy + Default, 
     // Also when it comes back into the match in which it had another life: the rule there may still count that one, and nobody else can give its word.
     c.part_with()
     let v = std.mem.replace(mut c.visit, Visit.new(false, c.visits, 0))
+    if v.goal == 0 { c.wanted = v.count }
     c.seek = false
     // Back in the match that it has left: whoever is a stranger there is told so again.
     if c.left.0 == v.game { c.left = (0, .None) }
@@ -1032,6 +1057,7 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     // It may have come in here in this very step. Then it has said nothing yet in the match before, and its lines are about to end.
     if c.farewell == 0 { for k in 0..2 { c.last_words(k) } }
     c.close_lines()
+    if c.had_company() { c.owes(c.stands_at()) }
     let heir = if lost > 0 { lost } else { c.agreed & WHO }
     if lost > 0 { } else if c.room || c.named(c.agreed) {
         let voices = c.voices()
@@ -1065,6 +1091,7 @@ fn Core.part_with<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     for x in c.unlisted() { c.parting.push((x, bytes.clone())) }
     c.farewell = 0
     c.left = (c.game, to)
+    c.owes(c.past.parted(heir))
 }
 /// Whoever came while this machine heard nothing knows it by their own list, and can hand its word on. That may be anybody else with a line, also when they were last heard in another
 /// match. But nobody of the match into which it goes: they would take it for somebody who is still in this one.
@@ -1080,7 +1107,7 @@ fn Core.gives_way<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     for i in 0..c.list.chairs.len() { if c.line(i) is .Some(x) && x != to { all.push(x) } }
     let known = all.len()
     for x in c.unlisted() { if x != to { all.push(x) } }
-    let (game, given, w) = (c.game, std.mem.take(mut c.given), c.head(PLAYER))
+    let (game, past, given, w) = (c.game, c.stands_at(), std.mem.take(mut c.given), c.head(PLAYER))
     c.given = if c.strange { [] } else { [c.self_only()] }
     c.given.append_copy(given)
     Said { heir: .Some(heir), fit: 0, pads: [], ..c.words() }.write(mut w)
@@ -1092,6 +1119,7 @@ fn Core.gives_way<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.guessed = known
     c.farewell = 0
     c.left = (game, .Some(to))
+    c.owes(past.parted(heir))
     if why is .Some(x) { c.turn_away(x) } else { c.trail.gone = game; if !c.travels() { c.go_back(game, false) } }
 }
 /// The ticks that the heir may lack, in packets of which each goes on where the one before ends. By now it may have more than this machine has heard
@@ -1179,8 +1207,8 @@ fn Core.close_lines<W, P, C>(mut c: Core<W, P, C>) {
 }
 /// Somebody of the match says that this player is out. That counts from the machine that holds the room or is to hold it. When nothing has come for a
 /// second it counts from everybody who is in this match: whoever holds the room by now may have come after all that this machine knows.
-fn Core.hear_no<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, why: Why) {
-    if !(why is .Removed | .Banned | .Elsewhere) { return () }
+fn Core.hear_no<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, p: u64, why: Why, visit: u64) {
+    if !(why is .Removed | .Banned | .Elsewhere) || is_over(visit, c.list.chairs[c.me].visit.to_u64()) { return () }
     // They are there, although they may not have spoken to this machine for long: somebody else has its chair. So the word of this one is for them.
     if p < PLACES { c.others[p].heard = c.clock }
     let boss = p < PLACES && c.sits(p, c.others[p].life) && [c.term.num, c.agreed].any({ n => n & WHO == c.others[p].life << 4 | p })
@@ -1194,12 +1222,12 @@ fn Core.hear_no<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
 /// Whoever holds the room gives it away when their player sits down at another machine. That one has to have knocked here before the room goes back to the
 /// better home. And it goes to any machine that may not be stopped at any moment when somebody knocks there whom this one does not answer: they wait for ten seconds, so it does not wait longer after a loss.
 fn Core.hand_over<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>, better: bool) -> bool {
-    if !c.room || c.agreed != c.term.num || better && c.clock < c.began + 2 * KNOCK_AGAIN { return true }
+    if !c.room || c.agreed != c.term.num || better && c.clock < c.porter.ready.1 + 2 * KNOCK_AGAIN { return true }
     let voices = c.voices()
     let (mine, missed) = (voices[0].home(), c.out_of_reach())
     for k in 0..voices.len() {
         let p = voices[k].place
-        let asked = !c.visit.on && voices[k].fit > 1 && c.others[p].said.order is .Some(x) && x.what == 3
+        let asked = !c.visit.on && voices[k].fit > 1 && c.others[p].said.order is .Some(x) && x.what == 3 && !c.is_knocked_at()
         let steady = c.hidden || c.clock > c.porter.gaps[p] + (STEADY << if asked { 0 } else { std.num.min(c.porter.losses[p].saturating_sub(1), 4) })
         // Whoever has no line to it would stand still there, and is well here.
         let cut = voices.any({ v => v.place != p && (v.hears >> p & voices[k].hears >> v.place) & 1 == 0 })
@@ -1212,9 +1240,12 @@ fn Core.hand_over<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.promise(number_above(c.top, p, c.others[p].life))
     true
 }
-/// Whether somebody has been knocking at this machine for three seconds and the room does not answer them. They may have no line to it, as at the address of a guest.
+/// Whether somebody without a chair has knocked at this machine itself in the last three seconds. If it is the one of whom a guest speaks it has its reasons for no answer, and so would the next room: it would only go from door to door.
+fn Core.is_knocked_at<W, P, C>(c: Core<W, P, C>) -> bool { c.peers.any({ x => x.here && c.clock <= x.asked + 3 * TOLD && !c.list.seats(x.who.start) }) }
+/// Whether somebody has been knocking at this machine for three seconds and the room does not answer them. They may have no line to it, as at the address of a guest. Whoever has knocked here in the last twenty
+/// seconds while the room was here has not heard its answer, or has got none, and it would be no better the next time.
 fn Core.is_asked<W, P, C>(c: Core<W, P, C>) -> bool {
-    !c.room && !c.visit.on && c.list.guests > 0 && c.peers.any({ x => x.here && c.clock <= x.asked + 2 * KNOCK_AGAIN && c.clock >= x.asks + 3 * TOLD && !c.list.seats(x.who.start) })
+    !c.room && !c.visit.on && c.list.guests > 0 && c.peers.any({ x => x.here && c.clock <= x.asked + 2 * KNOCK_AGAIN && c.clock >= x.asks + 3 * TOLD && c.clock > x.met + COME && !c.list.seats(x.who.start) })
 }
 /// The places of players whom this machine has not heard for five seconds. None as long as somebody else has just fallen silent: they may be out of reach where the room would go.
 fn Core.out_of_reach<W, P, C>(c: Core<W, P, C>) -> u64 {
@@ -1367,10 +1398,11 @@ fn Core.send_out<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, for_good
         for id in c.list.chairs[i].ids.clone() { c.list.ban(id) }
         if c.line(i) is .Some(to) && c.peers.find_index({ x => x.peer == to }) is .Some(n) { c.list.ban(c.peers[n].who.owner.clone()) }
     }
-    let start = c.list.chairs[i].start
-    if !for_good && !c.list.sent_out.contains(start) {
+    let (start, visit) = (c.list.chairs[i].start, c.list.chairs[i].visit)
+    if !for_good {
+        c.list.sent_out.retain { x => x.start != start }
         if c.list.sent_out.len() == SENT_OUT { let _ = try c.list.sent_out.remove(0) }
-        c.list.sent_out.push(start)
+        c.list.sent_out.push(Sent { start, visit })
     }
     c.list.stamp = drawn(c.mine, "stamp", c.clock)
     c.empties(i, if for_good { .Banned } else { .Removed })
@@ -1379,5 +1411,5 @@ fn Core.empties<W, P: Copy + Default, C>(mut c: Core<W, P, C>, i: u64, why: Why)
     let line = c.line(i)
     c.list.chairs[i].taken = false
     c.changed()
-    if line is .Some(to) { c.tells(to, .Some(why), c.game, true) }
+    if line is .Some(to) { c.tells(to, .Some(why), c.game, c.list.chairs[i].visit.to_u64(), true) }
 }

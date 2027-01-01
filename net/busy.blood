@@ -40,6 +40,16 @@ fn fetch(unsure: Option<Vec<Peer>>) -> Vec<Mail> needs { Net } {
     }
     out
 }
+/// What the room wants done, for whoever is about to let the lock go. What the next program of this player has to know is written down before that. So nobody hears from this machine what it says
+/// out of a room that is not noted yet. A disk may be slow, and the game must not wait for it: if there is a second thread that one writes, and what is to be said waits meanwhile, but no longer than `HOLD` steps.
+fn Core.hand_out<W, P, C>(mut c: Core<W, P, C>) -> Vec<Errand> needs { Net } {
+    if c.to_note() is .Some(past) {
+        if !c.helped { c.noted = Noted { past, written: Net.note(past), at: c.clock } }
+        else if c.clock < c.owed + HOLD { return [] }
+    }
+    std.mem.take(mut c.errands)
+}
+const HOLD: u64 = 6
 /// An errand only says that a sign is due: by now it may be another one, and what goes up is always the present one.
 fn run_errands<W: World + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(core: Shared<Mutex<Core<W, P, C>>>, errands: Vec<Errand>) needs { Net } {
     let (due, here) = (false, false)
@@ -82,22 +92,28 @@ fn Core.dialled<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core
     if c.doorway.refused is .Some(why) { c.unreached(why) }
 }
 
-/// The second thread. It looks every 8 thousandths of a second whether the game still calls `step`. When it has not for 50, the
+/// The second thread. It looks every 8 thousandths of a second whether there is something to write down, and whether the game still calls `step`. When it has not for 50, the
 /// stand-in takes in what came, runs the ticks that are due and sends, with nothing new from this player.
 fn stand_in<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: Cue + Copy + Eq + std.Portable + std.Storable>(core: Shared<Mutex<Core<W, P, C>>>) needs { Net, std.tasks.Tasks } {
     // In a page this would run before the game does, and never end.
     if std.os.target() is .Wasm { return () }
+    Shared.with_mutex(core) { mut c => c.helped = true }
     while (try std.tasks.sleep(std.time.millis(8))).is_ok() {
         let now = Net.now()
-        let (busy, unsure): (bool, Option<Vec<Peer>>) = Shared.with_mutex(core) { mut c =>
+        let (busy, unsure, past): (bool, Option<Vec<Peer>>, Option<Past>) = Shared.with_mutex(core) { mut c =>
             let busy = now > c.called + BUSY
-            (busy, if busy { c.unsure(now) } else { .None })
+            (busy, if busy { c.unsure(now) } else { .None }, c.to_note())
+        }
+        if past is .Some(p) {
+            let written = Net.note(p)
+            let errands = Shared.with_mutex(core) { mut c => c.noted = Noted { past: p, written, at: c.clock }; c.hand_out() }
+            run_errands(core, errands)
         }
         if !busy { continue }
         let mail = fetch(unsure)
         let errands = Shared.with_mutex(core) { mut c =>
             c.step(now, mail, .None)
-            std.mem.take(mut c.errands)
+            c.hand_out()
         }
         run_errands(core, errands)
     }
@@ -105,6 +121,8 @@ fn stand_in<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy 
 /// The goodbye of a program that ends: again and again, until somebody else speaks for this machine. If it is not known who that is to be,
 /// because the room may just have crashed, it waits for that first, for a second and a half at most (part 6.6).
 fn farewell<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy + Default + std.Portable + std.Storable, C: Cue + Copy + Eq + std.Portable + std.Storable>(core: Shared<Mutex<Core<W, P, C>>>) needs { Net, std.tasks.Tasks } {
+    // From here on nobody else writes anything down.
+    Shared.with_mutex(core) { mut c => c.helped = false }
     let known = false
     for k in 0..4 {
         if known && k < 3 { continue }
@@ -116,7 +134,7 @@ fn farewell<W: World + Rules<P, C> + std.Portable + std.Storable, P: Pad + Copy 
                 if k == 3 || c.may_go() { c.go() }
                 c.step(now, mail, .None)
                 known = c.leaving.0 == 0
-                (std.mem.take(mut c.errands), c.parting.len() == 0)
+                (c.hand_out(), c.parting.len() == 0)
             }
             run_errands(core, errands)
             if k < 3 { known } else { heard }
