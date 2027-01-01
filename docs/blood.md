@@ -1,10 +1,10 @@
-# What Blood 0.0.26 refuses, and what to write instead
+# What Blood 0.0.30 refuses, and what to write instead
 
 For whoever changes this library or writes a game in Blood. It has only what Blood does not say itself, or what costs hours before one understands what it says. How the language looks at all: [Blood in short](first-game.md#blood-in-short). The mistakes in the rules of a game, with the words that Blood has for them: [When Blood says no](first-game.md#6-when-blood-says-no).
 
-*(measured)*: tried out with Blood 0.0.26 on Windows. Another version may do otherwise.
+*(measured)*: tried out with Blood 0.0.30 on Windows. Another version may do otherwise.
 
-**Blood's own texts** lie in `.tools/blood-0.0.26/share/blood`: `skill/SKILL.md` is the language on a few pages, `skill/references/traps.md` its surprises, `skill/std.sig` and `skill/pkg.sig` every function of the library and of its packages, `guide/` one text for each topic. Most messages name the cure, so read them to the end. `.\b check` first tells of one line that it cannot read, then of all names that do not exist, then of all wrong types. So there can be new ones after a mend.
+**Blood's own texts** lie in `.tools/blood-0.0.30/share/blood`: `skill/SKILL.md` is the language on a few pages, `skill/references/traps.md` its surprises, `skill/std.sig` and `skill/pkg.sig` every function of the library and of its packages, `guide/` one text for each topic. Most messages name the cure, so read them to the end. `.\b check` first tells of one line that it cannot read, then of all names that do not exist, then of all wrong types. So there can be new ones after a mend.
 
 ## What passes without a word and is wrong
 
@@ -18,7 +18,6 @@ For whoever changes this library or writes a game in Blood. It has only what Blo
 
 So a change is done when one of its tests ran, not when `.\b check` says ok.
 
-- **A layer that starts a thread.** What goes into the thread may be neither what the layer was given nor its state: `worker_violation`, "captures a non-Portable value". The thread gets layers of its own, with a `provide` inside: `web/wires` does so for its look-ups. So whoever writes such a layer builds one test of it at once.
 - **A C function that the package does not name** in `ffi: Ffi { symbols: [..] }`.
 
 ## What ends the program
@@ -30,32 +29,32 @@ A whole number that overflows or goes below zero, an index out of range, a slice
 
 ## Layers and services
 
-| You want | Blood 0.0.26 | Write |
+| You want | Blood 0.0.30 | Write |
 |---|---|---|
-| a step in a layer: `let desk = Desk { .. }` | wants a written type, and one direct call of a function | `let desk: Mutex<Desk> = open_desk(app)`. Whatever is longer goes into that function |
+| a step in a layer: `let desk = std.sync.Mutex.new(Desk { .. })` | wants a written type, and a finished value or one direct call with such values | `let desk: Mutex<Desk> = open_desk(app)`. Whatever is longer goes into that function. `let desk: Desk = Desk { n: 2 }` is fine |
 | a step that changes an earlier one | refused | one function makes both and gives them back in a struct |
 | to change what a layer keeps | it is read-only | a `std.sync.Mutex<T>`, and `desk.with { mut d => .. }` |
-| one of several things behind one name | there is no `dyn`, no trait method and no `fn` in a struct can have `needs` | a service with a layer for each |
+| one of several things behind one name | there is no `dyn`, and no trait method and no function in a struct can have `needs`. Without, `f: fn(u32) -> u32` holds one that takes nothing from around it | a service with a layer for each |
 | another layer for an `extern service` in a test | refused | a small service of your own above it, and a stand-in for that: `steam.Client` |
 | `provide { std.sys.Host }` in a function | only the body of a `main` or of a `test` may | name what it uses behind `needs` |
 | to `provide` something that calls C, or an `extern service` | the same | every way to start such a program stands in its `main` |
-| a service inside the braces of `provide` in `main` | refused as soon as a layer there starts a thread: "a dedicated thread cannot reach a layer with state" | the braces hold the call of a named function: `provide { .. } { floe.play() }` |
-| `net.play` inside the block of `house.hold` | refused | a function of its own, see `floe/house/main.blood` |
+| `net.play` inside the block of `house.hold` | refused: "a layer state argument that is not a place" | a function of its own, see `floe/house/main.blood` |
+| a thread that a layer starts | it holds nothing from around it, and reaches only a `shareable service` whose layer has neither state nor a parameter | `spawn` hands over what it needs, and its function has a `provide` of its own: `web/wires/ask.blood` does so for its look-ups |
 | a function handed to C that asks a service | it cannot reach one | it writes down what it hears, and somebody else reads it |
-| two threads with `fork` | it reaches only what two threads may use at once: no layer with plain state, no `std.sys.Env`, so not the package `browser`. It cannot take over a value that must be used up, such as a server | that one runs in front and the rest in the fork, or they are two programs |
+| two threads with `fork` | it reaches no `extern service` that is not marked `shareable`, so not `std.sys.Env` and not the package `browser`. A layer with state is fine. It cannot take over a value that must be used up, such as a server | that one runs in front and the rest in the fork, or they are two programs |
 
 ## Values that must be used up
 
 A `linear` value (a server, a child process, a `Mutex`, a `Shared`, `net.Room`) has to be handed on or ended on every way out.
 
-- No `?` between making it and ending it. A failure in between is dropped with `let _ = try f()`, or caught.
-- In a test look first, end it, and `assert` afterwards.
+- No `?` between making it and ending it, unless its end stands right behind its beginning: `defer (move b).end()`. Else a failure in between is dropped with `let _ = try f()`, or caught.
+- An `assert` in between is allowed. But what a test leaves open when it fails, such as a child process, stays open: look first, end it, and `assert` afterwards, or use `defer`.
 - A `Mutex`: `let _ = std.sync.Mutex.into_inner(move m)`. A `Shared` with one in it: `Shared.release_mutex(move s)`. A second owner is `s.share()`, not `.clone()`.
 - A child, `std.sys.IoChild`: `abort` or `wait`. Start it with `own_group: true` in `std.sys.SpawnOptions`, or it outlives its parent. Once it was asked how it ended, Windows forgets its number.
 
 ## Failures
 
-- `try f()` makes a `Result` only if `f` can fail in one way. With several: `let x: Option<T> = try f()`, or `catch` with an arm for each: `try { f()? } catch { Trouble { what } => .., std.sys.IoError { path, kind } => .. }`. The same before a `match`: first the `let` with its type.
+- `try f()` makes a `Result` only if `f` can fail in one way. With several: `let x: Option<T> = try f()`, or `catch` with an arm for each: `try { f()? } catch { Trouble { what } => .., std.sys.IoError { path, kind } => .. }`. The same before a `match`: with several kinds of failure first the `let` with its type.
 - Around a `provide` it needs braces: `try { provide { L } { f()? } }`.
 - What stands right of `??` is the plain value, not another `Option`: `a() ?? b() ?? "nothing"`.
 - A failure of our own is a `pub struct Trouble { pub what: str }` with `impl std.Show`. When one ends a test, Blood names only its type. So write `assert why(try visit()) == ""`, with a helper `why` that gives the text: `assert` shows both sides.
@@ -70,13 +69,13 @@ A `linear` value (a server, a child process, a `Mutex`, a `Shared`, `net.Room`) 
 | `contains` of an array; an array whose length is a parameter | a `Vec` |
 | `match n { 0..3 => .. }` | `n if n < 3 => ..`. A constant may stand there: `steam.valve.LobbyEnter.NUMBER => ..` |
 | `println` | `std.sys.Stdio.write_out("text\n")?`, which can fail and adds no line end; `eprintln` cannot and does |
-| a closure in a `let` that uses something around it | write it right into the call that takes it |
+| a closure in a `let` that uses something around it | write it right into the call that takes it. One that uses nothing: `let f: fn(u32) -> u32 = { n => n + 1 }` |
 | two statements in one line | a `;` between them, also inside of `{ }` |
 | `assert x, "why"`; a `\` at the end of a line inside a text | nothing: there is no such thing |
 
-- `for x in list`, `for_each`, `retain` and `any` are refused when `x` cannot be copied, as with everything that carries a mark. Loop over the numbers, or over `mut list`.
-- A list out of parts of a text needs its type and its copies: `let lines: Vec<str> = [l.clone() for l in text.lines()]`. The same for a slice that is walked through or handed out: `let rest = line[at..].clone()`.
-- A list of numbers wants a type at its first one: `[30u64, 90]`. The right side of a shift has the type of the left.
+- `for x in list`, `for_each` and `[x.n for x in list]` are refused when `x` cannot be copied, as with everything that carries a mark. Loop over the numbers, or over `mut list`. `any`, `all`, `retain` and `sort_by_key` take such a list.
+- A list out of parts of a text needs its copies: `let lines = [l.clone() for l in text.lines()]`. The same for a slice that is walked through: `let rest = line[at..].clone()`.
+- A list of numbers wants a type at its first one: `[30u64, 90]`.
 - One letter is `'('`. It is compared with the elements of `std.bytes.of_str(s)`.
 - In an `if`, a form with fields needs its own parentheses: `if x == (.Code { code: 0 })`.
 - `test` is a keyword, also as the name of a field.
@@ -95,6 +94,7 @@ A `linear` value (a server, a child process, a `Mutex`, a `Shared`, `net.Room`) 
 
 - `workspace.blood` lists the members and holds the `grants`, each of them on one line. After a change of what depends on what: `.\b pkg lock`. If that stops with an empty message, `mkdir -p refs/heads refs/tags` in the Git copies in Blood's cache helps *(seen)*.
 - A package's own `caps` have to cover each one that it hands to another. Those that only its tests need stand in `test_caps`. `std.tasks.PoolTasks` needs `.Scheduler`.
+- A program brings the TLS it speaks, and a function that speaks it has `tls.Tls` among its `needs`: `tls.awslc.Sys, tls.awslc.Live` for real ones, `tls.Unaudited` in tests. `tls.awslc` is C: its `Dep` says `allow_ffi: true`, and so does each one that leads to a package with it in its `deps`. Only `main` and tests can provide it.
 - Whoever names `tls` itself writes `Dep { name: "tls", source: .Blood, caps: [.Fs] }`, for `tls.io` `[.Fs, .Net]`. The grants for `http` to these two have to go then.
 - `.\b run` wants the full name, `accept.main`.
 - **A program is a package of its own.** One that others depend on cannot be a program that provides the whole PC, and an `@export` in it would make every game above it say `allow_ffi: true`. So `tools/rooms` holds only the `main` of what lies in `net/lab`.
