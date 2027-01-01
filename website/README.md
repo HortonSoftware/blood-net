@@ -31,7 +31,21 @@ blood run start.main -- --dev     # faster, and the wasm is larger
 
 Then any web server on `out/`, for example `bunx serve out`. Never build the wasm without `BLOOD_CPU=-mno-simd128` in the environment: Blood computes some loops wrongly with the vector commands of WebAssembly ([blood#4424](https://github.com/anomalyco/blood/issues/4424)). `start.main` sets it by itself.
 
+The build ends with an error when `page.css` or the page names a file that is not there, and when blood-web's own check finds something wrong with the page.
+
 After a change of `deps`, `caps` or the members of the workspace: `blood pkg lock`. Every `Dep` that leads to `net` names its `caps`.
+
+## Publish
+
+The page is at <https://hortonsoftware.github.io/blood-net/>. GitHub Pages serves the root of the branch `gh-pages`, which has nothing but the built files:
+
+```
+blood run start.main              # the small form, out of a commit
+blood run start.branch.main       # puts out/ on the local branch gh-pages. It refuses while something here is not committed
+git push origin gh-pages
+```
+
+The results below "Try to make two worlds differ" are those of one run of `accept.main`, and they name its day. After a new run, change all of them together (`record` in `start/page.blood`).
 
 ## How it looks
 
