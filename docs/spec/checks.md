@@ -61,7 +61,9 @@ If one is not there, the test says "out/trial.exe is missing. Was it built, or h
 
 If a line of the plan differs from the first commit, if something in the clone is changed or not committed, or changes during the run, all checks run and tell what they found, but the result is "NOT ACCEPTED".
 
-**In what order:** first all builds (`Build`, 3 at once). If one fails, nothing else runs. Then what computes (`Think`, 3 at once), then what plays (`Play`, 16 at once): matches by the clock mostly wait, and would not get their time beside a computation.
+**In what order:** first all builds (`Build`, 3 at once). If one fails, nothing else runs. Then all tests, and after them the planted bugs (`Test`, one at a time): both use the whole PC by themselves. Then what computes (`Think`, 3 at once), then what plays (`Play`, 16 at once): matches by the clock mostly wait, and would not get their time beside a computation.
+
+**Real browsers start three at a time,** in all tests and for the planted bugs. Blood runs as many tests at once as the PC has processors. With 28 browsers, beside two other checks, 19 tests with a page failed, and with 14 still three *(measured)*. So both begin with `blood test --tag browser` and `BLOOD_JOBS=3`, and run the others after that.
 
 **How long:** a check is ended after 30 minutes, "all tests" and the planted bugs after three hours. The model of the agreement takes 4.3 GB of memory and 16 to 20 minutes *(measured, beside other work)*, the 100,000 matches about 13 *(reckoned from 1,000)*, the memory up to 25, the matches of lines 5 and 6 ten by the clock.
 
@@ -91,7 +93,7 @@ When a check fails, its last 40 lines stand below its name.
 | 9 | window, browser, keys, gamepad, touch, bots, friends | `whole --prove play` | "played in a window with keys and with a gamepad, in Chrome with keys, fingers and a gamepad, alone against bots to the end of a match, and with a friend, 0 worlds differ: " |
 | 9 | with and without Steam | `whole --prove steamless` | "one match came to the same end with Steam, with Steam missing and in a program without it, 0 worlds differ: " |
 | 10 | from the README to a game | `accept.stranger.main` | "made with this README and this guide; the game builds; two players meet in it: " |
-| 11 | all tests | `blood test` without a filter | at least 1,690 passed, none failed, skipped or refused |
+| 11 | all tests | `accept.suite.main` | " tests passed, every one that there is, " |
 | 11 | the linter | `blood lint` | a warning is allowed only in `vendor/` |
 | 11 | licences and notices; the last review | `accept.clean.main` | "licences, notices and the last review are in order" |
 
@@ -126,7 +128,7 @@ A check is a `Check` in the file of its part in `tools/accept`, and that file's 
 - **Every program that it starts is built in the same run,** in the turn `Build`. A build proves nothing.
 - **Its last line is an interface.** The program, `tools/accept` and part 4 say the same words. [game.md, 7.4](game.md#74-whole-games) has those of `whole` as well.
 - **It was seen to fail once,** with a mistake made for that.
-- **No filter.** A tag serves to run such tests alone, never to leave them out.
+- **No filter.** A tag serves to run such tests alone, never to leave them out. `accept.suite.main` runs those with a real browser first and then all others, and both together have to be as many as `blood test --list` names, and at least 1,800.
 
 And for a test:
 
@@ -140,7 +142,7 @@ And for a test:
 
 A test that never fails proves nothing. So `tools/accept/*.blood` holds bugs: a file, the words that stand there, the words that take their place, and the one test that has to find it. The list is part of the texts: who wants to know what a test is for looks for its name there.
 
-`.\b run accept.bugs.main` copies all files that git knows ten times into `out/bugs`. First it runs all the finders without a bug, and they have to pass. Then it plants one bug at a time and runs its finder, for at most 900 s. "N of M planted bugs found, K of them in the room" is the last line. It ends with 0 only if none was missed, at least 12 are in `net/`, and no path was named behind `--`.
+`.\b run accept.bugs.main` copies all files that git knows twelve times into `out/bugs`. First it runs all the finders without a bug, and they have to pass. Then it plants one bug at a time in each copy and runs its finder, for at most 900 s. Those that only a page in a real browser finds come last, in three copies. "N of M planted bugs found, K of them in the room" is the last line. It ends with 0 only if none was missed, at least 12 are in `net/`, and no path was named behind `--`.
 
 - The words stand exactly once in their file. The test "every bug can be planted, and the test that should find it is there" looks at that in a moment; run it after every change of a line in which a bug is planted.
 - Found means: the test ran and failed. One that does not compile finds nothing. One that is stopped by the clock finds nothing either, unless the bug says `endless: true`.

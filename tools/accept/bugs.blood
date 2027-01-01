@@ -36,31 +36,38 @@ pub fn planted() -> Vec<Bug> {
     all
 }
 
-const WORKERS: u64 = 10
+const WORKERS: u64 = 12
 
-pub fn main() -> u8 fails { std.sys.IoError } {
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let only = std.os.args()
         let bugs = [move b for b in move planted() if only.is_empty() || only.any({ start => b.file.starts_with(start) })]
-        // A test that fails without the bug as well finds nothing. All finders run at once, in a copy like those with a bug.
-        let finders: Vec<str> = []
+        // A test that fails without the bug as well finds nothing. All finders run at once, in a copy like those with a bug, and only those with a real browser by themselves.
+        let (finders, pages): (Vec<str>, Vec<str>) = ([], accept.suite.of_pages()?)
         for b in bugs { if !finders.contains(b.finder) { finders.push(b.finder.clone()) } }
         copy_to("out/bugs/0")?
         let sound = true
-        for part in in_parts(finders, 20_000) {
-            let out = look("out/bugs/0", part)?
-            // On a busy PC a page may come too late. What has passed does not run again, so this second time is for the others alone.
-            if !accept.judge(.Passes(part.len()), out).good { out = look("out/bugs/0", part)? }
-            let without = accept.judge(.Passes(part.len()), out)
-            if without.good { continue }
-            sound = false
-            std.sys.Stdio.eprintln("Without a bug the tests that should find them do not pass: ${without.says}")
-            for line in "${out.stdout}\n${out.stderr}".lines() { if line.contains("fail cases=") { std.sys.Stdio.eprintln(line) } }
+        for page in [true, false] {
+            for part in in_parts([f.clone() for f in finders if accept.suite.is_listed(pages, f) == page], 20_000) {
+                let around = accept.suite.around(if page { accept.suite.PAGES } else { 0 })?
+                let out = look("out/bugs/0", part, around)?
+                // On a busy PC a page may come too late. What has passed does not run again, so this second time is for the others alone.
+                if !accept.judge(.Passes(part.len()), out).good { out = look("out/bugs/0", part, around)? }
+                let without = accept.judge(.Passes(part.len()), out)
+                if without.good { continue }
+                sound = false
+                std.sys.Stdio.eprintln("Without a bug the tests that should find them do not pass: ${without.says}")
+                for line in accept.suite.fallen("${out.stdout}\n${out.stderr}") { std.sys.Stdio.eprintln(line) }
+            }
         }
         if !sound { return 1 }
         let missed: Vec<str> = []
-        let rounds = std.tasks.for_n_bounded(WORKERS, WORKERS) { w => hunt(bugs, w) }
-        for round in move rounds { for m in move round { missed.push(m) } }
+        // Those that only a page finds come last, and fewer at a time.
+        for page in [false, true] {
+            let (mine, workers) = ([b.clone() for b in bugs if accept.suite.is_listed(pages, b.finder) == page], if page { accept.suite.PAGES } else { WORKERS })
+            let rounds = std.tasks.for_n_bounded(workers, workers) { w => hunt(mine, w, workers) }
+            for round in move rounds { for m in move round { missed.push(m) } }
+        }
         for m in missed { std.sys.Stdio.eprintln(m) }
         let room = [b.file.clone() for b in bugs if b.file.starts_with("net/")].len()
         std.sys.Stdio.write_out("${bugs.len() - missed.len()} of ${bugs.len()} planted bugs found, $room of them in the room\n")?
@@ -68,13 +75,13 @@ pub fn main() -> u8 fails { std.sys.IoError } {
     }
 }
 
-/// One worker: every tenth bug, in a copy of its own. What was not found.
-priv fn hunt(bugs: Vec<Bug>, worker: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+/// One of so many workers: every twelfth bug, if they are twelve, in a copy of its own. What was not found.
+priv fn hunt(bugs: Vec<Bug>, worker: u64, workers: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
     let missed: Vec<str> = []
     let home = "out/bugs/$worker"
     let made: Result<(), std.sys.IoError> = if worker == 0 { .Ok(()) } else { try copy_to(home) } // the first copy is there
     for i in 0..bugs.len() {
-        if i % WORKERS != worker { continue }
+        if i % workers != worker { continue }
         let why = match made { .Err(e) => "the copy failed: $e", .Ok(_) => try_bug(home, bugs[i]) ?? "it could not be planted" }
         if why != "found" { missed.push("${bugs[i].file}: ${bugs[i].was}\n    became ${bugs[i].now}\n    ${bugs[i].finder}: $why") }
     }
@@ -120,8 +127,9 @@ fn in_parts(names: Vec<str>, most: u64) -> Vec<Vec<str>> {
 }
 
 /// Runs tests of a copy, by their names.
-priv fn look(home: str, tests: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn look(home: str, tests: Vec<str>, around: Option<Vec<str>> = .None) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
     let run = std.sys.command("blood")
+    run.env = around.clone()
     for a in ["test", "--exact"] { std.sys.arg(mut run, a) }
     for t in tests { std.sys.arg(mut run, "-k"); std.sys.arg(mut run, t) }
     std.sys.in_dir(mut run, home)

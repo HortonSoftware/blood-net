@@ -1,0 +1,58 @@
+/// Every test that there is, in two goes. Blood runs as many at a time as the PC has processors. So many browsers at once take each other's time, until some pages come too late. So whatever starts a real
+/// browser carries a tag for that, and has a go of its own in which three run at a time.
+namespace accept.suite
+
+/// How many browsers run at a time.
+pub const PAGES: u64 = 3
+/// Fewer than that, and somebody has lost a part of them.
+const LEAST: u64 = 1_800
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let (there, sum, good, pages) = (accept.tests_in(go(["--list"], 0)?, "listed="), 0u64, true, 0u64)
+        for (args, jobs) in [(["--tag", "browser"], PAGES), (["--skip-tag", "browser"], 0)] {
+            let out = go(args.to_vec(), jobs)?
+            let (told, passed) = (accept.judge(.Passes(1), out), accept.tests_in(out, "passed="))
+            if jobs > 0 { pages = passed }
+            sum += passed
+            if told.good { continue }
+            good = false
+            std.sys.Stdio.eprintln("blood test ${args[0]} ${args[1]}: ${told.says}")
+            for line in fallen("${out.stdout}\n${out.stderr}") { std.sys.Stdio.eprintln(line) }
+        }
+        good = good && sum == there && there >= LEAST && pages > 0
+        std.sys.Stdio.write_out(if good { "$sum tests passed, every one that there is, $pages of them with a real browser\n" } else { "of $there tests $sum passed, and at least $LEAST have to be there\n" })?
+        if good { 0 } else { 1 }
+    }
+}
+
+/// The names of the tests that start a real browser, as Blood lists them: the package, a dot, the name, and how deep the test stands.
+pub fn of_pages() -> Vec<str> needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    [line.clone() for line in go(["--list", "--tag", "browser"], 0)?.stdout.lines() if line.contains(DEPTH)]
+}
+const DEPTH: str = " (depth "
+pub fn is_listed(listed: Vec<str>, name: str) -> bool { listed.any({ line => line.contains(".${name}${DEPTH}") }) }
+
+priv fn go(args: Vec<str>, jobs: u64) -> std.sys.Output needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let run = std.sys.command("blood")
+    std.sys.arg(mut run, "test")
+    for a in args { std.sys.arg(mut run, a) }
+    run.env = around(jobs)?
+    std.sys.Process.run_status(run)?
+}
+/// What is around `blood test` when so many tests may run at a time. 0: as many as Blood likes.
+pub fn around(jobs: u64) -> Option<Vec<str>> needs { std.sys.Env } fails { std.Malformed } {
+    if jobs == 0 { return .None }
+    .Some(["${e.key.clone().into_str_lossy()}=${e.value.clone().into_str_lossy()}" for e in std.sys.Env.snapshot().set("BLOOD_JOBS", "$jobs")?.entries_bytes()])
+}
+
+/// Each test that did not pass, and why: Blood writes the reason in the line below its name.
+fn fallen(text: str) -> Vec<str> {
+    let (out, name): (Vec<str>, str) = ([], "")
+    for line in text.lines() {
+        if line.contains(DEPTH) { name = line.clone() }
+        if line.starts_with("  fail cases=") || line.starts_with("  timeout cases=") { out.push(name.clone()); out.push(line.clone()) }
+        if line.starts_with("refused ") { out.push(line.clone()) }
+    }
+    out
+}

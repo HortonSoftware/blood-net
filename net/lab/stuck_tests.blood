@@ -1785,6 +1785,22 @@ test "again: whoever has left may have had a tick of the newest number" {
         assert "$had: ${s.core().game != game}" == "$had: ${had != 1}"
     }
 }
+// C was sent out, and only A and B have a say in the new number. A had a tick of it and has started again. Until something is settled C may still go on without that number, with words of which nobody here knows, and nobody has heard C since. Once something is settled enough have said yes to it, and C does not matter any more.
+test "again: whoever had a say before may still go on without this number" {
+    for settled in [false, true] {
+        let s = scene(3, 1)
+        let (m, t, game, peer) = (s.num(), s.first(), s.core().game, net.Peer { id: 1_005 })
+        let n = s.names(m, 0)
+        s.lab.machines[1].core.list.chairs[2].taken = false
+        s.lab.machines[1].core.has_changed()
+        s.lab.machines[1].core.term = net.Term { num: n, from: m, start: if settled { t - 1 } else { t }, rule: s.rule([0, 1], 0), before: s.rule([0, 1, 2], 0), ..s.core().term }
+        s.lab.machines[1].core.settled = t
+        s.lab.machines[1].core.agreed = n
+        s.lab.machines[1].news.push(.Came { peer, who: who(0, 77) })
+        for k in 0..300 { if k % 20 == 5 { s.knocks(peer, false, .Some(net.Past { num: n, ..s.noted(0) })) }; s.steps(1) }
+        assert "$settled: ${s.core().game != game}" == "$settled: $settled"
+    }
+}
 // B's player has started the game again and sits here once more. Until something is settled the old program of B has a say, and only what that one had noted says how it stood. A and C have started again as well. So nobody can go on with this match, if B's old program was in it to the end.
 test "again: whoever sits here again knows of their own old program how it stood" {
     for here in [true, false] {
@@ -2325,18 +2341,18 @@ test "again: three of five start their games again, and one of the others opens 
 }
 
 // A bit falls over in the world of B, and in the next steps A, who holds the room, closes the program. B can never have the tick that its word is about. But
-// it knows that nobody else is there, and so its own world is the right one. In the second case C crashed before that: nobody knows whether it comes back.
+// it knows that nobody else is there, and so its own world is the right one. In the second case C crashed before that: nobody knows whether it comes back. In the third one C had left long before.
 test "alone: whoever is the last one left goes on by themselves, also with a world that is wrong" (seed: u64) {
-    for n in 2..4u64 {
+    for (n, left) in [(2u64, false), (3, false), (3, true)] {
         let l = started(n, Line { way: 1 + seed % 6, more: 1 }, seed)
         let game = l.at_place(0).game
-        if n == 3 { l.crash(2); l.play(20) }
+        if left { l.machines[2].core.leave(); l.play(1_300) } else if n == 3 { l.crash(2); l.play(20) }
         l.spoils(1)
         l.play(1 + seed % 3)
         l.machines[0].core.leave()
         l.play(400)
-        assert l.at_place(1).opened == (if n == 2 { 2 } else { 1 })
-        if n == 3 { assert l.at_place(1).status is .Retrying; l.machines[1].core.play_on(); l.play(20) }
+        assert l.at_place(1).opened == (if n == 2 || left { 2 } else { 1 })
+        if n == 3 && !left { assert l.at_place(1).status is .Retrying; l.machines[1].core.play_on(); l.play(20) }
         assert l.at_place(1).room && !(l.at_place(1).status is .Retrying) && l.at_place(1).game != game && l.at_place(0).game != l.at_place(1).game
     }
 }
@@ -2530,6 +2546,22 @@ test "alone: whoever has a say only in an older room may have the word of somebo
         assert "$case ${s.core().opened}" == "$case ${if case == 0 || case == 3 { 2u64 } else { 1 }}"
     }
 }
+// A has held the room twice. In the second one only A and B have a say, and B has heard no more of it than that. Now A leaves. If D had a say between the two, D may go on without the second one, whatever is settled where B stands.
+test "alone: whoever had a say before a newer number may hold the match without it" {
+    for with_d in [true, false] {
+        let s = scene(4, 1)
+        let (m, t, list, two) = (s.num(), s.first(), net.World.fresh(s.core().list), s.rule([0, 1], 0))
+        let newest = s.names(s.names(m, 0), 0)
+        for i in 2..4u64 { list.chairs[i].taken = false }
+        s.lab.machines[1].core.list = list
+        s.lab.machines[1].core.term = net.Term { rule: two, before: two, ..s.core().term }
+        s.lab.machines[1].core.trail.term = .Some(net.Term { num: newest, from: m, start: t + 3, rule: two, before: if with_d { s.rule([0, 1, 3], 0) } else { two }, ..s.core().term })
+        assert s.core().settled > s.core().term.start
+        for _ in 0..3 { s.says(0, net.Said { heir: .Some(s.life(1) << 4 | 1), ..farewell(newest, newest, t + 5) }); s.steps(1) }
+        s.steps(400)
+        assert "$with_d: ${s.core().opened}" == "$with_d: ${if with_d { 1u64 } else { 2 }}"
+    }
+}
 // C has neither a chair nor a say any more when it leaves. If its word is for E, whom B does not know, E may go on where C stood.
 test "alone: whoever had been out for long may have given their word to somebody whom nobody here knows" {
     for known in [true, false] {
@@ -2662,12 +2694,13 @@ test "again: a server starts again, and its only player goes on there" {
 // Here the server does not look for its old match: it stands there empty, with the first world. The ways of its only player find it again. In the second round
 // C plays there too and falls asleep, so the match may go on with C. In the third one the server stands up at another PC, and the first may only be asleep.
 // Then B has to press. In the fourth one C has started its game again and knocks at B's: the two go on with the world that they had. In the fifth one the first program of the server had gone on with D in a newer
-// room, and in the last one it was in another match since: so what it says does not end this one.
+// room, and in the sixth one it was in another match since: so what it says does not end this one. In the last one C had played there too, and had left long before.
 test "again: a server starts again and knows nothing of its match, and its only player goes over to it" {
-    for what in 0..6u64 {
+    for what in 0..7u64 {
         let l = served(3, Line {}, 1)
-        for i in 1..(if what % 2 == 1 && what < 4 { 3u64 } else { 2 }) { l.join(i, 0); l.play(100) }
+        for i in 1..(if what == 1 || what % 3 == 0 && what > 0 { 3u64 } else { 2 }) { l.join(i, 0); l.play(100) }
         l.play(200)
+        if what == 6 { l.machines[2].core.leave(); l.play(1_300) }
         if what == 1 { l.machines[2].asleep = l.step + 5_000 }
         if what == 3 { l.crash(2) }
         l.crash(0)
@@ -2687,7 +2720,7 @@ test "again: a server starts again and knows nothing of its match, and its only 
         if what == 2 { l.machines[2].core.admit(.Everybody); l.meet(1, 2) }
         l.play(200)
         if what == 3 { assert l.machines[1].core.opened == 2 && l.machines[1].core.world.count > 400 && l.plays(2, l.machines[1].core.game) && l.taken(0) == 1; continue }
-        if what > 0 { assert l.machines[1].core.status is .Retrying && l.taken(0) == 1; continue }
+        if what % 6 > 0 { assert l.machines[1].core.status is .Retrying && l.taken(0) == 1; continue }
         assert l.plays(1, l.machines[0].core.game) && l.taken(0) == 2 && l.machines[0].core.room && l.machines[0].core.opened == 1
     }
 }
@@ -2733,20 +2766,69 @@ test "again: whoever sits here again and has noted nothing about this match does
         assert past.game == l.at_place(0).game && [e.past.num for e in l.at_place(0).trail.ended] == (if about { [past.num] } else { [] })
     }
 }
-// C has left long ago, as one should. Then A's game crashes, and A comes back. Nobody has to press anything here either.
+// C has left as one should (0), was sent out (1), or their game has crashed and they have no say any more (2). Then, soon after that or long after it, A's game crashes, and A comes back. Nobody has to press anything here either.
 test "again: somebody had left before, and the host of the two who stayed starts their game again" {
-    let l = started(3, Line {}, 1)
-    let game = l.machines[0].core.game
-    l.machines[2].core.leave()
-    l.play(200)
-    l.crash(0)
-    l.play(100)
-    l.again(0)
-    l.join(0, 1)
-    l.play(300)
-    assert l.at_place(0).game == l.at_place(1).game && l.at_place(1).game != game && l.at_place(0).me == 0 && l.taken(1) == 2
+    for (how, ago) in [(0u64, 200u64), (0, 1_300), (1, 1_300), (2, 3_600)] {
+        let l = started(3, Line {}, 1)
+        let game = l.machines[0].core.game
+        if how == 0 { l.machines[2].core.leave() } else if how == 1 { l.machines[0].core.kick(2, false) } else { l.crash(2) }
+        l.play(ago)
+        l.crash(0)
+        l.play(100)
+        l.again(0)
+        l.join(0, 1)
+        l.play(300)
+        assert l.at_place(0).game == l.at_place(1).game && l.at_place(1).game != game && l.at_place(0).me == 0 && l.taken(1) == (if how == 2 { 3 } else { 2 })
+    }
 }
 
+// Evenings that are drawn. Up to five times something happens, and then it is calm for so long that everything is settled and seats are given up. Somebody leaves, is sent out or crashes for good. Or the door is shut, or opened
+// again. Or some crash at once, but not all: each of them starts the game again within ten seconds, because nobody knocks for longer, and goes back to one who stayed. Then all have their seats again, in one match, and nobody has
+// pressed anything. It says what happened if that is not so.
+fn calm_evening(seed: u64) -> Option<str> {
+    let r = std.rand.seeded(seed)
+    let n = 3 + r.below(4)
+    let l = started(n, Line { way: 1 + r.below(5), more: r.below(4) }, seed)
+    let (here, story, back): (Vec<u64>, str, bool) = ([i for i in 0..n], "seed $seed: $n players", false)
+    let steps = 2 + r.below(4)
+    for k in 0..steps {
+        let (i, host, long) = (here[r.below(here.len())], here.find({ k => l.at_place(k).hosts() }) ?? here[0], [400u64, 1_300, 3_700][r.below(3)])
+        let what = if k + 1 == steps && !back { 9 } else { r.below(10) }
+        if what < 3 && here.len() > 2 {
+            // Whoever crashed has a say as long as it may be needed.
+            if what == 0 { l.machines[i].core.leave(); story = "$story, $i leaves" }
+            else if what == 1 && i != host { let seat = l.at_place(i).place(); l.machines[host].core.kick(seat, false); story = "$story, $i is sent out" }
+            else { l.crash(i); long = 3_700; story = "$story, $i crashes for good" }
+            here.retain { x => x != i }
+        } else if what < 5 { l.machines[host].core.admit(if what == 3 { .Nobody } else { .Everybody }); story = "$story, door $what" }
+        else {
+            back = true
+            let (places, out): (Vec<u64>, Vec<u64>) = ([l.at_place(i).place() for i in here], [i for i in here if r.below(2) == 1])
+            if out.len() == here.len() { let _ = try out.pop() }
+            if out.is_empty() { out.push(i) }
+            let stay = [i for i in here if !out.contains(i)]
+            for i in out { l.crash(i) }
+            let wait = 30 + r.below(200)
+            l.play(wait)
+            story = "$story, ${out.len()} of ${here.len()} crash, $wait"
+            for i in out { let (to, wait) = (stay[r.below(stay.len())], r.below(400 / out.len())); l.again(i); l.join(i, to); l.play(wait); story = "$story, $i back to $to, $wait" }
+            l.play(1_200)
+            let game = l.at_place(stay[0]).game
+            for k in 0..here.len() {
+                let c = l.at_place(here[k])
+                if c.game != game || !(c.status is .Joined | .Open | .Alone) || c.place() != places[k] { return .Some("$story: ${here[k]} reads ${c.status} at ${c.place()}, not ${places[k]}") }
+            }
+        }
+        l.play(long)
+        story = "$story, $long"
+    }
+    .None
+}
+test "again: after a calm stretch whoever starts their game again is back, and nobody has to press anything" {
+    let wrong: Vec<str> = []
+    for seed in 0..8u64 { if calm_evening(seed) is .Some(story) { dbg(story.clone()); wrong.push(move story) } }
+    assert wrong.is_empty()
+}
 // B starts its game again and gets its chair, but A alone is still too few. C comes back only ten seconds later. Nobody has to press anything.
 test "again: two guests come back one after the other, and the match goes on as a new one" {
     let l = started(3, Line {}, 1)
