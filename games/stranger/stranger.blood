@@ -1,160 +1,178 @@
-/// Stranger: two players colour the tiles that they walk over. After a minute the one with more tiles wins the round.
-/// The button is a splash: it colours the nine tiles around the player at once, and then needs two seconds of rest.
+/// Lantern: two players and one lantern. Whoever carries it gathers light, but walks slower. The button is a lunge, and a lunge that
+/// reaches the carrier takes the lantern away. Who has carried it for fifteen seconds in all wins the round.
 namespace stranger
 
 pub const SEATS: u64 = 2
 pub const RULES: u32 = 1
 
-/// The field: 20 by 9 tiles of 16 by 16 dots, below a line of 16 dots for the score and above 20 dots for the foot.
-const WIDE: i32 = 20
-const HIGH: i32 = 9
-const TILE: i32 = 16
-const TOP: i32 = 16
-/// In ticks, 60 are a second.
-const ROUND: u32 = 3_600
-const REST: u32 = 120
-const SHOWN: u32 = 240
+/// How many ticks somebody has to carry the lantern to win: fifteen seconds.
+const GOAL: u32 = 900
+/// How long a lunge lasts, how long it takes from one to the next, how long a lantern that was just taken is safe, and how long the winner is shown.
+const LUNGE: u32 = 10
+const WAIT: u32 = 60
+const SAFE: u32 = 45
+const REST: u32 = 180
+/// Places count in sixteenths of a dot. This is how near is near enough to touch: 18 dots.
+const REACH: i32 = 288
 
-@derive(Copy, Default, net.Pad) pub struct Pad { x: i8, y: i8, splash: bool }
-/// `held`: how the button was in the tick before. `rest`: how many ticks until the next splash.
-@derive(net.World) pub struct Painter { @net.World(smooth: 40) x: i32, @net.World(smooth: 40) y: i32, held: bool, rest: u32, wins: u32, mark: net.Mark = net.Mark.new() }
-/// `tiles`: 0 is nobody's, 1 the first player's, 2 the second one's. `left`: ticks of this round. `over`: ticks for which the winner is still shown.
-/// `both`: whether two were there in the tick before.
-@derive(net.World) pub struct World { painters: Vec<Painter>, @net.World(value: true) tiles: Vec<u8>, left: u32, over: u32, winner: u8, both: bool }
-
+/// What one player holds down.
+@derive(Copy, Default, net.Pad) pub struct Pad { x: i8, y: i8, lunge: bool }
+/// What is heard once.
+@derive(Copy, Eq, net.Cue) pub enum Cue { Taken { who: u8 }, Won { who: u8 } }
+/// `to_x`, `to_y` is one tick of a lunge in the direction that this player went last. `held` is the button in the tick before.
+@derive(net.World) pub struct Runner {
+    @net.World(smooth: 960) x: i32, @net.World(smooth: 960) y: i32, to_x: i32, to_y: i32
+    light: u32, lunge: u32, wait: u32, held: bool, mark: net.Mark = net.Mark.new()
+}
+/// `keeper` is the seat that carries the lantern, and 2 while it stands in the middle. `both` says whether two were there in the tick before.
+/// While `rest` is not 0 the round is over, and `keeper` has won it.
+@derive(net.World) pub struct World { runners: Vec<Runner>, keeper: u64, safe: u32, rest: u32, both: bool, rng: std.rand.Rng }
 pub fn World.new() -> World {
     World {
-        painters: [Painter { x: start(i), y: TOP + TILE * HIGH / 2, held: false, rest: 0, wins: 0 } for i in 0..SEATS]
-        tiles: Vec.filled((WIDE * HIGH).to_u64(), 0), left: ROUND, over: 0, winner: 0, both: false
+        runners: [Runner { x: 1_280 + 2_560 * i.to_i32(), y: 1_440, to_x: 80 - 160 * i.to_i32(), to_y: 0, light: 0, lunge: 0, wait: 0, held: true } for i in 0..SEATS]
+        keeper: SEATS, safe: 0, rest: 0, both: false, rng: std.rand.seeded(1)
     }
 }
-fn start(seat: u64) -> i32 { if seat == 0 { 40 } else { 280 } }
-/// The next round. Who has won how often stays.
-fn World.again(mut w: World) {
-    for i in 0..SEATS { w.painters[i].x = start(i); w.painters[i].y = TOP + TILE * HIGH / 2; w.painters[i].rest = 0 }
-    for i in 0..w.tiles.len() { w.tiles[i] = 0 }
-    w.left = ROUND
+/// Everything anew, except for the chance and for who is there.
+fn World.again(mut w: World, both: bool) { w = World { both, rng: w.rng.clone(), ..World.new() } }
+/// Whether this player touches a place.
+fn World.touches(w: World, i: u64, x: i32, y: i32) -> bool {
+    let (far_x, far_y) = (w.runners[i].x - x, w.runners[i].y - y)
+    far_x * far_x + far_y * far_y <= REACH * REACH
 }
-/// How many tiles this seat has.
-fn World.count(w: World, seat: u64) -> u64 {
-    let n: u64 = 0
-    for i in 0..w.tiles.len() { if w.tiles[i].to_u64() == seat + 1 { n += 1 } }
-    n
+/// A world can come from somebody else's machine, so first every number goes into its bounds.
+fn World.mend(mut w: World) {
+    if w.runners.len() != SEATS { w = World.new() }
+    for r in mut w.runners {
+        r.x = std.num.clamp(r.x, 160, 4_960)
+        r.y = std.num.clamp(r.y, 448, 2_480)
+        r.to_x = std.num.clamp(r.to_x, -80, 80)
+        r.to_y = std.num.clamp(r.to_y, -80, 80)
+        r.light = std.num.min(r.light, GOAL)
+        r.lunge = std.num.min(r.lunge, LUNGE)
+        r.wait = std.num.min(r.wait, WAIT)
+    }
+    w.keeper = std.num.min(w.keeper, SEATS)
+    w.safe = std.num.min(w.safe, SAFE)
+    w.rest = if w.keeper == SEATS { 0 } else { std.num.min(w.rest, REST) }
 }
-/// Colours the tiles that are at most `far` away from the one on which this seat stands.
-fn World.colour(mut w: World, seat: u64, far: i32) {
-    let (column, row) = (w.painters[seat].x / TILE, (w.painters[seat].y - TOP) / TILE)
-    for r in std.num.max(row - far, 0)..std.num.min(row + far + 1, HIGH) {
-        for c in std.num.max(column - far, 0)..std.num.min(column + far + 1, WIDE) { w.tiles[(r * WIDE + c).to_u64()] = seat.to_u8() + 1 }
+/// One player walks or lunges.
+fn World.move_one(mut w: World, i: u64, pad: Pad) {
+    let (x, y) = (pad.x.to_i32(), pad.y.to_i32())
+    let most = std.num.max(x.abs(), y.abs())
+    if most > 0 { w.runners[i].to_x = 80 * x / most; w.runners[i].to_y = 80 * y / most }
+    if w.runners[i].wait > 0 { w.runners[i].wait -= 1 }
+    if pad.lunge && !w.runners[i].held && w.runners[i].wait == 0 { w.runners[i].lunge = LUNGE; w.runners[i].wait = WAIT }
+    w.runners[i].held = pad.lunge
+    if w.runners[i].lunge > 0 {
+        w.runners[i].lunge -= 1
+        w.runners[i].x += w.runners[i].to_x
+        w.runners[i].y += w.runners[i].to_y
+    } else {
+        let heavy = if w.keeper == i { 5 } else { 4 }
+        w.runners[i].x += x / heavy
+        w.runners[i].y += y / heavy
     }
 }
 
-impl net.Rules<Pad, ()> for World {
-    fn tick(mut w: World, seats: [net.Seat<Pad>], mut _cues: Vec<()>) {
-        // Any number can stand in a world that came from somebody else.
-        if w.painters.len() != SEATS || w.tiles.len() != (WIDE * HIGH).to_u64() { w = World.new() }
-        for p in mut w.painters {
-            p.x = std.num.clamp(p.x, 8, WIDE * TILE - 8)
-            p.y = std.num.clamp(p.y, TOP + 8, TOP + HIGH * TILE - 8)
-            p.rest = std.num.min(p.rest, REST)
-            p.wins = std.num.min(p.wins, 99)
-        }
-        for i in 0..w.tiles.len() { if w.tiles[i] > SEATS.to_u8() { w.tiles[i] = 0 } }
-        w.left = std.num.min(w.left, ROUND)
-        w.over = std.num.min(w.over, SHOWN)
-        w.winner = std.num.min(w.winner, SEATS.to_u8() - 1)
-
-        // As soon as two are there, all of it begins anew.
+impl net.Rules<Pad, Cue> for World {
+    fn tick(mut w: World, seats: [net.Seat<Pad>], mut cues: Vec<Cue>) {
+        w.mend()
+        // Somebody came or went: a new round. It also clears away what was on a seat that is empty now.
         let both = !(seats[0] is .Empty) && !(seats[1] is .Empty)
-        if both && !w.both { w = World.new() }
-        w.both = both
-        // A match waits for somebody whose line is down.
-        if both && (seats[0] is .Away || seats[1] is .Away) { return }
-        if w.over > 0 {
-            w.over -= 1
-            if w.over == 0 { w.again() }
+        if both != w.both { w.again(both) }
+        if w.rest > 0 {
+            w.rest -= 1
+            if w.rest == 0 { w.again(both) }
             return
         }
-        for i in 0..SEATS {
-            if seats[i] is .Empty { // what the last one left
-                w.painters[i].wins = 0
-                for t in 0..w.tiles.len() { if w.tiles[t].to_u64() == i + 1 { w.tiles[t] = 0 } }
-                continue
-            }
-            let .Here(pad) = seats[i] else { continue }
-            w.painters[i].x = std.num.clamp(w.painters[i].x + pad.x.to_i32() / 50, 8, WIDE * TILE - 8)
-            w.painters[i].y = std.num.clamp(w.painters[i].y + pad.y.to_i32() / 50, TOP + 8, TOP + HIGH * TILE - 8)
-            if w.painters[i].rest > 0 { w.painters[i].rest -= 1 }
-            let splash = pad.splash && !w.painters[i].held && w.painters[i].rest == 0
-            w.painters[i].held = pad.splash
-            if splash { w.painters[i].rest = REST }
-            w.colour(i, if splash { 1 } else { 0 })
-        }
-        // Whoever plays alone may try it for as long as they like. With two the clock runs, and if both have as many at its end, the next tile decides.
+        // Nobody gathers light against somebody whose line is down.
+        if seats[0] is .Away || seats[1] is .Away { return }
+        for i in 0..SEATS { if seats[i] is .Here(pad) { w.move_one(i, pad) } }
         if !both { return }
-        if w.left > 0 { w.left -= 1 }
-        let (one, two) = (w.count(0), w.count(1))
-        if w.left > 0 || one == two { return }
-        w.winner = if one > two { 0 } else { 1 }
-        w.painters[w.winner.to_u64()].wins += 1
-        w.over = SHOWN
+        if w.safe > 0 { w.safe -= 1 }
+        if w.keeper == SEATS {
+            // Both can reach it in the same tick. Then chance decides, not the number of the seat.
+            let first = w.rng.below(SEATS)
+            for i in [first, 1 - first] {
+                if w.keeper == SEATS && w.touches(i, 2_560, 1_440) { w.take(i, mut cues) }
+            }
+        } else {
+            let (thief, x, y) = (1 - w.keeper, w.runners[w.keeper].x, w.runners[w.keeper].y)
+            if w.safe == 0 && w.runners[thief].lunge > 0 && w.touches(thief, x, y) { w.take(thief, mut cues) }
+        }
+        if w.keeper == SEATS { return }
+        w.runners[w.keeper].light += 1
+        if w.runners[w.keeper].light >= GOAL { w.rest = REST; cues.push(.Won { who: w.keeper.to_u8() }) }
     }
 }
+fn World.take(mut w: World, i: u64, mut cues: Vec<Cue>) {
+    w.keeper = i
+    w.safe = SAFE
+    cues.push(.Taken { who: i.to_u8() })
+}
 
-const NAMES: [str; 2] = ["Red", "Blue"]
-const DISCS: [u32; 2] = [0xE4572E, 0x2B7FD4]
-const TILES: [u32; 3] = [0xF4F1E8, 0xF3B9A8, 0xA9CBEF]
+/// A tone that grows quieter: so many waves a second, for so many of 48,000 numbers a second.
+fn tone(waves: i32, long: i32) -> Vec<i16> { [((n * waves * 2 / 48_000 % 2 * 2 - 1) * ((long - n) * 4_000 / long)).to_i16() for n in 0..long] }
 
 /// What lasts from one picture to the next.
-pub struct Game { pub picture: screen.Picture = screen.Picture.new(), pub touch: screen.Touch = screen.Touch.new(), pub inviting: bool = false }
-/// One picture, sixty times a second.
-pub fn Game.frame(mut g: Game, mut room: net.Room<World, Pad, ()>) needs { net.Net, screen.Screen } {
+pub struct Game {
+    pub picture: screen.Picture = screen.Picture.new(), pub touch: screen.Touch = screen.Touch.new(), pub inviting: bool = false
+    pub mixer: screen.Mixer = screen.Mixer.new([tone(660, 4_800), tone(440, 24_000)])
+}
+pub fn Game.frame(mut g: Game, mut room: net.Room<World, Pad, Cue>) needs { net.Net, screen.Screen } {
     let (hands, view) = (screen.Screen.hands(), screen.View { wide: 320, high: 180, ..screen.Screen.view() })
     let thumb = g.touch.read(hands.fingers, view)
     room.step(Pad {
         x: std.num.clamp(hands.x + thumb.0, -127, 127).to_i8(), y: std.num.clamp(hands.y + thumb.1, -127, 127).to_i8()
-        splash: hands.button || thumb.2
+        lunge: hands.button || thumb.2
     })
+    for c in room.cues() {
+        let (sound, who) = match c { .Taken { who } => (0u64, who), .Won { who } => (1u64, who) }
+        g.mixer.play(sound, if who.to_u64() == room.me() { 256 } else { 90 })
+    }
+    g.mixer.send()
     if hands.yes && !hands.button { if room.status() is .Retrying { room.play_on() } else { room.invite(); g.inviting = true } }
     if hands.back { room.leave(); g.inviting = false }
     if hands.text != "" { room.join(hands.text.trim()); g.inviting = false }
-    let ask = if view.touch { "" } else { "Enter: invite   Ctrl+V: join   Space: splash" }
+    let ask = if view.touch { "" } else { "Enter: invite   Ctrl+V: join" }
     let hint = ask.clone()
     for d in room.doors() {
         if !g.inviting || d.way == "Steam" { continue }
         g.inviting = d.link == "" || screen.Screen.copy(d.link) is .Failed
         if g.inviting && hint == ask { hint = if d.link == "" { d.state.clone() } else { "Press a key: it copies the link" } }
     }
-    let w = room.world()
-    let ink = screen.ink(0x333333)
-    g.picture.begin(view, screen.ink(0xFFFFFF))
-    for i in 0..w.tiles.len() {
-        let at = i.to_i32()
-        g.picture.bar(at % WIDE * TILE, TOP + at / WIDE * TILE, TILE - 1, TILE - 1, screen.ink(TILES[w.tiles[i].to_u64()]))
-    }
-    for i in room.players().map({ p => p.seat }) {
-        let (x, y) = (w.painters[i].x, w.painters[i].y)
-        g.picture.disc(x, y, 6, screen.ink(DISCS[i]))
-        if w.painters[i].rest == 0 { g.picture.ring(x, y, 8, 1, ink) } // the splash is ready
-        let score = "${NAMES[i]} ${w.count(i)}, won ${w.painters[i].wins}"
-        g.picture.write(score, if i == 0 { 4 } else { 316 - g.picture.width(score) }, 4, screen.ink(DISCS[i]))
-    }
-    if w.both { g.picture.write_middle(if w.left == 0 && w.over == 0 { "Next tile wins" } else { "${(w.left + 59) / 60}" }, 160, 4, ink) }
-    if w.over > 0 {
-        g.picture.bar(90, 72, 140, 32, screen.ink(0xFFFFFF))
-        g.picture.frame(90, 72, 140, 32, ink)
-        g.picture.write_middle("${NAMES[w.winner.to_u64()]} wins", 160, 80, screen.ink(DISCS[w.winner.to_u64()]), 2)
-    }
+    g.paint(room.world(), room.players().map({ p => p.seat }))
     let foot = match room.status() {
-        .Alone => hint
-        .Retrying => "The line is down. Enter: play on without them"
-        .Joined => "You are ${NAMES[room.me()]}. Colour more tiles. Space: splash"
+        .Alone => hint, .Retrying => "The line is down. Enter: play on without them"
+        .Joined => "Carry the lantern. Space: lunge, and take it from the other"
         s => if s is .Open && g.inviting { hint } else { "$s" }
     }
-    g.picture.write_middle(g.picture.cut(foot, 312), 160, 168, ink)
-    g.picture.write(room.trouble(), 4, 20, screen.ink(0xE4572E))
-    if view.touch { g.touch.paint(mut g.picture, ink) }
+    g.picture.write_middle(g.picture.cut(foot, 312), 160, 168, screen.ink(0xB8B4C8))
+    g.picture.write(room.trouble(), 4, 20, screen.ink(0xFF6B5E))
+    if view.touch { g.touch.paint(mut g.picture, screen.ink(0xB8B4C8)) }
     screen.Screen.show(g.picture)
+}
+/// The night, the lantern, who is there, and how much light each has gathered.
+fn Game.paint(mut g: Game, w: World, here: [u64]) {
+    let (colours, names): ([u32; 2], [str; 2]) = ([0xE4572E, 0x2B7FD4], ["Red", "Blue"])
+    let flame = screen.ink(0xFFD34D)
+    g.picture.begin(screen.View { wide: 320, high: 180 }, screen.ink(0x1D1B2E))
+    let (x, y) = if w.keeper < SEATS { (w.runners[w.keeper].x / 16, w.runners[w.keeper].y / 16) } else { (160i32, 90i32) }
+    g.picture.disc(x, y, 30, flame, 50)
+    g.picture.disc(x, y, 18, flame, 60)
+    for i in here {
+        let (x, y) = (w.runners[i].x / 16, w.runners[i].y / 16)
+        if w.runners[i].lunge > 0 { g.picture.ring(x, y, 12, 2, screen.ink(0xFFFFFF)) }
+        g.picture.disc(x, y, 8, screen.ink(colours[i]))
+        // Red gathers from the left edge, blue from the right one.
+        let long = (w.runners[i].light * 140 / GOAL).to_i32()
+        let left = if i == 0 { 6 } else { 174 }
+        g.picture.frame(left - 1, 5, 142, 8, screen.ink(0x5A5670))
+        g.picture.bar(if i == 0 { left } else { left + 140 - long }, 6, long, 6, screen.ink(colours[i]))
+    }
+    g.picture.disc(x, y, 4, flame)
+    if w.rest > 0 && w.keeper < SEATS { g.picture.write_middle("${names[w.keeper]} wins", 160, 40, screen.ink(0xFFFFFF), 2) }
 }
 pub fn play() needs { net.Net, screen.Screen, std.tasks.Tasks } {
     net.play(World.new(), seats: SEATS) { mut room => let g = Game {}; while screen.Screen.next() { g.frame(mut room) } }

@@ -1,38 +1,45 @@
-# Notes of a stranger
+# Lantern: what the two texts left open
+- `README.md`: `e6c8ada9bd568f3beb4e1b3e5f30ebd6882dc7d844871e2928c1f198f0ab8b60`
+- `docs/first-game.md`: `f2752036f5d18830b7cf7c2e09203b9a3a9e9aaa754f5c4b6bf5e2ec2c946a01`
 
-SHA-256, with `\n` at the end of every line (both files had that already):
+Nothing here is marked "stuck": no place needed help from outside the texts and the files that they name. The game has the three files of part 2 and the program of part 3, with other rules, an own picture, two sounds and tests of its own.
 
-- `README.md`: `d691c75641e75e168c0ed9667622659207430880b6c98bd7b01912ee13536894`
-- `docs/first-game.md`: `c90802cae5934afa9d07cd820762f165f9d8c4be99457aca66bf6df19786d12a`
+## "Both see the same" can pass while somebody still moves
 
-I never got stuck: the first check, the first run of the tests and the first build of my files all went through. What follows is where I guessed, looked elsewhere, or did something in another way.
+Done in another way. The comparison in the guide's first test is content with any picture that both have shown at some time. When I kept the last pictures with `keep`, as part 5 proposes, the test had passed and the two files differed: one disc stood one dot further left. The guide does not say that this can be, and for a moment it looks like a fault in the rules. I added a second wait: below the light bars, where nothing moves by itself, both have to show the same in twenty looks in a row. That passes, and then the two files are the same.
 
-## Guessed
+## What the second player's press brings
 
-1. **A list written out as a `Vec`.** `table` in my tests is `[.Here(one), .Here(two)]` with the return type `Vec<net.Seat<Pad>>`. The guide only builds it with `Vec.filled` and then sets the places. It worked.
-2. **Lists in a `const`.** `const DISCS: [u32; 2] = [..]` and `[str; 2]` at the top of the file. The guide has such a list only inside of a function, and only numbers and a text as `const`. It worked.
-3. **"Is not".** The guide shows `if x is .Empty` and never the opposite. I wrote `!(seats[0] is .Empty)`. It worked.
-4. **How to use the hint about two players.** Part 2 says to keep a `bool` that says how it was in the tick before, and shows no code. I took "is there" as "is not `.Empty`", so somebody whose line comes back does not begin the match anew.
-5. **What a round does while one of two is `.Away`.** The guide says for board games that the match waits. I took that over for a game with a clock: the whole tick returns. The rule has a test, a line that really goes down has not been tried.
+Done in another way, as part 5 advises. Here light grows by itself while somebody carries the lantern, so `sum(one) != before` proves nothing. The second player walks to the lantern, and the test counts blue dots in the bar at the top. For that `blue` had to be split into the field and the bar.
 
-## Looked elsewhere
+## The refusal `untyped_literal`
 
-6. **`games\stars_more`**, which part 7 names: for `..Pad.default()` in the tests, for fields on lines of their own without commas, and to see that `room.me()` is a `u64` that can be the number in a list.
-7. **`screen\picture.blood`**, which part 7 names: that `bar` takes the top left corner, and that a `ring` of radius 8 is 17 dots across.
-8. **`screen\stage.blood`**, which part 7 names: that a button in `Hands` stays held until the next `Hands` comes. The comment above `does` in the guide says it too; I wanted to be sure.
-9. I did not need anything from `.tools`, and opened nothing there.
+The one refusal of the whole work: `let (x, y) = if .. { (a, b) } else { (160, 90) }`, where `a` and `b` are `i32`. "Blood in short" says that a number takes the type that is wanted where it stands, so I expected it to take that of the other branch. It does not. The table in part 6 has the message, and `160i32` put it right.
 
-## Done in another way
+## A disc that one can see through
 
-10. **The test for two players: "moved".** The guide's test takes any change of the picture as a sign that the second player moved. My picture has a clock, which changes it every second anyhow, so that check would have passed without any press. Mine counts the dots in the colour of the second player's tiles on the first player's screen, once for walking and once for the button. The guide says "take something that your game knows", but does not warn that a clock or anything else that moves by itself makes `sum(one) != before` worthless.
-11. **`x: 127` became `x: -127`.** My second player starts near the right edge and would have met the wall.
-12. **`SEATS` is 2, and `table` has no `.Away`.** So the two tests of the guide never see `.Away` in my game. A test of my own does.
-13. **`keep`** stands in the tests for good, with the names `stranger-one` and `stranger-two`. I looked at both pictures.
-14. **Part 4 is left out**, because nobody sits at this PC: `out\stranger.exe` is built and has never been started. So keys, window and clipboard are not tried in my game.
-15. **The folder has no short path.** The guide asks for one such as `C:\games\blood-net`; this one was given to me and is much longer. Nothing came of it.
-16. I made the files with a script in Git Bash and typed the commands of the guide in PowerShell.
+Looked elsewhere, in `screen/picture.blood`, which part 7 names. `disc` and `ring` take a last number `part`, as `tint` does. The table in part 7 mentions it only for `tint`. The glow of the lantern needs it.
 
-## Where the text and the PC differ a little
+## Somebody away in a match of two
 
-17. The last line of the tests is `ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0`. The guide says `passed=3 failed=0`; seven is right for my seven tests.
-18. With `--seeds 0:300` it skipped six tests, not "the other two": all that take no seed.
+Guessed. The guide says that a board game waits while the one whose turn it is is `.Away`. For a game without turns it leaves the choice open. Here the whole match waits, so that nobody gathers light against an empty chair. Only a test of the rules has tried this, not a line that was really cut.
+
+## Two players who reach something in the same tick
+
+Guessed. The guide's loop goes through the seats in order, so in a tie seat 0 always gets the star. With two players who start equally far from one lantern that is unfair, and the text does not mention it. Here `w.rng.below(SEATS)` says who is asked first.
+
+## A button that is down when a round begins
+
+Guessed. The guide remembers the button with `held` but does not say what it is in a new world. Here it begins as `true`, so whoever still holds the button from the last round does not lunge at once.
+
+## Two kinds of cue, one of them with no example
+
+Guessed. The guide shows an enum with one cue. I wrote `match c { .Taken { who } => (0u64, who), .Won { who } => (1u64, who) }` to choose the sound, and Blood took it. Nobody has listened to the two sounds.
+
+## The name
+
+Guessed. The guide says to write another name wherever `mine` and `Mine` stand. The package and the match are called `stranger`, and only the title of the window is `Lantern`. I took it that the title may differ.
+
+## Part 1 and part 4
+
+Done in another way. I began with `.\b check games/stranger` in place of `.\b check .`; it fetched Blood just the same. The program was built but not started, so nobody has played it in two windows.
