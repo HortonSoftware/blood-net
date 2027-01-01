@@ -23,8 +23,8 @@ pub struct Desk {
     /// What is told next, with its bytes, and where this player wants to go. `wanted`: the code of the last link that they have opened or typed, until they shut their door. Only for that
     /// room the way opens it again. `let_go`: that of the room that this machine has just left on the way there. The next sign says why.
     tidings: Vec<(net.Tiding, Vec<u8>)> = [], wishes: Vec<str> = [], wanted: str = "", let_go: str = ""
-    /// When this player was sent last to somebody else who is at home in the room of their match, and whether they are on the way there: that room stays the one of their match.
-    moved: u64 = 0, over: bool = false
+    /// When this player was sent last to somebody else who is at home in the room of their match, how long it takes until they are sent once more, and whether they are on the way there: that room stays the one of their match.
+    moved: u64 = 0, pause: u64 = 0, over: bool = false
     /// Why the server makes no room for this match.
     state: Option<net.Why> = .None
     /// What the shelf is to hold as "net-ticket". `to_write`: it does not yet. `writes`: somebody is writing it. `lost`: the code of a room where this player's other self is now.
@@ -535,7 +535,7 @@ fn Desk.is_first(d: Desk, i: u64) -> bool {
 /// company if its player is at home in another match in this room. What comes in the first second after a new sign may be from before it, by somebody whose goodbye comes next. And whoever
 /// came less than three seconds ago may have slept, and hears first that the match which goes on here is theirs.
 fn Desk.turns_to_others(mut d: Desk, i: u64) {
-    if d.sign.guests is .Nobody || !d.sign.seated.contains(d.own) || d.age - d.moved < 10 * SECOND || !d.wishes.is_empty() { return }
+    if d.sign.guests is .Nobody || !d.sign.seated.contains(d.own) || d.age - d.moved < d.pause || !d.wishes.is_empty() { return }
     let (me, age, single) = (d.visits[i].me, d.age, d.is_single())
     let gone = d.visits[i].members.count({ m => m.says & APART != 0 && d.belongs(m.met) })
     let crew = d.sign.taken + if d.sign.house.is_empty() { 0 } else { 1 }
@@ -544,7 +544,11 @@ fn Desk.turns_to_others(mut d: Desk, i: u64) {
         age - m.last < WHILE && m.last >= d.signed + SECOND && age >= m.since + WHILE && m.says & OPEN != 0
             && (m.says & OTHERS != 0 || single && m.number < me) && !d.sign.banned.contains(d.met[m.met].key)
     })
-    if there { d.moved = d.age; d.wishes = ["web:${d.visits[i].code}"] }
+    if !there { return }
+    // If that has come to nothing a moment ago, the other one may stand still for long, and this player reads of every way.
+    d.pause = if d.age - d.moved < 3 * d.pause { std.num.min(2 * d.pause, 60 * SECOND) } else { 10 * SECOND }
+    d.moved = d.age
+    d.wishes = ["web:${d.visits[i].code}"]
 }
 /// There are never more than two sockets at a time. For a third one a room that is being left goes at once, and a quest waits.
 fn Desk.rings(mut d: Desk, i: u64) needs { Pipes } {
@@ -685,9 +689,12 @@ fn Desk.speaks(mut d: Desk, i: u64) needs { Pipes } {
         for g in d.visits[i].gone { if g.1 == key { who.push(g.0) } }
         for number in who { if !d.visits[i].outs.contains(number) && Pipes.tell(d.visits[i].n, Ask.Out { who: number }.write()) { d.visits[i].outs.push(number) } }
     }
-    // Somebody who came over another way was never in this room, and may know its code all the same: the link was sent to all friends. So after a ban it is another one in any case.
-    let code = d.visits[i].code.clone()
-    if d.bans.any({ b => b.2 == code && d.age - b.1 >= 5 * SECOND }) && !d.visits[i].outs.contains(0) && Pipes.tell(d.visits[i].n, Ask.Out { who: 0 }.write()) { d.visits[i].outs.push(0) }
+    // Somebody who came over another way was never in this room, and may know its code all the same: the link was sent to all friends. So after a ban it is another one in any case. At once, but for somebody who is here:
+    // they would get the new one too, and it comes with the word to the server about them. All names of one person are banned in the same moment.
+    let (code, here): (str, Vec<str>) = (d.visits[i].code.clone(), [d.met[m.met].key.clone() for m in d.visits[i].members])
+    here.append_move([g.1.clone() for g in d.visits[i].gone])
+    let waits = [b.1 for b in d.bans if here.contains(b.0)]
+    if d.bans.any({ b => b.2 == code && (!waits.contains(b.1) || d.age - b.1 >= 5 * SECOND) }) && !d.visits[i].outs.contains(0) && Pipes.tell(d.visits[i].n, Ask.Out { who: 0 }.write()) { d.visits[i].outs.push(0) }
 }
 
 // ---- The relayed line ----

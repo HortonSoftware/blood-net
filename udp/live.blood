@@ -102,8 +102,9 @@ linear struct Desk {
     own: str = "", looked: Option<u64> = .None
 }
 /// One start of a program that was let in, or that this one called, and what the two share. All lines between the two are sealed with it, and it is kept when
-/// they are gone. So a packet from before opens nothing. `sat`: they have had a seat in the match of this program, and need its word no more.
-struct Met { badge: net.Badge, key: str, seal: net.Seal, used: u64, sat: bool }
+/// they are gone. So a packet from before opens nothing. `sat`: they have had a seat in the match of this program, and need its word no more. `out`: they were banned
+/// from one, and get into a later one only by the word that it has then.
+struct Met { badge: net.Badge, key: str, seal: net.Seal, used: u64, sat: bool, out: bool = false }
 /// What is kept of a start whose place somebody else has taken: the SHA-256 of its badge, and the count of the newest packet that has opened. Whoever comes back
 /// with it is a stranger and gets a new seal, under which nothing opens that came before.
 @derive(Copy) struct Past { who: [u8; 32], last: u64 }
@@ -155,13 +156,15 @@ priv fn Desk.pass(mut d: Desk, now: u64) { d.now = std.num.max(d.now, now) }
 
 // What the ways above want.
 
-/// Somebody who was banned knows the word, and could come back with a second start of the game, which has another key. So there is a new one, as with the code of the web link.
+/// Somebody who was banned knows the word, and could come back with a second start of the game, which has another key. So there is a new one, as with the code of the web link. But whoever was alone until now has just come
+/// into this match: its bans are from before, and nobody who was banned there ever had this word.
 fn Desk.open(mut d: Desk, sign: net.Sign) needs { std.sys.Random } {
-    if sign.banned.any({ id => !d.sign.banned.contains(id) }) {
+    let alone = d.sign.taken <= if d.sign.seated.contains(d.keys.badge.id()) { 1 } else { 0 }
+    if !alone && sign.banned.any({ id => !d.sign.banned.contains(id) }) {
         let _ = try d.before.insert(0, std.mem.replace(mut d.word, net.new_code()))
         d.before.truncate(OLD_WORDS)
     }
-    for m in mut d.met { if sign.includes(m.key) { m.sat = true } }
+    for m in mut d.met { if sign.includes(m.key) { m.sat = true } else if sign.banned.contains(m.key) { m.sat = false; m.out = true } }
     if sign.seated != d.sign.seated || sign.house != d.sign.house || sign.host != d.sign.host { d.newcomer = true }
     d.sign = sign.clone()
     d.visiting = false
@@ -379,7 +382,7 @@ priv fn Desk.refusal(d: Desk, badge: net.Badge, shown: [u8]) -> Option<net.Why> 
 /// they came by the address of somebody else, or have forgotten it with the place, after five minutes without a line.
 priv fn Desk.knows_well(d: Desk, badge: net.Badge, shown: [u8]) -> bool {
     let .Some(i) = d.known(badge) else { return false }
-    d.met[i].sat || d.before.any({ w => d.has_shown(badge, shown, w) })
+    d.met[i].sat || !d.met[i].out && d.before.any({ w => d.has_shown(badge, shown, w) })
 }
 /// Whether that is what they show who know this word.
 priv fn Desk.has_shown(d: Desk, badge: net.Badge, shown: [u8], word: str) -> bool { std.crypto.ct_eq(shown, knows(word, badge.start, d.keys.badge.start)) }

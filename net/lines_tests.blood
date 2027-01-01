@@ -9,6 +9,35 @@ layer AnyPlace: Ways needs { Ways } {
 }
 bundle OneTable = { Ways.None, Shelf.Forget, std.sys.Clock.Fixed, std.sys.Random.Fixed }
 
+/// A disk that has the note for the next start for sure only when the test says so, or not at all after five seconds.
+layer Heavy(move begun: Shared<std.sync.Channel<u64>>, move may_end: Shared<std.sync.Channel<u64>>): Shelf {
+    defer hang_up(move begun)
+    defer hang_up(move may_end)
+    fn get(_name: str) -> Vec<u8> { [] }
+    fn put(_name: str, _bytes: [u8]) -> bool { true }
+    fn keep(_name: str, _bytes: [u8]) -> bool { let _ = begun.with { c => c.send(1) }; may_end.with { c => c.recv_timeout(5_000_000_000).is_ok() } }
+}
+fn hang_up(move c: Shared<std.sync.Channel<u64>>) { Shared.release_with(move c) { move c => let _ = std.sync.Channel.into_vec(move c) } }
+test "the game does not wait while the disk takes its time with the note for the next start" {
+    let (table, begun, may_end) = (game("floe", 3), Shared.new(std.sync.Channel.new<u64>(1)), Shared.new(std.sync.Channel.new<u64>(1)))
+    provide { std.sys.Host, std.tasks.PoolTasks } { provide { Heavy(begun.share(), may_end.share()), Ways.None, Lines(table.share()) } {
+        scope {
+            let other = fork { Net.note(Past { game: 1, num: 1, me: 17, with: 1 }) }
+            let _ = begun.with { c => c.recv_timeout(5_000_000_000).is_ok() }
+            // Somebody has sat down, so where the match can be found has to be written as well.
+            table.with_mutex { mut t => t.to_write = .Some("1 x") }
+            let into: Vec<u8> = []
+            let _ = Net.next(mut into)
+            let _ = may_end.with { c => c.send(1) }
+            let in_time = (move other).join_ok()
+            assert in_time
+        }
+    } }
+    Shared.release_mutex(move table)
+    hang_up(move begun)
+    hang_up(move may_end)
+}
+
 test "a refusal that was read before the last `dial` does not answer it" {
     provide { OneTable, AnyPlace } {
         let (t, into): (Table, Vec<u8>) = (Table { game: "floe", rules: 3 }, [])

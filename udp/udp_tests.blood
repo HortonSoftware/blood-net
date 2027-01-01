@@ -1791,6 +1791,7 @@ test "after a ban the address has another word, and only whoever was in here bef
         w.cat.dial(old)
         w.run(500)
         assert w.ann.opened == 2 && w.ann.desk.door().link == old
+        w.ann.desk.open(net.Sign { taken: 2, seated: [w.ann.id(), w.ben.id()], ..sign.clone() })
         // Ben is banned. He starts the game once more beside the first one, as somebody new, and has the link that he came by.
         w.ann.desk.open(net.Sign { banned: ["steam:9", w.ben.id()], ..sign.clone() })
         let link = w.ann.desk.door().link
@@ -1798,7 +1799,7 @@ test "after a ban the address has another word, and only whoever was in here bef
         assert w.asks_in(9, old) == .Some(.NotInvited) && w.asks_in(10, link) is .None
         // Cat stood at the door, never had a seat, slept through the ban, and still has only the old link. Later she has a seat and needs no word.
         for has_seat in [false, true] {
-            w.ann.desk.open(net.Sign { seated: if has_seat { [w.ann.id(), w.cat.id()] } else { [w.ann.id()] }, banned: ["steam:9", w.ben.id()], ..sign.clone() })
+            w.ann.desk.open(net.Sign { taken: if has_seat { 2 } else { 1 }, seated: if has_seat { [w.ann.id(), w.cat.id()] } else { [w.ann.id()] }, banned: ["steam:9", w.ben.id()], ..sign.clone() })
             w.ann.close(w.ann.talks.find_index({ t => w.ann.desk.ends.any({ e => e.id == t.id && w.ann.desk.met[e.met].key == w.cat.id() }) }) ?? 9, .Silent)
             w.run(3_000)
             assert w.cat.hears() && w.cat.refused.is_empty()
@@ -1808,15 +1809,32 @@ test "after a ban the address has another word, and only whoever was in here bef
         w.ann.desk.open(sign)
         assert w.ann.desk.door().link == link
         // Of old words only the last few are kept.
-        for i: u64 in 0..20 { w.ann.desk.open(net.Sign { banned: ["steam:${20 + i}"], ..sign.clone() }) }
+        for i: u64 in 0..20 { w.ann.desk.open(net.Sign { taken: 2, seated: [w.ann.id(), w.cat.id()], banned: ["steam:${20 + i}"], ..sign.clone() }) }
         assert w.ann.desk.before.len() == OLD_WORDS && w.ann.desk.door().link != link
         (move w).end()
     }
 }
+// Ann has sent her address to a friend, and goes into the match of somebody else, in which others were banned before. She has two names there, one of them from Steam.
+test "whoever goes into a match in which somebody was banned before keeps their own address" {
+    provide { Pretend } {
+        let w = new_world()
+        let mine = net.Sign { guests: .Invited, seats: 4, taken: 1, seated: [w.ann.id(), "steam:7"] }
+        w.ann.desk.open(mine)
+        let link = w.ann.desk.door().link
+        let sign = net.Sign { taken: 2, seated: [w.ben.id(), w.ann.id(), "steam:7"], banned: ["steam:9"], host: .Some(net.Peer { id: 1 }), ..mine.clone() }
+        w.ann.desk.open(sign)
+        assert w.ann.desk.door().link == link
+        // Whoever is banned from now on was in there with her, and may know it.
+        w.ann.desk.open(net.Sign { banned: ["steam:9", "steam:8"], ..sign.clone() })
+        assert w.ann.desk.door().link != link
+        (move w).end()
+    }
+}
 // Ben had a seat at Ann's, and his line was away for so long that somebody else has it and Ben has forgotten her word with the place. His own list still names her, so he calls: he was here, and gets in (0). Also when she
-// first knew him by name and met him only then (1). Not when he only stood at the door before (2), has started the game anew (3), or is banned (4).
+// first knew him by name and met him only then (1). Not when he only stood at the door before (2), has started the game anew (3), or is banned (4). And not into her next match, when he was banned from the last one: neither
+// without a word (5) nor with the one that he had (6).
 test "whoever had a seat here gets in without the word" {
-    for how in 0..5u64 {
+    for how in 0..7u64 {
         provide { Pretend } {
             let w = if how == 2 { new_world() } else { seated_world() }
             let sign = net.Sign { guests: .Invited, seats: 2, taken: 2, seated: [w.ann.id(), w.cat.id()] }
@@ -1828,8 +1846,9 @@ test "whoever had a seat here gets in without the word" {
                 assert w.ann.hears() && w.ben.hears()
             }
             if how == 3 { w.ben.starts_again(2) }
+            if how >= 5 { w.ann.desk.open(net.Sign { banned: [w.ben.id()], ..sign.clone() }) }
             w.ann.desk.open(net.Sign { banned: if how == 4 { [w.ben.id()] } else { [] }, ..sign.clone() })
-            for h in mut w.ben.desk.homes { h.word = "" }
+            if how != 6 { for h in mut w.ben.desk.homes { h.word = "" } }
             if how == 3 { w.ben.dial("10.0.0.1:4433") } else { w.ben.desk.open(net.Sign { guests: .Nobody, seats: 3, taken: 2, seated: [w.ann.id(), w.ben.id()], host: .Some(net.Peer { id: 1 }) }); w.ann.close(0, .Silent) }
             w.run(3_000)
             assert "$how ${w.ben.hears()}" == "$how ${how < 2}"

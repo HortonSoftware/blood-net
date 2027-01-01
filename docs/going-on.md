@@ -42,7 +42,7 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio } {
 
 It has no black window beside it any more. If it ends by itself, `start out\mine.exe -RedirectStandardError out\why.txt` writes down what went wrong.
 
-`room.invite()` opens the door on all ways at once, `room.doors()` has one line for each, and `room.join(..)` takes any of the links. All ways lead into the same match. A way that does not work says so at its door and disturbs nothing else.
+`room.invite()` opens the door on all ways at once, `room.doors()` has one line for each, and `room.join(..)` takes any of the links. All ways lead into the same match. A way that does not work says so at its door and disturbs nothing else. After a `ban(seat)` the link and the address are new ones, because whoever is out knows the old ones. Send the new one to friends who have not come yet.
 
 | Way | Who can come | What it takes |
 |---|---|---|
@@ -113,7 +113,7 @@ Then:
 out\mine-server.exe --rooms 4 --port 4433 --address 203.0.113.7 --meeting https://play.example.org --folder out\server
 ```
 
-It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints its links once more. The one over the meeting server is still good. The other ones are new, so give those out again. Whoever was playing when it fell over plays on without it, and has to leave and open the link once more to meet those who come now. When somebody is banned the room gets new links as well, and prints them: with the old one over the meeting server they could come back. By address this server lets in everybody, so there a ban holds only for the copy of the game that they had. Ctrl+C says goodbye to everybody, and their matches go on among them.
+It prints a line for each room and each way, such as `room 1  Address: 203.0.113.7:4433/ABCDEFGHJK`. These links are what you give to people. Each room takes two UDP ports, from the one that you name upwards. A room that everybody has left begins again with its first world. One that falls over, or stands still for ten seconds, is started afresh and prints its links once more. The one over the meeting server is still good. The other ones are new, so give those out again. Whoever was playing when it fell over plays on without it, and has to leave and open the link once more to meet those who come now. When somebody is banned the room gets new links as well, and prints them: with the old one over the meeting server they could come back. By address this server lets in everybody, so there a ban holds only for the copy of the game that they had. Nobody who plays can send somebody out here, because that is up to the host, and the host is this program. What it shall do about somebody who spoils the match is a rule of your own. It goes beside `room.step`: `for seat in [p.seat for p in room.players() if is_unwanted(p)] { room.ban(seat) }`, where `p.id` and `p.name` say who they are. Ctrl+C says goodbye to everybody, and their matches go on among them.
 
 Each room keeps its key in the folder behind `--folder`. By it players know your server again, so give it to nobody, and keep it out of Git.
 
