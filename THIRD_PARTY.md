@@ -11,7 +11,7 @@ blood-net that holds one of them passes on its notice: this file is all it takes
 | The four sample messages of RFC 5769 | `vendor/rtc/stun_tests.blood`, never in a game | Copyright (c) 2010 IETF Trust and the persons identified as the document authors | Simplified BSD, below |
 | QUIC, HTTP/3 and WebTransport | `bquic`, fetched from https://github.com/deepso7/bquic at tag `v0.4.1`, commit `f4cda26be2167f39a2c97dc558dc78478321ba63`, linked into every program that lets pages in over WebTransport; parts of it come from [Blood](https://github.com/anomalyco/blood) | Copyright (c) 2026 Deepso; Copyright (c) 2026 Anomaly | MIT, below |
 | Blood's standard library, runtime and packages | fetched by `tools/setup.ps1`, linked into every program that is built here | Copyright (c) 2026 Anomaly | MIT, below; the parts others made are named in `.tools/blood-0.0.30/THIRD-PARTY-NOTICES.md`, which belongs beside every game you give away |
-| [AWS-LC](https://github.com/aws/aws-lc) 5.19.0, the TLS with which a program for Windows talks to the meeting server | `tls.awslc` of Blood, which fetches it ready-made from https://github.com/anomalyco/awslc, version `v5.19.0-1`, and compares its SHA-256. It is linked into every program that names this package, and never into a page | Copyright Amazon.com, Inc. or its affiliates; Google Inc.; The OpenSSL Project; Eric Young; the others named below | Apache License 2.0, ISC, BSD and MIT, below |
+| [AWS-LC](https://github.com/aws/aws-lc) 5.19.0, the TLS with which a program for Windows talks to the meeting server | `tls.awslc` of Blood, which fetches it ready-made from https://anoma.ly/release/awslc/files/, version `v5.19.0-1` of https://github.com/anomalyco/awslc, and compares its SHA-256. It is linked into every program that names this package, and never into a page | Copyright Amazon.com, Inc. or its affiliates; Google Inc.; The OpenSSL Project; Eric Young; the others named below | Apache License 2.0, ISC, BSD and MIT, below |
 | The eight root certificates by which a game on a PC knows the meeting server | `web/wires/ask.blood`, as text: ISRG Root X1 and X2 from https://letsencrypt.org/certs/, YE and YR from https://letsencrypt.org/certs/gen-y/, GTS Root R1 and R4 from https://pki.goog/repo/certs/, SSL.com TLS ECC and RSA Root CA 2022 from https://repo-certs.ssl.com/repo/certs/ | Internet Security Research Group (Let's Encrypt); Google Trust Services; SSL Corporation | given out to be trusted. None of https://letsencrypt.org/certificates/, https://pki.goog/repository/ and https://www.ssl.com/repository/ asks for a notice |
 | Microsoft's runtime for programs in C | `libvcruntime`, from the C++ build tools of whoever builds, linked into a program whose package names it, so that it starts on a Windows without `VCRUNTIME140.dll` | Copyright (c) Microsoft Corporation | The terms of Microsoft's C++ build tools, which whoever builds has agreed to |
 | Zig 0.17.0, for the compiler and linkers inside it | fetched by `tools/setup.ps1`, used to build, not in this repository. A program that is built with it may hold small pieces of its runtime `compiler_rt` | Copyright (c) Zig contributors; LLVM project | MIT, below; what comes from LLVM: Apache License 2.0 with LLVM exceptions, which asks for no notice in a program that was built with it |
@@ -256,8 +256,8 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## AWS-LC
 
-What AWS-LC says about its parts and their authors, word for word. Left out is what it uses only for its own tests, and the texts of the Apache License 2.0 and
-the MIT License, which stand above.
+What AWS-LC says about its parts and their authors, word for word. Left out is what it uses only for its own tests, the texts of the Apache License 2.0 and
+the MIT License, which stand above, and the text of MIT-0, which asks for no notice.
 
 ````
 AWS Libcrypto (AWS-LC)

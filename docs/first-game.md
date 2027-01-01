@@ -105,10 +105,10 @@ From the top:
 
 - **`SEATS`** and **`RULES`**: only games in which both are the same can meet.
 - **`Pad`** is what one player holds down: whole numbers and `bool`s, at most 128 bits. It goes out sixty times a second, so a lost packet loses nothing.
-- **`World`** is everything that the rules read and change. It holds numbers, `bool`s, texts, `Vec`s, `Option`s, and structs and enums of these. Each struct of yours gets the line `mark: net.Mark = net.Mark.new()`: with it Blood refuses code that changes a copy by mistake. A list of plain numbers, such as the cells of a board, has no mark: put `@net.World(value: true)` in front of it, and change it only through the world, `w.cells[3] = 1`. `smooth: 40` makes a number move evenly on every screen; a jump of more than 40 stays a jump.
+- **`World`** is everything that the rules read and change. It holds numbers, `bool`s, texts, `Vec`s, `Option`s, and structs and enums of these. Each struct of yours gets the line `mark: net.Mark = net.Mark.new()`: with it Blood refuses code that changes a copy by mistake. `World` itself needs the line only if nothing in it has a mark. Here its runners have one; a world of numbers and plain lists, such as a board, gets the line too. It never does harm. A list of plain numbers, such as the cells of a board, has no mark: put `@net.World(value: true)` in front of it, and change it only through the world, `w.cells[3] = 1`. `smooth: 40` makes a number move evenly on every screen; a jump of more than 40 stays a jump.
 - **`tick`** is the rules: one sixtieth of a second, for all players at once. `seats[i]` is `.Here(pad)` for somebody who plays, `.Away` for somebody whose line is down or whose program has done something else for more than a second, `.Empty` for nobody. Between two people a seat is `.Empty` for at least one tick: that is the moment to clear away what the last one left. The rules do not say who has just come. For a match that begins anew as soon as two are there, keep a `bool` in the world that says how it was in the tick before, and compare.
 - **`Game.frame`** is one picture. Ask `hands` once in it and hand the answer on, because a press is told only once. `room.step(pad)` takes in what came and runs the ticks that are due. `room.world()` is what you paint. Painting never changes the world.
-- **`room`** is the match. `invite` opens the door to people who were invited, and `doors` then has a link for them. `join` takes a link. `leave` goes out and plays on alone. `play_on` goes on without people whose line is down.
+- **`room`** is the match. `invite` opens the door to people who were invited, and `doors` then has a link for them. `join` takes a link. `leave` goes out and plays on alone. `play_on` goes on without people whose line is down. Somebody new gets the lowest free seat, and a program that has just started sits on seat 0. So in a first match the one who invites has seat 0 and the one who joins seat 1. Later that can be otherwise, because whoever leaves keeps the number of their seat: who opened the match is the one with `host` in `room.players()`.
 
 **`games\mine\mine_tests.blood`** lets the PC try it. Take it as it is; part 5 says what it does:
 
@@ -237,7 +237,7 @@ pub fn main() needs { std.sys.Env } {
 
 `udp.Live(4433, "127.0.0.1")` is the way for other programs on this PC. `net.game("mine", mine.RULES)` is the name of your game and the number of its rules.
 
-`.\b build` wants the full name of `main`, `mine.pc.main`; `.\b test` wants the folder, `games/mine`.
+`.\b build` wants the full name of `main`, `mine.pc.main`; `.\b test` wants the folder, `games/mine`. So does `.\b check games/mine`: it reads only your game and what it uses, and says quickly whether Blood takes it.
 
 ## 4. Two players
 
@@ -275,7 +275,7 @@ The last line counts: `passed=3 failed=0`. What it calls `refused` did not even 
 - **rules: a tick takes nothing but its world and the presses** plays ten seconds. Type `.\b test games/mine --engine vm --tag rules` as well: then Blood refuses rules that take the time, chance or anything else from outside, also where the first check cannot see it.
 - **rules: no world and no press ends a tick** writes wild numbers into matches that run. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program. If it fails, Blood writes a very long line of numbers, by which it finds the same match again. Do not read it: type `.\b test games/mine --engine native`, that names the line of your game. With `--seeds 0:300` behind it, it tries 300 matches instead of eight, and skips the other two tests.
 
-Keep all three in your own game. The last one fits every game as it is. In the first one `blue(..) > 50` is "the disc of the second player is there", and `x: 127` is what that player then does: take something that your game knows. It compares the two pictures above the foot, so paint nothing there that only one of the two sees. In the second one, change what is pressed and what must have come of it.
+Keep all three in your own game. The last one fits every game as it is. In the first one `blue(..) > 50` is "the disc of the second player is there", and `x: 127` is what that player then does: take something that your game knows. If anything in your game moves by itself, a clock for example, `sum(one) != before` is true although nobody has pressed anything. Then count what only this press brings, as `blue` counts dots: the tiles in that player's colour, for example. The test compares the two pictures above the foot, so paint nothing there that only one of the two sees. In the second one, change what is pressed and what must have come of it.
 
 **To see what the two see**, without a window, put this into the tests, and `keep(one, "one")` and `keep(two, "two")` in front of the line with `one.with_mutex { mut s => s.open = false }`. When the test is through, `out\one.png` and `out\two.png` are the last picture of each:
 
@@ -294,7 +294,6 @@ It stops at the first thing it does not like, says where, and mostly how to put 
 | It says | You wrote | Write |
 |---|---|---|
 | `.clone()` on a type parameter needs `std.Clone` in its bounds | `let r = w.runners[0]`, or `for r in w.runners` | `w.runners[0].points += 1`, `for r in mut w.runners { r.points += 1 }`, or `for i in 0..w.runners.len()` and `w.runners[i]`. A thing with a mark is never copied |
-| a cell view argument that is not a place cannot be expanded yet | `if w.runners.any({ r => r.points > 3 })` | a loop: `for i in 0..w.runners.len() { if w.runners[i].points > 3 { .. } }` |
 | this call needs `std.sys.Clock`, which the enclosing definition does not hold | the time in a rule | count ticks in the world, 60 are a second |
 | the same with `std.sys.Random` | chance from outside in a rule | `w.rng.below(6)`: the world has its own chance |
 | Runner: a change to a copy would be lost without a word | a struct in the world without a mark | `mark: net.Mark = net.Mark.new()` in it |

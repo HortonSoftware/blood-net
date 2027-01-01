@@ -74,7 +74,7 @@ A `linear` value (a server, a child process, a `Mutex`, a `Shared`, `net.Room`) 
 | `assert x, "why"`; a `\` at the end of a line inside a text | nothing: there is no such thing |
 
 - `for x in list`, `for_each` and `[x.n for x in list]` are refused when `x` cannot be copied, as with everything that carries a mark. Loop over the numbers, or over `mut list`. `any`, `all`, `retain` and `sort_by_key` take such a list.
-- A list out of parts of a text needs its copies: `let lines = [l.clone() for l in text.lines()]`. The same for a slice that is walked through: `let rest = line[at..].clone()`.
+- A list out of parts of a text needs its copies: `let lines = [l.clone() for l in text.lines()]`.
 - A list of numbers wants a type at its first one: `[30u64, 90]`.
 - One letter is `'('`. It is compared with the elements of `std.bytes.of_str(s)`.
 - In an `if`, a form with fields needs its own parentheses: `if x == (.Code { code: 0 })`.

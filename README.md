@@ -4,7 +4,7 @@ Multiplayer for games written in [Blood](https://blood-lang.org). Friends join o
 
 You write the rules of a game once, as if everybody sat at one PC. blood-net runs them on every player's machine and carries only what each of them holds down. One of the players' machines holds the room, so a match needs no server, and when that player leaves, the others play on.
 
-[Floe](floe) is a whole game made with it: up to four round animals on a floe of ice that breaks away at the edge, one stick, one button, and bots on the empty seats.
+[Floe](floe) is a whole game made with it: up to four round animals on a floe of ice that breaks away at the edge, one stick, one button, and bots on the empty seats. You can play it in your browser on [the project's page](https://hortonsoftware.github.io/blood-net/), where four copies of it share one match: crash the host there, or make the network worse, and see what the match does.
 
 ![Four animals with hats on a floe of ice. At its left edge the ice is cracking, and one of them has fallen into the water.](docs/floe.png)
 

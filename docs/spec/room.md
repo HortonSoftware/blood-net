@@ -2063,7 +2063,7 @@ A cue that comes from another player's press moves by as much as the press was l
 
 # 9. What a world is made of
 
-`@derive(net.World)` stands above every struct and every enum in the world. Code: `net/world.blood`, `net/pad.blood`, `net/cue.blood`. The folder `tools/refused` makes each mistake once, and its `messages.txt` holds what the author reads: 33 of 33 are refused, word for word (11.7).
+`@derive(net.World)` stands above every struct and every enum in the world. Code: `net/world.blood`, `net/pad.blood`, `net/cue.blood`. The folder `tools/refused` makes each mistake once, and its `messages.txt` holds what the author reads: 32 of 32 are refused, word for word (11.7).
 
 ## 9.1 What may be in it
 
@@ -2130,7 +2130,6 @@ The price is that the usual loops do not work on marked things: 1.9, point 1.
 | `std.sys.Clock.now()` or `std.rand.below(...)` in a tick, also inside a helper; files, network, printing, arguments, threads, a global that changes, raw memory, C | this call needs `std.sys.Clock`, which the enclosing definition does not hold. For the others the name of that service, or that it is not allowed | A tick takes nothing from outside |
 | `let foe = w.foes[0]`; `for f in w.foes`; `w.clone()` | `.clone()` on a type parameter needs `std.Clone` in its bounds ... | This thing has a mark and is not copied. Read it by number |
 | `for f in w.foes { f.hp -= 1 }` | cannot mutate local `f` through an immutable borrow ... | `for f in mut w.foes` |
-| `w.foes.any { ... }` | a cell view argument that is not a place cannot be expanded yet | Walk through it by number |
 | A function or a handle in the world | no impl of `net.World` for `fn(u64) -> u64` | Not in a world |
 | `open` without `close` | linear value `room` must be consumed before scope exit | |
 
@@ -2480,7 +2479,7 @@ A test that never fails proves nothing. So every rule of `net` has a bug that ta
 
 **A bug that no test finds is a question.** There are three answers:
 
-- Another test finds it already. Then the row only has to name that one. So it was with eight of those 21.
+- Another test finds it already. Then the row only has to name that one. So it was with ten of those 21.
 - Another rule covers the case. Then the condition may be unnecessary, and it goes, instead of a scene being made up for it. The exception is a second lock that is kept on purpose, as in 6.3, rule 4.
 - The test is missing. Then it needs a scene in which only this rule helps.
 
@@ -2566,7 +2565,7 @@ It ends with 0 only if every match went on and each of these rows keeps to that.
 
 It also writes, and does not judge, how it is farther away: with one of those who are left at 350 ms and the others near, and with everybody at 350, 417, 517 and 617 ms.
 
-**What the compiler refuses**: `accept.refused.main` copies the folder `tools/refused` beside `net` into `out/refused`, runs `blood check` there, and passes if every line of `messages.txt` that begins with `[` comes out word for word, and no other: 33 of 33. The folder lies outside of `workspace.blood` on purpose, because a package that is refused would stop everything. A new version of Blood may word its messages differently; then `messages.txt` and 9.6 follow. The same program looks for the words `target_os` and `to_bits` in Floe's rules (9.7).
+**What the compiler refuses**: `accept.refused.main` copies the folder `tools/refused` beside `net` into `out/refused`, runs `blood check` there, and passes if every line of `messages.txt` that begins with `[` comes out word for word, and no other: 32 of 32. The folder lies outside of `workspace.blood` on purpose, because a package that is refused would stop everything. A new version of Blood may word its messages differently; then `messages.txt` and 9.6 follow. The same program looks for the words `target_os` and `to_bits` in Floe's rules (9.7).
 
 **The guard for rules**: `blood test --engine vm --tag rules` (9.7).
 

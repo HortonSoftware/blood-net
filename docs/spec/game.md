@@ -540,7 +540,7 @@ The loop of a game in a window is `while screen.Screen.next() { .. }`. In a page
 
 `window/window.blood`: the layer `Live(title)`, and for tests `Hidden(title, strokes, leans)`: a real window with a real picture that nobody ever sees. It makes no sound, leaves the clipboard alone and looks neither at the real keyboard nor at real gamepads: `strokes`, each a `Stroke { turn, key, down }`, are posted to the window as Windows posts keys; `leans`, each a `Lean { turn, buttons, x, y }`, stand in for what XInput would say. `turn` counts the calls of `next`, from 1. What only a window that is shown can prove, the tests of `window` try on a desktop of their own, which Windows never puts on the screen. There the graphics driver refuses `wglMakeCurrent`, so two things stay for a person: that the window comes with its first picture, and the box about a missing driver.
 
-In `main`: `provide { window.Windows, window.Live("Floe") } { floe.play() }`. `window.Windows` is a bundle of all functions of Windows that it uses. In a test of the package `window` itself Blood refuses the bundle, "unsupported construct: provide" *(measured)*; there they are named one by one: `User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own`, and a layer of `Device`, the small service between the 16 blocks and `waveOut`. In the bundle that is `Loudspeaker`. In tests it is `Mute`, with which a test fails if somebody opens it, or a device made of memory.
+In `main`: `provide { window.Windows, window.Live("Floe") } { floe.play() }`. `window.Windows` is a bundle of all functions of Windows that it uses. The tests of the package `window` name them one by one, `User32, Kernel32, Memory, Gdi32, OpenGl, XInput, WinMm, Own`, because they want another layer of `Device`, the small service between the 16 blocks and `waveOut`. In the bundle that is `Loudspeaker`. In tests it is `Mute`, with which a test fails if somebody opens it, or a device made of memory.
 
 **Two threads, so that a dragged window does not stop the match.** Windows holds on to the thread of a window for as long as somebody drags it, sizes it or has its menu open: it runs a loop of its own in there *(read: Microsoft, WM_ENTERSIZEMOVE)*. So the window has a thread that does nothing else, and the game never runs on it. While the window's thread stood still for five seconds, the game painted on and never waited 100 ms for a picture *(measured)*.
 
@@ -1030,7 +1030,7 @@ What the small game does, and why. An author copies it, so each of these is a pa
 | 3. The program | Two files, whole |
 | 4. Two players | Build, start twice, five steps, each with the words that the foot shows. What to do if a game ends by itself or the program is gone |
 | 5. Let the PC try it | One command, what each test shows, `--engine vm --tag rules` |
-| 6. When Blood says no | Fifteen rows: what it says, what one wrote, what to write. The words are the beginning of Blood's own; for what `net` refuses they stand in `tools/refused/messages.txt`. Behind them what only shows when it happens |
+| 6. When Blood says no | Fourteen rows: what it says, what one wrote, what to write. The words are the beginning of Blood's own; for what `net` refuses they stand in `tools/refused/messages.txt`. Behind them what only shows when it happens |
 | 7. Make it yours | A button, an end, eight players, a sound, a press that happens once, a save, which begins with a number that says what its world is made of. Each line of code stands in `games/stars_more/more.blood`. Then what else there is, with the file of each |
 | Blood in short | The language in a few lines, and where the rest stands |
 | A repository of your own | The folders and `workspace.blood` |
@@ -1104,7 +1104,7 @@ of every line, then every place where you had to guess, look elsewhere, or do so
 
 **Notices.** The letters, the animals, the sounds and the tune are ours, written for this game. `rules.stir` mixes a number as SplitMix64 does, a public recipe of three lines whose author gave it to everybody. What goes out with others' work in it:
 
-- **`floe.exe` and the other programs**: WebRTC, P-256, `bquic`, the root certificates and Blood come in through the ways and stand in `THIRD_PARTY.md`. The piece of Microsoft's C runtime that `libvcruntime` puts in (5.2) has a line there, which names the programs that hold it. Valve's DLL lies in no repository.
+- **`floe.exe` and the other programs**: WebRTC, P-256, `bquic`, the root certificates and Blood come in through the ways and stand in `THIRD_PARTY.md`. So does AWS-LC, in the programs that talk to a meeting server. The piece of Microsoft's C runtime that `libvcruntime` puts in (5.2) has a line there, which names the programs that hold it. Valve's DLL lies in no repository.
 - **A page** holds Blood's library and runtime, and pieces of musl and FDLIBM with them. So `floe.tools.main -- page` puts `notices.txt` into `out/page` and `out/stars`: `LICENSE` and `THIRD_PARTY.md` of this repository, then `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt` of `.tools/blood-0.0.30`, one after the other. The meeting server hands it out, and `index.html` names it.
 
 No grant and no package from outside is needed for any of this in `workspace.blood`.
