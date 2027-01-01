@@ -508,6 +508,8 @@ fn Evening.accepts(e: Evening, who: u64, host: u64) {
     e.valve.with_mutex { mut v => v.accept(who, host) }
     if !e.does_run(who) { e.starts(who, .Nobody) }
 }
+/// Whether a private lobby takes in only whoever was invited.
+fn Evening.is_locked(e: Evening) -> bool { e.valve.with_mutex { mut v => v.habits.locked } }
 /// Changes what the players of the match of `me` have agreed on.
 fn Evening.agrees(e: Evening, me: u64, guests: net.Guests) { e.world.with_mutex { mut w => let at = w.players[me].at; w.matches[at].guests = guests } }
 /// `host` removes somebody, or bans them, as a room does: the seat goes at once, and what is left of the lines 2 s later.
@@ -1117,13 +1119,14 @@ impl Story for Kinds {
         ] {
             e.agrees(1, guests)
             e.wait(1_100)
-            e.is((e.lobby(1).kind, e.lobby(1).joinable), (kind, open), "the lobby for $guests")
+            e.is((e.lobby(1).kind, e.lobby(1).joinable), (kind, true), "the lobby for $guests")
             e.is(e.door(1), net.Door { way: "Steam", open, state: state.clone(), link: e.link(1) }, "the door for $guests")
         }
-        // Nobody means nobody, invited or not.
+        // Nobody means nobody, invited or not. That the room says, because Steam would keep out those who have a seat as well.
         e.accepts(2, 1)
-        e.wait(1_500)
-        e.is(e.no(2), "This match is only for people who were invited.", "what Ben reads")
+        e.wait(9_000)
+        let news = e.news(2)
+        e.is(news.contains("no: Closed"), true, "whether Ben is turned away: $news")
         e.agrees(1, .Invited)
         e.wait(5_000)
         e.accepts(2, 1)
@@ -1415,18 +1418,21 @@ impl Story for BackThroughTheDoor {
         let link = e.link(1)
         e.agrees(1, .Nobody)
         e.wait(9_000)
-        e.is(e.lobby(1).joinable, false, "whether the lobby lets anybody in while all of them are there")
-        e.crashes(2)
-        e.wait(9_000)
-        // Steam knows no exceptions. So the lobby is open until Ben is in it, and the room turns away whoever has no seat. Where a private lobby is locked Steam does.
-        e.is((e.lobby(1).joinable, e.lobby(1).kind), (true, steam.valve.k_ELobbyTypePrivate), "the lobby while Ben is missing")
+        // Steam knows no exceptions. So the lobby takes in whoever comes, and the room turns away whoever has no seat. Where a private lobby is locked Steam does.
+        e.is((e.lobby(1).joinable, e.lobby(1).kind), (true, steam.valve.k_ELobbyTypePrivate), "the lobby behind a shut door")
         e.tells(4, .Dial(link))
         e.wait(9_000)
         e.is(e.news(4).contains("no: Closed") || e.no(4) == "This match is only for people who were invited.", true, "whether Dan is turned away")
-        e.starts(2, .Nobody)
-        let _ = e.meet([1, 2, 3], 16_000)
-        e.wait(9_000)
-        e.is((e.lobby(1).joinable, e.lobbies(2) == e.lobbies(1), e.lobbies(4).len()), (false, true, 0), "the lobby once Ben is back")
+        // Before anybody can have noticed, and when everybody has.
+        for (who, ms) in [(2u64, 300u64), (3, 9_000), (1, 2_000)] {
+            e.crashes(who)
+            e.wait(ms)
+            // Where a private lobby is locked, only an invitation brings back whoever came without one. Ann made the lobby.
+            if who == 1 && e.is_locked() { e.accepts(1, 2) } else { e.starts(who, .Nobody) }
+            let _ = e.meet([1, 2, 3], 16_000)
+            e.wait(9_000)
+            e.is((e.lobbies(1).len(), e.lobbies(2) == e.lobbies(1), e.lobbies(3) == e.lobbies(1), e.lobbies(4).len()), (1, true, true, 0), "the lobbies once $who is back")
+        }
     }
 }
 
@@ -2516,7 +2522,8 @@ test "steam: whatever Steam's manners are, friends end up in one match" (seed: u
     let kinds: Vec<Kind> = [if dice.below(3) == 0 { .Both } else { .Steam } for _ in 0..2 + dice.below(3)]
     provide { Night, pretend.Steam(nobody(), 0) } { assert evening<Chance>(kinds, habits, seed) == "" }
 }
-/// Invitations, crashes, comebacks and everything that can happen to a Steam, in any order. Then it is quiet, and all of them follow one invitation.
+/// Invitations, crashes, comebacks and everything that can happen to a Steam, in any order. Then it is quiet, and all of them follow one invitation. At the end one of them crashes, when the door may be shut by now, and is back
+/// after a click on a friend or just by starting the game.
 struct Chance {}
 impl Story for Chance {
     fn goes(e: Evening) {
@@ -2558,6 +2565,13 @@ impl Story for Chance {
         e.wait(20_000)
         e.is(e.is_together(all), true, "whether they stay together")
         for who in 1..count + 1 { e.is((e.lobbies(who).len(), e.lobbies(who)), (1, e.lobbies(host)), "the lobbies of $who"); e.is(e.door(who).link, e.link(host), "the link at the door of $who, at which stands: ${e.door(who).state}") }
+        if dice.below(2) == 0 { e.notes("the door is shut"); e.agrees(host, .Nobody); e.wait(dice.below(9_001)) }
+        let back = 1 + dice.below(count)
+        let friend = 1 + (back + dice.below(count - 1)) % count
+        e.crashes(back)
+        e.wait(dice.below(20_001))
+        if dice.below(2) == 0 || e.is_locked() { e.notes("$back clicks on $friend"); e.accepts(back, friend) } else { e.notes("$back starts the game again"); e.starts(back, .Nobody) }
+        let _ = e.meet(all, 45_000)
     }
 }
 /// Whether a click of `who` can lead only where it shall. `net.Lines` takes a place that the host of the own match has just named for this match's place, also if they have gone there

@@ -2477,9 +2477,9 @@ There is room for 7,340,000 cases in one walk. So the first match and the last o
 
 Then it tells random stories to their end: ten million of four players with five numbers, four ticks and three who leave, and two million sharper ones of five players with five numbers, five ticks and three who leave. In the sharper ones one leaves after the other, most often whoever has just got a word, and some of the others miss the room between. In half of all stories somebody starts their game again. Five players are needed: with one old mistake about words that are only lent (6.6, point 6) none of the ten million stories of four goes wrong, and 33 of the two million of five do *(measured)*.
 
-It takes 16 to 20 minutes beside other work, and 4.3 GB of memory at most *(measured)*. Its last line begins
+It takes 9 to 20 minutes, depending on what else runs, and 4.3 GB of memory at most *(measured)*. Its last line begins
 
-    never two matches in all 13447376 cases with three players, in all 8536902 with four, after 22442110 endings with every way on, and in 10000000 random stories with four players and 2000000 with five: the match moved in 5625300; the word of somebody who had left was needed for that in 2204585, ...
+    never two matches in all 13447376 cases with three players, in all 8536902 with four, after 22765007 endings with every way on, and in 10000000 random stories with four players and 2000000 with five: the match moved in 5625300; the word of somebody who had left was needed for that in 2200617, ...
 
 and goes on with how often each rule was at work. Each of these numbers has a smallest one, for four players and for five, and below it the program fails: a proof in which nothing happened is none. It fails as well if there are too few endings, or if of a thousand of them more than one leaves over 20,000 states to look at, because there the search stops *(measured: one of 75,000)*. About eighty mistakes planted in the model are all found.
 
