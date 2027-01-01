@@ -1,0 +1,67 @@
+//! The hands of a player who knows Floe a little: they see only the world that their own program shows, as a person would.
+namespace arena
+
+const PIXEL: i32 = floe.rules.PIXEL
+
+/// What these hands are about. `way`: where the stick points, 32 for nowhere. `until`: they hold the button up to this tick. `thinks`: when they decide anew.
+@derive(Copy)
+struct Mind { way: u8 = 32, until: u32 = 0, thinks: u32 = 0 }
+
+fn Mind.hands(mut m: Mind, w: floe.rules.World, me: u64, mut dice: std.rand.Rng) -> screen.Hands {
+    // In another match it is another time.
+    if m.thinks > w.tick + 120 || m.until > w.tick + 120 { m = Mind {} }
+    if me < floe.rules.SEATS {
+        match w.animals[me].state { .Stands => m.walks(w, me, mut dice), .Swims => m.swims(w, me, mut dice), .Gone => m.way = 32 }
+    }
+    // After a match the game asks whether they want another one.
+    if w.phase is .Won { return screen.Hands { button: w.clock > floe.rules.OVER && w.tick / 12 % 2 == 0 } }
+    if m.way >= 32 { return screen.Hands { button: w.tick < m.until } }
+    screen.Hands { x: floe.rules.way_x(m.way) * 127 / 256, y: floe.rules.way_y(m.way) * 127 / 256, button: w.tick < m.until }
+}
+
+/// Every sixth of a second to half a second they look where the others are, and sooner where the ice ends.
+fn Mind.walks(mut m: Mind, w: floe.rules.World, me: u64, mut dice: std.rand.Rng) {
+    let (x, y, vx, vy) = (w.animals[me].x, w.animals[me].y, w.animals[me].vx, w.animals[me].vy)
+    // Soon there is no ice here, or where it slides to: back to the middle, and if it is puffed up it dashes there.
+    if w.tick % 5 == 0 && (!floe.rules.carries(w.ground, w.age + 45, x + vx * 15, y + vy * 15) || !floe.rules.carries(w.ground, w.age + 70, x, y)) {
+        m = Mind { way: floe.rules.way_of(-x, -y), until: w.tick, thinks: w.tick + 8 }
+        return
+    }
+    if w.tick < m.thinks { return }
+    m.thinks = w.tick + 10 + dice.below(20).to_u32()
+    let .Some(foe) = nearest(w, me) else { m.way = if floe.rules.far(x, y) > 14 * PIXEL { floe.rules.way_of(-x, -y) } else { 32 }; return }
+    let (fx, fy) = (w.animals[foe].x, w.animals[foe].y)
+    let (gap, out) = (floe.rules.far(fx - x, fy - y), std.num.max(floe.rules.far(fx, fy), 1))
+    // From here a push would not send it outwards: first to the side of it that is nearer to the middle.
+    let outwards = ((fx - x).to_i64() * fx.to_i64() + (fy - y).to_i64() * fy.to_i64()) * 256
+    if outwards < 215 * gap.to_i64() * out.to_i64() {
+        let part = out - 22 * PIXEL
+        m.way = floe.rules.way_of(scaled(fx, part, out) - x, scaled(fy, part, out) - y)
+        return
+    }
+    m.way = ((floe.rules.way_of(fx - x, fy - y).to_u64() + 30 + dice.below(5)) % 32).to_u8()
+    if gap > 75 * PIXEL || w.animals[me].rest > 0 || w.tick < m.until || dice.below(3) == 0 { return }
+    // The farther away, the longer they hold it. They stay at it until they let go.
+    m.until = w.tick + std.num.clamp(gap / PIXEL * 3 / 4, 10, 45).to_u32()
+    m.thinks = m.until + 6
+}
+/// In the water: round the floe to the side of somebody who still stands, and a snowball through the middle hits them.
+fn Mind.swims(mut m: Mind, w: floe.rules.World, me: u64, mut dice: std.rand.Rng) {
+    if w.tick < m.thinks { return }
+    m = Mind { thinks: w.tick + 8 + dice.below(14).to_u32() }
+    let .Some(foe) = nearest(w, me) else { return }
+    let (x, y, fx, fy) = (w.animals[me].x, w.animals[me].y, w.animals[foe].x, w.animals[foe].y)
+    let beside = (x.to_i64() * fy.to_i64() - y.to_i64() * fx.to_i64()).abs() / std.num.max(floe.rules.far(x, y), 1).to_i64()
+    if beside > 9 * PIXEL.to_i64() { m.way = floe.rules.way_of(fx, fy) } else if w.animals[me].wait == 0 { m.until = w.tick + 4 }
+}
+
+/// Who stands nearest to `me`.
+fn nearest(w: floe.rules.World, me: u64) -> Option<u64> {
+    let (best, least): (Option<u64>, i32) = (.None, std.i32.MAX)
+    for k in 0..floe.rules.SEATS {
+        let gap = floe.rules.far(w.animals[k].x - w.animals[me].x, w.animals[k].y - w.animals[me].y)
+        if k != me && w.animals[k].state is .Stands && gap < least { best = .Some(k); least = gap }
+    }
+    best
+}
+fn scaled(n: i32, part: i32, of: i32) -> i32 { (n.to_i64() * part.to_i64() / of.to_i64()).to_i32() }

@@ -1,0 +1,132 @@
+//! Four whole programs of Floe on the made-up network, each with a screen of its own. Nothing here knows of a browser, so a test can play it.
+namespace arena
+
+pub const PROGRAMS: u64 = 4
+/// The program of whoever looks at the page.
+pub const YOURS: u64 = 0
+/// How many dots each screen has.
+pub const WIDE: u64 = 320
+pub const HIGH: u64 = 180
+/// After so many seconds a program that has crashed starts again by itself. Where the match stands still because of it, later: there is something to read and to press.
+const AGAIN: f32 = 4.0
+const AGAIN_LATE: f32 = 14.0
+
+/// What a program of Floe has in the place of a window.
+struct Glass { hands: screen.Hands = screen.Hands {}, calm: bool = false, seen: bool = false, dots: Vec<u32> = [] }
+layer Pane(move glass: Shared<Mutex<Glass>>): screen.Screen {
+    fn next() -> bool { true }
+    fn view() -> screen.View { glass.with_mutex { mut g => screen.View { wide: WIDE, high: HIGH, calm: g.calm } } }
+    fn hands() -> screen.Hands { glass.with_mutex { mut g => std.mem.replace(mut g.hands, screen.Hands {}) } }
+    fn seen() -> bool { glass.with_mutex { mut g => g.seen } }
+    fn show(picture: screen.Picture) { glass.with_mutex { mut g => g.dots = picture.dots.clone() } }
+}
+/// What whoever looks at the page holds down: keys, as the bits of `screen`, or two thumbs on glass, one of them so many dots from where it came down.
+@derive(Copy)
+pub struct Held { pub keys: u32 = 0, pub stick: Option<(i32, i32)> = .None, pub thumb: bool = false, pub glass: bool = false }
+fn Held.hands(h: Held) -> screen.Hands {
+    if !h.glass { return screen.Hands.of(h.keys, 0, (0, 0), .Keys) }
+    // Floe's own stick is wherever a finger comes down on the left half of its picture, and the button is all of the right one.
+    let fingers: Vec<screen.Finger> = []
+    if h.stick is .Some((x, y)) { fingers.push(screen.Finger { id: 1, x: 80 + x, y: 90 + y }) }
+    if h.thumb { fingers.push(screen.Finger { id: 2, x: 240, y: 90 }) }
+    screen.Hands { fingers, by: .Fingers }
+}
+
+/// What a player's computer remembers of them: that they have played before, so that the game does not show them the keys.
+layer Played: net.Shelf {
+    fn get(name: str) -> Vec<u8> { if name == "taste" { std.bytes.of_str("knows 3").clone() } else { [] } }
+    fn put(_name: str, _bytes: [u8]) -> bool { true }
+}
+
+/// How one program's match goes. `tick`: the newest one that it has shown, `at`: when that was. `here`: it has found into the match since it started.
+@derive(Copy)
+struct Course { tick: u32 = 0, at: f32 = 0.0, here: bool = false }
+
+pub linear struct Four {
+    pub table: table.Table<floe.rules.World, floe.rules.Pad, floe.rules.Cue>
+    /// `.None`: made-up hands play for whoever looks at the page, as they do for the others.
+    pub held: Option<Held>
+    pub calm: bool
+    /// So many ticks the match has stood still at most in one of the programs that run, since the last crash.
+    pub stood: u64
+    games: Vec<floe.Game>
+    glass: Shared<Mutex<Glass>>
+    minds: [Mind; 4]
+    courses: [Course; 4]
+    dice: std.rand.Rng
+}
+
+/// A line for this ping, there and back, and so many packets lost of every 100. Each packet takes up to 5 ms more or less than half of it.
+pub fn line(ping: u64, lost: u64) -> cable.Line { cable.Line { ms: ping / 2 - 5, more: 10, loss: lost } }
+
+/// All four start. The second one opens a match, and the others go there.
+pub fn Four.new(seed: u64, line: cable.Line) -> Four {
+    Four {
+        table: table.Table.new(PROGRAMS, 1, line, seed, { => floe.rules.World.new(seed) }), held: .None, calm: false, stood: 0
+        games: [played() for _ in 0..PROGRAMS], glass: Shared.new_mutex(Glass {}), minds: [Mind {}; 4], courses: [Course {}; 4], dice: std.rand.seeded(seed)
+    }
+}
+pub fn Four.close(move f: Four) {
+    let Four { table, glass, .. } = move f
+    table.close()
+    Shared.release_mutex(move glass)
+}
+fn played() -> floe.Game { provide { Played } { floe.Game.new(false) } }
+
+/// Whoever looks at the page plays for the first time: from now on their game shows them the keys, until they have walked and dashed.
+pub fn Four.teaches(mut f: Four) { f.games[YOURS] = provide { net.Shelf.Forget } { floe.Game.new(false) } }
+
+/// Whether a program runs and has found into the match.
+pub fn Four.here(f: Four, k: u64) -> bool { f.table.programs[k].on && f.courses[k].here }
+/// So many ticks of your world are guessed, because not all presses for them have arrived.
+pub fn Four.guessed(f: Four) -> u64 { f.table.rooms[YOURS].world().tick.saturating_sub(f.table.rooms[YOURS].sure().tick).to_u64() }
+
+/// The program ends in the middle of everything. Nobody is told.
+pub fn Four.crash(mut f: Four, k: u64) {
+    if !f.table.programs[k].on { return }
+    f.table.crash(k)
+    f.courses[k].here = false
+    f.stood = 0
+    for c in mut f.courses { c.at = f.table.now }
+}
+/// It starts again: a new game and a new world, and then it goes to the match that the others play.
+pub fn Four.back(mut f: Four, k: u64) {
+    f.table.back(k, floe.rules.World.new(f.dice.next()))
+    f.games[k] = played()
+    f.courses[k] = Course {}
+    f.minds[k] = Mind {}
+}
+
+/// So many seconds go by: each program makes one picture, and those of `seen` paint it. Gives the dots of each of these.
+pub fn Four.goes_on(mut f: Four, seconds: f32, seen: [bool; 4]) -> Vec<(u64, Vec<u32>)> {
+    f.table.begins(std.f32.clamp(seconds, 0.0, 0.1))
+    let painted: Vec<(u64, Vec<u32>)> = []
+    for k in 0..PROGRAMS {
+        if !f.table.programs[k].on {
+            if f.table.programs[k].since > if f.table.stands() { AGAIN_LATE } else { AGAIN } { f.back(k) }
+            continue
+        }
+        let (hands, calm) = (f.hands(k), f.calm)
+        f.glass.with_mutex { mut g => g.hands = hands; g.calm = calm; g.seen = seen[k] }
+        provide { cable.Plug(f.table.cables.share(), k), net.Shelf.Forget, Pane(f.glass.share()), floe.Prize.None } { let _ = f.games[k].frame(mut f.table.rooms[k]) }
+        if seen[k] { painted.push((k, f.glass.with_mutex { mut g => std.mem.take(mut g.dots) })) }
+        f.watches(k)
+        f.table.compares(k, f.table.rooms[k].sure().tick)
+    }
+    f.table.ends()
+    painted
+}
+fn Four.hands(mut f: Four, k: u64) -> screen.Hands {
+    let (w, me) = (f.table.rooms[k].world(), f.table.rooms[k].me())
+    // Nobody waits in a lobby here: as soon as all are there, Enter begins the match.
+    let begins = w.phase is .Lobby && f.table.rooms[k].players().len() >= f.table.running() && f.table.programs[k].since > 0.5
+    let hands = if k == YOURS && f.held is .Some(h) { h.hands() } else { f.minds[k].hands(w, me, mut f.dice) }
+    if begins { screen.Hands { yes: true } } else { hands }
+}
+/// How long the match has stood still for this program.
+fn Four.watches(mut f: Four, k: u64) {
+    let (c, tick, status) = (f.courses[k], f.table.rooms[k].world().tick, f.table.rooms[k].status())
+    let here = c.here || status is (.Open | .Joined | .Retrying)
+    if !here || !c.here || tick != c.tick { f.courses[k] = Course { tick, at: f.table.now, here }; return }
+    f.stood = std.num.max(f.stood, ((f.table.now - c.at) * 60.0 + 0.1).to_u64())
+}
