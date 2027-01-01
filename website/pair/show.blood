@@ -1,0 +1,144 @@
+//! The two screens of Stars in the page. What they do shows in the code below them: while a runner goes where the visitor wants it, and when a star is caught, the lines that do it light up.
+namespace pair
+
+pub struct Show {
+    /// The number of the box in which the `Pair` lies. 0: nothing runs yet.
+    house: u64 = 0
+    seen: bool = false
+    pub stopped: bool = false
+    /// Nothing may move by itself.
+    pub calm: bool = false
+    keys: [bool; 4] = [false; 4]
+    caught: u64 = 0
+    /// For how many more seconds the lines of `MARKS` are lit, and whether the page knows of it.
+    lit: [f32; 2] = [0.0; 2]
+    told: [bool; 2] = [false; 2]
+}
+pub enum Msg { Frame(web.FrameEvent), Seen(web.IntersectEvent), Down(u64, web.PointerEvent), Move(u64, web.PointerEvent), Up(u64), Cancel(u64), Key(u64, u64, bool), Leave(u64), Stop, Later }
+
+/// What the section gets while the lines are lit that move a runner, and those that count a star and place the next one.
+const MARKS: [str; 2] = ["data-moves", "data-scores"]
+const LIT: f32 = 0.5
+const KEYS: [str; 5] = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Escape"]
+const ESCAPE: u64 = 4
+const PLAYERS: [str; 2] = ["you", "player 2"]
+const SCREENS: [str; 2] = ["Your screen. The arrow keys move your runner, Escape leaves the screen.", "The screen of player 2. The arrow keys move their runner, Escape leaves the screen."]
+
+pub fn app() -> web.App<Show, Msg> { web.App.from("pair", begin, draw, on).on_mount(mounted).listen(listen) }
+priv fn begin(move _nothing: ()) -> Show { Show {} }
+priv fn mounted(mut s: Show, env: web.Env, mut c: web.Cmds<Msg>) {
+    s.calm = env.motion != .Full
+    match std.hot.try_box_new(Pair.new(env.seed.0 ^ env.seed.1)) { .Ok(number) => s.house = number, .Err(back) => { (move back).close(); return } }
+    s.caught = s.with { mut p => p.caught }
+    s.paint(mut c)
+}
+priv fn listen(s: Show, mut sub: web.Subs<Msg>) {
+    sub.intersect("pair", .Root, web.IntersectOptions { root_margin: "100px" }) { e => .Seen(e) }
+    if s.house != 0 && s.seen && !s.stopped && !s.calm { sub.animation_frame({ e => .Frame(e) }) }
+}
+
+priv fn on(mut s: Show, move msg: Msg, mut c: web.Cmds<Msg>) {
+    if s.house == 0 { c.skip_draw(); return }
+    match move msg {
+        .Frame(e) => { s.goes_on(e.dt_ms / 1000.0); s.paint(mut c); c.skip_draw() }
+        .Seen(e) => s.seen = e.visible
+        // Whoever presses wants to see something happen, also after a "pause".
+        .Down(k, e) => if e.button == 0 { s.stopped = false; s.points(k, e); c.set_pointer_capture(.Select("#pair-$k"), e.pointer_id) }
+        .Move(k, e) => { if e.buttons & 1 == 1 { s.points(k, e) }; c.skip_draw() }
+        .Up(k) => { s.with { mut p => p.lets_go(k) }; s.passes(mut c, 0.2, 2.5); c.skip_draw() }
+        // The finger scrolls the page.
+        .Cancel(k) => { s.with { mut p => p.forgets(k) }; c.skip_draw() }
+        .Key(k, n, down) => s.key(mut c, k, n, down)
+        .Leave(k) => { if s.keys != [false; 4] { s.keys = [false; 4]; s.with { mut p => p.keys(k, 0, 0) } }; c.skip_draw() }
+        .Stop => s.stopped = !s.stopped
+        .Later => { s.passes(mut c, 1.0, 1.0); c.skip_draw() }
+    }
+}
+fn Show.with<R>(mut s: Show, f: (mut Pair) -> R) -> R { std.hot.with_box_mut<Pair, R>(s.house, f) }
+
+fn Show.points(mut s: Show, k: u64, e: web.PointerEvent) {
+    if e.width < 1.0 || e.height < 1.0 { return }
+    s.with { mut p => p.presses(k, (e.local_x / e.width * WIDE.to_f32()).to_i32(), (e.local_y / e.height * HIGH.to_f32()).to_i32()) }
+}
+/// The keys that the screen of `k` takes. The browser keeps all others, and those with Ctrl, Alt or the like.
+fn key(k: u64, e: web.KeyEvent, down: bool) -> Option<Msg> {
+    for n in 0..KEYS.len() { if e.key == KEYS[n] && !e.ctrl && !e.alt && !e.meta { return .Some(.Key(k, n, down)) } }
+    .None
+}
+fn Show.key(mut s: Show, mut c: web.Cmds<Msg>, k: u64, n: u64, down: bool) {
+    c.prevent_default()
+    if n == ESCAPE { c.focus_target(.Select(".pair-stop"), web.FocusOptions { prevent_scroll: true }); c.skip_draw(); return }
+    if s.stopped { s.stopped = false } else { c.skip_draw() }
+    s.keys[n] = down
+    let (x, y) = (way(s.keys[0], s.keys[1]), way(s.keys[2], s.keys[3]))
+    s.with { mut p => p.keys(k, x, y) }
+    if down { s.passes(mut c, 0.25, 0.25) }
+}
+fn way(back: bool, on: bool) -> i32 { if back == on { 0 } else if on { 1 } else { -1 } }
+
+fn Show.goes_on(mut s: Show, seconds: f32) -> bool {
+    let (moves, caught) = s.with { mut p => p.goes_on(seconds); (p.moves, p.caught) }
+    for m in 0..2u64 { s.lit[m] = if [moves, caught != s.caught][m] { LIT } else { s.lit[m] - seconds } }
+    s.caught = caught
+    moves
+}
+/// Without motion: time goes by at once, until nobody is on the way any more or `most` seconds are over, and then there is one picture.
+fn Show.passes(mut s: Show, mut c: web.Cmds<Msg>, least: f32, most: f32) {
+    if !s.calm { return }
+    let (at, moved, before): (f32, bool, u64) = (0.0, false, s.caught)
+    while at < most {
+        at += 1.0 / 60.0
+        let moves = s.goes_on(1.0 / 60.0)
+        moved = moved || moves
+        if at > least && !moves { break }
+    }
+    // What has happened meanwhile stays lit until the next time.
+    s.lit = [if moved { LIT } else { 0.0 }, if s.caught != before { LIT } else { 0.0 }]
+    s.paint(mut c)
+}
+
+/// Both screens, and the marks in the code.
+fn Show.paint(mut s: Show, mut c: web.Cmds<Msg>) {
+    for k in 0..2u64 { c.canvas2d("#pair-$k canvas", s.with { mut p => canvas(p.games[k].picture.dots) }) }
+    for m in 0..2u64 {
+        let lit = s.lit[m] > 0.0
+        if lit == s.told[m] { continue }
+        s.told[m] = lit
+        if lit { c.set_attr(.Doc("#first"), MARKS[m], "") } else { c.remove_attr(.Doc("#first"), MARKS[m]) }
+    }
+}
+fn canvas(dots: [u32]) -> Vec<u8> {
+    let (rgba, to): (Vec<u8>, web.Canvas2d) = (Vec.with_capacity(dots.len() * 4), web.Canvas2d.new())
+    for d in dots { rgba.push_u32_le(d) }
+    to.size(WIDE.to_f32(), HIGH.to_f32(), 1.0)
+    to.put_rgba(0, 0, WIDE.to_u32(), HIGH.to_u32(), rgba)
+    to.to_vec()
+}
+
+priv fn draw(s: Show, mut v: web.View<Msg>) {
+    v.div(class: "pair-words") { v =>
+        v.p(class: "pair-do") { v => v.text("press somewhere in a screen, and its runner goes there.") }
+        v.p { v => v.text("both screens run the code below, with a ping of 120 ms between them. the lines that do it light up.") }
+        let what = if s.calm { "one second on" } else if s.stopped { "go on" } else { "pause" }
+        v.el("button", web.Attrs { class: "pair-stop go" }) { v => v.attr("type", "button"); v.on_click(if s.calm { .Later } else { .Stop }); v.text(what) }
+    }
+    for k in 0..2u64 {
+        let (seat, id) = ("pair-seat pair-of-$k", "pair-$k")
+        v.div(class: seat) { v =>
+            v.p(class: "pair-name") { v => v.text(PLAYERS[k]) }
+            v.el("div", web.Attrs { id, class: "pair-screen", role: "application", label: SCREENS[k], tab: .Yes }) { v =>
+                v.on(web.POINTER_DOWN) { e => .Some(.Down(k, e)) }
+                v.on(web.POINTER_MOVE) { e => .Some(.Move(k, e)) }
+                v.on(web.POINTER_UP) { _ => .Some(.Up(k)) }
+                v.on(web.POINTER_CANCEL) { _ => .Some(.Cancel(k)) }
+                v.on(web.KEY_DOWN) { e => key(k, e, true) }
+                v.on(web.KEY_UP) { e => key(k, e, false) }
+                v.on(web.FOCUS_OUT) { _ => .Some(.Leave(k)) }
+                v.el("canvas", web.Attrs { decorative: true }) { v => v.attr("width", "$WIDE"); v.attr("height", "$HIGH") }
+            }
+        }
+    }
+    v.el("img", web.Attrs { class: "pair-still" }) { v =>
+        for a in [("src", "still-pair.png"), ("alt", "Stars: two runners, each with a number of points, and a yellow star"), ("width", "$WIDE"), ("height", "$HIGH"), ("loading", "lazy")] { v.attr(a.0, a.1) }
+    }
+}

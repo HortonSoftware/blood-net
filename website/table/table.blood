@@ -29,27 +29,29 @@ pub linear struct Table<W, P, C> {
     sums: Vec<(u32, u32, u64)>
     /// Seconds since it began.
     pub now: f32
+    /// How many seats the rules of the game count with.
+    seats: u64
     counted: f32
 }
 /// How many worlds are kept for the comparison. They are about a tenth of a second old, and nobody is this far behind.
 const KEPT: u64 = 256
 
-/// `n` programs start. The one of `first` opens a match, and the others go there.
+/// `n` programs start. The one of `first` opens a match, and the others go there. `seats`: what the rules of the game count with, if that is more than `n`.
 pub fn Table.new<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
-    n: u64, first: u64, line: cable.Line, seed: u64, fresh: () -> W
+    n: u64, first: u64, line: cable.Line, seed: u64, fresh: () -> W, seats: u64 = 0
 ) -> Table<W, P, C> {
-    let (cables, rooms) = (cable.Cables.new(n, line, seed), Vec<net.Room<W, P, C>>.new_linear())
-    for k in 0..n { rooms.push_linear(room(cables, k, n, fresh())) }
+    let (cables, rooms, all) = (cable.Cables.new(n, line, seed), Vec<net.Room<W, P, C>>.new_linear(), std.num.max(n, seats))
+    for k in 0..n { rooms.push_linear(room(cables, k, all, fresh())) }
     provide { cable.Plug(cables.share(), first) } { rooms[first].admit(.Everybody) }
     for k in 0..n { if k != first { provide { cable.Plug(cables.share(), k) } { rooms[k].join(cable.place(first)) } } }
-    Table { cables, rooms, programs: [Program {} for _ in 0..n], holder: first, compared: 0, differ: 0, sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, counted: 0.0 }
+    Table { cables, rooms, programs: [Program {} for _ in 0..n], holder: first, compared: 0, differ: 0, sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, counted: 0.0, seats: all }
 }
 /// A program starts, and its player is alone for now.
 fn room<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
-    cables: Shared<Mutex<cable.Cables>>, k: u64, n: u64, move world: W
+    cables: Shared<Mutex<cable.Cables>>, k: u64, seats: u64, move world: W
 ) -> net.Room<W, P, C> {
     cables.with_mutex { mut c => c.starts(k) }
-    provide { cable.Plug(cables.share(), k) } { net.open(move world, seats: n) }
+    provide { cable.Plug(cables.share(), k) } { net.open(move world, seats: seats) }
 }
 pub fn Table.close<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: Copy + std.Portable + std.Storable>(move t: Table<W, P, C>) {
     let Table { cables, rooms, .. } = move t
@@ -89,7 +91,7 @@ pub fn Table.back<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, 
     let n = t.programs.len()
     // Whoever holds the room is in the match for certain. Somebody else may be on the way there as well.
     let other = if t.holder < n && t.holder != k && t.programs[t.holder].on { t.holder } else { t.nearest(k) }
-    provide { cable.Pulled } { std.mem.replace(mut t.rooms[k], room(t.cables, k, n, move world)).close() }
+    provide { cable.Pulled } { std.mem.replace(mut t.rooms[k], room(t.cables, k, t.seats, move world)).close() }
     provide { cable.Plug(t.cables.share(), k) } { if other < n { t.rooms[k].join(cable.place(other)) } else { t.rooms[k].admit(.Everybody) } }
     t.programs[k] = Program { since: 0.0 }
 }
