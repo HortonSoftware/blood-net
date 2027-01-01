@@ -102,7 +102,7 @@ A program on a machine that is always on can hold matches. [`floe/house/main.blo
 | for | |
 |---|---|
 | `floe.house` | `mine.house` |
-| `Dep { name: "floe" }` | `Dep { name: "mine" }` |
+| `Dep { name: "floe", caps: [.Clock, .Env, .Fs, .Random, .Scheduler, .Stdio] }` | `Dep { name: "mine" }` |
 | `floe.rules.World.new(net.Net.now())`, `floe.rules.Pad` | `mine.World.new()`, `mine.Pad` |
 | `floe.SEATS`, `floe.RULES` | `mine.SEATS`, `mine.RULES` |
 | `"floe"`, `"Floe"` | `"mine"`, `"Mine"` |
