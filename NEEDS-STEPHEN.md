@@ -1,6 +1,6 @@
 # What needs Stephen
 
-Everything that could be built and tried without you is done. `.\b run accept.main`, in a fresh clone, shows it; it takes about four hours, and the PC is busy all that time. What is left needs your eyes, a second person, your accounts or your money. The order is the one in which each step makes the next one cheaper. None of it holds up another part of the work.
+Everything that could be built and tried without you is done. `.\b run accept.main`, in a fresh clone, shows it; it takes about an hour and a half, and the PC is busy all that time. What is left needs your eyes, a second person, your accounts or your money. The order is the one in which each step makes the next one cheaper. None of it holds up another part of the work.
 
 Never tried by anybody so far: a real session with Steam, a match over Valve's servers, two homes with a real network between them, a phone, Firefox and Safari, versions of Chrome and Edge older than today's, Windows 10, any other PC than this one, a gamepad in a hand, the sound in an ear. All of it passes its tests on stand-ins and in Chrome and Edge on this PC, and that is all that is known. For a Mac and for Linux there is only the page, and nobody has opened it there. Every single thing that a person can look at stands in [the game](docs/spec/game.md#10-open-questions) and [the ways](docs/spec/ways.md#11-open-questions); below are the ones that matter first.
 

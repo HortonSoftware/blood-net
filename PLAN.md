@@ -32,4 +32,4 @@ Opening a real Steam session, creating accounts, accepting terms, spending money
 
 ## State
 
-31 December 2026. Everything above is built, and `.\b run accept.main` proves it line by line. What only a person can try stands in [NEEDS-STEPHEN.md](NEEDS-STEPHEN.md).
+1 January 2027. Everything above is built, and `.\b run accept.main` proves it line by line. What only a person can try stands in [NEEDS-STEPHEN.md](NEEDS-STEPHEN.md).
