@@ -561,7 +561,7 @@ None of them fails or waits. What comes of it is in `status`.
 
 **A game has to offer `play_on` while `status()` is `Retrying`**, beside "Leave the match". No room plays on by itself as long as the others might still be playing (6.8), so without it the players stand on the ice until the line is back.
 
-**No door opens and nobody moves against the player's will.** An accepted invitation, "Join Game" and an opened link are the player's own acts. By itself a door opens only if this player had opened it before their page was loaded anew, or if they have opened a link and nobody is there. Whoever shuts their door has it shut.
+**No door opens and nobody moves against the player's will.** An accepted invitation, "Join Game" and an opened link are the player's own acts. By itself a door opens only if this player had opened it before their page was loaded anew, or if they have opened a link and nobody is there. Whoever shuts their door has it shut, but for those who have been in this match before: only a ban keeps them out (5.3).
 
 ## 1.7 Lists for a menu
 
@@ -616,7 +616,7 @@ In a window: `games/stars` with `games/stars_pc` ([first-game.md](../first-game.
 
 | Status | When | Sentence |
 |---|---|---|
-| `Out(why)` | For 300 steps after a match refused this player or sent them out. It ends earlier with `admit`, `invite`, `seek`, `join` or `leave`, or when somebody new sits down here. Not for a refusal during a search, nor for one that this player did not ask for | `why.told()` |
+| `Out(why)` | For 300 steps after a match refused this player or sent them out. It ends earlier with `admit`, `invite`, `seek`, `join` or `leave`, or when somebody new sits down here. Steps in which the program stood still do not count, because nobody has read anything then. Not for a refusal during a search, nor for one that this player did not ask for | `why.told()` |
 | `Seeking` | `seek` was called and nobody else has a seat, also on the way to a match that was found | Looking for other players ... |
 | `Joining` | On the way into another match. Not while a machine comes anew into its own | On the way to the other match ... |
 | `Retrying` | Not alone, and nothing has come forward here for more than 60 steps | The line is down. Trying to get back in ... |
@@ -833,7 +833,7 @@ A stuck machine with the newest list, who knows everybody in it, also shows it o
 
 The price: whoever was in this match, is not banned and has a line to somebody who is stuck can draw them into a match of their own. Over plain UDP alone the two may have no line at all; then the player has to leave and join again.
 
-## 3.4 `KNOCK`: 98 bits, 13 bytes; with a note 236 bits, 30 bytes
+## 3.4 `KNOCK`: 99 bits, 13 bytes; with a note 237 bits, 30 bytes
 
 | Field | Bits | Meaning | What the holder does |
 |---|---|---|---|
@@ -841,7 +841,8 @@ The price: whoever was in this match, is not banned and has a line to somebody w
 | house | 1 | A program without a player | It gets no chair, unless it comes back to its own (5.1) |
 | visit | 8 | Which visit of this start it is: one more for each match that this program goes to, from 1 on, and after 255 comes 1 | The same as at their chair: the list again. A later one, 1 to 127 further on: they left, forgot what they promised, and come anew (5.3), but only if nobody has sat down on that chair in the last 20 steps. An earlier one, or one that has ended: a late knock, no answer. Whoever opened the match has 0 at their chair: they never came, so each of their visits is later, or after 128 other matches they would not get back to their own. A free chair forgets start and visit after 1,200 steps: no knock is that late, and whoever went to 128 other matches meanwhile would look earlier |
 | wanted | 8 | The last visit for which their player has asked: this one if they have pressed Join, an older one if the machine comes by itself (3.3), 0 if there was none | Whoever was sent out gets in again only when their player has asked since (5.7) |
-| note | 1 or 139 | What their program before this one has noted last (6.8). A 0 if that is nothing, else a 1 and `game`, 32 bits, `num`, 32, `me`, a place in 4 and a life in 7, and `with`, a group | It counts when somebody has started the game again and the match cannot go on without them. A `game` or `num` of 0, a place above 8 or life 0: dropped |
+| there | 1 | As far as their ways know, the receiver is where their player wants to go (part 0) | The holder takes no notice. A guest at whom they knock without it does not ask for the room (5.1) |
+| note | 1 or 139 | How their life before this one ended (6.8): what this program has noted with its last words, or the program before it last. If these are about two matches, the one about the match of which the receiver speaks. A 0 if there is nothing, else a 1 and `game`, 32 bits, `num`, 32, `me`, a place in 4 and a life in 7, and `with`, a group | It counts when that life is over and the match cannot go on without them. A `game` or `num` of 0, a place above 8 or life 0: dropped |
 
 Without the visit a machine that left and came back at once would get its old life back, while somebody else still holds the word it gave away: one machine with two votes. And a late knock would give a chair to nobody.
 
@@ -1252,6 +1253,8 @@ It knocks as well at whoever is `there` and has said nothing for 60 steps since 
 
 When the ways say that this player is at that place already, it is as a rule the place of this match, and the way ends at once. But an address leads to one machine, and that one may have left and opened another match, with the line from before. So if anybody with a line has been silent for three seconds the way goes on for two more, and a machine that is `there` and as silent is knocked at, unless somebody else of this match is heard at that place: a link or a lobby leads to all of them, and one may only sleep. It takes three seconds, because whoever knocks at the room of the match in which they sit gets another life there.
 
+Such a way leads to nobody else, and nobody has to wait for it. Somebody who only comes to that place is not knocked at, and gets an answer after 60 steps like anybody else; only a machine that is `there` and has said something since this player set out may still have another match, and is waited for. And a machine that stands still opens a new match all the same (6.8). Without this rule whoever pressed on the link of the match in which they were, just when a friend came back to it, kept that friend out *(measured)*. The way is over as soon as somebody has sat down here since it began: they had to wait those 60 steps, so whoever else is there has had time to let this player in. Without that the player read "Nobody answered." a few seconds after the friend for whom they had waited was back *(measured)*.
+
 **What answers count:**
 
 1. **Only whoever is `there` has a say**, by a list, a `NO` or a `STRANGER` (part 0): the ways know since the `dial` that they are at the place that was asked for. Else somebody who only stands at the door could end every way of this player, or lead it into a match of their own. The machine knocks at the others all the same, because the ways may learn a moment later that they are there; in that moment a `NO` that they have said already counts as if it had just come, and whoever has said nothing yet is asked anew. Once a list is complete, whoever has a chair in it counts too. Where a machine goes by itself (3.3) it knocks only at those who speak of that match, and all of them count.
@@ -1272,7 +1275,7 @@ Unless this machine is stuck, none of this holds for whoever names this match in
 
 **The limit.** Three friends who each press Join on another one within two seconds may end in two matches: in about a quarter of the orders that were tried, whatever rule stood here *(measured)*. One of them presses once more, and they are together.
 
-**The answer.** Only the holder answers a knock, and none that names another match. The others keep silent: as a rule a newcomer has a line to every machine of the match, first to the one in `Sign.host`. Whoever comes by the address of a guest has none to the holder. So a guest at whom somebody knocks for 180 steps and who still has no chair here says so in its packets, and the room comes to that door (6.5). When the door is `Nobody` that holds only for somebody who has a seat here: their game was started again. Not if the same one has knocked there in the last 1,200 steps while the room was there and could answer: then they have heard it, or there is no answer for them, and it would be the same once more. A holder that is stuck lets knocks go on for 68 steps before it answers, and 60 longer for each stuck machine at a lower place and each that said goodbye a moment ago: if the match runs somewhere else after all, that room answers first (6.8). The rows are in the order in which the holder looks, and the first that fits decides; the numbers are only names.
+**The answer.** Only the holder answers a knock, and none that names another match. The others keep silent: as a rule a newcomer has a line to every machine of the match, first to the one in `Sign.host`. Whoever comes by the address of a guest has none to the holder. So a guest at whom somebody knocks for 180 steps says so in its packets, and the room comes to that door (6.5). Only if the knock says that this is where their player wants to go (3.4). Whoever has a line to everybody knocks at everybody, but takes an answer only from there: a friend who came back to four others by the address of one of them sent the room from door to door, and it came to the right one when they had given up *(measured)*. Not if they were given a chair here in the last 180: they may only not have heard it yet. Whoever has a chair for longer and still knocks can do nothing with it. They left while nothing got through and have set out once more since, or the list comes from a machine of which their ways do not know that it is `there`; without an answer at this door they read "Nobody answered." each time *(measured)*. When the door is `Nobody` all of that holds only for somebody who has a seat here, or had one. Not if the same one has knocked there in the last 1,200 steps while the room was there and could answer: then they have heard it, or there is no answer for them, and it would be the same once more. A holder that is stuck lets knocks go on for 68 steps before it answers, and 60 longer for each stuck machine at a lower place and each that said goodbye a moment ago: if the match runs somewhere else after all, that room answers first (6.8). The rows are in the order in which the holder looks, and the first that fits decides; the numbers are only names.
 
 | | Question | Answer |
 |---|---|---|
@@ -1322,7 +1325,7 @@ A chair belongs to a person, by the `start` of their program or any one of their
 
 - **The line was down, the program ran on.** The same start: nothing to do, also when the ways give them another `Peer` after a minute of silence. It has kept what it promised. It gets the rows it missed or a world (4.8). In between its seat was `Here` with the last press for 60 ticks and then `Away`.
 - **The program was started again, or they left and came back.** Another start, or a later visit of the same one: the chair gets it and a new life. For the rule it is somebody new, because it has forgotten what it promised; the old life drops out when the holder asks again. The world is sent as to a newcomer. A game that was started again at the same PC is never told that it plays at another place, whatever list the room goes on with (3.3).
-- **The same person sits down at a second machine.** The same. The old start hears `NO` with `Elsewhere`: "You joined from another place." If it is the holder's own chair that they ask for, the holder first names somebody else (6.5), and that one gives the chair when the newcomer knocks there. The newcomer hears `Elsewhere` if there is nobody else, or if the room is here again and the same knock still comes: then the next one cannot hear them, and the room moves only once for each visit.
+- **The same person sits down at a second machine.** The same. The old start hears `NO` with `Elsewhere`: "You joined from another place." If it is the holder's own chair that they ask for, the holder first names somebody else (6.5), and that one gives the chair when the newcomer knocks there. The newcomer hears `Elsewhere` if there is nobody else, or if the room is here again and the same knock still comes: then the next one cannot hear them, and the room moves only once for each visit. But while somebody who could hold the room is only not in this number yet, because somebody else has just left and the holder has asked everybody again, the newcomer gets no answer: a few steps later there is somebody.
 - **Without an id** nobody can be recognised. They get a free seat, and the old one goes to somebody else after five minutes.
 
 ## 5.4 Sleep
@@ -1355,7 +1358,7 @@ If the holder does not have that tick any more, it sends its newest world, and `
 
 **Another build.** Another format of the packets: line 1 of 5.1. The same format but other fields: line 2. The same fields but other rules: nobody can see it at the door; 5.6 finds it at the first tick that comes out differently.
 
-**Sent out** (`kick`). Only the host can. If they are a guest, the wish goes in their packets (`order`) until the list shows it, so a crash of the holder does not lose it. The holder frees the chair, takes the life out of the rule with the next number, and sends `NO` with `Removed`: "You were removed from this match." The seat is `Empty` from the next tick on. They play on alone and may come back.
+**Sent out** (`kick`). Only the host can. If they are a guest, the wish goes in their packets (`order`) until the list shows it, so a crash of the holder does not lose it. The holder frees the chair, takes the life out of the rule with the next number, and sends `NO` with `Removed`: "You were removed from this match." The seat is `Empty` from the next tick on. They play on alone and may come back, also when the door is `Nobody`.
 
 - The `NO` is said every 20 steps for 960 steps (3.8), then the line is closed with the same reason, which counts like the `NO`, but only for the match of which whoever closes it spoke last, or if they never spoke at all: the same two may have met in another match since. It stays open for longer while this machine is on its way itself, and as long as the match may need the word of whoever is out: their last words would find no way back.
 - **Whoever was sent out while their line was down** reads the same when it is back, whoever holds the room by then, and has no seat until their player asks for one. So the list keeps the starts of the last eight who were sent out, each with the visit on which they were (`sent_out`), until they sit down here again, and the holder answers them with `Removed` instead of `STRANGER`. A machine that finds back by itself (3.3) names the match in its knock, and a player who asks for a place does not. Without this they stood still for good *(measured)*. A player may have asked and got a chair, and their machine has to find back by itself a moment later, to a room that has only the older list. So each knock also says for which visit the player asked last (`wanted`): whoever asked after they were sent out gets in.
@@ -1808,11 +1811,13 @@ What always holds:
 
 **2. It is certain that the old one is over** (`renew`). Somebody who has a chair started their game again **on the same PC**: they come with another `start`, of which the upper half is the old one. So their old program is gone for good, and its word with it, if it had not given it away. With another upper half too, only the person is the same: they sit down at a second PC, and the first may be asleep with its word. That proves nothing.
 
+Or somebody has left, or went on without the others, while nothing got through. Nobody has heard their last words, and now they come back with the same `start`. They say themselves, by their note, that they have left, and with which life: if it is the one of their chair here, nobody will speak with that one any more either. Without this two friends of whom one had left like that never came together again, whatever they pressed but "Play on without them" *(measured)*. All that follows about somebody who has started again holds for them as well.
+
 *Whoever has started again* is known in three ways:
 
 - They knock here: last at most 40 steps ago, and nothing of their old program was heard for 60 steps.
 - This machine, as the room, has given them their chair again. It has kept the life that they had before (`trail.ended`).
-- It is the player here: the program before this one had a chair in this match (`before_me`).
+- It is the player here: this program, or the one before it, had another life in this match (`before_me`).
 
 **What a program notes for the next one** (`to_note`; part 0, `note`). How the old program stood at its end only that one knew. After this machine was cut off the match may have gone on in a newer room, with somebody of whom nothing was ever heard here. Then one of them crashes, starts again and comes here first, and the others play on: two matches, and nobody had pressed anything *(measured, on real cores)*. So every program keeps one note on its PC, about the last match in which it had company:
 
@@ -1823,7 +1828,7 @@ What always holds:
 | `with` | Who else may go on from there: whoever has a say in that number and, until something is settled under it, whoever had one before |
 
 - It is written before anybody hears from this machine out of that number (7.2).
-- With its last words a program notes that too: `num` is then the highest that 32 bits can hold, above every number that there can be, and whoever is to have its word stands in `with` as well. They may go on with it wherever it stood.
+- With its last words a program notes that too: `num` is then the highest that 32 bits can hold, above every number that there can be, and whoever is to have its word stands in `with` as well. They may go on with it wherever it stood. This one it also keeps itself as long as it runs (`parted`), and says it at every knock (3.4): on the PC the note about the next match takes its place.
 - Whoever comes back into the match of which the note speaks may stand in an older number at first. So what the old program had noted goes on into the new notes, until something is settled here under a number in which the new life has a say. After that no room from before can go on.
 - A group shows only one life at each place. If there would be two, `with` is everybody at once, and nobody ever knows of everybody that they are gone.
 - In a match in which nobody else ever had a chair nothing is noted. The note from the match before stays: somebody there may still wait for just that.
@@ -1834,7 +1839,7 @@ The note goes along with every knock and every `STRANGER` (3.4, 3.8), and a room
 
 A machine opens a new match by itself under six conditions:
 
-1. It is stuck, and on no way to another match.
+1. It is stuck, and on no way to another match. To have asked for the place of this very one is no such way (5.1).
 2. Its list is the newest one that it has heard of, and of its own history.
 3. Nobody has left a moment ago: of whoever says or said goodbye, also in a single packet, nothing was heard for 60 steps. With their last words they may still give somebody a tick, or their word. And they may have opened a new match in that moment: then its list is on its way.
 4. The knocks have gone on for 60 steps without a pause of more than 60, and for 60 more for each stuck machine with a lower place that it hears, so that one of them goes first.
@@ -1853,7 +1858,7 @@ A machine opens a new match by itself under six conditions:
    - somebody whose last words it believes;
    - somebody who has started again.
 
-   And nobody has ever said that they stand in a newer number than this machine: its rule may have somebody whom this machine does not know. A stranger without a chair counts for that as well, whether they speak as the room or as a player who stands in it, but only for a number that there can be (6.3, rule 1), and only as long as they have a line here. Else one packet of theirs would keep everybody waiting for good.
+   And nobody has said that they stand in a newer number than this machine: its rule may have somebody whom this machine does not know. It may be one in which somebody has stood who has started again, or an older one: their note says who else may go on from there, and condition 5 asks for all of those. After last words that goes for every number. *(Measured: one of two slept, the other one went on under a newer number, fell over and came back. Without this exception their friend, awake again, stood still until somebody pressed.)* But nobody who is stuck here and nobody who has left may have stood in a newer one than this machine. A stranger without a chair counts as well, whether they speak as the room or as a player who stands in it, but only for a number that there can be (6.3, rule 1), and only as long as they have a line here. Else one packet of theirs would keep everybody waiting for good.
 
    Without this condition the match may have gone on to smaller rules meanwhile, with somebody whom this machine does not reach. The price: if three of four crash and two of them come back, the one who is left has to press once.
 
@@ -1919,6 +1924,8 @@ A player who was away for longer hears `STRANGER` and comes in again (3.3). Whoe
 - They stood in a newer room with somebody of whom nothing was heard here, and that one has crashed as well.
 - The holder crashed in the round trip after the room had changed its number, with three players or more. Its note is about that number, and those who are left do not stand in it yet.
 - Somebody who left, or this machine itself, has named somebody whom nobody here knows.
+- Somebody left while nothing got through, and comes back. The match cannot go on without their word, because the room had got smaller before that, but two others are still here. Their note names both, and any of them may have the word or get it yet.
+- All the others have crashed, and whoever is left could not be reached at the link when they came back, as when the meeting server was away. So they met there in a match of their own. This player has a line to them soon after that, but it is not the match out of which theirs came, and Join on the link leads there as well.
 
 **What it takes for granted:** that the note is on the disk before anybody hears of what it says. The program may end in any moment after that, and the whole PC as well, because the file is written through to the disk (`ways.md`). Two cases are left, and in both the program has to end in that very moment: a disk that needs more than a tenth of a second for this one small file (7.2), and a browser, which writes down what a page keeps when it likes, if the browser itself or the PC ends before that. Then an older note speaks, and a match may open beside one that goes on.
 
@@ -2255,7 +2262,7 @@ The tests lie in the package, in the namespaces `net` and `net.lab`, because onl
 | `net/lab/lent_tests` | Words that are only lent (6.6) | Scenes |
 | `net/lab/part_tests` | Who has a part in a match, and that whoever has none changes nothing in it (3.1, point 7) | Matches in which somebody has a tampered program, most of them played twice: once it speaks and once it does not, and both have to end alike. And a few scenes |
 | `net/lab/away_tests` | Going after a friend when the room does not know everything about it: they left while I was away, they sleep, their game was started again (5.1 to 5.3) | Quiet matches under the eyes of the referee, and a few door scenes |
-| `net/lab/stuck_tests` | Finding back, and going on without the others (3.3, 5.4, 6.8) | Scenes and matches |
+| `net/lab/stuck_tests` | Finding back, and going on without the others (3.3, 5.4, 6.8) | Scenes and matches, and evenings that are drawn: somebody leaves, crashes or is cut off, and then it is calm for as long as nobody has calm in a random match |
 | `net/lab/door_tests` | Part 5: who comes in, who goes out, what they read; whole worlds and lists on their way; what a stranger may send | Matches; also two whole `Room`s with their services |
 | `net/lab/time_tests` | Part 4: who stands still, who runs ahead, and for how long | Matches of a game whose pads have so many bits that packets get full |
 | `net/lab/match_tests` | Whole matches, each with one thing that goes wrong | `started(n, line, seed)` is a match five seconds in, `apart(..)` the machines before anybody has joined |

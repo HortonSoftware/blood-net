@@ -535,7 +535,8 @@ fn Desk.write_lobby(mut d: Desk) needs { Client } {
     let (kind, places) = (kind_for(d.sign.guests), d.room_for().to_u32())
     for (key, value) in [
         ("kind", "$kind"), ("places", "$places")
-        ("tag", d.tag.clone()), ("seats", "${d.sign.seats}"), ("taken", "${d.sign.taken}"), ("name", d.sign.name.clone())
+        // Who looks for a match reads `seek` only together with `taken`, so it is there first.
+        ("tag", d.tag.clone()), ("seats", "${d.sign.seats}"), ("seek", if d.sign.seek { "1" } else { "0" }), ("taken", "${d.sign.taken}"), ("name", d.sign.name.clone())
     ] {
         let old = d.written.find_index({ w => w.key == key })
         if old is .Some(i) && (d.written[i].done && d.written[i].value == value || d.now < d.written[i].at + SECOND) { continue }
@@ -1077,12 +1078,12 @@ fn Desk.look_for_matches(mut d: Desk) needs { Client } {
 }
 /// Many games share an old number such as 480, and anybody can write anything into a lobby. So only what looks like a match of ours is taken.
 fn Desk.takes_list(mut d: Desk, s: Search, count: u32) needs { Client } {
-    let all: Vec<(u64, net.Found)> = []
+    let all: Vec<(u64, net.Found, bool)> = []
     for i in 0..std.num.min(count, 50) {
         let lobby = Client.found(i)
         if lobby == d.lobby || kind_of(lobby) != steam.valve.k_EAccountTypeChat || Client.data(lobby, "tag") != d.tag { continue }
         let (seats, taken) = (people_by(Client.data(lobby, "seats")), people_by(Client.data(lobby, "taken")))
-        if taken > 0 && taken < seats { all.push((lobby, net.Found { place: "steam:$lobby", name: plain(Client.data(lobby, "name")), seats, taken })) }
+        if taken > 0 && taken < seats { all.push((lobby, net.Found { place: "steam:$lobby", name: plain(Client.data(lobby, "name")), seats, taken }, taken == 1 && Client.data(lobby, "seek") == "1")) }
     }
     if s.quick { d.moves(all) } else { d.found = [f.1.clone() for f in all] }
 }
@@ -1093,15 +1094,16 @@ fn people_by(text: str) -> u64 {
     let n = (try std.num.parse_u64(text)).ok() ?? 0
     if n > 250 { 0 } else { n }
 }
-/// The match with the most people is where a player who seeks one wants to be. Ours is worth one. Of two matches with one person each the one with the larger number moves, or they
-/// would change places for ever. And nobody moves while somebody is just coming in here.
-fn Desk.moves(mut d: Desk, all: Vec<(u64, net.Found)>) {
+/// The match with the most people is where a player who seeks one wants to be. Ours is worth one. Whoever is alone and has only opened their door stays there, so they come next. Last come those
+/// who are alone and seek as well (`seeks`): of two such matches the one with the larger number moves, or they would change places for ever. Nobody moves while somebody is just coming in here.
+fn Desk.moves(mut d: Desk, all: Vec<(u64, net.Found, bool)>) {
     if !d.is_seeking() || d.members.len() > 1 { return () }
     let best: Option<(u64, u64)> = .None
-    for (lobby, f) in all {
-        if d.refused.any({ r => r.0 == lobby }) || f.taken == 1 && (d.making is .Some(_) || d.lobby != 0 && lobby > d.lobby) { continue }
-        let better = match best { .None => true, .Some(b) => f.taken > b.1 || f.taken == 1 && b.1 == 1 && lobby < b.0 }
-        if better { best = .Some((lobby, f.taken)) }
+    for (lobby, f, seeks) in all {
+        if d.refused.any({ r => r.0 == lobby }) || seeks && (d.making is .Some(_) || d.lobby != 0 && lobby > d.lobby) { continue }
+        let worth = if seeks { 0 } else { f.taken }
+        let better = match best { .None => true, .Some(b) => worth > b.1 || f.taken == 1 && worth == b.1 && lobby < b.0 }
+        if better { best = .Some((lobby, worth)) }
     }
     if best is .Some(b) { d.wants_to("steam:${b.0}", true) }
 }

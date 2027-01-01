@@ -1,0 +1,269 @@
+/// Whole evenings of friends: the real room over the real `net.Lines`, `web.Live` and the real meeting server. Only the browsers, the networks and the people are made up, and the time. Games fall over, PCs sleep, networks and the server go away, and people leave,
+/// shut the door, send each other out and press Join again. In the end all is well for two minutes, and then everybody has to be in one match.
+namespace ways
+
+@derive(Copy, Default, Eq, Show, net.Pad)
+struct Tap { n: u8 }
+@derive(Copy, Eq, Show, net.Cue)
+enum Silence { Ever }
+@derive(net.World)
+struct Taps { count: u64, mark: net.Mark }
+impl net.Rules<Tap, Silence> for Taps { fn tick(mut w: Taps, _seats: [net.Seat<Tap>], mut _cues: Vec<Silence>) { w.count += 1 } }
+
+/// The program of one of them: the room, and what its lines and its way know from turn to turn. What lies on the shelf stays when the program falls over. `me`: its number in the pretend internet, 1 and up.
+linear struct Friend { me: u64, room: net.Room<Taps, Tap, Silence>, table: Shared<Mutex<net.Table>>, desk: Shared<Mutex<web.Desk>>, shelf: Shared<Mutex<Map<str, Vec<u8>>>>, chance: u64 }
+/// What one of them does, and what has happened to them. Times are in turns of 17 ms, and 0 is never. `off`: when they start their game again, and until then it does not run. `sleeps`, `cut`: until when their PC sleeps, and their network is away. `press`: when they press
+/// Join. `page`: they play in a page, which opens its link again by itself when it is loaded anew, and not in a game on a PC. `hasty`: they press Join also while the match stands still. `reads`: what stands on their screen. `stood`: for how long the match stands still. `vain`: how often in a row they read that they did not get in, long after all was well.
+@derive(Copy)
+struct Habit { off: u64 = 0, sleeps: u64 = 0, cut: u64 = 0, press: u64 = 0, page: bool = false, hasty: bool = false, reads: net.Status = .Alone, stood: u64 = 0, vain: u64 = 0 }
+/// `down`: until when the meeting server is away. `far`: pairs that never find a direct line, and play through the server. `well`: for how long everybody's program runs, is awake and has its network, and the server is up. `idle`: nobody does anything unless the test says so.
+struct Friends {
+    town: pretend.Town, internet: Shared<Mutex<pretend.Web>>, ones: Vec<Friend>, habits: Vec<Habit>, r: std.rand.Rng, now: u64 = 0, link: str = "", down: u64 = 0, far: Vec<(u64, u64)> = [], well: u64 = 0, idle: bool = false
+    story: Vec<str> = [], odd: Vec<str> = []
+}
+enum Press { Turn, Joins(str), Opens, Shuts, Leaves, PlaysOn, SendsOut(u64) }
+
+fn program(town: pretend.Town, internet: Shared<Mutex<pretend.Web>>, me: u64, move shelf: Shared<Mutex<Map<str, Vec<u8>>>>, chance: u64) -> Friend needs { Offline } {
+    let (table, desk) = (net.game("floe", 3), web.at(PLAY))
+    internet.with_mutex { mut w => w.loads(me) }
+    let room = provide {
+        pretend.Clock(town.clock()), pretend.Dice(chance), pretend.Drawer(shelf.share()), net.Ways.None
+        pretend.Browser(internet.share(), me), web.Live(desk.share()), net.Lines(table.share())
+    } { net.open(Taps { count: 0, mark: net.Mark.new() }, net.Setup { seats: 8 }) }
+    Friend { me, room: move room, table: move table, desk: move desk, shelf: move shelf, chance }
+}
+/// Without a word to anybody.
+fn Friend.ends(move o: Friend) needs { Offline } {
+    let Friend { room, table, desk, shelf, .. } = move o
+    provide { net.Net.Alone } { (move room).close() }
+    Shared.release_mutex(move table)
+    Shared.release_mutex(move desk)
+    Shared.release_mutex(move shelf)
+}
+/// One turn of the program, or one press of its player. What it gives back is the link of their match.
+fn Friend.does(mut o: Friend, town: pretend.Town, internet: Shared<Mutex<pretend.Web>>, what: Press) -> str needs { Offline } {
+    o.chance += 1
+    provide {
+        pretend.Clock(town.clock()), pretend.Dice(o.chance), pretend.Drawer(o.shelf.share()), net.Ways.None
+        pretend.Browser(internet.share(), o.me), web.Live(o.desk.share()), net.Lines(o.table.share())
+    } {
+        match what {
+            .Turn => o.room.step(Tap { n: 1 })
+            .Joins(link) => o.room.join(link)
+            .Opens => o.room.admit(.Friends)
+            .Shuts => o.room.admit(.Nobody)
+            .Leaves => o.room.leave()
+            .PlaysOn => o.room.play_on()
+            .SendsOut(seat) => o.room.kick(seat)
+        }
+        o.room.doors()[0].link.clone()
+    }
+}
+
+/// Everybody is in the match of A and has played there for a quarter of a minute.
+fn Friends.meet(seed: u64, people: u64) -> Friends needs { Offline } {
+    let (town, internet, r) = (pretend.Town.new(0), Shared.new_mutex(pretend.Web.new([7; 32])), std.rand.seeded(seed))
+    let (ones, habits): (Vec<Friend>, Vec<Habit>) = (Vec.with_capacity(people), [])
+    for i in 0..people {
+        ones.push_linear(program(town, internet, i + 1, Shared.new_mutex(Map.new()), 1_000_000 * (r.below(1_000) + 1)))
+        habits.push(Habit { page: r.below(3) == 0, hasty: r.below(2) == 0 })
+    }
+    let f = Friends { town: move town, internet: move internet, ones: move ones, habits: move habits, r: move r, story: ["evening $seed, $people people"] }
+    for a in 1..people + 1 { for b in a + 1..people + 1 { if f.r.below(10) < 3 { f.far.push((a, b)) } } }
+    f.plays(5)
+    f.does(0, .Opens)
+    f.plays(120)
+    f.link = f.does(0, .Turn)
+    for i in 1..people { f.habits[i].press = f.now + 30 * i }
+    f.plays(900)
+    if f.apart() != "" { f.odd.push("they have not found each other: ${f.apart()}") }
+    f
+}
+fn called(i: u64) -> str { ["A", "B", "C", "D"][i].clone() }
+fn Friends.tells(mut f: Friends, i: u64, what: str) { f.story.push("${f.now * 10 / 6} cs: ${called(i)} $what") }
+fn Friends.does(mut f: Friends, i: u64, what: Press) -> str needs { Offline } { f.ones[i].does(f.town, f.internet, what) }
+fn Friends.joins(mut f: Friends, i: u64) needs { Offline } { let link = f.link.clone(); f.tells(i, "presses Join"); let _ = f.does(i, .Joins(link)) }
+/// How many people `i` sees in their match, themselves included.
+fn Friends.sees(f: Friends, i: u64) -> u64 { f.ones[i].room.players().count({ p => p.here }) }
+/// What is not as it is when everybody is in one match.
+fn Friends.apart(f: Friends) -> str {
+    let (out, all): (Vec<str>, u64) = ([], f.ones.len())
+    for i in 0..all {
+        let (sees, far) = (f.sees(i), f.ones[i].room.world().count.to_i64() - f.ones[0].room.world().count.to_i64())
+        if f.habits[i].off != 0 || sees != all || f.habits[i].stood > 0 || far < -60 || far > 60 { out.push("${called(i)} sees $sees people, is $far ticks away from A, and reads: ${f.habits[i].reads}") }
+    }
+    std.text.join(out, "; ")
+}
+/// Everything ends. What was odd about this evening, and its story, or nothing if all went well.
+fn Friends.parts(move f: Friends) -> str needs { Offline } {
+    if f.apart() != "" { f.odd.push("not all are in one match: ${f.apart()}") }
+    let Friends { town, internet, ones, story, odd, .. } = move f
+    for o in move ones { internet.with_mutex { mut w => w.ends(o.me) }; (move o).ends() }
+    let broken = internet.with_mutex { mut w => w.broken.clone() }
+    if !broken.is_empty() { odd.push("no browser would have put up with this: ${broken[0]}") }
+    Shared.release_mutex(move internet)
+    (move town).end()
+    if odd.is_empty() { "" } else { "${std.text.join(odd, "\n")}\n${std.text.join(story, "\n")}" }
+}
+
+fn Friends.is_well(f: Friends) -> bool { f.down <= f.now && f.habits.all({ h => h.off == 0 && h.sleeps <= f.now && h.cut <= f.now }) }
+/// Whoever has no network has no socket, and no line to anybody.
+fn Friends.wires(mut f: Friends) {
+    let (out, apart, down): (Vec<u64>, Vec<(u64, u64)>, bool) = ([i + 1 for i: u64 in 0..f.ones.len() if f.habits[i].cut > f.now], f.far.clone(), f.down > f.now)
+    for a in out { for b in 1..f.ones.len() + 1 { if a != b { apart.push((a, b)) } } }
+    f.internet.with_mutex { mut w => w.cut = out.clone(); w.apart = apart.clone(); w.down = down }
+}
+fn Friends.plays(mut f: Friends, turns: u64) needs { Offline } { for _ in 0..turns { f.turn() } }
+fn Friends.turn(mut f: Friends) needs { Offline } {
+    f.town.wait(17)
+    f.now += 1
+    f.wires()
+    f.well = if f.is_well() { f.well + 1 } else { 0 }
+    for i in 0..f.ones.len() {
+        if f.habits[i].off != 0 { if f.now < f.habits[i].off { continue }; f.starts(i) }
+        if f.habits[i].sleeps > f.now { continue }
+        if f.habits[i].press != 0 && f.now >= f.habits[i].press { f.habits[i].press = 0; if f.sees(i) < 2 { f.joins(i) } }
+        let _ = f.does(i, .Turn)
+        f.reads(i)
+    }
+}
+/// What stands on the screen of `i` now, and what they make of it. Whoever sees nobody else presses Join after a while. Whoever's match stands still waits, and only if they are hasty they press Join then. After a minute they go on without the others.
+fn Friends.reads(mut f: Friends, i: u64) needs { Offline } {
+    let (now, h) = (f.ones[i].room.status(), f.habits[i])
+    if now != h.reads { f.tells(i, "reads: $now") }
+    let others = f.sees(i) > 1
+    let out = now != h.reads && now is .Out(_) && f.well > 600
+    f.habits[i].vain = if others { 0 } else if out { h.vain + 1 } else { h.vain }
+    if out && (others || f.habits[i].vain > 1) { f.odd.push("${called(i)} read \"$now\" ${if others { "with others in the match" } else { "again" }} after all had been well for ${f.well / 60} s") }
+    f.habits[i].reads = now
+    f.habits[i].stood = if now is .Retrying { h.stood + 1 } else { 0 }
+    if f.idle { return () }
+    let asks = (now is .Retrying && h.hasty) || now is .Alone || now is .Open || now is .Joined
+    if asks && h.press == 0 && f.sees(i) < 2 { f.habits[i].press = f.now + 300 + f.r.below(600) }
+    if h.stood > 3_600 {
+        if f.well > 1_500 { f.odd.push("${called(i)} had to go on without the others after all had been well for ${f.well / 60} s") }
+        f.tells(i, "presses Play on without them")
+        f.habits[i].stood = 0
+        let _ = f.does(i, .PlaysOn)
+    }
+}
+/// The program of `i` falls over, and after so many turns they start it again.
+fn Friends.falls(mut f: Friends, i: u64, turns: u64) {
+    let (me, page) = (f.ones[i].me, f.habits[i].page)
+    f.internet.with_mutex { mut w => w.ends(me); if !page { w.open(me, "") } }
+    f.habits[i] = Habit { off: f.now + turns, sleeps: 0, press: 0, stood: 0, vain: 0, reads: .Alone, ..f.habits[i] }
+}
+fn Friends.starts(mut f: Friends, i: u64) needs { Offline } {
+    f.tells(i, "starts the game again")
+    let chance = 1_000_000 * (f.r.below(1_000) + 1) + f.now
+    let fresh = program(f.town, f.internet, f.ones[i].me, f.ones[i].shelf.share(), chance)
+    let old = std.mem.replace(mut f.ones[i], move fresh)
+    (move old).ends()
+    f.habits[i].off = 0
+    if !f.idle { f.habits[i].press = f.now + 60 + f.r.below(300) }
+}
+
+/// Something happens to one of them, or they do something.
+fn Friends.mishap(mut f: Friends) needs { Offline } {
+    let (i, long) = (f.r.below(f.ones.len()), [60u64, 200, 600, 1_200, 2_400][f.r.below(5)] + f.r.below(120))
+    if f.habits[i].off != 0 || f.habits[i].sleeps > f.now { return () }
+    let (me, s) = (f.ones[i].me, "${long / 60} s")
+    f.well = 0
+    match f.r.below(12) {
+        0 | 1 => { f.tells(i, "sees their game fall over for $s"); f.falls(i, long) }
+        2 => {
+            let how = f.r.below(3)
+            f.tells(i, "closes their laptop for $s ($how)")
+            f.habits[i].sleeps = f.now + long
+            f.internet.with_mutex { mut w => if how == 0 { w.unplugs(me) } else if how == 1 { w.mutes(me) } }
+        }
+        3 | 4 => { f.tells(i, "has no network for $s"); f.habits[i].cut = f.now + long }
+        5 | 6 => {
+            // And meanwhile they do something.
+            f.tells(i, "has no network for $s, and does something")
+            f.habits[i].cut = f.now + long
+            f.plays(f.r.below(long))
+            match f.r.below(4) {
+                0 => { f.tells(i, "leaves"); let _ = f.does(i, .Leaves) }
+                1 => { f.tells(i, "goes on without the others"); let _ = f.does(i, .PlaysOn) }
+                2 => { f.tells(i, "starts the game anew"); f.falls(i, 60) }
+                _ => f.joins(i)
+            }
+        }
+        7 => { f.tells(i, "leaves, and wants to be back after $s"); let _ = f.does(i, .Leaves); f.habits[i].press = f.now + long }
+        8 => if f.holder() is .Some(k) { f.tells(k, "shuts the door"); let _ = f.does(k, .Shuts) }
+        9 => if f.holder() is .Some(k) && k != i && f.ones[k].room.players().find_index({ p => p.here && !p.host }) is .Some(n) {
+            let seat = f.ones[k].room.players()[n].seat
+            f.tells(k, "sends somebody out, seat $seat")
+            let _ = f.does(k, .SendsOut(seat))
+        }
+        10 => f.joins(i)
+        _ => { f.tells(i, "and the others have no meeting server for $s"); f.down = f.now + long }
+    }
+}
+/// Who holds the room in which there are others.
+fn Friends.holder(f: Friends) -> Option<u64> {
+    for i in 0..f.ones.len() { if f.habits[i].off == 0 && f.habits[i].sleeps <= f.now && f.sees(i) > 1 && f.ones[i].room.players().any({ p => p.host && p.seat == f.ones[i].room.me() }) { return .Some(i) } }
+    .None
+}
+fn evening_with(seed: u64, people: u64) -> str needs { Offline } {
+    let f = Friends.meet(seed, people)
+    for _ in 0..3 + f.r.below(5) { f.mishap(); f.plays([20u64, 120, 400, 1_500][f.r.below(4)] + f.r.below(100)) }
+    // From here on nothing happens any more, and whoever was away is back soon.
+    let now = f.now
+    for h in mut f.habits {
+        h.sleeps = std.num.min(h.sleeps, now + 60)
+        h.cut = std.num.min(h.cut, now + 120)
+        h.off = std.num.min(h.off, now + 180)
+        h.press = std.num.min(h.press, now + 200)
+    }
+    f.down = std.num.min(f.down, now + 120)
+    f.story.push("from here on all is well")
+    f.plays(7_200)
+    (move f).parts()
+}
+
+// In the first 140 evenings of two, 100 of three and 70 of four everybody is together in the end. In two of them somebody has to press "Play on without them" for that (three people, seeds 32 and 59: docs/spec/room.md 6.8, "What it costs").
+test "evening: two friends are in one match again in the end" { provide { Offline } { for seed in 0..16u64 { assert evening_with(seed, 2) == "" } } }
+test "evening: three friends are in one match again in the end" { provide { Offline } { for seed in 0..16u64 { assert evening_with(seed, 3) == "" } } }
+test "evening: four friends are in one match again in the end" { provide { Offline } { for seed in 0..16u64 { assert evening_with(seed, 4) == "" } } }
+
+/// The network of one of two or three is away for 20 seconds. After ten of them its player does nothing, leaves, leaves and starts the game anew, or goes on without the others. When the network is back they press Join, one time, and everybody is together again.
+test "evening: whoever leaves while nothing gets through is back after one press" {
+    provide { Offline } {
+        for people in 2..4u64 { for who in 0..2u64 { for what in 0..4u64 {
+            let f = Friends.meet(5, people)
+            f.idle = true
+            f.habits[who].cut = f.now + 1_200
+            f.plays(600)
+            if what == 1 || what == 2 { let _ = f.does(who, .Leaves) }
+            if what == 3 { let _ = f.does(who, .PlaysOn) }
+            f.plays(300)
+            if what == 2 { f.falls(who, 60) }
+            f.plays(420)
+            if what > 0 { f.joins(who) }
+            f.plays(1_200)
+            f.story.push("$people people, the network of $who is away, and they do $what")
+            assert (move f).parts() == ""
+        } } }
+    }
+}
+/// The game of one of two falls over. They start it again, and two seconds later they press Join. Around that moment the other one presses on the link of the match in which they are, one time or every five seconds. That is no way to anybody, and it keeps nobody out.
+test "evening: whoever presses on the link of their own match keeps nobody out" {
+    provide { Offline } {
+        for who in 0..2u64 { for k in 0..14u64 {
+            let (f, steps) = (Friends.meet(5, 2), 0u64)
+            f.idle = true
+            f.falls(who, 600)
+            f.plays(600)
+            while steps < 900 && !(steps > 130 && f.sees(0) == 2 && f.sees(1) == 2) {
+                if steps == 120 { f.joins(who) }
+                if (k < 12 && steps == 20 * k) || (k >= 12 && steps % 300 == 30 * (k - 11)) { f.joins(1 - who) }
+                f.plays(1)
+                steps += 1
+            }
+            let _ = (move f).parts()
+            assert "$who $k ${steps < 400}" == "$who $k true"
+        } }
+    }
+}

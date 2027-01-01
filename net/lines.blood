@@ -355,7 +355,7 @@ fn Table.hear(mut t: Table, line: Line, mut into: Vec<u8>) -> Option<News> needs
     .None
 }
 /// Whether one more packet of theirs is taken. Whoever has a seat here, or can be the one for whom this player has set out, says as much as they like. All others only knock.
-fn Table.listens_to(mut t: Table, n: u64) -> bool {
+fn Table.listens_to(mut t: Table, n: u64) -> bool needs { Ways } {
     if t.sits(t.peers[n].peer.id) || t.asked != 0 && t.may_be_there(n) { return true }
     t.peers[n].share.takes(t.age, PACE_EACH, PACE_EACH) && t.strangers.takes(t.age, PACE_ALL, PACE_ALL)
 }
@@ -447,7 +447,7 @@ fn Table.fold(mut t: Table) needs { Ways } {
 fn Table.index(t: Table, id: u64) -> Option<u64> { t.peers.find_index({ r => r.peer.id == id }) }
 /// `Came`, as soon as one of their lines carries both ways. During a `dial` whoever belongs elsewhere waits for 5 s: the room knocks at everybody, and they would answer first. A match
 /// that still keeps a seat for this player calls them at any time.
-fn Table.rise(mut t: Table, id: u64) {
+fn Table.rise(mut t: Table, id: u64) needs { Ways } {
     let .Some(n) = t.index(id) else { return () }
     if t.peers[n].stands || !t.reaches(id) || t.asked != 0 && t.last < t.dialled + 5 * SECOND && t.is_elsewhere(n) { return () }
     t.peers[n].stands = true
@@ -585,16 +585,16 @@ fn Table.is_there(t: Table, n: u64) -> bool needs { Ways } {
 /// way knows where it has got in.
 fn Table.leads_there(t: Table, places: Vec<str>) -> bool needs { Ways } {
     if places.any({ p => t.tried.any({ s => s.place == p }) }) { return true }
-    t.asked != 0 && places.any({ p => !t.here(p) && Stay.kind(p) == Stay.kind(t.tried[0].place) && Ways.places().contains(p) })
+    t.asked != 0 && !t.tried.is_empty() && places.any({ p => !t.here(p) && Stay.kind(p) == Stay.kind(t.tried[0].place) && Ways.places().contains(p) })
 }
 /// Whether they can be where this player wants to go, by what they say. No greeting names an address: whoever comes on that way may be the one at it.
-fn Table.may_be_there(t: Table, n: u64) -> bool {
+fn Table.may_be_there(t: Table, n: u64) -> bool needs { Ways } {
     let id = t.peers[n].peer.id
-    if t.peers[n].hello.places.is_empty() || t.names_tried(n) { return true }
+    if t.peers[n].hello.places.is_empty() || t.leads_there(t.peers[n].hello.places) { return true }
     !t.tried.is_empty() && Stay.kind(t.tried[0].place) == 0 && t.lines.any({ k => k.peer == id && k.line.way == t.asked })
 }
 /// Whether they belong to a third match, neither to the present one nor to that for which this player has set out.
-fn Table.is_elsewhere(t: Table, n: u64) -> bool { !t.may_be_there(n) && !t.names_ours(n) && !t.sits(t.peers[n].peer.id) }
+fn Table.is_elsewhere(t: Table, n: u64) -> bool needs { Ways } { !t.may_be_there(n) && !t.names_ours(n) && !t.sits(t.peers[n].peer.id) }
 /// What this machine says of itself from now on. During a `dial` it names no places: two who are on the way to the same match would lead each other to where they come from.
 fn Table.speak(mut t: Table) needs { Ways, Shelf, std.sys.Random } {
     let me = t.who(.None)
@@ -703,6 +703,9 @@ fn Table.leave_all(mut t: Table) needs { Ways } {
     t.address = ""; t.gate = 0; t.near = ""
 }
 fn Table.move_over(mut t: Table) needs { Ways } {
+    // The place that was asked for may have another code by now, and the way has followed it there. From now on it is called by that.
+    let (there, asked) = (Ways.places(), t.tried[0].clone())
+    if !there.contains(asked.place) && there.find({ p => !t.here(p) && Stay.kind(p) == Stay.kind(asked.place) && t.is_theirs(Stay { place: p.clone(), way: asked.way }) }) is .Some(place) { t.tried[0].place = place }
     for s in t.tried { if !t.is_theirs(s) { Ways.leave(s.place) } }
     t.tried = [s.clone() for s in t.tried if t.is_theirs(s)]
     t.leave_all()

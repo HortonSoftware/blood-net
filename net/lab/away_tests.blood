@@ -314,3 +314,93 @@ test "away: whoever has a chair and has never come in gets one in the next match
     assert s.until(60) == "" && s.l.machines[0].core.game != before
     assert s.l.machines[2].core.game == s.l.machines[0].core.game && s.l.machines[2].core.visits == 1
 }
+
+/// The player of `i` asks for the place where they are already. `old`: there the ways still have the line to a program that is gone, and do not know that yet.
+fn Lab.presses_own(mut l: Lab<Toy, Press, Heard>, i: u64, old: Option<u64>) {
+    l.sets_out(i, i)
+    l.machines[i].news.push(.Refused { why: .NoAnswer })
+    if old is .Some(k) { l.finds(i, k) }
+}
+// The game of one of two falls over (`gone`), they start it again and press Join on the other one. Around that moment the other one presses on the link of this very match once more, or every five seconds all the time. That is no way to anybody, so
+// whoever comes back is in at most three seconds later than without it, also when the line to their old program is still open there and says nothing (`old`). If that was A, who had opened the match, it stands still meanwhile.
+test "away: whoever presses on the link of their own match keeps nobody out" {
+    for gone in 0..2u64 { for old in [false, true] { for k in 0..14u64 {
+        let (l, stays) = (started(2, Line { way: 2, more: 1 }, 1), 1 - gone)
+        l.crash(gone)
+        l.play(200)
+        let (line, steps): (Option<u64>, u64) = (if old { .Some(gone) } else { .None }, 0)
+        // For the last three somebody presses all the time.
+        if k >= 11 { for _ in 0..3 { l.presses_own(stays, line); l.play(300) } }
+        while steps < 600 && !(steps > 40 && l.plays(gone, l.at_place(stays).game) && l.taken(stays) == 2) {
+            if steps == 40 { l.again(gone); l.join(gone, stays) }
+            if (k < 11 && steps == 4 * k + 2) || (k >= 11 && steps % 300 == 30 * (k - 10)) { l.presses_own(stays, if steps < 40 { line } else { .None }) }
+            l.play(1)
+            steps += 1
+        }
+        assert "$gone $old $k ${steps < 320}" == "$gone $old $k true"
+    } } }
+}
+// B's game has fallen over, and A plays on alone with an open door. C and D come, and around that moment A presses on the link of this match. A does not go over to them, whoever of them has the lower number, and both are in soon. So they are when A still has the line to
+// B's program, and the ways say that B is there (`old`). Or they come when A has knocked there for eight to ten seconds already, and the ways do not say of them that they are where A wants to go (from k 12 on): then A is not told that nobody answered.
+// Half of the time C and D have open doors of their own. And E, who is somewhere else, still speaks to A of another match, as if A had left it unheard: nobody waits for E.
+test "away: whoever asks for the place where they are already lets newcomers in" {
+    for low in [false, true] { for old in [false, true] { for k in 0..16u64 {
+        let (press, come): (u64, u64) = if k < 12 { (6 * k + 2, 40) } else { (2, 500 + 40 * (k - 12)) }
+        let l = apart(5, Line { way: 2, more: 1 }, 1)
+        l.single = k >= 12
+        l.meet(4, 0)
+        if k % 2 == 1 { for i in 2..4u64 { l.machines[i].core.admit(.Everybody) } }
+        if low { l.again(0); l.machines[0].core.admit(.Everybody) }
+        l.join(1, 0)
+        l.play(200)
+        l.crash(1)
+        l.play(200)
+        let (game, steps): (u64, u64) = (l.at_place(0).game, 0)
+        while steps < 800 && !(l.plays(2, game) && l.plays(3, game)) {
+            if steps == come { for i in 2..4u64 { l.sets_out(i, 0); l.meet(i, 0) } }
+            if steps == press { l.presses_own(0, if old { .Some(1) } else { .None }) }
+            if steps % 10 == 0 {
+                let w = net.Bits.new()
+                net.Head { kind: net.PLAYER, why: 0, game: l.machines[4].core.game }.write(mut w)
+                l.machines[0].news.push(.Packet { from: net.Peer { id: l.machines[0].known[4].1 }, bytes: w.finish() })
+            }
+            l.play(1)
+            steps += 1
+        }
+        // A second later A reads that they are in the match, and nothing more of the way that they asked for.
+        l.play(60)
+        let odd: Vec<str> = []
+        for _ in 0..700 { l.play(1); let s = l.at_place(0).status; if !(s is .Joined) { odd.push("$s") } }
+        assert "$low $old $k ${steps < come + 160} ${l.taken(0)} ${l.plays(0, game)} ${odd.len()}" == "$low $old $k true 4 true 0"
+    } } }
+}
+// A and B each play alone with an open door, and both are at one place, as in a lobby. A presses on its link, and around that moment C comes to A. But B is there and answers within a second, so A still goes over to B. B is on a slow line, or the first knock at it is lost.
+test "away: whoever finds another match at their own place goes there also when somebody comes in meanwhile" {
+    for lost in [0u64, 15] { for k in 0..14u64 {
+        let l = apart(3, Line { way: 9 }, 1)
+        l.machines[1].core.admit(.Everybody)
+        l.meet(0, 1)
+        l.play(200)
+        let other = l.machines[1].core.game
+        for step in 0..500u64 {
+            if step == 6 * k { l.sets_out(2, 0); l.meet(2, 0) }
+            if step == 40 { l.presses_own(0, .Some(1)); if lost > 0 { l.cut(0, 1, lost) } }
+            l.play(1)
+        }
+        assert "$lost $k ${l.at_place(0).game == other} ${l.at_place(0).status}" == "$lost $k true ${net.Status.Joined}"
+    } }
+}
+// A and B each play alone, and both are at one place, as in a lobby. Both press on its link in nearly the same moment. One of them goes over to the other one, and they do not change places.
+test "away: two who are at one place and both press on its link end in one match" {
+    for later in [0u64, 1, 4, 20] {
+        let l = apart(2, Line { way: 3 }, 1)
+        l.machines[1].core.admit(.Everybody)
+        l.meet(0, 1)
+        l.play(200)
+        l.presses_own(0, .Some(1))
+        l.play(later)
+        l.presses_own(1, .Some(0))
+        l.play(400)
+        assert "$later ${l.at_place(0).game == l.at_place(1).game} ${l.taken(0)} ${l.taken(1)}" == "$later true 2 2"
+    }
+}

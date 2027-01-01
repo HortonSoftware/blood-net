@@ -2,7 +2,7 @@
 /// ask for then. The rules are those of parts 3.3, 5.4 and 6.8 of docs/spec/room.md.
 namespace net
 
-/// A life of this match that is over for good, because its player has started the game again on the same PC, and what their program had noted last.
+/// A life of this match that is over for good, because its player has started the game again on the same PC or has left, and what their program had noted last.
 @derive(Copy)
 struct Ended { it: u64, past: Past }
 /// What it keeps for that: when it came into its match, and when it may knock by itself again. `ended`: the old lives of those who sit here once more, one each, until they have a say again.
@@ -203,7 +203,8 @@ fn Core.sits_anew<W, P, C>(mut c: Core<W, P, C>, l: List) -> bool {
 fn Core.knock<W: World, P: Pad, C>(mut c: Core<W, P, C>, to: Peer, game: u64, visit: u64) {
     let w = Bits.new()
     Head { kind: KNOCK, why: 0, game }.write(mut w)
-    Knock { shape: c.shape(), house: !c.setup.player, visit, wanted: if game == 0 { visit } else { c.wanted }, past: c.mine.past }.write(mut w)
+    let there = if c.peers.find_index({ x => x.peer == to }) is .Some(k) { c.is_there(k) } else { false }
+    Knock { shape: c.shape(), house: !c.setup.player, visit, there, wanted: if game == 0 { visit } else { c.wanted }, past: c.note_for(to) }.write(mut w)
     c.send(to, w)
 }
 
@@ -231,9 +232,9 @@ fn Core.stands_at<W, P, C>(c: Core<W, P, C>) -> Past {
 }
 /// Who had a say before the present number, as long as they may still go on without it: until something is settled under it (part 6.3, rule 5).
 fn Core.before_this<W, P, C>(c: Core<W, P, C>) -> u64 { if c.settled > c.term.start { 0 } else { c.term.before.members } }
-/// The life that this player had here in the program before this one, if that may matter.
+/// The life that this player had here before, in this program or in the one before it, if that may matter.
 fn Core.before_me<W, P, C>(c: Core<W, P, C>) -> Option<Ended> {
-    let old = c.mine.past
+    let old = if c.parted.game == c.game { c.parted } else { c.mine.past }
     if old.game != c.game || c.has_come_after(owner(old.me), owner_life(old.me)) { .None } else { .Some(Ended { it: one(owner(old.me), owner_life(old.me)), past: old }) }
 }
 /// Whether something is settled here under a number that gives another life at this place a say. That number is from after the end of `life`, and enough have said yes to it: so no room that
@@ -246,6 +247,19 @@ fn either(a: u64, b: u64) -> u64 {
 }
 /// The same once the program has left with its last words: whoever was to have its word may go on as well, wherever it stood.
 fn Past.parted(p: Past, heir: u64) -> Past { Past { num: PARTED, with: either(p.with, one(owner(heir), owner_life(heir))), ..p } }
+/// What is noted of this player's life before the present one, for whoever is asked: what this program has noted with its last words, or else the one before it. If each was in another match, the one about the match of which
+/// they speak counts.
+fn Core.note_for<W, P, C>(c: Core<W, P, C>, to: Peer) -> Past {
+    let old = c.mine.past
+    let theirs = old.game != 0 && old.game != c.parted.game && c.peers.any({ x => x.peer == to && x.game == old.game })
+    if c.parted.game == 0 || theirs { old } else { c.parted }
+}
+/// Whether the life of this chair is over for good, by what whoever comes for it says: their program was started again on the same PC, or it has left this match with its last words and runs on. Nobody will speak with that
+/// life any more, and how it stood last only the note says. If that is about another match since, or there is none, it may have gone on here with others.
+fn Core.has_ended<W, P, C>(c: Core<W, P, C>, i: u64, start: u64, past: Past) -> bool {
+    let x = c.list.chairs[i]
+    past.game == c.game && (started_again(x.start, start) || (x.start == start && past.num == PARTED && past.me == (x.life.to_u64() << 4 | c.list.place(i))))
+}
 fn Ended.place(e: Ended) -> u64 { let k: u64 = 0; while k < HOUSE && life_of(e.it, k) == 0 { k += 1 }; k }
 /// The number of the room in which this life stood last, or `PARTED`: that it may have said its last words. A note is about one life, and of an older one it says no more than that.
 fn Ended.num(e: Ended) -> u64 { if one(owner(e.past.me), owner_life(e.past.me)) == e.it { e.past.num } else { PARTED } }
@@ -277,8 +291,8 @@ fn Core.open_anew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
     c.put_row(c.tick + KEPT - 1, last)
     World.become(mut c.sure, c.world)
 }
-/// A new match without a press, when it is certain that this one is over (part 6.8). Whoever had a say in it has started their game again on the same PC,
-/// so their old program will never speak again, and now they knock here, or sit here already. Without all of those not enough can ever come together. And
+/// A new match without a press, when it is certain that this one is over (part 6.8). Whoever had a say in it has started their game again on the same PC, or has left while nothing got through,
+/// so nobody will ever speak with that life again, and now they knock here, or sit here already. Without all of those not enough can ever come together. And
 /// nobody is missing: everybody else with a say is here and stuck as well. If somebody were missing, the match might go on with them. So it might with
 /// somebody whom this machine does not know, once anybody stood under a newer number than its own. What a stranger says of one counts while they are there.
 /// The program without a player may stand again and not look for this match: then it speaks of another one, with the first world. If nobody knocks here, this
@@ -288,9 +302,9 @@ fn Core.open_anew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Co
 /// The match may also have gone on, with somebody who came while this machine heard nothing. Only whoever was there can tell, and so they do: what their old program has noted last says in which room it
 /// stood, and who may go on from there. If that room is newer than the one here, all of those have to have started again as well. Whoever has noted nothing, or another match since, does not count as gone.
 fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W, P, C>) {
-    if !c.stuck() || c.outdated() || c.strange || c.visit.on || c.just_left() { return () }
+    // On the way to another match it opens none. Whoever has asked for the place where they are already is on no such way.
+    if !c.stuck() || c.outdated() || c.strange || (c.visit.on && !c.visit.home) || c.just_left() { return () }
     if c.left_alone() { c.open_anew(); return () }
-    if c.told_of_newer(c.term.num) { return () }
     let (now, wait, over, left) = (c.clock, c.turn_comes(), 0u64, c.leavers())
     let (last_chair, stands, gone): (Chair, Option<u64>, Vec<Ended>) = (c.list.chairs[c.setup.seats].clone(), .None, c.all_ended())
     for x in c.peers {
@@ -303,13 +317,18 @@ fn Core.renew<W: World + std.Storable, P: Pad + Copy + Default, C>(mut c: Core<W
         if now > x.asked + 2 * KNOCK_AGAIN || now < x.asks + wait { continue }
         let .Some(i) = c.list.chair_of(x.who, x.house) else { continue }
         let (p, it) = (c.list.place(i), one(c.list.place(i), c.list.chairs[i].life.to_u64()))
-        if i != c.me && started_again(c.list.chairs[i].start, x.who.start) && c.others[p].heard + SILENT < now && x.past.game == c.game { over |= it; gone.push(Ended { it, past: x.past }) }
+        if i != c.me && c.has_ended(i, x.who.start, x.past) && c.others[p].heard + SILENT < now { over |= it; gone.push(Ended { it, past: x.past }) }
     }
     let waited_for = over != 0
     if stands is .Some(_) { over |= one(HOUSE, last_chair.life.to_u64()) }
     // Whoever said goodbye here has said all of that with their last words. Nobody takes a word that is for somebody who never left: whoever has started again and sits here already is as good
     // for that as those who still knock.
     gone.retain { g => !left.any({ l => one(l.0, l.2.life) == g.it }) }
+    // Whoever is gone may have stood in a newer room, and says below who else may go on there. After last words that goes for every room. But nobody who is here, and nobody who has left, may have stood in one, and there may be none yet newer.
+    let newest = c.term.num
+    for e in gone { newest = std.num.max(newest, e.num()) }
+    if c.told_of_newer(newest) || left.any({ l => l.2.state > c.term.num }) { return () }
+    for p in 0..PLACES { if c.stuck_too(p) && c.others[p].said.state > c.term.num { return () } }
     let (mute, lost, had): (Vec<u64>, u64, bool) = ([], 0, false)
     for e in gone {
         let with = e.goes_on_with(c.term.num)

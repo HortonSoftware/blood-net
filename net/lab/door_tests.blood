@@ -469,6 +469,51 @@ test "door: the room moves once for a machine of the holder's player that cannot
     assert l.machines[2].core.me == 0 && l.taken(2) == 2 && l.machines[0].core.status is .Out(.Elsewhere)
 }
 
+// D leaves or is sent out. So A has to ask everybody again, and for a moment after that nobody else stands in the newest number. In one of these moments A's player sits down at a second PC, E. There is nobody to whom A could give the room, but only for
+// these few steps. So A waits, and does not take its own new number for the move that E has had already: its player never reads at E that they have joined from another place.
+test "door: the holder's player gets their chair at a second machine also while somebody else is leaving" {
+    for sent in [false, true] { for k in 0..12u64 {
+        let (l, ago) = (apart(5, Line { way: 6, more: 2 }, 1), 3 * k)
+        for i in 1..4u64 { l.join(i, 0); l.play(100) }
+        l.play(300)
+        if sent { l.machines[0].core.kick(3, false) } else { l.machines[3].core.leave() }
+        l.play(ago)
+        l.sits_down(4, 0)
+        l.join(4, 0)
+        let told = false
+        for _ in 0..200 { l.play(1); if l.at_place(4).status is .Out(_) { told = true } }
+        assert "$sent $ago $told ${l.at_place(4).me} ${l.taken(4)} ${l.at_place(0).status is .Out(.Elsewhere)}" == "$sent $ago false 0 3 true"
+    } }
+}
+// A's player knocks at A from a second PC, and B still stands in an older number. As long as B could hold the room A waits for it and says nothing, and hands it over as soon as B stands here. But if B has no world nobody can take it now, and the player hears that they play elsewhere.
+test "door: the holder waits only for somebody who can hold the room" {
+    for (fit, late) in [(3u64, true), (3, false), (0, true)] {
+        let (s, peer) = (scene(2, 0), net.Peer { id: 1_020 })
+        let num = s.num()
+        s.lab.machines[0].news.push(.Came { peer, who: who(0, (5u64 << 32) + 77) })
+        for k in 0..40u64 {
+            if k % 20 == 0 { s.rings(peer, 1) }
+            s.lab.machines[0].core.others[1].said = net.Said { fit, ..voice(num, if late { num - 2_048 } else { num }, s.first()) }
+            s.lab.machines[0].core.others[1].heard = s.core().clock
+            s.steps(1)
+        }
+        let told = s.core().porter.answers.any({ x => x.peer == peer && x.why is .Some(.Elsewhere) })
+        assert "$fit $late $told ${s.core().agreed != num}" == "$fit $late ${fit == 0} ${fit > 0 && !late}"
+    }
+}
+// Nobody but A has a line to all the others, so nobody else could ever hold the room. Then A's player hears at once at the second PC that they play elsewhere, and does not knock in vain.
+test "door: the holder's player hears at once at a second machine that nobody else can hold the room" {
+    let l = apart(6, Line { way: 2 }, 1)
+    for a in 1..5u64 { for b in 1..5u64 { if a < b { l.cut(a, b, FOR_GOOD) } } }
+    for i in 1..5u64 { l.join(i, 0); l.play(100) }
+    l.play(300)
+    assert l.taken(0) == 5
+    l.sits_down(5, 0)
+    l.join(5, 0)
+    l.play(100)
+    assert l.at_place(5).status is .Out(.Elsewhere) && l.at_place(0).room && l.taken(0) == 5
+}
+
 // B sleeps, and its lines are gone. Meanwhile its player sits down at C. A closes the old line, so B has to be told anew when it wakes up.
 test "door: a machine that wakes up does not throw its own player out at the other one" {
     let l = apart(3, Line {}, 1)
@@ -895,13 +940,13 @@ test "home: whoever is knocked at says so when the room does not answer" {
         if how == 5 { s.lab.machines[1].core.list.host = 1; s.lab.machines[1].core.has_changed() }
         let said: Vec<u64> = []
         for k in 0..340u64 {
-            if k % 20 == 0 && k < 240 {
+            if k % 20 == 0 && k < (if how == 3 { 180 } else { 240 }) {
                 let w = net.Bits.new()
                 net.Head { kind: net.KNOCK, why: 0, game: if how == 1 { 77 } else { 0 } }.write(mut w)
                 net.Knock { shape: s.core().shape(), house: false, visit: 1 }.write(mut w)
                 s.lab.machines[1].news.push(.Packet { from: peer, bytes: w.finish() })
             }
-            if k == 60 && how == 3 { s.lab.machines[1].core.list.sit(3, who(20, 99), 1, 1); s.lab.machines[1].core.has_changed() }
+            if k == 60 && how == 3 { s.lab.machines[1].core.list.sit(3, who(20, 99), 1, 1); s.lab.machines[1].core.take_list(s.core().source, false) }
             if k == 60 && how == 4 { s.lab.machines[1].core.join(true) }
             s.rules(0, s.word(s.num(), s.first(), 1))
             s.steps(1)
@@ -964,6 +1009,83 @@ test "home: the room comes to the door of whoever has a seat, also when it is sh
     l.meet(2, 0)
     l.play(400)
     assert l.plays(2, game) && l.at_place(0).room && l.at_place(0).list.guests == 0 && l.taken(0) == 3
+}
+// The room is at B as before, and for 20 seconds nothing gets through to C. Meanwhile C's player presses "Leave" or "Play on without them" (`alone`). Nobody hears of that, so by every list C still has a chair, under the same start. Then
+// they press Join on A's address. The room comes to A for them, also when the door is shut. It is the same when B, who holds the room, has a line to C as well (`near`): C gets a chair at once, but C's ways do not know that B is at that place,
+// so C knocks on at A.
+test "home: the room comes to the door of whoever left while nothing got through" {
+    for alone in [false, true] { for shut in [false, true] { for near in [false, true] {
+        let l = started(3, Line { way: 3, more: 1 }, 1)
+        let game = l.at_place(0).game
+        l.machines[0].asleep = l.step + 60
+        l.play(300)
+        if shut { l.machines[0].core.admit(.Nobody) }
+        l.play(1_500)
+        assert l.whole() && l.at_place(1).room
+        l.cut(0, 2, 1_200)
+        l.cut(1, 2, if near { 1_200 } else { FOR_GOOD })
+        l.play(600)
+        if alone { l.machines[2].core.play_on() } else { l.machines[2].core.leave() }
+        l.play(900)
+        assert l.at_place(1).room && l.taken(1) == 3 && l.at_place(2).game != game
+        l.single = true
+        if near { l.meet(2, 1) }
+        l.sets_out(2, 0)
+        l.meet(2, 0)
+        l.finds(2, 0)
+        l.play(500)
+        assert "$alone $shut $near ${l.plays(2, game)} ${l.at_place(0).room} ${l.taken(0)}" == "$alone $shut $near true true 3"
+    } } }
+}
+// Five play, and nothing gets through to E until E's player presses "Play on without them". Then E has a line to all four again, and its player opens the address of a guest. E knocks at all of them, but the room comes only to that door, and at once.
+test "home: the room comes only to the door to which somebody wants who has a line to everybody" {
+    for to in 1..4u64 {
+        let l = started(5, Line { way: 3, more: 1 }, 1)
+        let game = l.at_place(0).game
+        l.play(300)
+        for k in 0..4u64 { l.cut(k, 4, 1_000) }
+        l.play(900)
+        l.machines[4].core.play_on()
+        l.play(300)
+        assert l.at_place(0).room && l.at_place(4).game != game
+        l.single = true
+        l.join(4, to)
+        l.play(240)
+        assert "$to ${l.plays(4, game)} ${l.at_place(to).room}" == "$to true true"
+    }
+}
+// B is a guest as above, and whoever knocks there gets a chair from the room. They may only not have heard of it yet, so B says nothing for three seconds after they sat down. After that it does, because they can do nothing with that answer.
+test "home: whoever has a chair and still knocks is asked for too" {
+    for (how, at) in [(0u64, 120u64), (1, 30)] {
+        let (s, peer, said): (Scene, net.Peer, Option<u64>) = (scene(3, 1), net.Peer { id: 1_020 }, .None)
+        s.lab.machines[1].news.push(.Came { peer, who: who(20, 99) })
+        for k in 0..300u64 {
+            if k % 20 == 0 && k < 240 { s.rings(peer, 2) }
+            if k == at { s.lab.machines[1].core.list.sit(3, who(20, 99), 1, 2); s.lab.machines[1].core.take_list(s.core().source, false) }
+            s.rules(0, s.word(s.num(), s.first(), 1))
+            s.steps(1)
+            assert !s.core().room && !s.core().adrift
+            if said is .None && s.said(0)?.order is .Some(x) && x.what == 3 { said = .Some(k) }
+        }
+        let first = said ?? 0
+        assert "$how $first ${if how == 0 { said is .None } else { first >= 208 && first < 214 }}" == "$how $first true"
+    }
+}
+// A sends C out and then shuts the door. C was in this match and finds back in with one press, and D, who never was, does not. Only a ban keeps C out.
+test "door: whoever was sent out comes back through a shut door, and only a ban keeps them out" {
+    for banned in [false, true] {
+        let l = apart(4, Line { way: 2 }, 1)
+        for i in 1..3u64 { l.join(i, 0); l.play(100) }
+        l.play(200)
+        let game = l.at_place(0).game
+        l.machines[0].core.kick(2, banned)
+        l.machines[0].core.admit(.Nobody)
+        l.play(400)
+        assert l.taken(0) == 2 && l.at_place(2).game != game
+        for i in 2..4u64 { l.join(i, 0) }
+        l.play(100)
+        assert "$banned ${l.plays(2, game)} ${l.at_place(3).status is .Out(.Closed)}" == "$banned ${!banned} true"
+    }
 }
 // Nobody comes in here any more, and somebody knocks in every step, each time on another visit. They get no more answers for that than anybody, one in 20 steps, and each is about the visit on which they knock by then.
 test "door: whoever knocks on another visit each time has no more answers than anybody" {
@@ -1510,6 +1632,25 @@ test "door: whoever is sent out while their line is down reads it, and comes bac
     l.join(2, 1)
     l.play(200)
     assert l.plays(2, old) && l.taken(1) == 3 && l.machines[1].core.list.sent_out.len() == 0
+}
+
+// C's phone is in a pocket when A sends C out or bans C. The first step after the sleep reads it, and C's player has as long for that sentence as anybody. It is the same when the phone falls asleep while the sentence stands there, and for whoever
+// is on the way and is told meanwhile that there is no such match.
+test "door: a reason stays on the screen for as long as its program runs, and not while it sleeps" {
+    for (case, why) in [(0u64, net.Why.Removed), (1, .Banned), (2, .Removed), (3, .NoSuchRoom)] {
+        for rest in [20u64, 100, 600, 7_000] {
+            let l = if case < 3 { started(3, Line {}, 1) } else { apart(3, Line {}, 1) }
+            if case == 3 { l.sets_out(2, 0); l.play(10); l.machines[2].news.push(.Refused { why }) }
+            if case == 2 { l.machines[0].core.kick(2, false); while !(l.machines[2].core.status is .Out(_)) { l.play(1) }; l.play(50) }
+            l.machines[2].asleep = l.step + rest + 1
+            if case < 2 { l.machines[0].core.kick(2, case == 1) }
+            l.play(rest)
+            let stood: u64 = if case == 2 { 51 } else { 0 }
+            l.play(1)
+            while l.machines[2].core.status is .Out(said) && said == why && stood < 1_000 { stood += 1; l.play(1) }
+            assert stood >= 290 && stood <= 301 && l.machines[2].core.status is .Alone
+        }
+    }
 }
 
 // Rules that a player feels and that only the text knew.

@@ -1022,6 +1022,8 @@ test "list: whoever has the word of somebody and no chair by the list of a newer
         // Whoever starts here after this one has to know for whom its word was. Of two lives of D a note can show only one.
         let past = s.lab.machines[1].past
         assert past.game == game && past.num == net.PARTED && past.me == (life << 4 | 1) && past.with == if how == 11 { net.ANYBODY } else { everybody }
+        // And so has whoever still waits there, if this very program comes back.
+        assert s.core().parted == past
         if how >= 10 { continue }
         s.steps(net.PARTING + 20)
         assert "$how ${s.lab.flying.any({ f => f.from == 1 && f.over is .Some(_) })}" == "$how ${how == 3 || how == 9}"
@@ -1978,6 +1980,11 @@ test "again: a program notes who may go on without it" {
     s.lab.machines[1].core.term.rule = rule
     s.lab.machines[1].core.term.start = s.core().settled
     assert s.core().stands_at() == net.Past { num: old.num, with: net.either(all, s.core().term.before.members) | d, ..here }
+    // The same if this very program has left the match and come back. What it noted then is newer than the note of the one before it.
+    s.lab.machines[1].core.parted = net.Past { num: net.PARTED, ..old }
+    assert s.core().stands_at().num == net.PARTED
+    s.lab.machines[1].core.parted = net.Past { game: here.game ^ 1, ..old }
+    assert s.core().stands_at().num == old.num
     s.lab.machines[1].core.mine.past = net.Past { game: here.game ^ 1, ..old }
     assert s.core().stands_at().num == m
     // Whoever leaves says who gets their word.
@@ -2226,9 +2233,9 @@ fn Scene.two_knock(mut s: Scene, k: u64) {
 }
 // D is here and as stuck as C, so nobody seems to be missing. But D stands in a newer number than C, and the rule there may have somebody whom C does not
 // know, and who plays on. The same if D has said goodbye out of a newer number, or if A, before it crashed, spoke as the room under one, and C could not
-// take that word. The same if D said goodbye after its player had sat down here at another machine, also when that line is closed.
+// take that word. The same if D said goodbye after its player had sat down here at another machine, also when that line is closed. And if A, before it crashed, spoke as a player who stands in one, and its note does not know that.
 test "again: whoever stood in a newer number may know of somebody who plays on" {
-    for how in 0..4 {
+    for how in 0..5 {
         for newer in [false, true] {
             let s = scene(4, 2)
             let (m, t, game) = (s.num(), s.first(), s.core().game)
@@ -2247,7 +2254,8 @@ test "again: whoever stood in a newer number may know of somebody who plays on" 
                 s.two_knock(k)
                 if how == 0 { s.says(3, lost(num, num, t)) }
                 if (how == 1 || how == 3) && k < 3 { s.says(3, net.Said { life, ..farewell(num, num, t) }) }
-                if how == 2 { s.says(3, lost(m, m, t)) }
+                if how == 2 || how == 4 { s.says(3, lost(m, m, t)) }
+                if how == 4 && k < 3 { s.says(0, lost(num, num, t)) }
                 if how == 3 {
                     let bytes = s.spoken(3, lost(m, m, t))
                     s.lab.machines[2].news.push(.Packet { from: moved, bytes })
@@ -2257,6 +2265,30 @@ test "again: whoever stood in a newer number may know of somebody who plays on" 
             }
             assert "$how $newer: ${s.core().game != game}" == "$how $newer: ${!newer}"
         }
+    }
+}
+// C was cut off for a while, and has only just heard that A holds the room under a newer number. Then A and B crash, and their players start the game again. A's note says who else may go on in that newer room. If that is nobody, or only C, nothing is missing. Not if that is D, if C has
+// heard of a room that is newer yet, or if D, who is here, stands in such a room or has left out of one. If A has said its last words there, its note does not say where that was, but it says who may go on.
+test "again: whoever went on in a newer room and is back says who else may go on there" {
+    for (case, opens) in [("nobody", true), ("C", true), ("D", false), ("a newer one yet", false), ("D stands there", false), ("D has left there", false), ("A has left there", true), ("A has left there to D", false)] {
+        let s = scene(4, 2)
+        let (m, t, game) = (s.num(), s.first(), s.core().game)
+        let num = s.names(m, 0)
+        let (with, life) = (if case == "C" { s.group([2]) } else if case == "D" || case.ends_with("to D") { s.group([3]) } else { 0 }, s.life(3))
+        let noted = [net.Past { num: if case.starts_with("A") { net.PARTED } else { num }, with, ..s.noted(0) }, s.noted(1)]
+        s.rules(0, s.word(if case == "a newer one yet" { s.names(num, 0) } else { num }, t, 0))
+        for k in 0..400u64 {
+            if k % 20 == 0 { for i in 0..2u64 {
+                let peer = net.Peer { id: 1_005 + i }
+                if k == 0 { s.lab.machines[2].news.push(.Came { peer, who: who(i, 77 + i) }) }
+                s.knocks(peer, false, .Some(noted[i]))
+            } }
+            if case == "D stands there" { s.says(3, lost(num, num, t)) }
+            else if case != "D has left there" { s.says(3, lost(m, m, t)) }
+            else if k < 3 { s.says(3, net.Said { life, ..farewell(num, num, t) }) }
+            s.steps(1)
+        }
+        assert "$case: ${s.core().game != game}" == "$case: $opens"
     }
 }
 // A and B are back, D is stuck too, and all of that is certain. But a stranger once spoke as a room of this match under a newer number. That holds C up as long
@@ -2787,6 +2819,78 @@ test "again: whoever sits here again and has noted nothing about this match does
         assert past.game == l.at_place(0).game && [e.past.num for e in l.at_place(0).trail.ended] == (if about { [past.num] } else { [] })
     }
 }
+// Whoever comes for a chair is out of its old life for good if their program was started again on the same PC, or if it says that it has left this match with its last words, and with just that life. A note about another match or another life says nothing,
+// and neither does one of a program that still stood in the match.
+test "again: a life is over for good only by the note of whoever had it" {
+    let s = scene(3, 0)
+    let (life, start, game) = (s.life(1), s.core().list.chairs[1].start, s.core().game)
+    let left = net.Past { game, num: net.PARTED, me: life << 4 | 1, with: s.group([0]) }
+    let stood = net.Past { num: s.num(), ..left }
+    let cases: Vec<(u64, net.Past, bool)> = [
+        (start, left, true)
+        (start, stood, false)
+        (start, net.Past { me: (life % 127 + 1) << 4 | 1, ..left }, false)
+        (start, net.Past { me: life << 4 | 2, ..left }, false)
+        (start, net.Past { game: game ^ 1, ..left }, false)
+        (start + 1, stood, true)
+        (start + 1, net.Past { game: game ^ 1, ..stood }, false)
+        (start + (1u64 << 32), left, false)
+    ]
+    assert [s.core().has_ended(1, start, past) for (start, past, _) in cases] == [over for (_, _, over) in cases]
+}
+// What a program tells of its player's life before the present one: what it has noted itself with its last words, or else what the program before it had. If those are about two matches, whoever is in the older one hears the older note. Whoever has not spoken yet hears the newer one,
+// and so does everybody if both are about the same match. C is in the older match all the time, and nobody asks for that.
+test "again: everybody hears the note about their own match" {
+    let (s, older, newer) = (scene(3, 0), net.Past { game: 5, num: 9, me: 1 << 4 | 1, with: 0 }, net.Past { game: 6, num: net.PARTED, me: 2 << 4 | 1, with: 0 })
+    let (b, c) = (s.peer(1), s.peer(2))
+    for (old, new, game, hears) in [
+        (older, newer, 5u64, older), (older, newer, 6, newer), (older, newer, 7, newer), (older, newer, 0, newer)
+        (net.Past {}, newer, 0, newer), (net.Past { game: 6, ..older }, newer, 6, newer), (older, net.Past {}, 6, older)
+    ] {
+        s.lab.machines[0].core.mine.past = old
+        s.lab.machines[0].core.parted = new
+        for x in mut s.lab.machines[0].core.peers { if x.peer == b { x.game = game }; if x.peer == c { x.game = 5 } }
+        assert s.core().note_for(b) == hears
+    }
+}
+// A and B play, and then nothing gets through between them for 20 seconds. In that time one of them leaves (`who`), and the other one never hears of it. Or they start their game again after that as well. Then they press Join on the other one, who still waits for them: after
+// A has gone B's match stands still, because B alone is too few without whoever opened it. Nobody has to press "Play on without them", because whoever comes back says themselves that nobody speaks with their old life any more.
+test "again: whoever left while nothing got through comes back, and nobody has to press anything" {
+    for who in 0..2u64 { for crashed in [false, true] {
+        let (l, other) = (started(2, Line { way: 2, more: 1 }, 1), 1 - who)
+        let game = l.at_place(0).game
+        l.cut(0, 1, 1_200)
+        l.play(600)
+        l.machines[who].core.leave()
+        if crashed { l.play(60); l.crash(who); l.play(30); l.again(who) }
+        l.play(900)
+        assert l.at_place(other).game == game && l.at_place(who).game != game
+        l.join(who, other)
+        let steps: u64 = 0
+        while steps < 300 && !(l.plays(who, l.at_place(other).game) && l.taken(other) == 2) { l.play(1); steps += 1 }
+        assert "$who $crashed ${steps < 120} ${l.at_place(other).game == game}" == "$who $crashed true ${who == 1}"
+    } }
+}
+// B waits in a match that stands still, because A's game has crashed. A starts it again, plays with C and leaves there. So the program has a note of its own about that, and still the one of the program before it about the match with B. When its player presses Join on B it
+// says what is about B's match, and B opens a new one by itself.
+test "again: whoever has been somewhere else since still says how they stood in this match" {
+    let l = apart(3, Line { way: 2, more: 1 }, 1)
+    l.machines[2].core.admit(.Everybody)
+    l.join(1, 0)
+    l.play(200)
+    let game = l.at_place(0).game
+    l.crash(0)
+    l.play(100)
+    l.again(0)
+    l.join(0, 2)
+    l.play(200)
+    assert l.plays(0, l.at_place(2).game) && l.at_place(1).game == game
+    l.machines[0].core.leave()
+    l.play(200)
+    l.join(0, 1)
+    l.play(300)
+    assert l.plays(0, l.at_place(1).game) && l.at_place(1).game != game && l.taken(1) == 2
+}
 // C has left as one should (0), was sent out (1), or their game has crashed and they have no say any more (2). Then, at once, soon after that or long after it, A's game crashes, and A comes back. Nobody has to press anything here either.
 test "again: somebody had left before, and the host of the two who stayed starts their game again" {
     for (how, ago) in [(0u64, 5u64), (0, 200), (0, 1_300), (1, 1_300), (2, 3_600)] {
@@ -2848,6 +2952,39 @@ fn calm_evening(seed: u64) -> Option<str> {
 test "again: after a calm stretch whoever starts their game again is back, and nobody has to press anything" {
     let wrong: Vec<str> = []
     for seed in 0..8u64 { if calm_evening(seed) is .Some(story) { dbg(story.clone()); wrong.push(move story) } }
+    assert wrong.is_empty()
+}
+
+// The same for whoever is cut off. Three times somebody's network is away for about 20 seconds, and meanwhile they wait, leave, or go on without the others. When it is back they press Join on one who is there, and about then one of the others may press on the link of the match in which
+// they are already. Then all are in one match, and nobody else has pressed anything. It says what happened if that is not so.
+fn cut_off_evening(seed: u64) -> Option<str> {
+    let r = std.rand.seeded(seed)
+    let n = 2 + r.below(4)
+    let l = started(n, Line { way: 1 + r.below(5), more: r.below(4) }, seed)
+    l.single = r.below(2) == 1
+    let story = "seed $seed: $n players, and the link leads to ${if l.single { "one" } else { "all" }}"
+    for _ in 0..3 {
+        let (i, what, away) = (r.below(n), r.below(3), 900 + r.below(600))
+        let (before, to, own, at) = (r.below(away), (i + 1 + r.below(n - 1)) % n, (i + 1 + r.below(n - 1)) % n, r.below(400))
+        for k in 0..n { if k != i { l.cut(i, k, away) } }
+        l.play(before)
+        if what == 1 { l.machines[i].core.leave() } else if what == 2 { l.machines[i].core.play_on() }
+        l.play(away - before)
+        for k in 0..200 {
+            if k == 60 { if what == 0 { for x in 0..n { l.meet(i, x) } } else { l.join(i, to) } }
+            if k == at { l.presses_own(own, .None) }
+            l.play(1)
+        }
+        l.play(1_200)
+        story = "$story; $i is away for $away, ${["waits", "leaves", "plays on"][what]} after $before, back to $to, and $own presses after $at"
+        let game = l.at_place(0).game
+        for k in 0..n { if !(l.at_place(k).status is .Joined) || l.at_place(k).game != game { return .Some("$story: $k reads ${l.at_place(k).status}, and is ${if l.at_place(k).game == game { "with" } else { "not with" }} 0") } }
+    }
+    .None
+}
+test "again: after their network was away everybody is back, and nobody has to press anything but Join" {
+    let wrong: Vec<str> = []
+    for seed in 0..8u64 { if cut_off_evening(seed) is .Some(story) { dbg(story.clone()); wrong.push(move story) } }
     assert wrong.is_empty()
 }
 // B starts its game again and gets its chair, but A alone is still too few. C comes back only ten seconds later. Nobody has to press anything.
