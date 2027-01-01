@@ -40,6 +40,8 @@ priv fn mounted(mut s: Show, env: web.Env, mut c: web.Cmds<Msg>) {
     s.calm = env.motion != .Full
     s.dice = std.rand.seeded(env.seed.0)
     s.opens()
+    // Without motion the first one waits for the button as well.
+    s.stopped = s.calm
 }
 priv fn listen(s: Show, mut sub: web.Subs<Msg>) {
     sub.resize("plot", .Select(".plot")) { e => .Wide(e) }
@@ -57,7 +59,7 @@ priv fn on(mut s: Show, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.paint(mut c)
             c.skip_draw()
         }
-        .Play => { s.closes(); s.opens(); if !s.calm { s.paint(mut c) } }
+        .Play => { if s.calm && s.stopped { s.stopped = false } else { s.closes(); s.opens(); s.paint(mut c) } }
         .Stop => s.stopped = !s.stopped
         .Point(e) => {
             let step = if s.wide == 0 { 0 } else { std.f32.max(e.local_x, 0.0).to_u64() / DOT * LONG / s.wide }
@@ -87,7 +89,7 @@ fn Show.closes(mut s: Show) {
 fn Show.goes_on(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32) {
     if s.table == 0 { c.skip_draw(); return }
     s.adapts(seconds)
-    s.owed = std.f32.min(s.owed + QUICK * seconds, s.pace)
+    s.owed = if s.calm { s.pace } else { std.f32.min(s.owed + QUICK * seconds, s.pace) }
     let m = std.mem.replace(mut s.m, Match.new(0))
     let (compared, differ) = std.hot.with_box_mut<table.Table<twine.World, twine.Pad, ()>, (u64, u64)>(s.table) { mut t =>
         for _ in 0..s.owed.to_u64() { if !m.over() { m.step(mut t) } }
@@ -97,13 +99,13 @@ fn Show.goes_on(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32) {
     s.owed -= std.f32.floor(s.owed)
     s.told += seconds
     if s.m.over() { s.closes() } else if s.told < 0.25 { c.skip_draw() }
-    if s.told >= 0.25 || !s.plays() { s.told = 0.0; s.compared = compared; s.differ = differ }
+    if (s.told >= 0.25 && !s.calm) || !s.plays() { s.told = 0.0; s.compared = compared; s.differ = differ }
     if !s.calm || !s.plays() { s.paint(mut c) }
 }
 /// Nobody can ask for the time in here. But a picture that comes late says that there were too many steps in the one before.
 fn Show.adapts(mut s: Show, seconds: f32) {
     s.usual = std.f32.max(std.f32.min(s.usual * 1.01, seconds), 0.006)
-    s.pace = if seconds > s.usual * 1.5 { std.f32.max(s.pace * 0.5, 1.0) } else { std.f32.min(s.pace * 1.02 + 0.02, 12.0) }
+    s.pace = if seconds > s.usual * 1.5 { std.f32.max(s.pace * 0.5, 1.0) } else { std.f32.min(s.pace * 1.02 + 0.02, if s.calm { 60.0 } else { 12.0 }) }
 }
 fn Show.paint(s: Show, mut c: web.Cmds<Msg>) {
     if s.wide == 0 { return }
@@ -132,8 +134,8 @@ priv fn draw(s: Show, mut v: web.View<Msg>) {
         v.p(class: if s.differ == 0 { "count" } else { "count bad" }) { v => v.text(grouped(s.differ)) }
         v.div { v =>
             v.p(class: "big") { v => v.text(if s.differ == 1 { "different world" } else { "different worlds" }) }
-            v.p { v => v.text("of ${grouped(s.compared)} compared in this match") }
-            v.p { v => v.text("all matches here: ${grouped(s.all_differ + s.differ)} of ${grouped(s.all_compared + s.compared)}") }
+            v.p { v => v.text("of ${grouped(s.compared)} compared") }
+            v.p { v => v.text("in all: ${grouped(s.all_differ + s.differ)} of ${grouped(s.all_compared + s.compared)}") }
         }
         v.div(class: "press") { v =>
             v.el("button", web.Attrs { class: "stamp plate" }) { v => v.attr("type", "button"); v.on_click(.Play); v.text("play a random match") }
