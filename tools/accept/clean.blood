@@ -36,6 +36,11 @@ const MARKS: [str; 10] = ["copyright", "(c) 1", "(c) 2", "©", "permission is he
 const BY_RIGHT: [str; 7] = ["LICENSE", "THIRD_PARTY.md", "docs/going-on.md", "floe/pc/package.blood", "floe/tools/files_tests.blood", "tools/accept/clean.blood", "tools/accept/clean_tests.blood"]
 /// What may change after the last review: the review itself, and texts for people that no program reads.
 const AFTER_REVIEW: [str; 3] = ["docs/REVIEW.md", "PLAN.md", "NEEDS-STEPHEN.md"]
+/// The website's sources: a workspace of its own with its own lock file, which no package of the library reads. Nobody here looks through it, so what this program
+/// says in the end is not about the website. Only two things are asked of it: nothing in it that must not be given away, and its own list of licences.
+const APART: str = "website/"
+/// Where the website says whose the work by others in it is.
+const APART_LICENCES: str = "website/site/files/licences.txt"
 /// What a game gets from Valve, what a build leaves behind, what would silence the linter, and the yes with which a person lets a server open Steam: every copy of
 /// the repository would have it then. Valve's headers are named in `tools/steam/headers.txt`.
 const NEVER: [str; 12] = [".dll", ".lib", ".so", ".dylib", ".exe", ".pdb", ".zip", "steam_appid.txt", "steam-yes", "blood-lint.json", ".vdf", ".a"]
@@ -49,17 +54,14 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         notices(std.sys.Fs.read_text("THIRD_PARTY.md")?, std.sys.Fs.read_text("package.lock")?, mut wrong)
         forbidden(files, std.sys.Fs.read_text("tools/steam/headers.txt")?, mut wrong)
         outsiders(files, std.sys.Fs.read_text("workspace.blood")?, mut wrong)
-        for file in files { if !file.is_empty() { marked(file, std.sys.Fs.read(file)?.into_str_lossy(), mut wrong) } }
+        licensed(files, mut wrong)
+        for file in files { if !file.is_empty() && !file.starts_with(APART) { marked(file, std.sys.Fs.read(file)?.into_str_lossy(), mut wrong) } }
         let review: Option<str> = try std.sys.Fs.read_text("docs/REVIEW.md")
         match review {
             .None => wrong.push("docs/REVIEW.md, the last review, is missing")
             .Some(text) => if reviewed(text, mut wrong) is .Some(commit) {
                 if git(["cat-file", "-t", commit.clone()])?.trim() != "commit" { wrong.push("the commit that was reviewed is not in this repository") }
-                else {
-                    for file in git(["diff", "--name-only", commit, "HEAD"])?.lines() {
-                        if !file.is_empty() && !AFTER_REVIEW.any({ f => file == f }) { wrong.push("$file changed after the last review") }
-                    }
-                }
+                else { changed(git(["diff", "--name-only", commit, "HEAD"])?.lines(), mut wrong) }
             }
         }
         for w in wrong { std.sys.Stdio.eprintln(w) }
@@ -107,9 +109,19 @@ pub fn forbidden(files: Vec<str>, headers: str, mut wrong: Vec<str>) {
     }
 }
 
+/// The website's files, if there are any, bring the list of its licences along.
+pub fn licensed(files: Vec<str>, mut wrong: Vec<str>) {
+    if files.any({ f => f.starts_with(APART) }) && !files.contains(APART_LICENCES) { wrong.push("$APART_LICENCES, the licences of the website, is missing") }
+}
+
+/// What changed after the last review, and may not have.
+pub fn changed(files: Vec<str>, mut wrong: Vec<str>) {
+    for file in files { if !file.is_empty() && !file.starts_with(APART) && !AFTER_REVIEW.any({ f => file == f }) { wrong.push("$file changed after the last review") } }
+}
+
 /// A file that says whose it is, in a place where nobody looks for work by others.
 pub fn marked(file: str, text: str, mut wrong: Vec<str>) {
-    if file.starts_with("vendor/") || BY_RIGHT.any({ f => f == file }) { return () }
+    if file.starts_with("vendor/") || file.starts_with(APART) || BY_RIGHT.any({ f => f == file }) { return () }
     let small = std.text.ascii_lower_str(text)
     for mark in MARKS { if small.contains(mark) { wrong.push("$file has the words \"$mark\" in it. Work by others belongs into vendor/, with a row in THIRD_PARTY.md"); return () } }
 }
@@ -120,6 +132,7 @@ pub fn outsiders(files: Vec<str>, workspace: str, mut wrong: Vec<str>) {
     let parts = std.text.split(said, "members: [")
     let members = if parts.len() == 2 { std.text.split(parts[1], "]")[0].clone() } else { "" }
     for file in files {
+        if file.starts_with(APART) { continue }
         // `tools/refused` is wrong on purpose, and `accept.refused.main` looks at it.
         if !file.ends_with(".blood") || file == "workspace.blood" || file.starts_with("tools/refused/") { continue }
         // The folder of its package: the nearest one that has a manifest.
