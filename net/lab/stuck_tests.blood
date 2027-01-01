@@ -1726,7 +1726,7 @@ test "again: a new match is opened only when it is certain" {
         if wrong == 6 { s.lab.machines[1].core.strange = true }
         if wrong == 7 { s.lab.machines[1].core.set_out() }
         for k in 0..150 {
-            if k % 20 == 0 && (wrong != 1 || k == 0) { s.knocks(peer, wrong == 8) }
+            if k % 20 == 0 && (wrong != 1 || k == 0) { s.knocks(peer, wrong == 8, .Some(s.noted(0))) }
             if wrong == 2 { s.says(0, lost(m, m, t)) }
             s.steps(1)
             assert s.core().game == game || (wrong == 0 && k + 1 >= net.TURN)
@@ -2121,7 +2121,7 @@ test "again: nobody is let into a match that somebody has just left" {
 }
 // The story of the seed 31483. B stands in a number of which A, C and E never had a tick: they are here and stuck too, in the number before it. D and F, whom B
 // needs, have started their games again, so by its own rule B can never go on. But by the rule before that one A, C and E are enough, and they may go on as if B's
-// number had never been. Then B waits, and goes with them.
+// number had never been. Then B waits, and goes with them. It is the same when B's own rule is the one by which they are enough, and D and F had no tick of B's number either.
 test "again: whoever stands in an older number may go on without the newer one" {
     for (case, opens) in [("they are enough", false), ("they are not enough", true), ("C has the word of E", false), ("C may still get the word of E", false), ("E gave its word to B", true),
         ("both rules of theirs go on in B's number", false), ("A stands in B's number", true)] {
@@ -2134,7 +2134,7 @@ test "again: whoever stands in an older number may go on without the newer one" 
         if case == "C has the word of E" { s.lab.machines[1].core.others[4].life = 0 }
         for k: u64 in 0..2 { s.lab.machines[1].news.push(.Came { peer: net.Peer { id: 1_010 + k }, who: who(3 + 2 * k, 77 + k) }) }
         for k in 0..300 {
-            if k % 20 == 0 { for i: u64 in 0..2 { s.knocks(net.Peer { id: 1_010 + i }, false) } }
+            if k % 20 == 0 { for i: u64 in 0..2 { s.knocks(net.Peer { id: 1_010 + i }, false, if both { .Some(net.Past { num: m, ..s.noted(3 + 2 * i) }) } else { .None }) } }
             let his = if case.starts_with("A") { n } else { m }
             s.says(0, lost(his, his, t))
             s.says(2, net.Said { speaks: if case == "C has the word of E" { s.group([4]) } else { 0 }, ..lost(m, m, t) })
@@ -2752,6 +2752,27 @@ test "again: the line of a program that is gone is no server that stands there a
         assert l.plays(1, l.at_place(0).game) && l.taken(0) == 2 && l.at_place(0).room && l.at_place(0).opened == 1
     }
 }
+// The server falls over and is started again. It has begun another match, and B, which still stands in the old one, is on the way to it. In that moment it falls over once more, and nobody closes the line. B is back soon and goes there no more:
+// on the way B's player could not press anything.
+test "again: a server that falls over while somebody goes back to it does not stand there any more" {
+    let l = served(2, Line { way: 3 }, 1)
+    l.join(1, 0)
+    l.play(300)
+    let game = l.at_place(1).game
+    l.crash(0)
+    l.play(100)
+    l.setup.player = false
+    l.again(0)
+    l.machines[0].core.admit(.Everybody)
+    l.meet(1, 0)
+    while !l.at_place(1).visit.on { l.play(1) }
+    l.crash(0)
+    l.play(net.SILENT + net.REFUSE)
+    for _ in 0..600 { l.play(1); assert !l.at_place(1).visit.on && l.at_place(1).status is .Retrying }
+    l.machines[1].core.play_on()
+    l.play(60)
+    assert l.at_place(1).room && l.at_place(1).game != game && !(l.at_place(1).status is .Retrying)
+}
 // B's game crashes, and B comes back and gets its chair. What its old program has noted counts only if it is about this match.
 test "again: whoever sits here again and has noted nothing about this match does not count as gone" {
     for about in [true, false] {
@@ -2766,9 +2787,9 @@ test "again: whoever sits here again and has noted nothing about this match does
         assert past.game == l.at_place(0).game && [e.past.num for e in l.at_place(0).trail.ended] == (if about { [past.num] } else { [] })
     }
 }
-// C has left as one should (0), was sent out (1), or their game has crashed and they have no say any more (2). Then, soon after that or long after it, A's game crashes, and A comes back. Nobody has to press anything here either.
+// C has left as one should (0), was sent out (1), or their game has crashed and they have no say any more (2). Then, at once, soon after that or long after it, A's game crashes, and A comes back. Nobody has to press anything here either.
 test "again: somebody had left before, and the host of the two who stayed starts their game again" {
-    for (how, ago) in [(0u64, 200u64), (0, 1_300), (1, 1_300), (2, 3_600)] {
+    for (how, ago) in [(0u64, 5u64), (0, 200), (0, 1_300), (1, 1_300), (2, 3_600)] {
         let l = started(3, Line {}, 1)
         let game = l.machines[0].core.game
         if how == 0 { l.machines[2].core.leave() } else if how == 1 { l.machines[0].core.kick(2, false) } else { l.crash(2) }
