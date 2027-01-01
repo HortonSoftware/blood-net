@@ -131,8 +131,7 @@ fn sum(stage: view Shared<Mutex<screen.Stage>>) -> u64 { let all: u64 = 7; for d
 fn blue(stage: view Shared<Mutex<screen.Stage>>) -> u64 { [d for d in field(stage) if d == screen.ink(0x2B7FD4)].len() }
 /// Asks for ten seconds, again and again, whether it has come to that.
 fn soon(there: () -> bool from { there }) -> bool needs { std.sys.Clock } {
-    for _ in 0..1_000 { if there() { return true }; std.sys.Clock.sleep(std.time.millis(10)) }
-    false
+    std.test.wait_until(std.time.seconds(10), std.time.millis(10), there)
 }
 
 /// A UDP port that nobody uses now, so that this test can run beside others.
