@@ -105,7 +105,7 @@ From the top:
 
 - **`SEATS`** and **`RULES`**: only games in which both are the same can meet.
 - **`Pad`** is what one player holds down: whole numbers and `bool`s, at most 128 bits. It goes out sixty times a second, so a lost packet loses nothing.
-- **`World`** is everything that the rules read and change. It holds numbers, `bool`s, texts, `Vec`s, `Option`s, and structs and enums of these. Each struct of yours gets the line `mark: net.Mark = net.Mark.new()`: with it Blood refuses code that changes a copy by mistake. `World` itself needs the line only if nothing in it has a mark. Here its runners have one; a world of numbers and plain lists, such as a board, gets the line too. It never does harm. A list of plain numbers, such as the cells of a board, has no mark: put `@net.World(value: true)` in front of it, and change it only through the world, `w.cells[3] = 1`. `smooth: 40` makes a number move evenly on every screen. 40 is the longest way in one tick, in the number's own unit; a longer one stays a jump. If a place counts in sixteenths of a dot, 40 dots are `smooth: 640`.
+- **`World`** is everything that the rules read and change. It holds numbers, `bool`s, texts, `Vec`s, `Option`s, and structs and enums of these. Each struct of yours gets the line `mark: net.Mark = net.Mark.new()`: with it Blood refuses code that changes a copy by mistake. `World` itself needs the line only if nothing in it has a mark. Here its runners have one; a world of numbers and plain lists, such as a board, gets the line too. It never does harm. A list of plain numbers, such as the cells of a board, has no mark: put `@net.World(value: true)` in front of it, and change it only through the world, `w.cells[3] = 1`. `smooth: 40` makes an `i32` or `f32` move evenly on every screen. 40 is the longest way that is still shown as a movement, in the number's own unit; a longer one is a jump. Take ten to fifteen times what the thing goes in one tick: then a wrong guess is put right smoothly too. The runner here goes 2, and 4 with the button of part 7: that makes 40. If a place counts in sixteenths of a dot, 40 dots are `smooth: 640`.
 - **`tick`** is the rules: one sixtieth of a second, for all players at once. `seats[i]` is `.Here(pad)` for somebody who plays, `.Away` for somebody whose line is down or whose program has done something else for more than a second, `.Empty` for nobody; `!(seats[i] is .Empty)` asks whether anybody has it. Between two people a seat is `.Empty` for at least one tick: that is the moment to clear away what the last one left. The rules do not say who has just come. For a match that begins anew as soon as two are there, keep a `bool` in the world that says how it was in the tick before, and compare.
 - **`Game.frame`** is one picture. Ask `hands` once in it and hand the answer on, because a press is told only once. `room.step(pad)` takes in what came and runs the ticks that are due. `room.world()` is what you paint. Painting never changes the world.
 - **`room`** is the match. `invite` opens the door to people who were invited, and `doors` then has a link for them. `join` takes a link. `leave` goes out and plays on alone. `play_on` goes on without people whose line is down. Somebody new gets the lowest free seat, and a program that has just started sits on seat 0. So in a first match the one who invites has seat 0 and the one who joins seat 1. Later that can be otherwise, because whoever leaves keeps the number of their seat. Who opened the match has `host` in `room.players()`, and once they have left, somebody who is still there has it.
@@ -269,11 +269,11 @@ If `out\mine.exe` is missing although the build said nothing, Windows Defender m
 .\b test games/mine
 ```
 
-The last line counts: `passed=3 failed=0`. What it calls `refused` did not even start, and why stands above. `cached` is what has not changed since it last passed: it is not played again. One test alone: `.\b test games/mine -k "two players"`.
+The last line counts: `passed=3 failed=0` (more with tests of your own). What it calls `refused` did not even start, and why stands above. `cached` is what has not changed since it last passed: it is not played again. One test alone: `.\b test games/mine -k "two players"`.
 
 - **two players meet, and both see the same** plays what you did in part 4, with two players in one program, real packets and no window. Nobody sees or hears it.
 - **rules: a tick takes nothing but its world and the presses** plays ten seconds. Type `.\b test games/mine --engine vm --tag rules` as well: then Blood refuses rules that take the time, chance or anything else from outside, also where the first check cannot see it.
-- **rules: no world and no press ends a tick** writes wild numbers into matches that run, and on each seat is, by chance, a player, `.Away` or nobody. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program. If it fails, Blood writes a very long line of numbers, by which it finds the same match again. Do not read it: type `.\b test games/mine --engine native`, that names the line of your game. With `--seeds 0:300` behind it, it tries 300 matches instead of eight, and skips the other two tests.
+- **rules: no world and no press ends a tick** writes wild numbers into matches that run, and on each seat is, by chance, a player, `.Away` or nobody. A world can come from somebody with a changed game, and a sum that does not fit into its type would end your program. If it fails, Blood writes a very long line of numbers, by which it finds the same match again. Do not read it: type `.\b test games/mine --engine native`, that names the line of your game. With `--seeds 0:300` behind it, it tries 300 matches instead of eight, and skips all tests without a `seed`.
 
 Keep all three in your own game. The last one fits every game as it is. In the first one `blue(..) > 50` is "the disc of the second player is there", and `x: 127` is what that player then does: take something that your game knows. If anything in your game moves by itself, a clock for example, `sum(one) != before` is true although nobody has pressed anything. Then count what only this press brings, as `blue` counts dots: the tiles in that player's colour, for example. The test compares the two pictures above the foot, so paint nothing there that only one of the two sees. In the second one, change what is pressed and what must have come of it.
 
@@ -330,7 +330,7 @@ That is a button that is held down. For what happens once with each press, such 
 if w.runners[i].points >= 10 { for r in mut w.runners { r.points = 0 } }
 ```
 
-To show first who has won, keep a number of ticks in the world that counts down, and let `tick` do nothing else until it is 0. To begin all of it anew write `w = World { rng: w.rng.clone(), ..World.new() }`: with `World.new()` alone every round would have the same chance.
+To show first who has won, keep a number of ticks in the world that counts down, and let `tick` do nothing else until it is 0. What you clear away for an `.Empty` seat, here `for i in 0..SEATS { if seats[i] is .Empty { w.runners[i].points = 0 } }`, stands above that early `return`: a seat may be `.Empty` for one tick only, and otherwise the next player gets what the last one left. To begin all of it anew write `w = World { rng: w.rng.clone(), ..World.new() }`: with `World.new()` alone every round would have the same chance.
 
 **Eight players.** Write 8 for 4 at `SEATS`. Everything else goes by it.
 
@@ -366,7 +366,7 @@ if room.sure().puts != g.after || room.status() is .Joining { g.put = 0 }
 for (x, y) in hands.taps { if x >= 20 && x < 300 && y >= 20 && y < 150 { g.put = ((y - 20) * 280 + x - 19).to_u16(); g.after = room.sure().puts } }
 ```
 
-The first line lets go: everybody has it, or somebody else was faster, or this player is on the way into another match. In a board game the number of stones on the board does the same as `puts`. There `tick` looks only at the seat whose turn it is, and while that one is `.Away` it returns at once: the match waits for them.
+The first line lets go: everybody has it, or somebody else was faster, or this player is on the way into another match. In a board game the number of stones on the board does the same as `puts`. There `tick` looks only at the seat whose turn it is, and while that one is `.Away` it returns at once: the match waits for them. Here too, what you clear away for an `.Empty` seat stands above that `return`.
 
 **A save.** The game begins with the world that was kept last, and keeps the new one when its window closes:
 
@@ -426,7 +426,7 @@ test "a name" { assert far(1, 3) == 2 }
 ```
 
 - `pub` is for other packages. Without it a name is for this package. There is no `import`: write `screen.ink(..)`, the package's name in front.
-- A number that is written alone takes the type that is wanted where it stands; if nothing there says which, write `0u32`. A fraction is an `f32` and always has a dot: `2.0`. For it there are `std.f32.sqrt(x)`, `sin`, `cos`, `atan2(y, x)` and more. Everything else is turned by hand: `.to_i32()`, `.to_f32()`. What does not fit is cut off without a word, `300i32.to_i8()` is 44, so clamp it first.
+- A number that is written alone takes the type that is wanted where it stands; if nothing there says which, write `0u32`. A fraction is an `f32` and always has a dot: `2.0`. Everything else is turned by hand: `.to_i32()`, `.to_f32()`. What does not fit is cut off without a word, `300i32.to_i8()` is 44, so clamp it first. For fractions there are `std.f32.sqrt(x)`, `sin`, `cos`, `atan2(y, x)` and more. Rules may use them; what to mind is in [Going on](going-on.md#every-machine-has-to-compute-the-same).
 - All of Blood: `.tools\blood-0.0.30\share\blood\skill\SKILL.md`, the folder `references` beside it, and `std.sig`, which has every function of the library.
 
 ## A repository of your own

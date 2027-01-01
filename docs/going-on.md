@@ -127,7 +127,7 @@ All machines run your rules, and nothing but the presses goes over the line. So 
 
 1. **Raise `RULES` with every change of a rule.** Two versions that compute differently cannot meet then.
 2. **Chance** comes out of `rng` in the world. Every match of the small game begins with the same stars. For another one each time, give the first world a number from outside: `net.play(World.new(net.Net.now()))`, and `std.rand.seeded(seed)` in it.
-3. **Fractions are fine**: `f32` and `f64`, `std.f32.cos` and `std.f64.sqrt` gave the same to the last bit in twelve million trials on a PC, in both kinds of builds and in WebAssembly. A phone has not been tried. Never look at the bits of a number that is none (`0.0 / 0.0`), and never ask on what the game runs (`std.os.target()`). `std.num.clamp` lets such a number through. This does not: `if x >= low && x <= high { x } else if x > high { high } else { low }`.
+3. **Fractions are fine**, `f32` and `f64`: twelve million results of `sin`, `cos`, `sqrt`, `atan2`, `exp` and `pow` were the same to the last bit on a PC, in both kinds of builds and in WebAssembly. A phone has not been tried. Never look at the bits of a number that is none (`0.0 / 0.0`), and never ask on what the game runs (`std.os.target()`). `std.num.clamp` lets such a number through. This does not: `if x >= low && x <= high { x } else if x > high { high } else { low }`.
 4. **`room.trouble()`** tells you if two machines ever differ: the tick, and which number in the world. Show it while you build.
 5. **Test the rules.** All machines run the same ones, so no match ever finds a wrong rule. A test does.
 
