@@ -48,8 +48,8 @@ pub linear struct Four {
     /// `.None`: made-up hands play for whoever looks at the page, as they do for the others.
     pub held: Option<Held>
     pub calm: bool
-    /// So many ticks the match has stood still at most in one of the programs that run, since the last crash.
-    pub stood: u64
+    /// So many ticks the match has stood still at most in one of the programs that run, since the last crash. `.None`: none has crashed yet.
+    pub stood: Option<u64>
     games: Vec<floe.Game>
     glass: Shared<Mutex<Glass>>
     minds: [Mind; 4]
@@ -63,7 +63,7 @@ pub fn line(ping: u64, lost: u64) -> cable.Line { cable.Line { ms: ping / 2 - 5,
 /// All four start. The second one opens a match, and the others go there.
 pub fn Four.new(seed: u64, line: cable.Line) -> Four {
     Four {
-        table: table.Table.new(PROGRAMS, 1, line, seed, { => floe.rules.World.new(seed) }), held: .None, calm: false, stood: 0
+        table: table.Table.new(PROGRAMS, 1, line, seed, { => floe.rules.World.new(seed) }), held: .None, calm: false, stood: .None
         games: [played() for _ in 0..PROGRAMS], glass: Shared.new_mutex(Glass {}), minds: [Mind {}; 4], courses: [Course {}; 4], dice: std.rand.seeded(seed)
     }
 }
@@ -79,16 +79,19 @@ pub fn Four.teaches(mut f: Four) { f.games[YOURS] = provide { net.Shelf.Forget }
 
 /// Whether a program runs and has found into the match.
 pub fn Four.here(f: Four, k: u64) -> bool { f.table.programs[k].on && f.courses[k].here }
-/// So many ticks of your world are guessed, because not all presses for them have arrived.
-pub fn Four.guessed(f: Four) -> u64 { f.table.rooms[YOURS].world().tick.saturating_sub(f.table.rooms[YOURS].sure().tick).to_u64() }
+/// So many ticks of your world can still change: they are not final yet. That counts those as well for which every press has arrived.
+pub fn Four.open(f: Four) -> u64 { f.table.rooms[YOURS].world().tick.saturating_sub(f.table.rooms[YOURS].sure().tick).to_u64() }
 
 /// The program ends in the middle of everything. Nobody is told.
 pub fn Four.crash(mut f: Four, k: u64) {
     if !f.table.programs[k].on { return }
+    // One more crash while it stands still already does not make that any shorter.
+    if f.stood is .None || !f.table.stands() {
+        f.stood = .Some(0)
+        for c in mut f.courses { c.at = f.table.now }
+    }
     f.table.crash(k)
     f.courses[k].here = false
-    f.stood = 0
-    for c in mut f.courses { c.at = f.table.now }
 }
 /// "Play on without them". The others then stay away for some seconds more, so that there is a match without them to be seen.
 pub fn Four.plays_on(mut f: Four) {
@@ -138,5 +141,5 @@ fn Four.watches(mut f: Four, k: u64) {
     let (c, tick, status) = (f.courses[k], f.table.rooms[k].world().tick, f.table.rooms[k].status())
     let here = c.here || status is (.Open | .Joined | .Retrying)
     if !here || !c.here || tick != c.tick { f.courses[k] = Course { tick, at: f.table.now, here }; return }
-    f.stood = std.num.max(f.stood, ((f.table.now - c.at) * 60.0 + 0.1).to_u64())
+    if f.stood is .Some(most) { f.stood = .Some(std.num.max(most, ((f.table.now - c.at) * 60.0 + 0.1).to_u64())) }
 }

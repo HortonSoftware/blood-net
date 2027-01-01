@@ -33,7 +33,7 @@ pub struct Show {
 }
 /// What the words on the page are made of.
 @derive(Copy, Eq)
-struct Words { here: [bool; 4] = [true; 4], on: [bool; 4] = [true; 4], holder: u64 = 1, stands: bool = false, seat: u64 = 4, guessed: u64 = 0, stood: u64 = 0, rate: u64 = 0, compared: u64 = 0, differ: u64 = 0 }
+struct Words { here: [bool; 4] = [true; 4], on: [bool; 4] = [true; 4], holder: u64 = 1, stands: bool = false, seat: u64 = 4, open: u64 = 0, stood: Option<u64> = .None, rate: u64 = 0, compared: u64 = 0, differ: u64 = 0 }
 /// A thumb on the field for steering: where it came down, and how far it has gone.
 @derive(Copy)
 struct Thumb { id: i32, x: f32, y: f32, dx: f32 = 0.0, dy: f32 = 0.0 }
@@ -104,7 +104,7 @@ priv fn on(mut s: Show, move msg: Msg, mut c: web.Cmds<Msg>) {
             s.passes(1.5)
             s.plays_on(mut c, kind)
         }
-        .PlayOn(kind) => { s.with { mut f => f.plays_on() }; s.said = "the rest play on without them, as a new match."; s.passes(1.5); s.plays_on(mut c, kind) }
+        .PlayOn(kind) => { s.with { mut f => f.plays_on() }; s.said = "the rest play on without them, as a new match."; s.fell = .None; s.passes(1.5); s.plays_on(mut c, kind) }
         .Ping(ms, kind) => { s.ping = ms; s.lines(); s.plays_on(mut c, kind) }
         .Lost(share, kind) => { s.lost = share; s.lines(); s.plays_on(mut c, kind) }
         .Stop => s.stopped = !s.stopped
@@ -138,10 +138,13 @@ fn Show.knob(s: Show, mut c: web.Cmds<Msg>) {
 }
 
 fn Show.crashes(mut s: Show, k: u64) {
-    s.fell = if k == s.now.holder { .Some(k) } else { .None }
-    s.said = if k == s.now.holder { "${whose(k)} crashed, and was the host." } else { "${whose(k)} crashed. the others play on." }
-    let left = s.with { mut f => f.crash(k); f.table.running() }
-    if left == 0 { s.said = "all four crashed. nobody is left of this match, so the first one back opens a new one."; s.fell = .None }
+    let (left, last) = s.with { mut f => f.crash(k); (f.table.running(), f.table.nearest(k)) }
+    s.fell = if k == s.now.holder && left > 1 { .Some(k) } else { .None }
+    s.said = if left == 0 { "all four crashed. nobody is left of this match, so the first one back opens a new one." }
+        else if s.now.stands { "${whose(k)} crashed as well. the match still waits." }
+        else if left == 1 { "${whose(k)} crashed. only ${whose(last)} is left." }
+        else if k == s.now.holder { "${whose(k)} crashed, and was the host." }
+        else { "${whose(k)} crashed. the others play on." }
     s.passes(1.5)
 }
 fn whose(k: u64) -> str { if k == YOURS { "your program" } else { "player ${k + 1}" } }
@@ -159,7 +162,6 @@ fn Show.frame(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32) {
         s.ahead -= AT_ONCE.to_f32() / 60.0
         if s.ahead > 0.0 { c.skip_draw(); return }
         s.paint(mut c, 1.0 / 60.0, [true; 4])
-        if s.now.compared == 0 { s.with { mut f => f.stood = 0 } }
         s.tells()
         return
     }
@@ -189,7 +191,7 @@ fn Show.paint(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32, seen: [bool; 4]) 
 }
 
 fn Words.of(f: Four) -> Words {
-    let w = Words { holder: f.table.holder, stands: f.table.stands(), seat: f.table.rooms[YOURS].me(), guessed: f.guessed(), stood: f.stood, rate: f.table.programs[YOURS].rate, compared: f.table.compared, differ: f.table.differ }
+    let w = Words { holder: f.table.holder, stands: f.table.stands(), seat: f.table.rooms[YOURS].me(), open: f.open(), stood: f.stood, rate: f.table.programs[YOURS].rate, compared: f.table.compared, differ: f.table.differ }
     for k in 0..PROGRAMS { w.on[k] = f.table.programs[k].on; w.here[k] = f.here(k) }
     w
 }
@@ -203,7 +205,7 @@ fn Show.tells(mut s: Show) {
     s.now = w
     for k in 0..PROGRAMS { if w.here[k] && !was.here[k] { s.said = "${whose(k)} is back in the match." } }
     if s.fell is .Some(k) && w.holder < PROGRAMS && w.holder != k { s.said = "${whose(k)} crashed, and was the host. now ${is_host(w.holder)}, and the match goes on."; s.fell = .None }
-    if w.stands && !was.stands { s.said = "${["none", "one", "two", "three"][[1u64 for on in w.on if !on].len() % 4]} of four players are gone at once. the rest cannot know whether those play on elsewhere, so the match waits." }
+    if w.stands && !was.stands { s.said = "${["none", "one", "two", "three"][[1u64 for h in w.here if !h].len() % 4]} of four players are gone. the rest cannot know whether those play on elsewhere, so the match waits." }
 }
 
 priv const KINDS: [str; 4] = ["the penguin", "the fox", "the walrus", "the seal"]
@@ -291,12 +293,12 @@ priv fn draw(s: Show, mut v: web.View<Msg>) {
         }
         v.div { v =>
             v.el("dl", web.Attrs { class: "figures" }) { v =>
-                v.div(class: "guess") { v =>
-                    v.el("dt") { v => v.text("guessed right now") }
-                    v.el("dd") { v => v.text(ticks(s.now.guessed)) }
-                    v.span(decorative: true) { v => for k in 0..SQUARES { v.el("i", web.Attrs { class: if k < s.now.guessed { "on" } else { "" } }) { _v => } } }
+                v.div(class: "open") { v =>
+                    v.el("dt") { v => v.text("can still change") }
+                    v.el("dd") { v => v.text(time(s.now.open)) }
+                    v.span(decorative: true) { v => for k in 0..SQUARES { v.el("i", web.Attrs { class: if k < s.now.open { "on" } else { "" } }) { _v => } } }
                 }
-                figure(mut v, "longest standstill", ticks(s.now.stood))
+                figure(mut v, "standstill, last crash", if s.now.stood is .Some(most) { if most == 0 { "none" } else { time(most) } } else { "no crash yet" })
                 figure(mut v, "you send", "${s.now.rate / 1000}.${s.now.rate % 1000 / 100} KB a second")
                 figure(mut v, "worlds compared", grouped(s.now.compared))
                 figure(mut v, "different", grouped(s.now.differ))
@@ -335,6 +337,7 @@ fn choice(mut v: web.View<Msg>, name: str, all: [(u64, str)], now: u64, send: (u
     }
 }
 fn figure(mut v: web.View<Msg>, name: str, value: str) { v.div { v => v.el("dt") { v => v.text(name) }; v.el("dd") { v => v.text(value) } } }
-fn ticks(n: u64) -> str { if n == 1 { "1 tick" } else { "$n ticks" } }
+/// So many ticks as a time, to ten milliseconds.
+fn time(ticks: u64) -> str { "${(ticks * 100 + 30) / 60 * 10} ms" }
 /// 12345 as 12,345.
 fn grouped(n: u64) -> str { if n < 1000 { "$n" } else { let rest = "${n % 1000 + 1000}"; "${grouped(n / 1000)},${rest[1..4]}" } }

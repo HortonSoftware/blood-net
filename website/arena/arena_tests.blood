@@ -6,7 +6,7 @@ fn play(seed: u64, line: cable.Line, steps: u64, crashes: Vec<u64>) -> (u64, u64
     for step in 0..steps {
         if crashes.contains(step) && f.table.holder < PROGRAMS { f.crash(f.table.holder); hosts += 1 }
         let _ = f.goes_on(1.0 / 60.0, [false; 4])
-        longest = std.num.max(longest, f.stood)
+        longest = std.num.max(longest, f.stood ?? 0)
     }
     let out = (hosts, f.table.compared, f.table.differ, longest)
     f.close()
@@ -48,4 +48,71 @@ test "after a match that is won the made-up hands begin another one" {
     }
     assert again
     f.close()
+}
+
+test "a ping of 300 ms: after a crash of the host the others wait for some steps, and that is no standstill" {
+    let (f, waited) = (Four.new(2, line(300, 0)), 0u64)
+    for step in 0..3_600u64 {
+        if step >= 1_200 && step % 600 == 0 && f.table.holder < PROGRAMS { f.crash(f.table.holder) }
+        let _ = f.goes_on(1.0 / 60.0, [false; 4])
+        for p in f.table.programs { if p.on { waited = std.num.max(waited, p.waits) } }
+        assert !f.table.stands()
+    }
+    f.close()
+    assert waited > 0
+}
+
+test "the standstill is the one of the last crash, and one more crash in the middle of it makes it no shorter" {
+    let f = Four.new(4, line(60, 0))
+    for _ in 0..600u64 { let _ = f.goes_on(1.0 / 60.0, [false; 4]) }
+    let before = f.stood
+    f.crash(0)
+    let at_once = f.stood
+    for _ in 0..600u64 { let _ = f.goes_on(1.0 / 60.0, [false; 4]) }
+    f.crash(1)
+    f.crash(2)
+    for _ in 0..180u64 { let _ = f.goes_on(1.0 / 60.0, [false; 4]) }
+    let (stands, long) = (f.table.stands(), f.stood ?? 0)
+    f.crash(3)
+    let longer = f.stood ?? 0
+    f.close()
+    assert before is .None && at_once == .Some(0)
+    assert stands && long > 60
+    assert longer == long
+}
+
+/// The exhibit as the page has it, without a browser.
+fn goes(mut t: web.TestApp<Show, Msg>, steps: u64) { for _ in 0..steps { t.send(.Frame(web.FrameEvent { dt_ms: 1000.0 / 60.0 })) } }
+
+test "what the page says when players crash one after another, and when somebody plays on without them" {
+    let t = web.TestApp.new(app(), ())?
+    goes(mut t, 300)
+    assert t.render_html().contains("no crash yet")
+    t.send(.Screen(2, .Mouse))
+    assert t.state().said == "player 3 crashed. the others play on."
+    t.send(.Host(.Mouse))
+    assert t.state().said == "player 2 crashed, and was the host."
+    goes(mut t, 150)
+    assert t.state().said == "two of four players are gone. the rest cannot know whether those play on elsewhere, so the match waits."
+    t.send(.PlayOn(.Mouse))
+    goes(mut t, 60)
+    assert t.state().said == "the rest play on without them, as a new match."
+    assert !t.state().now.stands
+}
+test "what the page says when one more crashes while the match waits, and when nobody is left" {
+    let t = web.TestApp.new(app(), ())?
+    goes(mut t, 300)
+    t.send(.Host(.Mouse))
+    t.send(.Screen(2, .Mouse))
+    goes(mut t, 150)
+    t.send(.Screen(3, .Mouse))
+    assert t.state().said == "player 4 crashed as well. the match still waits."
+    t.send(.Screen(0, .Mouse))
+    assert t.state().said.starts_with("all four crashed.")
+}
+test "what the page says when only one is left" {
+    let t = web.TestApp.new(app(), ())?
+    goes(mut t, 300)
+    t.send(.Screen(2, .Mouse)); t.send(.Screen(3, .Mouse)); t.send(.Screen(0, .Mouse))
+    assert t.state().said == "your program crashed. only player 2 is left."
 }
