@@ -7,6 +7,8 @@ pub const HIGH: u64 = 180
 const LINE: cable.Line = cable.Line { ms: 60 }
 /// So many seconds after the last press a runner runs after the star by itself again.
 const RESTS: f32 = 3.0
+/// So many seconds after a star was caught both look where the next one is.
+const LOOKS: f32 = 0.7
 
 /// What the visitor does with one screen: the place that was pressed, and the arrow keys as they are held, to the right and down.
 @derive(Copy)
@@ -20,6 +22,10 @@ pub linear struct Pair {
     pub moves: bool
     pub caught: u64
     star: u32
+    /// Seconds since then.
+    since: f32
+    /// What the page shows now.
+    shown: [Vec<u32>; 2]
 }
 
 /// A machine of which Stars sees only the presses. What it paints stays in `Game.picture`.
@@ -29,12 +35,13 @@ layer Held(x: i32, y: i32): screen.Screen {
     fn hands() -> screen.Hands { screen.Hands { x, y } }
 }
 
-/// Both programs run, and a second has gone by: they are in one match.
+/// Both programs run, and so much time has gone by that they are in one match.
 pub fn Pair.new(seed: u64) -> Pair {
     let first = stars.World.new()
-    let p = Pair { table: table.Table.new(2, 0, LINE, seed, { => stars.World.new() }, stars.SEATS), games: [stars.Game {}, stars.Game {}], hands: [Hand {}; 2], moves: false, caught: 0, star: first.star }
+    let both = table.Table.new(2, 0, LINE, seed, { => stars.World.new() }, stars.SEATS)
+    let p = Pair { table: both, games: [stars.Game {}, stars.Game {}], hands: [Hand {}; 2], moves: false, caught: 0, star: first.star, since: LOOKS, shown: [[], []] }
     for k in 0..2u64 { p.forgets(k) }
-    for _ in 0..60u64 { p.goes_on(1.0 / 60.0) }
+    for _ in 0..120u64 { if p.table.rooms[0].players().len() == 2 && p.table.rooms[1].players().len() == 2 { break }; p.goes_on(1.0 / 60.0) }
     p
 }
 pub fn Pair.close(move p: Pair) { let Pair { table, .. } = move p; table.close() }
@@ -59,7 +66,22 @@ pub fn Pair.goes_on(mut p: Pair, seconds: f32) {
     }
     p.table.ends()
     let star = p.table.rooms[0].sure().star
-    if star != p.star { p.star = star; p.caught += 1 }
+    p.since += dt
+    if star != p.star { p.star = star; p.since = 0.0; p.caught += 1 }
+}
+
+/// The rows of the screen of `k` that are not yet as the page shows them, in bytes, and which one is the first. Mostly only the runners move, and a phone has less to copy.
+pub fn Pair.news(mut p: Pair, k: u64) -> (u64, Vec<u8>) {
+    let (top, end): (u64, u64) = (0, WIDE * HIGH)
+    if p.shown[k].len() == end {
+        while top < end && p.shown[k][top] == p.games[k].picture.dots[top] { top += 1 }
+        while end > top && p.shown[k][end - 1] == p.games[k].picture.dots[end - 1] { end -= 1 }
+    }
+    let first = top / WIDE
+    let rgba: Vec<u8> = Vec.with_capacity(end * 4 - first * WIDE * 4)
+    for d in p.games[k].picture.dots[first * WIDE..(end + WIDE - 1) / WIDE * WIDE] { rgba.push_u32_le(d) }
+    p.shown[k] = p.games[k].picture.dots.clone()
+    (first, rgba)
 }
 
 /// What the player of `k` holds down now.
@@ -75,15 +97,20 @@ fn Pair.wants(mut p: Pair, k: u64, dt: f32) -> (i32, i32) {
 }
 /// By itself it goes half as fast as a visitor can, and lets the other one pass if that one is nearer to the star. Else both would run on the same spot.
 fn Pair.runs(p: Pair, k: u64, me: u64, at: (i32, i32)) -> (i32, i32) {
-    let w = p.table.rooms[k].world()
+    if p.since < LOOKS { return (0, 0) }
+    // The star of the world that is sure. The guessed one is caught as soon as a press would catch it: then it lies elsewhere, the press goes there instead, and it is not caught after all.
+    let (w, star) = (p.table.rooms[k].world(), p.table.rooms[k].sure().star_at())
     for o in p.table.rooms[k].players() {
         let other = (w.runners[o.seat].x, w.runners[o.seat].y)
-        if o.seat != me && far(other, w.star_at()) <= far(at, w.star_at()) && far(other, at) < 50 { return (0, 0) }
+        let nearer = far(at, star) - far(other, star)
+        // Of two that are as near, the one with the lower seat runs, or both would wait for ever.
+        if (nearer > 0 || (nearer == 0 && o.seat < me)) && far(other, at) < 50 { return (0, 0) }
     }
-    toward(at, w.star_at(), 1)
+    toward(at, star, 1)
 }
-/// Stars moves a runner by one dot for each 50 of a press.
-fn toward(at: (i32, i32), to: (i32, i32), fast: i32) -> (i32, i32) { (std.num.clamp(to.0 - at.0, -fast, fast) * 50, std.num.clamp(to.1 - at.1, -fast, fast) * 50) }
+fn toward(at: (i32, i32), to: (i32, i32), fast: i32) -> (i32, i32) { (press(to.0 - at.0, fast), press(to.1 - at.1, fast)) }
+/// Stars moves a runner by one dot for each 50 of a press. Two dots away is there: the world that is shown lies between two ticks, and whoever wants it exact runs to and fro.
+fn press(far: i32, fast: i32) -> i32 { if far.abs() <= 2 { 0 } else { std.num.clamp(far, -fast, fast) * 50 } }
 fn far(a: (i32, i32), b: (i32, i32)) -> i32 { (a.0 - b.0).abs() + (a.1 - b.1).abs() }
 
 /// One screen in a good moment, as a PNG: for the page before its program runs, and without one.
