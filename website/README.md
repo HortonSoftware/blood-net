@@ -58,7 +58,7 @@ The results below "Try to make two worlds differ" are those of one run of `accep
 ## How it speaks
 
 - For somebody who skims. Each section can be read alone.
-- Sentences begin small. Names keep their capital letters. One name for one thing: the *host* is the player whose program holds the room; a *press* is what a player holds down; a *tick* is one sixtieth of a second; *ping* is the time there and back.
+- Sentences begin small. Names keep their capital letters. One name for one thing: the *host* is the player whose program holds the room; a *program* is what crashes and starts again; a *press* is what a player holds down; a *tick* is one sixtieth of a second, and only the code speaks of it: a figure on the page is in ms; *ping* is the time there and back.
 - What a sentence says is so in the code beside it. A number comes from the program that runs there, or from `docs/` and the acceptance run, never from memory.
 - No people who do not exist, no praise, no comparison with other libraries.
 - What nobody has tried yet is said where it matters, not only at the end.
