@@ -2461,11 +2461,29 @@ The last lines are the proof:
 
 `blood test` plays eight random matches: "storm: a random match goes on when it can, and all worlds are right". Eight find only the coarsest mistakes, such as a room without a lease; 10,000 find what random matches find at all *(reckoned from the seeds that first showed each mistake)*. For the rest there are the scenes and the model.
 
+**Clean random matches prove only what the dice reach and the referee judges.** On December 31, 2026 fresh reviewers found four real holes in the room about an hour after 100,000 matches without a fault. So three things stand beside the usual seeds:
+
+- Seeds that nobody has played. After a change of a rule the 100,000 known ones had shown five wrong matches, and 60,000 new ones showed one more.
+- The question which states the dice never reach, and what is never judged. The drawn evenings over Steam's stand-in, for example, once opened every shut door again before the end was looked at, so nothing was ever judged behind a shut one.
+- Somebody who reads the rules without having seen the code.
+
+**Not every wrong match is a fault of the room.** The rule, the referee, a scene that sets up what cannot happen, and in the evenings of [ways.md](ways.md#9-tests) the stand-in for Steam: each of the four has been the one at fault. So the match is read step by step, and the guilty one named, before a rule changes. A referee that was wrong became more exact and not milder, with a case beside it in which it still has to complain.
+
 **When a random match has found something**, `tale` makes it small, and it becomes a test without chance: a scene if one machine did wrong, else a match in the lab. The seed itself is no test: the next change of a rule makes another match of it.
 
 ## 11.4 Planted bugs
 
 A test that never fails proves nothing. So every rule of `net` has a bug that takes it away: `tools/accept/room.blood` (`room_bugs`) holds, for each, the file, the words that stand there, the words that take their place, and the one test that has to fail then. The bugs of the model stand beside them in `tools/accept/agree.blood`. So whoever wants to know what a condition in the code is for looks for its line there, and finds the name of the test that shows it. Whoever adds a rule adds a bug, and one for each way in which the rule can be left out by half: a comparison that is off by one, one of two conditions, the one step too late. Whoever changes a line in which a bug is planted changes the bug with it. `accept.bugs.main` plants them all, one at a time (`checks.md`, part 6).
+
+**A new rule can blind an old test** without a line of that test or of its bug changing: in the old scene the new rule now sets things right as well, and the test passes with the bug planted. Only planting shows it. On December 31, 2026 21 of 1,549 bugs of the room were no longer found, and the night after 25 of all 2,708, a few of those only because the planted words did not compile any more. So after a change of a rule the bugs in the changed files are planted again, and the whole table once, before a hand-in.
+
+**A bug that no test finds is a question.** There are three answers:
+
+- Another test finds it already. Then the row only has to name that one. So it was with eight of those 21.
+- Another rule covers the case. Then the condition may be unnecessary, and it goes, instead of a scene being made up for it. The exception is a second lock that is kept on purpose, as in 6.3, rule 4.
+- The test is missing. Then it needs a scene in which only this rule helps.
+
+To take a condition away, or to write it shorter, is a change like a new rule, in the referee too: it needs every variant of the scene, and random matches. One shorter condition mended "Leave" and missed "Play on without them". And without a condition of the referee that had seemed unnecessary, a right match seemed wrong.
 
 ## 11.5 The model of the agreement
 

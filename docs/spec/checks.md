@@ -37,6 +37,8 @@ Read the last line of a test run: `passed=1 failed=0 skipped=0 refused=0`. `refu
 
 If one is not there, the test says "out/trial.exe is missing. Was it built, or has Windows Defender taken it away?" One that is there but old is used without a word: build again after every change.
 
+**The tests of the changed package are not always enough.** A time limit, a count or a message of one package can stand written out in the test of another: those of `net`, `web`, `udp` and `steam` in `ways` and `pretend`, for example. A search for the number or the words through the whole repository finds them. Twice that was missed at first. Since the players in `ways/web_tests` give up after ten seconds of knocking, as in the room, another test of that file, which let somebody knock for longer, failed for several commits: the tests that were run meanwhile were those of the room. And a commit that was meant to correct sentences also gave the first look at Steam a fifth key, which changed the number of messages that a test in `pretend/steam_tests` counts.
+
 **A test may take two minutes.** The starter sets `BLOOD_TEST_TIMEOUT_MS=120000`, unless you have set it: Blood's own 30 s stop right tests on a busy PC. What needs more says so with `@timeout`.
 
 ## 2 What no test may do
@@ -148,6 +150,7 @@ A test that never fails proves nothing. So `tools/accept/*.blood` holds bugs: a 
 - Found means: the test ran and failed. One that does not compile finds nothing. One that is stopped by the clock finds nothing either, unless the bug says `endless: true`.
 - A test that did not even run, or that the clock stopped, has said nothing of the bug: it is asked once more. On a busy PC that happens with a bug and without.
 - A finder needs no program from `out`: the copies have none. So no command of `whole.exe` is a finder.
+- A row spells out none of the `MARKS` in `tools/accept/clean.blood`, in capitals or not: `accept.clean.main` reads these tables like every other file and would refuse them. The row about such a mark says `MARKS[2]`.
 - What git does not know is not copied. `git add` a new file first.
 
 ## 7 The set-up
