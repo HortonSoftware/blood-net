@@ -81,3 +81,49 @@ test "the top of the page: the others play on is said only when nobody else has 
     t.send(.Letter(4))
     assert t.state().said == "D crashed. the others play on."
 }
+
+/// So many steps a second on a screen with this rate, over ten seconds.
+fn rate(mut p: Pace, hz: f32) -> f32 {
+    let n: u64 = 0
+    for _ in 0..(hz * 10.0).to_u64() { if p.goes(1.0 / hz) is .Some(_) { n += 1 } }
+    n.to_f32() / 10.0
+}
+test "how often the top is painted: as often as the screen shows pictures, not more than about 80 times a second, and a few late ones change nothing" {
+    for hz in [48.0f32, 50.0, 59.94, 60.0, 72.0, 75.0] { let r = rate(mut Pace {}, hz); assert r > hz - 1.5 && r < hz + 1.5 }
+    for hz in [90.0f32, 100.0, 120.0, 144.0, 165.0, 240.0, 360.0] { let r = rate(mut Pace {}, hz); assert r > 44.0 && r < 84.0 }
+    for late in 1..6u64 {
+        let p = Pace {}
+        let _ = rate(mut p, 60.0)
+        for _ in 0..late { let _ = p.goes(0.1) }
+        assert rate(mut p, 60.0) > 58.0 && !p.slow
+    }
+    // Whoever cannot keep up gets every second one.
+    let p = Pace {}
+    for _ in 0..180u64 { let _ = p.goes(0.033) }
+    assert p.slow
+}
+
+test "the top of the page: a second press on the host at once crashes nobody else, and with nobody left the button begins again" {
+    let t = opens()?
+    t.send(.Host); t.send(.Host)
+    assert t.state().on == [false, true, true, true, true, true, true, true]
+    for k in 1..8u64 { t.send(.Letter(k)) }
+    let html = t.render_html()
+    assert html.contains("start B again") && !html.contains("crash the host")
+    t.send(.Host)
+    goes(mut t, 60)
+    assert t.state().said == "B is back, and has begun a new match."
+    assert t.state().here == [true, false, false, false, false, false, false, false] && t.state().holder == 0
+    // Alone it has no guests.
+    goes(mut t, 120)
+    assert !t.render_html().contains("a second")
+}
+test "the top of the page: whoever presses something while it is paused wants to see what happens" {
+    let t = opens()?
+    for what in [0u64, 1] {
+        t.send(.Stop)
+        assert t.state().stopped
+        t.send(if what == 0 { .Letter(3) } else { .Host })
+        assert !t.state().stopped
+    }
+}
