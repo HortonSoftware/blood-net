@@ -29,6 +29,8 @@ pub struct Top {
     /// Which letter fell last, if it held the room and no other one does yet.
     fell: Option<u64> = .None
     told: f32 = 0.0
+    /// The button has changed what it does, and for so many seconds from now it takes no press: a second one in a row was meant for what stood there before.
+    fresh: f32 = 0.0
     /// Whether "pause" has the focus.
     on_pause: bool = false
     pace: Pace = Pace {}
@@ -55,6 +57,10 @@ fn Pace.goes(mut p: Pace, seconds: f32) -> Option<f32> {
 }
 
 pub enum Msg { Frame(web.FrameEvent), Seen(web.IntersectEvent), Small(bool), Wide(bool), Low(bool), Move(web.PointerEvent), Down(web.PointerEvent), Up(web.PointerEvent), Leave, Letter(u64), Host, PlayOn, Stop, OnPause(bool) }
+/// What the button does: it crashes the host, lets the rest play on without the others, or begins a match when nobody is in one.
+@derive(Copy, Eq)
+enum Does { Crash, PlayOn, Begin }
+fn Top.button(s: Top) -> Does { if s.stands { .PlayOn } else if s.here != [false; 8] { .Crash } else { .Begin } }
 
 pub fn top() -> web.App<Top, Msg> { web.App.from("top", begin, draw, on).on_mount(mounted).listen(listen) }
 
@@ -73,13 +79,20 @@ priv fn listen(s: Top, mut sub: web.Subs<Msg>) {
     sub.media("(max-width: 667px)") { small => .Small(small) }
     sub.media("(min-width: 1256px)") { wide => .Wide(wide) }
     sub.media("(max-height: 859.98px)") { low => .Low(low) }
-    if s.house != 0 && s.seen && !s.stopped && !s.calm { sub.animation_frame({ e => .Frame(e) }) }
+    if s.house != 0 && (s.runs() || s.fresh > 0.0) { sub.animation_frame({ e => .Frame(e) }) }
 }
+/// Whether time goes by in the match. When it does not, pictures of the browser only count how long the button takes no press yet.
+fn Top.runs(s: Top) -> bool { s.seen && !s.stopped && !s.calm }
 
 priv fn on(mut s: Top, move msg: Msg, mut c: web.Cmds<Msg>) {
     if s.house == 0 { c.skip_draw(); return }
+    let did = s.button()
+    s.does(mut c, msg)
+    if s.button() != did { s.fresh = table.FRESH }
+}
+fn Top.does(mut s: Top, mut c: web.Cmds<Msg>, move msg: Msg) {
     match move msg {
-        .Frame(e) => { if s.pace.goes(e.dt_ms / 1000.0) is .Some(seconds) { s.goes_on(mut c, seconds); s.paint(mut c) } else { c.skip_draw() }; return }
+        .Frame(e) => { s.fresh = std.f32.max(s.fresh - e.dt_ms / 1000.0, 0.0); if !s.runs() { c.skip_draw() } else if s.pace.goes(e.dt_ms / 1000.0) is .Some(seconds) { s.goes_on(mut c, seconds); s.paint(mut c) } else { c.skip_draw() }; return }
         .Seen(e) => s.seen = e.visible
         .Small(small) => if small != s.small {
             s.small = small
@@ -94,6 +107,7 @@ priv fn on(mut s: Top, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Leave => { s.with { mut h => h.stage.lets_go() }; c.skip_draw() }
         // Whoever presses wants to see something happen, also after a "pause".
         .Letter(k) => { s.stopped = false; if s.on[k] { s.crashes(k) } else { s.starts(k) }; s.passes(mut c, 2.5) }
+        .Host | .PlayOn if s.fresh > 0.0 => c.skip_draw()
         // For a moment after a crash nobody is the host, and then it does nothing. With nobody left in the match the first letter begins a new one.
         .Host => {
             s.stopped = false
@@ -228,7 +242,7 @@ priv fn draw(s: Top, mut v: web.View<Msg>) {
     }
     v.div(class: "state") { v =>
         v.p(class: "acts") { v =>
-            let (what, label) = if s.stands { ("play on without them", "") } else if s.here != [false; 8] { ("crash the host", "crash the host of the net") } else if s.on[0] { ("begin a new match", "") } else { ("start B again", "") }
+            let (what, label) = match s.button() { .PlayOn => ("play on without them", ""), .Crash => ("crash the host", "crash the host of the net"), .Begin => (if s.on[0] { "begin a new match" } else { "start B again" }, "") }
             v.el("button", web.Attrs { class: "stamp plate", label }) { v =>
                 v.attr("type", "button")
                 v.on_click(if s.stands { .PlayOn } else { .Host })

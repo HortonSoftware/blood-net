@@ -26,6 +26,8 @@ pub struct Show {
     ping: u64 = 60
     lost: u64 = 0
     now: Words = Words {}
+    /// The button has changed what it does, and for so many seconds from now it takes no press: a second one in a row was meant for what stood there before.
+    fresh: f32 = 0.0
     said: str = ""
     /// Which program crashed last, if it held the room and no other one does yet.
     fell: Option<u64> = .None
@@ -75,8 +77,10 @@ priv fn mounted(mut s: Show, env: web.Env, mut _c: web.Cmds<Msg>) {
 }
 priv fn listen(s: Show, mut sub: web.Subs<Msg>) {
     sub.intersect("arena", .Root, web.IntersectOptions {}) { e => .Seen(e) }
-    if s.house != 0 && s.seen && !s.stopped && (!s.calm || s.ahead > 0.0 || s.plays()) { sub.animation_frame({ e => .Frame(e) }) }
+    if s.house != 0 && (s.runs() || s.fresh > 0.0) { sub.animation_frame({ e => .Frame(e) }) }
 }
+/// Whether time goes by in the match. When it does not, pictures of the browser only count how long the button takes no press yet.
+fn Show.runs(s: Show) -> bool { s.seen && !s.stopped && (!s.calm || s.ahead > 0.0 || s.plays()) }
 fn Show.with<R>(mut s: Show, f: (mut Four) -> R) -> R { std.hot.with_box_mut<Four, R>(s.house, f) }
 
 /// Whether the visitor plays, and nobody else for them.
@@ -84,8 +88,13 @@ fn Show.plays(s: Show) -> bool { s.focus || s.left > 0.0 || s.stick is .Some(_) 
 
 priv fn on(mut s: Show, move msg: Msg, mut c: web.Cmds<Msg>) {
     if s.house == 0 { c.skip_draw(); return }
+    let did = s.now.stands
+    s.does(mut c, msg)
+    if s.now.stands != did { s.fresh = table.FRESH }
+}
+fn Show.does(mut s: Show, mut c: web.Cmds<Msg>, move msg: Msg) {
     match move msg {
-        .Frame(e) => s.frame(mut c, e.dt_ms / 1000.0)
+        .Frame(e) => { s.fresh = std.f32.max(s.fresh - e.dt_ms / 1000.0, 0.0); if s.runs() { s.frame(mut c, e.dt_ms / 1000.0) } else { c.skip_draw() } }
         .Seen(e) => s.seen = e.visible
         .Play(kind) => s.play(mut c, kind)
         // What a click means there is for the game to say: in its menu it chooses.
@@ -107,13 +116,16 @@ priv fn on(mut s: Show, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Press(e) => { s.begins(); s.thumb = true; c.set_pointer_capture(.Select(".dash"), e.pointer_id) }
         .Pressed => { s.thumb = false; s.left = AFTER_TOUCH }
         // For a moment after a crash nobody is the host, and then it does nothing.
-        .Host(kind) => { if s.now.holder < PROGRAMS { s.crashes(s.now.holder) }; s.plays_on(mut c, kind) }
+        .Host(kind) => { if s.fresh <= 0.0 && s.now.holder < PROGRAMS { s.crashes(s.now.holder) }; s.plays_on(mut c, kind) }
         .Screen(k, kind) => {
             if s.now.on[k] { s.crashes(k) } else { s.with { mut f => f.back(k) } }
             s.passes(1.5)
             s.plays_on(mut c, kind)
         }
-        .PlayOn(kind) => { s.with { mut f => f.plays_on() }; s.said = PLAY_ON; s.fell = .None; s.passes(1.5); s.plays_on(mut c, kind) }
+        .PlayOn(kind) => {
+            if s.fresh <= 0.0 { s.with { mut f => f.plays_on() }; s.said = PLAY_ON; s.fell = .None; s.passes(1.5) }
+            s.plays_on(mut c, kind)
+        }
         .Ping(ms, kind) => { s.ping = ms; s.lines(); s.plays_on(mut c, kind) }
         .Lost(share, kind) => { s.lost = share; s.lines(); s.plays_on(mut c, kind) }
         .Stop => s.stopped = !s.stopped
