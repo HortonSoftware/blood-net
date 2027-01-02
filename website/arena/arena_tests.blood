@@ -172,10 +172,12 @@ fn whole(mut f: Four) -> bool {
 }
 @timeout(ms: 180_000)
 test "crash the host three times, half a second to four seconds apart: all four find back into one match" {
-    for seed: u64 in 1..3 { for g in 0..10u64 {
-        let f = Four.new(seed, line(60, 0))
+    let far: Vec<(u64, f32)> = [(60, 0.5 + g.to_f32() * 0.4) for g in 0..10u64]
+    far.append_copy([(300, 0.9), (300, 1.0), (300, 2.1)])
+    for seed: u64 in 1..3 { for (ping, gap) in far {
+        let f = Four.new(seed, line(ping, 0))
         quiet(mut f, 8.0)
-        for _ in 0..3u64 { if f.table.holder < PROGRAMS { f.crash(f.table.holder) }; quiet(mut f, 0.5 + g.to_f32() * 0.4) }
+        for _ in 0..3u64 { if f.table.holder < PROGRAMS { f.crash(f.table.holder) }; quiet(mut f, gap) }
         quiet(mut f, 30.0)
         let well = whole(mut f)
         f.close()
@@ -184,8 +186,9 @@ test "crash the host three times, half a second to four seconds apart: all four 
 }
 @timeout(ms: 180_000)
 test "three of four crash, at once or one by one, and come back: ten seconds after the last one there is a host, and the match goes on" {
-    for gap in [0.1f32, 2.1] { for seed: u64 in 1..4 {
-        let f = Four.new(seed, line(60, 0))
+    let far: Vec<(u64, f32)> = [(60, 0.1), (60, 2.1), (300, 0.9), (300, 1.0), (300, 2.1)]
+    for (ping, gap) in far { for seed: u64 in 1..4 {
+        let f = Four.new(seed, line(ping, 0))
         quiet(mut f, 8.0)
         for k in 1..PROGRAMS { f.crash(k); quiet(mut f, gap) }
         while f.table.running() < PROGRAMS { let _ = f.goes_on(1.0 / 60.0, [false; 4]) }
@@ -194,6 +197,59 @@ test "three of four crash, at once or one by one, and come back: ten seconds aft
         f.close()
         assert well
     } }
+}
+/// With a ping of 300 ms, when the next host has just begun and one more crashes: two are left, and neither they nor the library can tell whether the match goes on elsewhere.
+@timeout(ms: 180_000)
+test "the host crashes and a second later one more, far away from each other: five seconds after all run again one of those who wait plays on, and the others come" {
+    for gap in [0.9f32, 1.0] { for seed: u64 in 1..3 {
+        let f = Four.new(seed, line(300, 0))
+        quiet(mut f, 8.0)
+        f.crash(f.table.holder)
+        quiet(mut f, gap)
+        f.crash(3)
+        while f.table.running() < PROGRAMS { let _ = f.goes_on(1.0 / 60.0, [false; 4]) }
+        quiet(mut f, table.ANYWAY - 0.5)
+        let (stood, before) = (f.table.stands(), f.anyway)
+        quiet(mut f, 4.5)
+        let (anyway, well) = (f.anyway, whole(mut f))
+        f.close()
+        assert stood && !before
+        assert anyway && well
+    } }
+}
+/// The one who is left has heard of a newer list of the players than it has, and whoever had that one has crashed.
+@timeout(ms: 180_000)
+test "three hosts crash one after another, and only one is left: when all run again it plays on, and the others come" {
+    for (ping, gap) in [(150u64, 2.1f32), (300, 2.2)] {
+        let f = Four.new(1, line(60, 0))
+        quiet(mut f, 6.0)
+        f.table.line(line(ping, 0))
+        quiet(mut f, 2.5)
+        for _ in 0..3u64 { f.crash(f.table.holder); quiet(mut f, gap) }
+        let left = f.table.there()
+        while f.table.running() < PROGRAMS { let _ = f.goes_on(1.0 / 60.0, [false; 4]) }
+        quiet(mut f, 9.0)
+        let (anyway, well) = (f.anyway, whole(mut f))
+        f.close()
+        assert left == 1
+        assert anyway && well
+    }
+}
+@timeout(ms: 180_000)
+test "what the page says when all run again and the match still stands: that one plays on, and the others follow" {
+    let t = web.TestApp.new(app(), ())?
+    goes(mut t, 200)
+    t.send(.Ping(300, .Mouse))
+    goes(mut t, 300)
+    t.send(.Host(.Mouse))
+    goes(mut t, 57)
+    t.send(.Screen(2, .Mouse))
+    goes(mut t, 120)
+    assert t.state().said.starts_with("two of four players are gone.") && t.state().now.stands
+    while t.state().now.on != [true; 4] { goes(mut t, 1) }
+    goes(mut t, 540)
+    assert t.state().said == "all four run again, yet the match stood. so one plays on in a new match, and the rest follow."
+    assert t.state().now.here == [true; 4] && !t.state().now.stands && t.state().now.holder < PROGRAMS
 }
 /// The hour that this is taken from found programs that stayed outside for good. Here as many things happen in five minutes.
 @timeout(ms: 180_000)

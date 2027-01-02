@@ -51,6 +51,8 @@ pub linear struct Table<W, P, C> {
     /// Seconds since it began, and when somebody crashed last.
     pub now: f32
     fell: f32
+    /// Since when every program runs and the match stands still all the same.
+    whole: f32
     /// How many seats the rules of the game count with.
     seats: u64
     counted: f32
@@ -62,6 +64,8 @@ const KEPT: u64 = 256
 pub const STILL: u64 = 30
 /// So many seconds after the last crash somebody begins a new match, when nobody is left of the old one. Before that there is something to read.
 pub const ANEW: f32 = 4.0
+/// For so many seconds the match may stand still while every program runs again. Mostly they find each other by themselves before that.
+pub const ANYWAY: f32 = 5.0
 /// Who crashes within so many seconds after somebody else may be too much for the match: the others find out about each of them only after a second without a word.
 pub const SEEN: f32 = 1.5
 
@@ -73,7 +77,7 @@ pub fn Table.new<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P
     for k in 0..n { rooms.push_linear(room(cables, k, all, fresh())) }
     provide { cable.Plug(cables.share(), first) } { rooms[first].admit(.Everybody) }
     for k in 0..n { if k != first { provide { cable.Plug(cables.share(), k) } { rooms[k].join(cable.place(first)) } } }
-    Table { cables, rooms, programs: [Program { sits: k == first, to: first } for k in 0..n], holder: first, compared: 0, differ: 0, words: "", heard: ["" for _ in 0..n], begun: 0, sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, fell: -100.0, counted: 0.0, seats: all }
+    Table { cables, rooms, programs: [Program { sits: k == first, to: first } for k in 0..n], holder: first, compared: 0, differ: 0, words: "", heard: ["" for _ in 0..n], begun: 0, sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, fell: -100.0, whole: 0.0, counted: 0.0, seats: all }
 }
 /// A program starts, and its player is alone for now.
 fn room<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
@@ -165,6 +169,20 @@ pub fn Table.gathers<W: net.World + std.Portable + std.Storable, P: net.Pad + Co
 /// "Play on without them", pressed by one player. The others hear of it and come along.
 pub fn Table.play_on<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut t: Table<W, P, C>) {
     for k in 0..t.programs.len() { if t.programs[k].on && t.rooms[k].status() is .Retrying { provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].play_on() }; return } }
+}
+/// Once in each step, after `gathers`: every program runs again, and the match still stands. Then one of those who wait plays on, as if its player had pressed "play on without them", and the
+/// others go there. `true`: that has just happened.
+///
+/// It happens on longer lines, in two ways. The host crashes, and about a second later one more: two of four are left, which have heard the first ticks of the next host, but none of these is settled, and without the
+/// other two none can be. Or three hosts crash one after another, and the last one takes a newer list of the players with it, of which the one who is left has only heard. In both nobody holds the room, so nobody can
+/// open the door to those who knock. And the library begins no new match by itself, because for all that those who wait know the others may play on elsewhere (docs/spec/room.md, 6.8). In a real match a player has to
+/// press then. Here the page sees all programs, and knows that nobody does.
+pub fn Table.anyway<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut t: Table<W, P, C>) -> bool {
+    if t.running() < t.programs.len() || !t.stands() { t.whole = t.now; return false }
+    if t.now - t.whole < ANYWAY { return false }
+    t.whole = t.now
+    t.play_on()
+    true
 }
 /// Every line between two players from now on.
 pub fn Table.line<W, P, C>(mut t: Table<W, P, C>, line: cable.Line) { t.cables.with_mutex { mut c => for l in mut c.lines { l = line } } }
