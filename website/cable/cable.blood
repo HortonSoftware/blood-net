@@ -1,13 +1,13 @@
 /// A made-up network for players who all live in one page: no service, no thread, and the page moves the clock. It keeps every promise that `net.Net` makes to a room
-/// (docs/spec/room.md, part 0), so each room on it is the real one. The page may turn how long a packet takes, how many get lost, which line is cut, and whose program runs.
+/// (docs/spec/room.md, part 0), so each room on it is the real one. The page may turn how long a packet takes, how many get lost, and whose program runs.
 namespace cable
 
-/// One direction between two players: so many ms, up to `more` on top, and so many lost of every 100. `cut`: nothing gets through, and nobody is told.
+/// One direction between two players: so many ms, up to `more` on top, and so many lost of every 100.
 @derive(Copy, Eq, Show)
-pub struct Line { pub ms: u64 = 30, pub more: u64 = 0, pub loss: u64 = 0, pub cut: bool = false }
+pub struct Line { pub ms: u64 = 30, pub more: u64 = 0, pub loss: u64 = 0 }
 
-/// A packet on its way. `kind`: what it is, by its own head: `PRESSES`, `ROUND`, and anything else for coming and going.
-pub struct Flight { pub from: u64, pub to: u64, pub sent: u64, pub due: u64, pub kind: u8, pub bytes: Vec<u8>, peer: u64, over: Option<net.Why> = .None }
+/// A packet on its way.
+pub struct Flight { pub from: u64, pub to: u64, pub due: u64, pub bytes: Vec<u8>, peer: u64, over: Option<net.Why> = .None }
 /// A player says what they hold down.
 pub const PRESSES: u8 = 2
 /// Whoever holds the room says which presses counted in which tick.
@@ -15,10 +15,10 @@ pub const ROUND: u8 = 3
 
 /// What a plain UDP line wraps around each packet: 28 bytes for IP and UDP, 24 for the seal.
 const WRAP: u64 = 52
-/// A player's program. `packets`, `bytes`: what it has sent since it started, `WRAP` included. `round`: when it last spoke as the one that holds the room. `game`: the number of the match that
+/// A player's program. `bytes`: what it has sent since it started, `WRAP` included. `round`: when it last spoke as the one that holds the room. `game`: the number of the match that
 /// it plays in, as its packets say it; 0 before the first one.
 pub struct Program {
-    pub on: bool = false, pub packets: u64 = 0, pub bytes: u64 = 0, pub round: u64 = 0, pub game: u32 = 0
+    pub on: bool = false, pub bytes: u64 = 0, pub round: u64 = 0, pub game: u32 = 0
     start: u64 = 0, sign: net.Sign = net.Sign {}, past: net.Past = net.Past {}, aim: Option<u64> = .None, news: Vec<net.News> = [], ends: Vec<End> = []
 }
 /// What a program knows of its line to another one: under which number, which start of theirs it leads to, and when anything could come through last.
@@ -61,7 +61,7 @@ pub fn Cables.goes_on(mut c: Cables, ns: u64) {
 /// The line from `a` to `b` as `a` sees it. After ten seconds of silence it is gone, and a new one is tried once a second; after a minute so are they.
 fn Cables.minds(mut c: Cables, a: u64, b: u64) {
     let (e, runs) = (c.programs[a].ends[b], c.programs[b].on)
-    if e.up && runs && e.start == c.programs[b].start && !c.lines[a * c.n + b].cut && !c.lines[b * c.n + a].cut { c.programs[a].ends[b].alive = c.now; return }
+    if e.up && runs && e.start == c.programs[b].start { c.programs[a].ends[b].alive = c.now; return }
     if e.up && c.now - e.alive > 10 * SECOND { c.programs[a].ends[b].up = false; c.programs[a].news.push(.Lost(net.Peer { id: e.peer })) }
     if !e.gone && !e.up && c.now - e.alive > 60 * SECOND { c.programs[a].ends[b].gone = true; c.programs[a].news.push(.Left(net.Peer { id: e.peer }, .Silent)) }
     if e.up || !runs || c.now - e.tried < SECOND || !c.belongs(a, b) { return }
@@ -73,9 +73,9 @@ fn Cables.belongs(c: Cables, a: u64, b: u64) -> bool {
     let wants = c.programs[a].aim == .Some(b) || c.programs[b].aim == .Some(a)
     wants || (c.programs[a].sign.seated.contains(id(b)) && c.programs[b].sign.seated.contains(id(a)))
 }
-/// Both get a line to each other, if none stands between these two starts and nothing is cut.
+/// Both get a line to each other, if none stands between these two starts.
 fn Cables.meets(mut c: Cables, a: u64, b: u64) {
-    if a == b || !c.programs[a].on || !c.programs[b].on || c.lines[a * c.n + b].cut || c.lines[b * c.n + a].cut { return }
+    if a == b || !c.programs[a].on || !c.programs[b].on { return }
     for (x, y) in [(a, b), (b, a)] {
         let (e, start) = (c.programs[x].ends[y], c.programs[y].start)
         if e.up && e.start == start { continue }
@@ -118,13 +118,12 @@ fn Cables.sends(mut c: Cables, me: u64, to: net.Peer, bytes: [u8]) -> bool {
     let .Some(k) = c.whom(me, to) else { return false }
     if !c.programs[me].ends[k].up { return false }
     let (line, kind) = (c.lines[me * c.n + k], if bytes.len() > 1 { bytes[1] & 7 } else { 0 })
-    c.programs[me].packets += 1
     c.programs[me].bytes += bytes.len() + WRAP
     if kind == ROUND { c.programs[me].round = c.now }
     if (kind == ROUND || kind == PRESSES) && bytes.len() > 6 { c.programs[me].game = std.bytes.load_u32_le(bytes, 2) }
-    if line.cut || c.dice.below(100) < line.loss || !c.programs[k].on { return true }
+    if c.dice.below(100) < line.loss || !c.programs[k].on { return true }
     let due = c.now + (line.ms + c.dice.below(line.more + 1)) * MILLI
-    c.flying.push(Flight { from: me, to: k, sent: c.now, due, kind, bytes: bytes.to_vec(), peer: c.programs[k].ends[me].peer })
+    c.flying.push(Flight { from: me, to: k, due, bytes: bytes.to_vec(), peer: c.programs[k].ends[me].peer })
     true
 }
 fn Cables.comes(mut c: Cables, me: u64, mut into: Vec<u8>) -> Option<net.News> {
@@ -146,7 +145,7 @@ fn Cables.comes(mut c: Cables, me: u64, mut into: Vec<u8>) -> Option<net.News> {
 fn Cables.parts(mut c: Cables, me: u64, peer: net.Peer, why: net.Why) {
     let .Some(k) = c.whom(me, peer) else { return }
     let (e, line) = (c.programs[me].ends[k], c.lines[me * c.n + k])
-    if e.up && !line.cut { c.flying.push(Flight { from: me, to: k, sent: c.now, due: c.now + (line.ms + line.more) * MILLI, kind: 7, bytes: [], peer: c.programs[k].ends[me].peer, over: .Some(why) }) }
+    if e.up { c.flying.push(Flight { from: me, to: k, due: c.now + (line.ms + line.more) * MILLI, bytes: [], peer: c.programs[k].ends[me].peer, over: .Some(why) }) }
     c.programs[me].ends[k].up = false
     c.programs[me].ends[k].gone = true
 }
