@@ -4,6 +4,8 @@ Eight reviewers who had never seen this repository. Two looked at one area each 
 
 Then the repository moved to Blood 0.0.30, and its programs for Windows got the TLS of AWS-LC. Two more reviewers, each in a clone of their own, looked at everything that has changed since `565410a`, one at each area: first up to `e0ae811`, then at what was mended after that, up to the commit that stands below. They found nothing serious. Their reports stand first under each heading, and below them what was found up to `565410a`. Three people who had never seen the library made a game from the README and the guide meanwhile, one after the other. What the first two had to guess was mended; the game of the third, who had the texts as they are now, lies in `games/stranger`.
 
+After a whole acceptance run on `0fd03cd`, in which three checks failed because one line of the check of the stranger's game no longer built, two more reviewers looked at the repair, one for each area. They found nothing serious. The three checks were run again and hold; the rest of the run was not repeated.
+
 Beside these looks, long runs of random matches and drawn evenings with other numbers than those of the acceptance run have shown this. None of it is serious by the measure above, and it is left as it is:
 
 - 60,000 random matches from number 2,500,000 on: 448,420,478 worlds compared, and none differs. Three stories were judged wrong, and go the same way at `0734917`. In 2508244 somebody who was sent out and has asked to come back reads "removed" a second time instead of "Nobody answered.": a friend whose lines were dead answers an old packet of theirs, and closes the line with that reason two seconds later (`net/desk.blood`, `Core.forget`). In 2538012 the referee of the lab is wrong by one tick: it takes a press for used up that still waits for the next tick, as part 7.2 of `docs/spec/room.md` says. 2547858 is known: whoever is sent out by a server that begins again and crashes before they hear of it stands still until they press.
@@ -14,10 +16,12 @@ Nobody has looked to the end at what a player could do to others with a changed 
 
 ## The room: who holds the match, who is in it, and what everybody agrees on
 
-Commit: 57818da3c71279420a0dfcff075ac28865cea9de
+Commit: b637bbc80877e2098315eafc7c5e01b9a15f80d6
 Serious findings open: 0
 
 From the side of the room this can go to players. Since `565410a` no rule of the match has changed, and neither has what a packet holds. What did change is the TLS between a program for Windows and the meeting server. It still checks the certificate, the name and the same eight roots. For this area the commits after `e0ae811` bring only texts, tests, planted bugs and one more look by the referee. What is left is small, and it is written down where it belongs: a few milliseconds, a guess about a root, and a package that only a comment keeps away from the machine.
+
+**From `57818da` to `b637bbc`: read and tried.** Another reviewer, in this area. Apart from this text, one line has changed, in `tools/accept/stranger.blood`: Blood 0.0.30 refused it, so three checks of the acceptance run failed on `0fd03cd`. It now keeps a copy of a file's name instead of a borrowed one, and computes the same. Nothing of the library, a game or a packet has changed. `.\b check` passes for all 18 packages with a program in them. Small, and left: `tools/steam/gen/main.blood` is the one program that no check builds. It is needed only when Valve brings out a new SDK, and it builds today.
 
 **From `565410a` to `e0ae811`: read**
 
@@ -48,7 +52,7 @@ From the side of the room this can go to players. Since `565410a` no rule of the
 - **`@sealed`:** it only keeps other packages from making these values themselves. No field has changed.
 - **`Fd.virtual`:** it stands only in tests.
 - **`into_fd` (`meeting/server/sockets.blood:68`):** it fails only for a connection without a socket of its own. The meeting server makes none. Such a one would be closed before the hall knows of it.
-- **Worlds and packets:** in `net` only the three marks and no other line changed, and in `floe` and `stars` no rule. The number of the known match is the old one.
+- **Worlds and packets:** in `net` only the four marks and no other line changed, and in `floe` and `stars` no rule. The number of the known match is the old one.
 
 **From `565410a` to `e0ae811`: not read, or could not be tried**
 
@@ -319,12 +323,14 @@ In 824 drawn evenings no match split unless people on both sides pressed 'Play o
 
 ## Whole evenings over all ways, and the texts for people
 
-Commit: 57818da3c71279420a0dfcff075ac28865cea9de
+Commit: b637bbc80877e2098315eafc7c5e01b9a15f80d6
 Serious findings open: 0
 
 The verdict: from this side it can go to players and to people who build with the library. Somebody who follows both guides word for word gets a game that builds with Blood 0.0.30. That holds inside this repository and in one of their own, with AWS-LC and all ways in it. No test that was compared lost what it proved. The notice of AWS-LC is complete for what a game passes on. The sentences that were no longer true are mended. The stranger's game is made with exactly these two texts, and its test fails when the two do not meet or see different things.
 
 The guides were followed, and the small packages tried, at `e0ae811`. The five commits up to `191ad21` change texts, tests, the referee of the random matches and two planted bugs, and nothing that goes into a game. The two after that, up to `044b7a5`, change texts and one comment. The three up to `99cc983` change the first guide, the tests of the small game and the check of the stranger's notes. `97d0c79` changes sentences in the two guides. `57818da` brings the new game of a stranger, and nothing else. All were read, and the verdict holds.
+
+**From `57818da` to `b637bbc`: read and tried.** Another reviewer, in this area. The check of the stranger's game builds again and says yes to the game that is here. In copies it said no to a changed README, to a wrong digit in a checksum, to a game in which the second player never joins, and to the guide's game under another name. Small, and left: `tools/accept/stranger.blood:18` also counts the lines of the test, and a repeated line each time, so the guide's game with 31 more lines in its test passes as somebody's own. The game that is here has 103 lines of its own without its test. Two sentences in this text were mended.
 
 **Read**
 
@@ -402,7 +408,7 @@ The guides were followed, and the small packages tried, at `e0ae811`. The five c
 - `THIRD_PARTY.md:14` (small): AWS-LC is said to be fetched from github.com/anomalyco/awslc. The package of Blood names another address, `https://anoma.ly/release/awslc/files/`. The SHA-256 is that of the file in the release on GitHub, so it is the same file. Somebody whose network lets only GitHub through does not find out from this why the first build fails. *Mended in `9676f52`.*
 - `THIRD_PARTY.md:259` (small): The list of what is left out does not name the text of MIT-0. No licence is broken by that. *Mended in `9676f52`.*
 - `docs/spec/game.md:1107` (small): The list of others' work in `floe.exe` and the other programs lacks AWS-LC. `THIRD_PARTY.md` has it, so what goes out with a game is right. *Mended in `9676f52`.*
-- `games/stranger/NOTES.md:5` (small for players, but it stops the acceptance run): `README.md` and `docs/first-game.md` have changed, and the checksums in the notes are those of the old texts. `accept.stranger.main` ends with "is not the one that games/stranger was made with". Once these two texts stand still, somebody new has to go by them. *Settled in `57818da`, with a new game by somebody new.*
+- `games/stranger/NOTES.md:5` (small for players, but it stops the acceptance run): `README.md` and `docs/first-game.md` have changed, and the checksums in the notes are those of the old texts. `accept.stranger.main` ends with "is not the one that games/stranger was made with". Once these two texts stand still, somebody new has to go by them. *Settled in `57818da`, with a new game by somebody new. The check itself did not build with Blood 0.0.30 until `b637bbc`.*
 - `docs/first-game.md`, the first test and part 5 (small, older, left as it is): "both see the same" can pass while somebody still moves, because any picture that both have shown counts. The stranger's notes tell of it: the test had passed, and the two last pictures that `keep` wrote differed by one dot. The worlds were not different. The guide does not say that this can be. The stranger's own test also waits until both show the same, without the light at the top, in twenty looks in a row.
 - `docs/first-game.md`, "Blood in short" (small, older, left as it is): a number takes the type that is wanted where it stands, but not that of the other branch of an `if`. The stranger's notes tell of it. The table in part 6 has the message and the way out.
 
