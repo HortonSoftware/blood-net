@@ -17,6 +17,8 @@ pub struct Show {
     keys: u32 = 0
     /// What went down since the last picture.
     struck: u32 = 0
+    /// Where their screen was clicked or tapped, in its dots, until their hands count.
+    tap: Option<(i32, i32)> = .None
     stick: Option<Thumb> = .None
     thumb: bool = false
     left: f32 = 0.0
@@ -41,7 +43,7 @@ struct Thumb { id: i32, x: f32, y: f32, dx: f32 = 0.0, dy: f32 = 0.0 }
 const BEGINNING: f32 = 5.0
 /// So many steps are made for one picture while time goes by at once.
 const AT_ONCE: u64 = 20
-/// A screen that shows more than 100 pictures a second gets every second one: Floe has 60 ticks a second, and no battery has to pay for more.
+/// A screen that shows more than 100 pictures a second gets only some of them: Floe has 60 ticks a second, and no battery has to pay for more.
 const SHORTEST: f32 = 0.01
 /// How long the visitor's hands still count after the keys and after the last touch.
 const AFTER_KEYS: f32 = 2.0
@@ -50,7 +52,7 @@ const AFTER_TOUCH: f32 = 6.0
 const PER_PIXEL: f32 = 0.4
 const SQUARES: u64 = 48
 
-pub enum Msg { Frame(web.FrameEvent), Seen(web.IntersectEvent), Play(web.PointerKind), Focus(bool), Key(u32, bool), Escape, Steer(web.PointerEvent), Steers(web.PointerEvent), Steered, Press(web.PointerEvent), Pressed, Host(web.PointerKind), Screen(u64, web.PointerKind), PlayOn(web.PointerKind), Ping(u64, web.PointerKind), Lost(u64, web.PointerKind), Stop, Later }
+pub enum Msg { Frame(web.FrameEvent), Seen(web.IntersectEvent), Play(web.PointerKind), Tap(web.PointerEvent), Focus(bool), Key(u32, bool), Escape, Steer(web.PointerEvent), Steers(web.PointerEvent), Steered(web.PointerEvent), Press(web.PointerEvent), Pressed, Host(web.PointerKind), Screen(u64, web.PointerKind), PlayOn(web.PointerKind), Ping(u64, web.PointerKind), Lost(u64, web.PointerKind), Stop, Later }
 
 pub fn app() -> web.App<Show, Msg> { web.App.from("arena", begin, draw, on).on_mount(mounted).listen(listen) }
 /// The four screens at one moment, one below the other, as a PNG: for the time before the programs run, and for visitors without a script.
@@ -86,6 +88,11 @@ priv fn on(mut s: Show, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Frame(e) => s.frame(mut c, e.dt_ms / 1000.0)
         .Seen(e) => s.seen = e.visible
         .Play(kind) => s.play(mut c, kind)
+        // What a click means there is for the game to say: in its menu it chooses.
+        .Tap(e) => {
+            if e.width > 0.0 && e.height > 0.0 { s.tap = .Some(((e.local_x / e.width * WIDE.to_f32()).to_i32(), (e.local_y / e.height * HIGH.to_f32()).to_i32())) }
+            s.play(mut c, e.kind)
+        }
         .Focus(has) => { if has { s.begins() } else if s.focus { s.left = AFTER_KEYS }; s.focus = has; s.keys = 0 }
         .Key(key, down) => {
             if down { s.struck |= key & ~s.keys; s.keys |= key } else { s.keys &= ~key }
@@ -93,18 +100,20 @@ priv fn on(mut s: Show, move msg: Msg, mut c: web.Cmds<Msg>) {
             c.skip_draw()
         }
         .Escape => { s.focus = false; s.left = 0.0; c.focus_target(.Select(".play"), web.FocusOptions { prevent_scroll: true }) }
-        .Steer(e) => { s.begins(); s.stick = .Some(Thumb { id: e.pointer_id, x: e.x, y: e.y }); c.set_pointer_capture(.Select(".steer"), e.pointer_id) }
+        // Only the finger that began it steers. A second one on the field does nothing.
+        .Steer(e) => { if s.stick is .Some(_) { c.skip_draw(); return }; s.begins(); s.stick = .Some(Thumb { id: e.pointer_id, x: e.x, y: e.y }); c.set_pointer_capture(.Select(".steer"), e.pointer_id) }
         .Steers(e) => { if s.stick is .Some(t) && t.id == e.pointer_id { s.stick = .Some(Thumb { dx: e.x - t.x, dy: e.y - t.y, ..t }); s.knob(mut c) }; c.skip_draw() }
-        .Steered => { s.stick = .None; s.left = AFTER_TOUCH; s.knob(mut c) }
+        .Steered(e) => { if !(s.stick is .Some(t) && t.id == e.pointer_id) { c.skip_draw(); return }; s.stick = .None; s.left = AFTER_TOUCH; s.knob(mut c) }
         .Press(e) => { s.begins(); s.thumb = true; c.set_pointer_capture(.Select(".dash"), e.pointer_id) }
         .Pressed => { s.thumb = false; s.left = AFTER_TOUCH }
+        // For a moment after a crash nobody is the host, and then it does nothing.
         .Host(kind) => { if s.now.holder < PROGRAMS { s.crashes(s.now.holder) }; s.plays_on(mut c, kind) }
         .Screen(k, kind) => {
             if s.now.on[k] { s.crashes(k) } else { s.with { mut f => f.back(k) } }
             s.passes(1.5)
             s.plays_on(mut c, kind)
         }
-        .PlayOn(kind) => { s.with { mut f => f.plays_on() }; s.said = "the rest play on without them, as a new match."; s.fell = .None; s.passes(1.5); s.plays_on(mut c, kind) }
+        .PlayOn(kind) => { s.with { mut f => f.plays_on() }; s.said = PLAY_ON; s.fell = .None; s.passes(1.5); s.plays_on(mut c, kind) }
         .Ping(ms, kind) => { s.ping = ms; s.lines(); s.plays_on(mut c, kind) }
         .Lost(share, kind) => { s.lost = share; s.lines(); s.plays_on(mut c, kind) }
         .Stop => s.stopped = !s.stopped
@@ -112,9 +121,18 @@ priv fn on(mut s: Show, move msg: Msg, mut c: web.Cmds<Msg>) {
     }
 }
 
-/// The visitor takes the animal over. With keys their screen gets the focus, and what happens then is in `.Focus`. A finger needs none.
+const PLAY_ON: str = "the rest play on without them, as a new match."
+
+/// The visitor takes the animal over. With keys their screen gets the focus, and what happens then is in `.Focus`. A finger needs none, but the two fields: a computer with a mouse
+/// and a glass shows them from the first tap on.
 fn Show.play(mut s: Show, mut c: web.Cmds<Msg>, kind: web.PointerKind) {
-    if kind is .Touch { s.begins(); s.left = AFTER_TOUCH; return }
+    if kind is .Touch {
+        s.begins()
+        s.left = AFTER_TOUCH
+        c.set_attr(.Root, "data-touch", "")
+        c.scroll_into_view(.Select(".thumbs"))
+        return
+    }
     c.focus_target(.Select("#yours"), web.FocusOptions { prevent_scroll: true })
 }
 fn Show.begins(mut s: Show) {
@@ -148,6 +166,12 @@ fn Show.crashes(mut s: Show, k: u64) {
         // With another one that has just crashed they may be too few. The page sees that a moment later, and says it then.
         else if quiet < table.SEEN { "${whose(k)} crashed." }
         else { "${whose(k)} crashed. the others play on." }
+    // A second press before the next picture finds nobody to crash.
+    s.now.on[k] = false
+    s.now.here[k] = false
+    if k == s.now.holder { s.now.holder = PROGRAMS }
+    // And the figures are told anew with that picture.
+    s.told = 1.0
     s.passes(1.5)
 }
 fn whose(k: u64) -> str { if k == YOURS { "your program" } else { "player ${k + 1}" } }
@@ -159,6 +183,7 @@ fn Show.frame(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32) {
     let gone = std.mem.replace(mut s.gone, 0.0)
     let held = s.held()
     s.struck = 0
+    if held is .Some(_) { s.tap = .None }
     s.with { mut f => f.held = held }
     if s.ahead > 0.0 {
         for _ in 0..AT_ONCE { s.with { mut f => let _ = f.goes_on(1.0 / 60.0, [false; 4]) } }
@@ -180,7 +205,7 @@ fn Show.frame(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32) {
 fn Show.held(s: Show) -> Option<Held> {
     if !s.plays() { return .None }
     let stick: Option<(i32, i32)> = if s.stick is .Some(t) { .Some(((t.dx * PER_PIXEL).to_i32(), (t.dy * PER_PIXEL).to_i32())) } else { .None }
-    .Some(Held { keys: s.keys, struck: s.struck, stick, thumb: s.thumb, glass: !s.focus })
+    .Some(Held { keys: s.keys, struck: s.struck, stick, thumb: s.thumb, glass: !s.focus, tap: s.tap })
 }
 fn Show.paint(mut s: Show, mut c: web.Cmds<Msg>, seconds: f32, seen: [bool; 4]) {
     let painted = s.with { mut f => f.goes_on(seconds, seen) }
@@ -208,14 +233,15 @@ fn Show.tells(mut s: Show) {
     s.now = w
     let there = [1u64 for h in w.here if h].len()
     for k in 0..PROGRAMS { if w.here[k] && !was.here[k] { s.said = if there == 1 { "${whose(k)} is back, and has begun a new match." } else { "${whose(k)} is back in the match." } } }
+    if s.with({ mut f => std.mem.replace(mut f.chosen, false) }) { s.said = PLAY_ON; s.fell = .None }
     if s.fell is .Some(k) && w.holder < PROGRAMS && w.holder != k { s.said = "${whose(k)} crashed, and was the host. now ${is_host(w.holder)}, and the match goes on."; s.fell = .None }
     if w.stands && !was.stands { s.said = "${["none", "one", "two", "three"][[1u64 for h in w.here if !h].len() % 4]} of four players are gone. the rest cannot know whether those play on elsewhere, so the match waits." }
 }
 
 priv const KINDS: [str; 4] = ["the penguin", "the fox", "the walrus", "the seal"]
-/// The keys that the game takes. All others stay with the browser.
+/// The keys that the game takes. All others stay with the browser, and so does one that goes down with Ctrl. One that comes up with it does not: else the animal would walk on.
 fn key_of(e: web.KeyEvent, down: bool) -> Option<Msg> {
-    if e.ctrl || e.alt || e.meta { return .None }
+    if down && (e.ctrl || e.alt || e.meta) { return .None }
     match e.key {
         "ArrowUp" | "w" | "W" => .Some(.Key(screen.UP, down))
         "ArrowDown" | "s" | "S" => .Some(.Key(screen.DOWN, down))
@@ -223,6 +249,7 @@ fn key_of(e: web.KeyEvent, down: bool) -> Option<Msg> {
         "ArrowRight" | "d" | "D" => .Some(.Key(screen.RIGHT, down))
         // In Floe's menu it chooses.
         " " => .Some(.Key(screen.BUTTON | screen.YES, down))
+        "Enter" => .Some(.Key(screen.YES, down))
         "Escape" => if down { .Some(.Escape) } else { .None }
         _ => .None
     }
@@ -238,7 +265,7 @@ priv fn draw(s: Show, mut v: web.View<Msg>) {
                     v.on(web.FOCUS_OUT) { _ => .Some(.Focus(false)) }
                     v.on(web.KEY_DOWN) { e => key_of(e, true) }
                     v.on(web.KEY_UP) { e => key_of(e, false) }
-                    v.on(web.CLICK) { e => .Some(.Play(e.kind)) }
+                    v.on(web.CLICK) { e => .Some(.Tap(e)) }
                     canvas(mut v)
                 }
                 gone(mut v, s, YOURS)
@@ -255,8 +282,8 @@ priv fn draw(s: Show, mut v: web.View<Msg>) {
             v.div(class: "steer") { v =>
                 v.on(web.POINTER_DOWN) { e => .Some(.Steer(e)) }
                 v.on(web.POINTER_MOVE) { e => .Some(.Steers(e)) }
-                v.on(web.POINTER_UP) { _ => .Some(.Steered) }
-                v.on(web.POINTER_CANCEL) { _ => .Some(.Steered) }
+                v.on(web.POINTER_UP) { e => .Some(.Steered(e)) }
+                v.on(web.POINTER_CANCEL) { e => .Some(.Steered(e)) }
                 v.el("i") { _v => }
                 v.span { v => v.text("steer") }
             }
@@ -272,7 +299,7 @@ priv fn draw(s: Show, mut v: web.View<Msg>) {
             let (class, label) = ("screen s$k", if s.now.on[k] { "Crash the program of player ${k + 1}" } else { "Start the program of player ${k + 1} again" })
             v.div(class: class) { v =>
                 who(mut v, s, k)
-                v.el("button", web.Attrs { class: "glass", label }) { v =>
+                v.el("button", web.Attrs { class: "glass", label, disabled: s.house == 0 }) { v =>
                     v.attr("type", "button")
                     v.attr("data-do", if s.now.on[k] { "crash" } else { "come back" })
                     v.on(web.CLICK) { e => .Some(.Screen(k, e.kind)) }
@@ -284,7 +311,7 @@ priv fn draw(s: Show, mut v: web.View<Msg>) {
     }
     v.div(class: "desk") { v =>
         v.div { v =>
-            v.el("button", web.Attrs { class: "stamp plate" }) { v =>
+            v.el("button", web.Attrs { class: "stamp plate", label: if s.now.stands { "" } else { "crash the host of Floe" } }) { v =>
                 v.attr("type", "button")
                 v.on(web.CLICK) { e => .Some(if s.now.stands { .PlayOn(e.kind) } else { .Host(e.kind) }) }
                 v.text(if s.now.stands { "play on without them" } else { "crash the host" })
@@ -302,12 +329,12 @@ priv fn draw(s: Show, mut v: web.View<Msg>) {
                     v.el("dd") { v => v.text(time(s.now.open)) }
                     v.span(decorative: true) { v => for k in 0..SQUARES { v.el("i", web.Attrs { class: if k < s.now.open { "on" } else { "" } }) { _v => } } }
                 }
-                figure(mut v, "standstill, last crash", if s.now.stood is .Some(most) { if most == 0 { "none" } else { time(most) } } else { "no crash yet" })
-                figure(mut v, "you send", "${s.now.rate / 1000}.${s.now.rate % 1000 / 100} KB a second")
-                figure(mut v, "worlds compared", grouped(s.now.compared))
-                figure(mut v, "different", grouped(s.now.differ))
+                table.figure(mut v, "standstill, last crash", if s.now.stood is .Some(most) { if most == 0 { "none" } else { time(most) } } else { "no crash yet" })
+                table.figure(mut v, "you send", "${s.now.rate / 1000}.${s.now.rate % 1000 / 100} KB a second")
+                table.figure(mut v, "worlds compared", table.grouped(s.now.compared))
+                table.figure(mut v, "different", table.grouped(s.now.differ))
             }
-            v.el("button", web.Attrs { class: "go" }) { v =>
+            v.el("button", web.Attrs { class: "go", label: if s.calm { "one second later in Floe" } else if s.stopped { "go on with Floe" } else { "pause Floe" } }) { v =>
                 v.attr("type", "button")
                 v.on_click(if s.calm { .Later } else { .Stop })
                 v.text(if s.calm { "one second later" } else if s.stopped { "go on" } else { "pause" })
@@ -340,8 +367,5 @@ fn choice(mut v: web.View<Msg>, name: str, all: [(u64, str)], now: u64, send: (u
         }
     }
 }
-fn figure(mut v: web.View<Msg>, name: str, value: str) { v.div { v => v.el("dt") { v => v.text(name) }; v.el("dd") { v => v.text(value) } } }
 /// So many ticks as a time, to ten milliseconds.
 fn time(ticks: u64) -> str { "${(ticks * 100 + 30) / 60 * 10} ms" }
-/// 12345 as 12,345.
-fn grouped(n: u64) -> str { if n < 1000 { "$n" } else { let rest = "${n % 1000 + 1000}"; "${grouped(n / 1000)},${rest[1..4]}" } }

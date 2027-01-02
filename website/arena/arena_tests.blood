@@ -161,3 +161,111 @@ test "what the page says when one crashes right after another: whether the other
     goes(mut t, 120)
     assert t.state().said.starts_with("two of four players are gone.")
 }
+
+fn quiet(mut f: Four, seconds: f32) { for _ in 0..(seconds * 60.0).to_u64() { let _ = f.goes_on(1.0 / 60.0, [false; 4]) } }
+/// Whether all four play in one match, with a host, and the count of compared worlds goes on.
+fn whole(mut f: Four) -> bool {
+    let (m, before) = (f.table.matches(), f.table.compared)
+    for k in 0..PROGRAMS { if !f.here(k) || m[k] != m[0] || m[k] == 0 { return false } }
+    quiet(mut f, 1.0)
+    f.table.holder < PROGRAMS && f.table.compared > before + 30 && f.table.differ == 0
+}
+@timeout(ms: 180_000)
+test "crash the host three times, half a second to four seconds apart: all four find back into one match" {
+    for seed: u64 in 1..3 { for g in 0..10u64 {
+        let f = Four.new(seed, line(60, 0))
+        quiet(mut f, 8.0)
+        for _ in 0..3u64 { if f.table.holder < PROGRAMS { f.crash(f.table.holder) }; quiet(mut f, 0.5 + g.to_f32() * 0.4) }
+        quiet(mut f, 30.0)
+        let well = whole(mut f)
+        f.close()
+        assert well
+    } }
+}
+@timeout(ms: 180_000)
+test "three of four crash one after the other and come back: ten seconds after the last one there is a host, and the match goes on" {
+    for seed: u64 in 1..4 {
+        let f = Four.new(seed, line(60, 0))
+        quiet(mut f, 8.0)
+        for k in 1..PROGRAMS { f.crash(k); quiet(mut f, 2.1) }
+        while f.table.running() < PROGRAMS { let _ = f.goes_on(1.0 / 60.0, [false; 4]) }
+        quiet(mut f, 9.0)
+        let well = whole(mut f)
+        f.close()
+        assert well
+    }
+}
+/// The hour that this is taken from found programs that stayed outside for good. Here as many things happen in five minutes.
+@timeout(ms: 180_000)
+test "five minutes of the arena with a press every second or two: nobody stays outside, and no world differs" {
+    for seed: u64 in 1..3 {
+        let (f, dice, next, crashes) = (Four.new(seed, line(60, 0)), std.rand.seeded(seed + 1_000), 8.0f32, 0u64)
+        for _ in 0..9_000u64 {
+            if f.table.now > next {
+                next = f.table.now + 0.1 + dice.unit_f32() * 2.5
+                let (what, k) = (dice.below(10), dice.below(PROGRAMS))
+                if what < 3 && f.table.holder < PROGRAMS { f.crash(f.table.holder); crashes += 1 }
+                else if what < 6 { if f.table.programs[k].on { f.crash(k); crashes += 1 } }
+                else if what < 8 { for j in 0..PROGRAMS { if !f.table.programs[j].on { f.back(j); break } } }
+                else if what == 8 { if f.table.stands() { f.plays_on() } }
+                else { f.table.line(line(20 + dice.below(15) * 20, dice.below(4) * 7)) }
+            }
+            let _ = f.goes_on(1.0 / 60.0, [false; 4])
+        }
+        f.table.line(line(60, 0))
+        quiet(mut f, 30.0)
+        let well = whole(mut f)
+        f.close()
+        assert crashes > 20 && well
+    }
+}
+
+test "a program that has crashed sends nothing in the figures of the next seconds" {
+    let f = Four.new(6, line(60, 0))
+    quiet(mut f, 8.0)
+    let before = f.table.programs[YOURS].rate
+    f.crash(YOURS)
+    let most: u64 = 0
+    for _ in 0..200u64 { let _ = f.goes_on(1.0 / 60.0, [false; 4]); most = std.num.max(most, f.table.programs[YOURS].rate) }
+    f.close()
+    assert before > 1_000 && most == 0
+}
+test "a second press on the host at once crashes nobody else" {
+    let t = web.TestApp.new(app(), ())?
+    goes(mut t, 300)
+    t.send(.Host(.Mouse)); t.send(.Host(.Mouse))
+    assert t.state().now.on == [true, false, true, true]
+    assert t.state().said == "player 2 crashed, and was the host."
+}
+
+/// Where the menu of Floe has its row "Play on without them" in a picture of 320 by 180 dots. It is the second one.
+const ROW: (i32, i32) = (60, 74)
+/// So many seconds, with the visitor's screen painted in each picture, as on the page.
+fn looks(mut f: Four, seconds: f32) { for _ in 0..(seconds * 60.0).to_u64() { let _ = f.goes_on(1.0 / 60.0, [true, false, false, false]) } }
+test "while the match waits, Floe's own menu is there for a click, for a finger and for Enter, and the others stay away for a while" {
+    for how: u64 in 0..3 {
+        let f = Four.new(4, line(60, 0))
+        looks(mut f, 10.0)
+        f.crash(1); f.crash(2); f.crash(3)
+        // Whoever plays has their hands on it all the time.
+        f.held = .Some(Held { glass: how == 1 })
+        // The menu comes by itself after three seconds of standstill, and for a moment it takes nothing.
+        looks(mut f, 6.0)
+        let stood = f.table.stands()
+        if how == 2 {
+            for key in [screen.DOWN, 0, screen.YES] { f.held = .Some(Held { keys: key, struck: key }); let _ = f.goes_on(1.0 / 60.0, [true, false, false, false]) }
+        } else {
+            f.held = .Some(Held { glass: how == 1, tap: .Some(ROW) })
+            let _ = f.goes_on(1.0 / 60.0, [true, false, false, false])
+        }
+        f.held = .Some(Held { glass: how == 1 })
+        looks(mut f, 1.0)
+        let (stands, chosen, running) = (f.table.stands(), f.chosen, f.table.running())
+        looks(mut f, 2.0)
+        let later = f.table.running()
+        f.close()
+        assert stood
+        assert !stands && chosen
+        assert running == 1 && later == 1
+    }
+}
