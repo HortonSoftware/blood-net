@@ -5,9 +5,8 @@ pub const LETTERS: u64 = twine.SEATS
 pub const NAMES: [str; 8] = ["B", "L", "O", "O", "D", "N", "E", "T"]
 /// The line between any two of them: so many ms, up to so many more, and so many packets lost of every 100.
 pub const LINE: cable.Line = cable.Line { ms: 25, more: 15, loss: 2 }
-/// After so many seconds a program that has crashed starts again by itself. Where none runs any more, the first one does so many seconds after the last crash.
+/// After so many seconds a program that has crashed starts again by itself. Where nobody is in the match any more, the first one does as soon as a new match may begin.
 const AGAIN: f32 = 14.0
-const AGAIN_FIRST: f32 = 4.0
 /// What a letter's player does while nobody else moves their hand: it reaches for a knot, pulls, and lets go. `at`: seconds since it began, below 0 until then.
 @derive(Copy)
 struct Act { at: f32 = -1.0, x: f32 = 0.0, y: f32 = 0.0, to_x: f32 = 0.0, to_y: f32 = 0.0, pull_x: f32 = 0.0, pull_y: f32 = 0.0, sweeps: bool = false }
@@ -51,7 +50,7 @@ pub fn Stage.back(mut s: Stage, k: u64) {
     s.acts[k].at = -3.0 - s.dice.unit_f32() * 6.0
 }
 
-/// The hand of whoever looks at the page is over the net: a place of the world. It plays for the nearest letter that runs, and as long as it grips for the same one.
+/// The hand of whoever looks at the page is over the net: a place of the world. It plays for the nearest letter in the match, and as long as it grips for the same one.
 pub fn Stage.reaches(mut s: Stage, x: f32, y: f32, grips: bool) {
     let k = if s.mine.letter < LETTERS && (s.mine.grips || grips) { s.mine.letter } else { s.table.nearest(letter_over(x)) }
     s.mine = Mine { letter: k, x, y, grips }
@@ -68,6 +67,7 @@ pub fn letter_over(x: f32) -> u64 {
 pub fn Stage.goes_on(mut s: Stage, seconds: f32) {
     let dt = std.f32.clamp(seconds, 0.0, 0.25)
     s.table.begins(dt)
+    s.table.gathers()
     for k in 0..LETTERS {
         if !s.table.programs[k].on {
             if s.comes_back(k) { s.back(k) }
@@ -84,7 +84,7 @@ pub fn Stage.goes_on(mut s: Stage, seconds: f32) {
 
 /// Whether it is time for a program that has crashed to start again by itself.
 fn Stage.comes_back(s: Stage, k: u64) -> bool {
-    if s.table.running() > 0 { s.table.programs[k].since > AGAIN } else { s.table.programs.find_index({ p => p.since <= AGAIN_FIRST }) is .None }
+    if s.table.there() > 0 { s.table.programs[k].since > AGAIN } else { s.table.quiet() > table.ANEW }
 }
 
 /// The player of a letter does something now and then, and never more than two of them at once.
@@ -92,7 +92,7 @@ fn Stage.plays(mut s: Stage, k: u64, dt: f32) {
     let a = s.acts[k]
     let busy = [1u64 for o in s.acts if o.at >= 0.0].len()
     if a.at < 0.0 && a.at + dt >= 0.0 {
-        if busy >= 2 || s.table.stands() { s.acts[k].at = -0.5 - s.dice.unit_f32() * 3.0; return }
+        if busy >= 2 || s.table.stands() || !s.table.programs[k].here { s.acts[k].at = -0.5 - s.dice.unit_f32() * 3.0; return }
         // A knot of the net that is not far from the letter.
         let x = twine.HOOK_X[MIDDLE[k]]
         let to = s.table.rooms[k].world().knots[40 + s.dice.below(twine.KNOTS - 45)]
@@ -136,18 +136,21 @@ fn Stage.drips(mut s: Stage, dt: f32) {
 @derive(Copy)
 struct Drip { x: f32, y: f32, fast: f32 }
 
-/// How full of blood a letter is. It runs out over the second in which the others wait for a word of its program, and comes back when that does.
+/// How full of blood a letter is. It runs out over the second in which the others wait for a word of its program. When that starts again it fills to the half, and all the way once it is in
+/// the match.
 fn Stage.fills(s: Stage, k: u64) -> f32 {
     let p = s.table.programs[k]
-    if p.on { press.ramp(p.since, 0.0, 0.7) } else { 1.0 - press.ramp(p.since, 0.0, 1.0) }
+    if !p.on { return 1.0 - press.ramp(p.since, 0.0, 1.0) }
+    HALF * press.ramp(p.since, 0.0, 0.4) + if p.here { (1.0 - HALF) * press.ramp(p.inside, 0.0, 0.5) } else { 0.0 }
 }
+const HALF: f32 = 0.5
 /// Twice a second and a bit, like a heart.
 fn heart(t: f32) -> f32 {
     let at = t - std.f32.floor(t)
     press.ramp(at, 0.0, 0.07) * (1.0 - press.ramp(at, 0.08, 0.24)) + 0.65 * press.ramp(at, 0.24, 0.31) * (1.0 - press.ramp(at, 0.32, 0.56))
 }
 
-/// What there is to see. Each letter's piece of the net is the one in its own program; the piece of a letter that has crashed comes from the nearest one that runs.
+/// What there is to see. Each letter's piece of the net is the one in its own program; the piece of a letter that is not in the match comes from the nearest one that is.
 pub fn Stage.scene(s: Stage, on: sign.Sign) -> sign.Scene {
     let whose: [u64; 8] = [8; 8]
     for k in 0..LETTERS { whose[k] = s.table.nearest(k); if whose[k] == LETTERS { whose[k] = k } }
@@ -163,7 +166,7 @@ pub fn Stage.scene(s: Stage, on: sign.Sign) -> sign.Scene {
     for k in 0..LETTERS {
         c.lit[k] = s.fills(k)
         let a = s.acts[k]
-        if !s.table.programs[k].on || a.at < 0.0 || s.mine.letter == k { continue }
+        if !s.table.programs[k].here || a.at < 0.0 || s.mine.letter == k { continue }
         let (x, y, grips) = a.hand()
         let h = on.spot(x, y, 0.0)
         // The net pulls back, so a hand that grips is where its knot is.

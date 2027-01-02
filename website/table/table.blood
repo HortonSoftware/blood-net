@@ -13,8 +13,17 @@ pub struct Program {
     pub since: f32 = 100.0
     /// It has found into the match since it started again. Those that a table begins with count from the beginning.
     pub here: bool = true
+    /// Seconds since then.
+    pub inside: f32 = 100.0
+    /// Its room is in a match, or has opened one. A room says `.Alone` while nobody else has a seat, so its status is not enough.
+    sits: bool = false
+    /// To whom it went last, and when.
+    to: u64 = 0
+    went: f32 = 0.0
     /// So many steps in a row its room has waited for a word of enough others.
     waits: u64 = 0
+    /// And so many of them while the one that holds the room plays another match.
+    apart: u64 = 0
     /// Bytes that it sends in a second. 0 in the first seconds of a table.
     pub rate: u64 = 0
     sent: u64 = 0
@@ -35,8 +44,9 @@ pub linear struct Table<W, P, C> {
     pub words: str
     /// For the last ticks: in which match, which one, and what its world came to.
     sums: Vec<(u32, u32, u64)>
-    /// Seconds since it began.
+    /// Seconds since it began, and when somebody crashed last.
     pub now: f32
+    fell: f32
     /// How many seats the rules of the game count with.
     seats: u64
     counted: f32
@@ -46,6 +56,8 @@ const KEPT: u64 = 256
 /// From so many steps in a row on, half a second, a room that waits means that the match stands still. Before that the others may only need longer to agree on a new host: with a
 /// ping of 300 ms that takes some steps at every crash of the host.
 pub const STILL: u64 = 30
+/// So many seconds after the last crash somebody begins a new match, when nobody is left of the old one. Before that there is something to read.
+pub const ANEW: f32 = 4.0
 
 /// `n` programs start. The one of `first` opens a match, and the others go there. `seats`: what the rules of the game count with, if that is more than `n`.
 pub fn Table.new<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
@@ -55,7 +67,7 @@ pub fn Table.new<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P
     for k in 0..n { rooms.push_linear(room(cables, k, all, fresh())) }
     provide { cable.Plug(cables.share(), first) } { rooms[first].admit(.Everybody) }
     for k in 0..n { if k != first { provide { cable.Plug(cables.share(), k) } { rooms[k].join(cable.place(first)) } } }
-    Table { cables, rooms, programs: [Program {} for _ in 0..n], holder: first, compared: 0, differ: 0, words: "", sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, counted: 0.0, seats: all }
+    Table { cables, rooms, programs: [Program { sits: k == first, to: first } for k in 0..n], holder: first, compared: 0, differ: 0, words: "", sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, fell: -100.0, counted: 0.0, seats: all }
 }
 /// A program starts, and its player is alone for now.
 fn room<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
@@ -72,14 +84,18 @@ pub fn Table.close<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy
 
 /// How many programs run.
 pub fn Table.running<W, P, C>(t: Table<W, P, C>) -> u64 { [1u64 for p in t.programs if p.on].len() }
-/// The program that runs, nearest to `k`. `programs.len()`: none does.
+/// How many are in the match. Whoever has started again and is still on the way does not count.
+pub fn Table.there<W, P, C>(t: Table<W, P, C>) -> u64 { [1u64 for p in t.programs if p.here].len() }
+/// The program in the match, nearest to `k`. `programs.len()`: nobody is in it.
 pub fn Table.nearest<W, P, C>(t: Table<W, P, C>, k: u64) -> u64 {
     for far in 0..t.programs.len() {
-        if k >= far && t.programs[k - far].on { return k - far }
-        if k + far < t.programs.len() && t.programs[k + far].on { return k + far }
+        if k >= far && t.programs[k - far].here { return k - far }
+        if k + far < t.programs.len() && t.programs[k + far].here { return k + far }
     }
     t.programs.len()
 }
+/// Seconds since somebody crashed last.
+pub fn Table.quiet<W, P, C>(t: Table<W, P, C>) -> f32 { t.now - t.fell }
 /// Whether the match stands still. It waits when more than half of its players are gone, or half of them and the host with them.
 pub fn Table.stands<W, P, C>(t: Table<W, P, C>) -> bool { t.programs.find_index({ p => p.waits >= STILL }) is .Some(_) }
 /// The number of the match that each program plays in, by its own packets. 0: it has crashed, or has said nothing yet.
@@ -89,20 +105,48 @@ pub fn Table.matches<W, P, C>(t: Table<W, P, C>) -> Vec<u32> { t.cables.with_mut
 pub fn Table.crash<W, P, C>(mut t: Table<W, P, C>, k: u64) {
     if !t.programs[k].on { return }
     t.programs[k] = Program { on: false, since: 0.0, here: false }
+    t.fell = t.now
     t.cables.with_mutex { mut c => c.crashes(k) }
 }
-/// It starts again, as a new program with a new world, and goes to the match that the others play.
+/// It starts again, as a new program with a new world, and goes to the match that the others play. When nobody is in one it opens one.
 pub fn Table.back<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
     mut t: Table<W, P, C>, k: u64, move world: W
 ) {
     if t.programs[k].on { return }
     let n = t.programs.len()
-    // Whoever holds the room is in the match for certain. Somebody else may be on the way there as well.
-    let other = if t.holder < n && t.holder != k && t.programs[t.holder].on { t.holder } else { t.nearest(k) }
+    // Only to somebody who is in it: whoever is on the way there as well lets nobody in.
+    let other = if t.holder < n && t.holder != k && t.programs[t.holder].here { t.holder } else { t.nearest(k) }
     provide { cable.Pulled } { std.mem.replace(mut t.rooms[k], room(t.cables, k, t.seats, move world)).close() }
     provide { cable.Plug(t.cables.share(), k) } { if other < n { t.rooms[k].join(cable.place(other)) } else { t.rooms[k].admit(.Everybody) } }
     // Whoever opens a new match is in it at once.
-    t.programs[k] = Program { since: 0.0, here: other == n }
+    t.programs[k] = Program { since: 0.0, here: other == n, inside: 0.0, sits: other == n, to: other, went: t.now }
+}
+/// Looks after those who are on the way, once in each step. When the one that they go to has crashed, or they were not let in, they go to somebody else. And when nobody is in the
+/// match any more, the first of them begins a new one.
+pub fn Table.gathers<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut t: Table<W, P, C>) {
+    let n = t.programs.len()
+    for k in 0..n {
+        let p = t.programs[k]
+        // The others play a new match, and this one still waits in the old one: that happens to whoever finds into the old one just as the new one begins. As a rule the library brings
+        // everybody along by itself within a moment. After two seconds this player goes over to them.
+        if p.apart >= 4 * STILL && t.holder < n {
+            provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].join(cable.place(t.holder)) }
+            t.programs[k] = Program { here: false, sits: false, waits: 0, apart: 0, to: t.holder, went: t.now, ..p }
+            continue
+        }
+        if !p.on || p.sits { continue }
+        // Its room needs a step before it says that it is on the way.
+        if p.to < n && t.programs[p.to].sits && (t.rooms[k].status() is .Joining || t.now - p.went < 1.0) { continue }
+        let there = [o for o in 0..n if t.programs[o].sits]
+        if there.len() > 0 {
+            provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].join(cable.place(there[0])) }
+            t.programs[k].to = there[0]
+            t.programs[k].went = t.now
+        } else if t.quiet() > ANEW {
+            provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].leave(); t.rooms[k].admit(.Everybody) }
+            t.programs[k] = Program { here: true, inside: 0.0, sits: true, ..p }
+        }
+    }
 }
 /// "Play on without them", pressed by one player. The others hear of it and come along.
 pub fn Table.play_on<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut t: Table<W, P, C>) {
@@ -114,17 +158,24 @@ pub fn Table.line<W, P, C>(mut t: Table<W, P, C>, line: cable.Line) { t.cables.w
 /// So many seconds go by, before the programs make their steps.
 pub fn Table.begins<W, P, C>(mut t: Table<W, P, C>, seconds: f32) {
     t.now += seconds
-    for p in mut t.programs { p.since += seconds }
+    for p in mut t.programs { p.since += seconds; p.inside += seconds }
     t.cables.with_mutex { mut c => c.goes_on((seconds * 1_000_000_000.0).to_u64()) }
 }
 /// After the steps: who holds the room now, who is in the match and who waits, and how much everybody sends.
 pub fn Table.ends<W, P, C>(mut t: Table<W, P, C>) {
     t.holder = t.cables.with_mutex { mut c => c.holder() }
+    let games = t.matches()
     for k in 0..t.programs.len() {
         if !t.programs[k].on { continue }
         let status = t.rooms[k].status()
         t.programs[k].waits = if status is .Retrying { t.programs[k].waits + 1 } else { 0 }
-        if status is (.Open | .Joined | .Retrying) { t.programs[k].here = true }
+        // For a moment nobody may seem to hold the room. That ends nothing.
+        if !(status is .Retrying) { t.programs[k].apart = 0 } else if t.holder < t.programs.len() { t.programs[k].apart = if games[t.holder] != games[k] { t.programs[k].apart + 1 } else { 0 } }
+        if status is .Out(_) { t.programs[k].sits = false; t.programs[k].here = false }
+        if status is (.Open | .Joined | .Retrying) {
+            t.programs[k].sits = true
+            if !t.programs[k].here { t.programs[k].here = true; t.programs[k].inside = 0.0 }
+        }
     }
     if t.now - t.counted < 1.0 { return }
     for k in 0..t.programs.len() {
