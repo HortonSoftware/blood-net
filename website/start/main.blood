@@ -21,11 +21,13 @@ priv fn say(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-/// Two files that have to be the same are not.
+/// Why the page is not built, in words.
 struct Other { what: str }
 
 priv fn build(dev: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, Other } {
     if text("stars/stars.blood")? != text("../games/stars/stars.blood")? { fail Other { what: "stars/stars.blood is not ../games/stars/stars.blood any more: copy it again" } }
+    // What an older build has left there would be published with the rest.
+    if std.sys.Fs.exists(TO)? { std.sys.Fs.remove_tree(TO)? }
     copy("site/files", TO)?
     // Without this file GitHub Pages would put the page through a program of its own.
     std.sys.Fs.write("$TO/.nojekyll", [])?
@@ -52,10 +54,20 @@ priv fn build(dev: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
     std.sys.Fs.write("$TO/index.html", std.bytes.of_str(html))?
     let bad = wrong(html, text("$TO/page.css")?)?
     if bad.len() > 0 { fail Other { what: std.text.join(bad, "\n") } }
+    // For `start.branch`, which publishes only what is built from the commit that it names. Out of changed files it is from none.
+    if git("", ["status", "--porcelain", "--", ".."])? == "" { std.sys.Fs.write("$TO/commit.txt", std.bytes.of_str(git("", ["rev-parse", "HEAD"])?))? }
     for f in ["index.html", "page.css", "still.png", "still-small.png", "page.wasm", "shows.wasm", "js/blood-boot-prod.min.js", "js/blood-host.min.js", "js/blood-canvas2d.min.js"] {
         let bytes = std.sys.Fs.read("$TO/$f")?
         std.sys.Stdio.eprintln("${bytes.len()} bytes, ${std.compress.gzip.compress_level(bytes, 9).len()} as gzip: $TO/$f")
     }
+}
+
+/// What git says, with an index of its own if `index` names one.
+fn git(index: str, words: [str]) -> str needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let call = std.sys.command("git")
+    call.args = words.to_vec()
+    if index != "" { call.env = .Some(around("GIT_INDEX_FILE", index)) }
+    std.sys.Process.run(call)?.stdout.trim().clone()
 }
 
 /// What blood-web finds wrong with a page: ids, links within it, pictures without words or a size, and what the policy would block. It follows only addresses that begin with a
@@ -76,11 +88,16 @@ priv fn missing(text: str, before: str, after: str, mut bad: Vec<str>) needs { s
     }
 }
 
-/// The top of the page before anything moves: the net has come to rest.
-priv fn still(sheet: sign.Sheet, move loose: Vec<sign.Loose>) -> Vec<u8> {
-    let (w, s) = (twine.World.new(), sign.Sign.new(sheet))
+/// The net before anything moves: it has come to rest.
+priv fn at_rest(s: sign.Sign) -> sign.Scene {
+    let w = twine.World.new()
     for _ in 0..400u64 { w.moves([.Some(twine.Pad.default()) for _ in 0..twine.SEATS]) }
-    let scene = s.scene([s.spot(k.x, k.y, k.z) for k in w.knots], w.cords)
+    s.scene([s.spot(k.x, k.y, k.z) for k in w.knots], w.cords)
+}
+/// The top of the page before the programs run.
+priv fn still(sheet: sign.Sheet, move loose: Vec<sign.Loose>) -> Vec<u8> {
+    let s = sign.Sign.new(sheet)
+    let scene = at_rest(s)
     for l in mut loose { for _ in 0..200u64 { l.swings(mut scene, sheet.high) } }
     press.png(s.print(scene), sheet.wide)
 }
@@ -88,9 +105,8 @@ priv fn still(sheet: sign.Sheet, move loose: Vec<sign.Loose>) -> Vec<u8> {
 /// The picture that a chat or a forum shows beside a link to the page: 1200 by 630 pixels, three for each dot.
 priv fn card() -> Vec<u8> {
     let sheet = sign.Sheet { wide: 400, high: 210, left: 46.0, head: 15.0, per: 0.2567, thick: 1.0 }
-    let (w, s) = (twine.World.new(), sign.Sign.new(sheet))
-    for _ in 0..400u64 { w.moves([.Some(twine.Pad.default()) for _ in 0..twine.SEATS]) }
-    let (small, large) = (s.print(s.scene([s.spot(k.x, k.y, k.z) for k in w.knots], w.cords)), Vec<u8>.with_capacity(1200 * 630 * 4))
+    let s = sign.Sign.new(sheet)
+    let (small, large) = (s.print(at_rest(s)), Vec<u8>.with_capacity(1200 * 630 * 4))
     for y in 0..630u64 { for x in 0..1200u64 { let at = (y / 3 * 400 + x / 3) * 4; for k in 0..4u64 { large.push(small[at + k]) } } }
     press.png(large, 1200)
 }
@@ -161,6 +177,7 @@ priv fn whole() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
             web.Head.Tag { kind: "meta", attrs: [("http-equiv", "Content-Security-Policy"), ("content", POLICY)] }
             web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-canvas2d.min.js")?)] }
             web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/blood-boot-prod.min.js")?)] }
+            web.Head.Tag { kind: "script", attrs: [("type", "module"), ("src", file("js/late.js")?)] }
         ]
     }
     web.page(head) { v => page(parts, mut v) }

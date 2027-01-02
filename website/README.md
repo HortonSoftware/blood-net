@@ -9,7 +9,7 @@ This folder is a workspace of its own. The library stays on the version of Blood
 | Folder | |
 |---|---|
 | `press` | prints pictures in square dots of a few inks: letters, noise, PNG files. Knows nothing of the library |
-| `cable` | a made-up network between programs in one page: delay, lost packets, cut lines, crashes. A layer of `net.Net` |
+| `cable` | a made-up network between programs in one page: delay, lost packets, crashes. A layer of `net.Net` |
 | `table` | several programs of one game on that network, each with its own room: start, crash, come back, play on, and compare every world |
 | `twine`, `stage`, `sign` | the top of the page: the net as a world of the library, the eight players that hold it, and the painter |
 | `site` | the top of the page, and the files that go out as they are: style sheet, fonts, the framework's scripts, licences |
@@ -31,6 +31,8 @@ blood run start.main -- --dev     # faster, and the wasm is larger
 
 Then any web server on `out/`, for example `bunx serve out`. Never build the wasm without `BLOOD_CPU=-mno-simd128` in the environment: Blood computes some loops wrongly with the vector commands of WebAssembly ([blood#4424](https://github.com/anomalyco/blood/issues/4424)). `start.main` sets it by itself.
 
+It empties `out/` first. The three exhibits are one file of WebAssembly: an error in one of them that ends its program ends all three.
+
 The build ends with an error when `page.css` or the page names a file that is not there, and when blood-web's own check finds something wrong with the page.
 
 After a change of `deps`, `caps` or the members of the workspace: `blood pkg lock`. Every `Dep` that leads to `net` names its `caps`.
@@ -41,7 +43,7 @@ The page is at <https://hortonsoftware.github.io/blood-net/>. GitHub Pages serve
 
 ```
 blood run start.main              # the small form, out of a commit
-blood run start.branch.main       # puts out/ on the local branch gh-pages. It refuses while something here is not committed
+blood run start.branch.main       # puts out/ on the local branch gh-pages. It refuses while something here is not committed, and when out/ is from another commit
 git push origin gh-pages
 ```
 
