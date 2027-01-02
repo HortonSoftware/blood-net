@@ -42,6 +42,10 @@ pub linear struct Table<W, P, C> {
     pub differ: u64
     /// What the library says about the last one that was not the same: the tick, and which number in the world.
     pub words: str
+    /// What the program of each has said of it last. Two of them describe one fault in different words.
+    heard: Vec<str>
+    /// How many matches have been begun since the first, each because nobody was left in the one before.
+    pub begun: u64
     /// For the last ticks: in which match, which one, and what its world came to.
     sums: Vec<(u32, u32, u64)>
     /// Seconds since it began, and when somebody crashed last.
@@ -69,7 +73,7 @@ pub fn Table.new<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P
     for k in 0..n { rooms.push_linear(room(cables, k, all, fresh())) }
     provide { cable.Plug(cables.share(), first) } { rooms[first].admit(.Everybody) }
     for k in 0..n { if k != first { provide { cable.Plug(cables.share(), k) } { rooms[k].join(cable.place(first)) } } }
-    Table { cables, rooms, programs: [Program { sits: k == first, to: first } for k in 0..n], holder: first, compared: 0, differ: 0, words: "", sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, fell: -100.0, counted: 0.0, seats: all }
+    Table { cables, rooms, programs: [Program { sits: k == first, to: first } for k in 0..n], holder: first, compared: 0, differ: 0, words: "", heard: ["" for _ in 0..n], begun: 0, sums: Vec.filled(KEPT, (0u32, 0u32, 0u64)), now: 0.0, fell: -100.0, counted: 0.0, seats: all }
 }
 /// A program starts, and its player is alone for now.
 fn room<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: net.Cue + Copy + Eq + std.Portable + std.Storable>(
@@ -100,6 +104,9 @@ pub fn Table.nearest<W, P, C>(t: Table<W, P, C>, k: u64) -> u64 {
 pub fn Table.quiet<W, P, C>(t: Table<W, P, C>) -> f32 { t.now - t.fell }
 /// Whether the match stands still. It waits when more than half of its players are gone, or half of them and the host with them.
 pub fn Table.stands<W, P, C>(t: Table<W, P, C>) -> bool { t.programs.find_index({ p => p.waits >= STILL }) is .Some(_) }
+/// The number of the match that a program stands in. For half a second after "play on without them" its packets are still last words to the old match. What a room notes for the next start is
+/// always where it stands.
+pub fn Table.game<W, P, C>(t: Table<W, P, C>, k: u64) -> u32 { t.cables.with_mutex { mut c => c.programs[k].past.game.to_u32() } }
 /// The number of the match that each program plays in, by its own packets. 0: it has crashed, or has said nothing yet.
 pub fn Table.matches<W, P, C>(t: Table<W, P, C>) -> Vec<u32> { t.cables.with_mutex { mut c => [if p.on { p.game } else { 0u32 } for p in c.programs] } }
 
@@ -121,11 +128,19 @@ pub fn Table.back<W: net.World + net.Rules<P, C> + std.Portable + std.Storable, 
     provide { cable.Pulled } { std.mem.replace(mut t.rooms[k], room(t.cables, k, t.seats, move world)).close() }
     provide { cable.Plug(t.cables.share(), k) } { if other < n { t.rooms[k].join(cable.place(other)) } else { t.rooms[k].admit(.Everybody) } }
     // Whoever opens a new match is in it at once.
+    if other == n { t.begun += 1; t.holder = k }
     t.programs[k] = Program { since: 0.0, here: other == n, inside: 0.0, sits: other == n, to: other, went: t.now }
 }
+/// Nobody is left in the match, and a program that runs begins a new one.
+pub fn Table.anew<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut t: Table<W, P, C>, k: u64) {
+    provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].leave(); t.rooms[k].admit(.Everybody) }
+    t.programs[k] = Program { here: true, inside: 0.0, sits: true, ..t.programs[k] }
+    t.begun += 1
+    t.holder = k
+}
 /// Looks after those who are on the way, once in each step. When the one that they go to has crashed, or they were not let in, they go to somebody else. And when nobody is in the
-/// match any more, the first of them begins a new one.
-pub fn Table.gathers<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut t: Table<W, P, C>) {
+/// match any more, the first of them begins a new one, more than `after` seconds after the last crash.
+pub fn Table.gathers<W: net.World + std.Portable + std.Storable, P: net.Pad + Copy + Default + std.Portable + std.Storable, C: std.Portable + std.Storable>(mut t: Table<W, P, C>, after: f32 = ANEW) {
     let n = t.programs.len()
     for k in 0..n {
         let p = t.programs[k]
@@ -144,10 +159,7 @@ pub fn Table.gathers<W: net.World + std.Portable + std.Storable, P: net.Pad + Co
             provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].join(cable.place(there[0])) }
             t.programs[k].to = there[0]
             t.programs[k].went = t.now
-        } else if t.quiet() > ANEW {
-            provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].leave(); t.rooms[k].admit(.Everybody) }
-            t.programs[k] = Program { here: true, inside: 0.0, sits: true, ..p }
-        }
+        } else if t.quiet() > after { t.anew(k) }
     }
 }
 /// "Play on without them", pressed by one player. The others hear of it and come along.
@@ -165,8 +177,8 @@ pub fn Table.begins<W, P, C>(mut t: Table<W, P, C>, seconds: f32) {
 }
 /// After the steps: who holds the room now, who is in the match and who waits, and how much everybody sends.
 pub fn Table.ends<W, P, C>(mut t: Table<W, P, C>) {
+    let (was, games) = (t.holder, t.matches())
     t.holder = t.cables.with_mutex { mut c => c.holder() }
-    let games = t.matches()
     for k in 0..t.programs.len() {
         if !t.programs[k].on { continue }
         let status = t.rooms[k].status()
@@ -174,16 +186,20 @@ pub fn Table.ends<W, P, C>(mut t: Table<W, P, C>) {
         // For a moment nobody may seem to hold the room. That ends nothing.
         if !(status is .Retrying) { t.programs[k].apart = 0 } else if t.holder < t.programs.len() { t.programs[k].apart = if games[t.holder] != games[k] { t.programs[k].apart + 1 } else { 0 } }
         if status is .Out(_) { t.programs[k].sits = false; t.programs[k].here = false }
-        if status is (.Open | .Joined | .Retrying) {
+        if status is (.Joined | .Retrying) {
             t.programs[k].sits = true
             if !t.programs[k].here { t.programs[k].here = true; t.programs[k].inside = 0.0 }
         }
     }
+    // Whoever is alone in the match has nobody to speak to, and is the host all the same. Right after a crash nobody knows yet whether they play on alone or wait for the others.
+    let sit = [k for k in 0..t.programs.len() if t.programs[k].sits]
+    if sit.len() == 1 && t.programs[sit[0]].waits == 0 && (was == sit[0] || t.quiet() > SEEN) { t.holder = sit[0] }
     if t.now - t.counted < 1.0 { return }
     for k in 0..t.programs.len() {
         let sent = t.cables.with_mutex { mut c => c.programs[k].bytes }
         // Not in the first seconds: there all come in at once, and whole worlds and lists go around.
-        if t.now > 3.5 { t.programs[k].rate = (sent.saturating_sub(t.programs[k].sent).to_f32() / (t.now - t.counted)).to_u64() }
+        // And nothing for a program that has crashed: its line has counted since it started, and not since the last second.
+        if t.now > 3.5 && t.programs[k].on { t.programs[k].rate = (sent.saturating_sub(t.programs[k].sent).to_f32() / (t.now - t.counted)).to_u64() }
         t.programs[k].sent = sent
     }
     t.counted = t.now
@@ -194,12 +210,11 @@ pub fn Table.compares<W: net.World, P, C>(mut t: Table<W, P, C>, k: u64, tick: u
     // The library compares as well, each tick with the host's. A world that is not the same never becomes sure: the room takes the host's instead, and from the second time in a
     // match on it says so. That is where a program shows that computes something else.
     let words = t.rooms[k].trouble()
-    if words.starts_with("tick ") && words != t.words { t.words = words.to_owned(); t.differ += 1 }
+    if words.starts_with("tick ") && words != t.heard[k] { t.words = words.to_owned(); t.heard[k] = words.to_owned(); t.differ += 1 }
     // While a room waits for a word of the host its world stays the same, and nobody has reckoned that one a second time.
     if tick == t.programs[k].tick || !(t.rooms[k].status() is .Joined) { return }
     t.programs[k].tick = tick
-    // Not by its packets: for half a second after "play on without them" they are still last words to the old match. What a room notes for the next start is always where it stands.
-    let game = t.cables.with_mutex { mut c => c.programs[k].past.game.to_u32() }
+    let game = t.game(k)
     let (at, sum) = (tick.to_u64() % KEPT, sum_of<W>(t.rooms[k].sure()))
     if t.sums[at].0 != game || t.sums[at].1 != tick { t.sums[at] = (game, tick, sum); return }
     t.compared += 1

@@ -37,7 +37,7 @@ pub struct Match {
     falls: Vec<Fall> = []
     /// At which step a program starts that does not run now.
     comes: [u64; 8] = [NEVER; 8]
-    /// Who has opened the match, and who is the host now. `NOBODY`: that program has crashed.
+    /// Who opens the match, and who is the host now. `NOBODY`: that program has crashed.
     opener: u64
     host: u64
     hands: [twine.Pad; 8]
@@ -69,6 +69,8 @@ pub fn Match.over(m: Match) -> bool { m.past.len() >= LONG }
 pub fn Match.step(mut m: Match, mut t: table.Table<twine.World, twine.Pad, ()>) {
     m.falls_and_comes(mut t)
     t.begins(1.0 / 60.0)
+    // Nobody reads anything here, so a new match begins at once when nobody is left in the one before.
+    t.gathers(0.0)
     for k in 0..m.players {
         if !t.programs[k].on { continue }
         m.moves(k)
@@ -76,6 +78,7 @@ pub fn Match.step(mut m: Match, mut t: table.Table<twine.World, twine.Pad, ()>) 
         t.compares(k, t.rooms[k].sure().tick)
     }
     t.ends()
+    m.anew = t.begun
     let stands = t.stands()
     // The table says so after half a second. The match has stood still since that began.
     if stands && m.past.len() > 0 && !m.past[m.past.len() - 1].stands { for i in m.past.len().saturating_sub(table.STILL - 1)..m.past.len() { m.past[i].stands = true } }
@@ -89,7 +92,7 @@ pub fn Match.step(mut m: Match, mut t: table.Table<twine.World, twine.Pad, ()>) 
 
 fn Match.falls_and_comes(mut m: Match, mut t: table.Table<twine.World, twine.Pad, ()>) {
     let now = m.past.len()
-    for k in 0..m.players { if m.comes[k] == now { t.back(k, twine.World.new()); m.comes[k] = NEVER; m.gathers(mut t, k) } }
+    for k in 0..m.players { if m.comes[k] == now { t.back(k, twine.World.new()); m.comes[k] = NEVER } }
     for i in 0..m.falls.len() {
         let (f, run, holds) = (m.falls[i], [k for k in 0..m.players if t.programs[k].on], m.host)
         if f.at != now || run.len() == 0 { continue }
@@ -98,27 +101,10 @@ fn Match.falls_and_comes(mut m: Match, mut t: table.Table<twine.World, twine.Pad
         m.comes[who] = now + f.away
         m.crashes += 1
         if who == holds { m.of_hosts += 1 }
-        if who == m.opener { m.opener = NOBODY }
         if who == m.host { m.host = NOBODY }
-        m.gathers(mut t, NOBODY)
     }
-}
-/// Somebody has gone or come. Only whoever is in the match can let others in. When nobody is any more, one of those who run opens a new one, and the others go there.
-fn Match.gathers(mut m: Match, mut t: table.Table<twine.World, twine.Pad, ()>, came: u64) {
-    let run = [k for k in 0..m.players if t.programs[k].on]
-    let there = [k for k in run if k == m.opener || (t.rooms[k].status() is .Joined | .Retrying)]
-    if run.len() == 0 { return }
-    let to = if there.len() > 0 { there[0] } else { run[0] }
-    if there.len() == 0 {
-        provide { cable.Plug(t.cables.share(), to) } { t.rooms[to].leave(); t.rooms[to].admit(.Everybody) }
-        m.opener = to
-        m.host = to
-        m.anew += 1
-    }
-    for k in run { if k != to && (there.len() == 0 || (k == came && t.holder == m.players)) { provide { cable.Plug(t.cables.share(), k) } { t.rooms[k].join(cable.place(to)) } } }
 }
 /// Who is the host now. Others hand on what it has said to somebody who lacks it, so for a moment one of them seems to be the host: that counts only once the host itself is silent.
-/// And as long as it is alone it has nobody to speak to, and is the host all the same.
 fn Match.hosts(m: Match, t: table.Table<twine.World, twine.Pad, ()>) -> u64 {
     if t.holder == m.players { return m.host }
     let silent = m.host == NOBODY || t.cables.with_mutex { mut c => c.now - c.programs[m.host].round > cable.SECOND / 4 }
